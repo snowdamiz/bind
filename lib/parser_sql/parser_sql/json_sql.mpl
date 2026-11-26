@@ -4,7 +4,9 @@ pub fn json_sql() -> String do
   (t -> arrayCumSum(arrayMap(x -> multiIf(x IN ('[','{'), 1, x IN (']','}'), -1, 0), t))) AS bps_depths,
   (bps_arg0 -> arrayMap(t -> arrayMax(bps_depths(t)) <= 128 AND isValidJSON(arrayStringConcat(
       arrayMap(x -> if(match(x, '^-?[0-9]'), '0', x), t), ' ')), [bps_arg0])[1]) AS bps_valid_tokens,
-  (s -> bps_valid_tokens(bps_tokens(s))) AS bps_valid_json,
+  (t -> arrayExists(x -> startsWith(x,'"') AND match(JSONExtractString(x),bps_inner_pattern), t)) AS bps_json_has_inner,
+  ((bps_arg0,bps_arg1) -> arrayMap((s,t) -> multiIf(NOT bps_valid_tokens(t), bps_error('invalid_json'),
+      bps_json_has_inner(t), bps_inner_marker, bps_value('json',s)), [bps_arg0],[bps_arg1])[1]) AS bps_cast_json,
   (strings -> length(toJSONString(strings)) - if(getSetting('output_format_json_escape_forward_slashes'),
       arraySum(arrayMap(s -> countSubstrings(s,'/'), strings)), 0)) AS bps_args_strings_size,
   (bps_arg0 -> arrayMap(t -> arrayConcat([1::UInt64], arrayFilter(i -> t[i] = ',',
@@ -14,6 +16,7 @@ pub fn json_sql() -> String do
   ((bps_arg0,bps_arg1) -> arrayMap((t,key) -> if(t[1] = '{', arraySlice(arrayLast(child -> JSONExtractString(child[1]) = key, bps_children(t)),3), CAST([] AS Array(String))), [bps_arg0],[bps_arg1])[1]) AS bps_key,
   ((t,path) -> arrayFold((node,key) -> bps_key(node,key), splitByChar('.',path), t)) AS bps_path,
   (bps_arg0 -> arrayMap(t -> multiIf(empty(t) OR t[1] = 'null', bps_value('missing',''),
+      bps_json_has_inner(t), bps_inner_marker,
       startsWith(t[1], '"'), bps_value('string', JSONExtractString(t[1])),
       t[1] IN ('true','false'), bps_value('bool',t[1]),
       t[1] IN ('{','['), bps_value('json',arrayStringConcat(t)),
