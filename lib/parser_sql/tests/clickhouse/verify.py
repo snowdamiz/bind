@@ -65,6 +65,10 @@ def spec_source(vector):
 
 
 def fixture_vectors():
+    def text_match(kind):
+        return {"kind": "text", "segments": [{"hole": "x", "class": kind}]}
+
+    hole = {"hole": "x"}
     def vector(name, match, fields, data, expected, *, context=None, supported=True):
         spec = {"spec_version": 1, "match": match, "fields": fields}
         sql = {"supported": supported}
@@ -138,15 +142,22 @@ def fixture_vectors():
         ("final", "<email:9f2c41d07a3b55e1>"),
         ("inner_edge", f"<email:~{digest.hex()}>"),
     ):
-        yield vector(f"incoming_{label}_pseudonym_bypasses_transforms", args_match, [
-            field("keep", "string", source, hash_user, lower),
-            field("would_mask", "string", source, hash_user, mask),
-            field("would_drop", "string", source, hash_user, drop),
-            field("numeric", "int", source, hash_user),
-        ], {"kind": "args", "strings": ["", ""], "args": [token]}, {"matched": True, "fields": {
-            "keep": ok("string", token), "would_mask": ok("string", token), "would_drop": ok("string", token),
-            "numeric": {"status": "redacted", "token": token},
-        }}, context={"hmac_keys": keys})
+        is_inner = label == "inner_edge"
+        marker = {"status": "redacted", "token": "<redacted>" if is_inner else token}
+        kept = marker if is_inner else ok("string", token)
+        for match, data in (
+            (args_match, {"kind": "args", "strings": ["", ""], "args": [token]}),
+            (text_match("quoted"), {"kind": "text", "line": encode(token)}),
+        ):
+            input_source = source if data["kind"] == "args" else hole
+            yield vector(f"incoming_{label}_{data['kind']}_token_bypasses_transforms", match, [
+                field("keep", "string", input_source, hash_user, lower),
+                field("would_mask", "string", input_source, hash_user, mask),
+                field("would_drop", "string", input_source, hash_user, drop),
+                field("numeric", "int", input_source, hash_user),
+            ], data, {"matched": True, "fields": {
+                "keep": kept, "would_mask": kept, "would_drop": kept, "numeric": marker,
+            }}, context={"hmac_keys": keys})
 
     def error(code):
         return {"status": "parse_error", "code": code}
@@ -180,10 +191,6 @@ def fixture_vectors():
                          "implicit": error("type_mismatch"), "explicit": expected, "float": expected,
                      }})
 
-    def text_match(kind):
-        return {"kind": "text", "segments": [{"hole": "x", "class": kind}]}
-
-    hole = {"hole": "x"}
     yield vector("reduced_unit_factors_binary64", text_match("float"), [
         field("byte_ratio", "float", hole, {"op": "unit", "from": "KiB", "to": "KB"}),
         field("time_ratio", "float", hole, {"op": "unit", "from": "ms", "to": "s"}),
