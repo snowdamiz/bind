@@ -68,11 +68,14 @@ if [ ! -d "$ROOT" ]; then
   exit 2
 fi
 
-discover_mesh_files() {
-  find "$ROOT" -mindepth 1 \
-    \( -name .git -o -name .mesh -o -name vendor -o -name target -o -name node_modules -o -name .audit -o -name .build -o -name dist -o -name build \) -prune \
+discover_mesh_files() (
+  cd -- "$ROOT" || exit 1
+  find . -mindepth 1 -type d \
+    \( -name .git -o -name .mesh -o -name node_modules -o -name .audit -o -name .build \
+       -o -path './vendor/mesh' -o -path './target' -o -path './native/*/target' \
+       -o -path './build' -o -path './dist' -o -path './web/dist' \) -prune \
     -o -type f -name '*.mpl' -print | LC_ALL=C sort
-}
+)
 
 resolve_meshc() {
   if [ -n "${MESHC_BIN:-}" ]; then
@@ -110,7 +113,7 @@ fi
 MESH_FILES=()
 while IFS= read -r file; do
   if [ -n "$file" ]; then
-    MESH_FILES+=("$file")
+    MESH_FILES+=("${ROOT%/}/${file#./}")
   fi
 done <<< "$discovered_mesh_files"
 

@@ -262,6 +262,15 @@ printf 'fn main() do\n  0\nend\n' > "$MESH_BUILD_ROOT/services/app/main.mpl"
 run_expect_pass "mesh: root directory named 'build' still discovers Bind .mpl files" \
   env MESHC_BIN="$MOCK_BIN/meshc" "$SCRIPT_DIR/gate-mesh.sh" --root "$MESH_BUILD_ROOT"
 
+mkdir -p "$MESH_BUILD_ROOT/services/app/vendor" "$MESH_BUILD_ROOT/services/app/dist"
+for source_dir in vendor dist; do
+  source_file="$MESH_BUILD_ROOT/services/app/$source_dir/bad.mpl"
+  printf 'UNFORMATTED\n' > "$source_file"
+  run_expect_fail "mesh: an ordinary nested '$source_dir' source is checked" \
+    env MESHC_BIN="$MOCK_BIN/meshc" "$SCRIPT_DIR/gate-mesh.sh" --root "$MESH_BUILD_ROOT"
+  printf 'fn main() do\n  0\nend\n' > "$source_file"
+done
+
 # 2b. Bind-owned .mpl exists but meshc missing -> fail closed
 MESH_NO_BIN="$TMP_DIR/mesh-no-bin"
 mkdir -p "$MESH_NO_BIN/services/gateway"
