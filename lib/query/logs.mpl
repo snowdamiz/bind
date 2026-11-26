@@ -358,7 +358,7 @@ fn fetch_logs(request :: Int, limit :: Int) -> LogsPage!String do
     Ok(response) ->
       if response.status == 200 do
         case decode_page(response.body, limit) do
-          Ok(page) -> Ok(page)
+          Ok(page)
           Err(_) -> Err("invalid ClickHouse log response")
         end
       else
