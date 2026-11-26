@@ -1,0 +1,7 @@
+[package]
+name = "bind-projects-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-projects = { path = "../.." }
+bind-session = { path = "../../../session" }
