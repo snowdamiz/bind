@@ -1,0 +1,4 @@
+[package]
+name = "bind-redact"
+version = "0.1.0"
+description = "Bind's shared privacy scrubber catalog"
