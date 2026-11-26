@@ -16,6 +16,38 @@ JSON size of the object body or of `[strings, args]`. The execution context
 supplies the UTC year for yearless syslog timestamps and optional project
 keys for the two-stage HMAC transform.
 
+## Text and redaction semantics
+
+- Word, integer, float, hex, and IP holes end at the first occurrence of an
+  immediately following literal. The capture must be a complete lexeme.
+  Adjacent holes use the lexer boundary without retrying earlier captures.
+  UUID, time, quoted, and JSON holes use their own grammar. An `until` hole
+  stops at the first following literal, and `rest` captures the remainder.
+- Redaction applies to complete recognized values. A token can fill any hole
+  class. The parser recognizes the closed redaction catalog. A known kind
+  with 16 lowercase hex digits is a final pseudonym. Incoming scrub tokens
+  bypass field transforms. A string field preserves a final pseudonym
+  unchanged. Other fields report it as redacted.
+- The gateway finalizes inner-edge tags before durable storage. If an
+  inner-edge tag reaches the parser, the field has redacted status and no
+  value. A tag that the parser generates during `hash` continues through
+  later transforms, including explicit `drop` or `mask`. Stage-3
+  integration owns PII-class policy defaults. The parser uses `pii` as the
+  fallback label of an explicit `hash`.
+- Both quote styles accept an escaped apostrophe alongside JSON escapes.
+  Time holes accept `+0100` and `+01:00` as equivalent UTC offsets.
+  `parse_time` with `unix_s` scales decimal seconds to milliseconds and
+  truncates sub-millisecond digits toward zero.
+
+## Required compiler options
+
+Build every binary that links `bind-parser` with `--opt-level 0` until the
+optimizer is qualified. Both the 422-vector corpus and the 456-vector review
+corpus passed at level 0 with `meshc 0.1.8` from Mesh commit
+`61f423a8a32eff8ab929df84c10411b17e5ff088`.
+At level 2 the macOS artifact produced different results in suites 04, 06
+and 07. A separate build at the same pin also aborted in suite 01.
+
 ## Run the focused checks
 
 Run the tests and build the separate consumer with the compiler from
@@ -24,7 +56,7 @@ Run the tests and build the separate consumer with the compiler from
 ```sh
 meshc test lib/parser
 mkdir -p .build
-meshc build lib/parser/tests/consumer --output .build/parser-consumer-check
+meshc build lib/parser/tests/consumer --opt-level 0 --output .build/parser-consumer-check
 .build/parser-consumer-check
 ```
 
@@ -34,7 +66,7 @@ Build the vector runner and pass it a suite JSON file from
 `bind-oss/spec/vectors`.
 
 ```sh
-meshc build lib/parser --output .build/bind-parser-vectors
+meshc build lib/parser --opt-level 0 --output .build/bind-parser-vectors
 .build/bind-parser-vectors "$suite" .build/parser-results.json
 diff -u \
   <(jq -S '{schema_version, suite, results: [.vectors[] | {id, result: .expected}]}' "$suite") \
@@ -43,9 +75,3 @@ diff -u \
 
 The runner writes decimal strings for integers, 16 hexadecimal digits for
 binary64 values, and Unix milliseconds for timestamps.
-
-All 422 vectors in the shared corpus passed with the pinned compiler's default
-settings. With `--opt-level 2`, the pin changed timestamp and schema version
-values, rejected a JSON number, and returned field errors on some large inputs.
-Build this package with the default settings until the optimizer is qualified.
-The conformance run uses the same inputs for both builds.

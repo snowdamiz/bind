@@ -50,8 +50,8 @@ pub type MatchResult do
 end
 
 type Segment do
-  Literal(ScanInput)
-  Hole(String, ParserHoleClass, Option<String>)
+  Literal(String, ScanInput)
+  Hole(String, ParserHoleClass)
 end
 
 type FieldSource do
@@ -109,7 +109,7 @@ fn add_segments(values :: List<JsonValue>,
       if lit == "" do
         return Err("empty literal")
       end
-      add_segments(tail, [Literal(scan_input(lit))] ++ segments, seen)
+      add_segments(tail, [Literal(lit, scan_input(lit))] ++ segments, seen)
     None ->
       let name = string_property(value, "hole")?
       if Set.contains(seen, name) do
@@ -133,7 +133,7 @@ fn add_segments(values :: List<JsonValue>,
       if label == "until" && Option.is_none(next) do
         return Err("until hole needs a following literal")
       end
-      add_segments(tail, [Hole(name, class, next)] ++ segments, Set.add(seen, name))
+      add_segments(tail, [Hole(name, class)] ++ segments, Set.add(seen, name))
   end
 end
 
@@ -204,7 +204,7 @@ fn has_hole(segments :: List<Segment>, name :: String) -> Bool do
     return false
   end
   case List.head(segments) do
-    Hole(candidate, _, _) ->
+    Hole(candidate, _) ->
       if candidate == name do
         return true
       end
@@ -318,13 +318,21 @@ fn scan_segments(src :: ScanInput,
   end
   let tail = List.tail(segments)
   case List.head(segments) do
-    Literal(lit) ->
+    Literal(_, lit) ->
       if !literal_at(src, at, lit) do
         return Err("literal did not match")
       end
       scan_segments(src, at + lit.size, tail, bindings)
-    Hole(name, class, next) ->
-      let (stop, value) = scan_hole(src, at, class, next)?
+    Hole(name, class) ->
+      let following = if List.length(tail) == 0 do
+        None
+      else
+        case List.head(tail) do
+          Literal(text, lit) -> Some((text, lit))
+          _ -> None
+        end
+      end
+      let (stop, value) = scan_hole(src, at, class, following, List.length(tail))?
       scan_segments(src, stop, tail, Map.put(bindings, name, value))
   end
 end

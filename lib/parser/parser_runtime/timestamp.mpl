@@ -26,7 +26,20 @@ fn month(text :: String) -> String!String do
 end
 
 fn iso(text :: String) -> Int!String do
-  let parsed = DateTime.from_iso8601(text)?
+  let stop = String.length(text)
+  let zone = stop - 5
+  let normalized = if zone >= 19 do
+    let sign = String.slice(text, zone, zone + 1)
+    if sign == "+" || sign == "-" do
+      let suffix = timezone(String.slice(text, zone, stop))?
+      String.slice(text, 0, zone) <> suffix
+    else
+      text
+    end
+  else
+    text
+  end
+  let parsed = DateTime.from_iso8601(normalized)?
   Ok(DateTime.to_unix_ms(parsed))
 end
 
@@ -172,10 +185,19 @@ fn iso_end(src :: ScanInput, at :: Int) -> Int do
   case byte(src, zone) do
     90 -> calendar_match(src, at, zone + 1, "iso8601")
     122 -> calendar_match(src, at, zone + 1, "iso8601")
-    43 -> calendar_match(src, at, zone + 6, "iso8601")
-    45 -> calendar_match(src, at, zone + 6, "iso8601")
+    43 -> iso_offset_end(src, at, zone)
+    45 -> iso_offset_end(src, at, zone)
     _ -> at
   end
+end
+
+fn iso_offset_end(src :: ScanInput, at :: Int, zone :: Int) -> Int do
+  let width = if byte(src, zone + 3) == 58 do
+    6
+  else
+    5
+  end
+  calendar_match(src, at, zone + width, "iso8601")
 end
 
 fn apache_end(src :: ScanInput, at :: Int) -> Int do

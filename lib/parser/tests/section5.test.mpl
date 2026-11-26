@@ -91,6 +91,35 @@ test("object shape, nested paths, and a message hole share a match") do
   verify(object_message())
 end
 
+test("wide object lookup keeps the last member when keys repeat") do
+  let spec = """
+    {"spec_version":1,"match":{"kind":"object","shape":["first","last"]},"fields":[
+      {"name":"first","from":{"path":"first"},"type":"int"},
+      {"name":"last","from":{"path":"last"},"type":"int"},
+      {"name":"absent","from":{"path":"absent"},"type":"int"}]}
+    """
+  let middle = for i in 0..4000 do
+    ("k#{i}", JsonNumber("0"))
+  end
+  let object = JsonObject([("first", JsonNumber("1")), ("last", JsonNumber("2"))]
+    ++ middle
+    ++ [("last", JsonNumber("3"))])
+  verify(check(spec,
+    ObjectInput(object),
+    """{"matched":true,"fields":{"first":{"status":"ok","type":"int","value":"1"},"last":{"status":"ok","type":"int","value":"3"},"absent":{"status":"missing"}}}"""))
+end
+
+test("unit conversion multiplies then divides by the reduced integer ratio") do
+  let spec = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"n","class":"int"}]},"fields":[
+      {"name":"seconds","from":{"hole":"n"},"type":"float","transforms":[{"op":"unit","from":"ms","to":"s"}]},
+      {"name":"kilobytes","from":{"hole":"n"},"type":"float","transforms":[{"op":"unit","from":"KiB","to":"KB"}]}]}
+    """
+  verify(check(spec,
+    TextInput("9"),
+    """{"matched":true,"fields":{"seconds":{"status":"ok","type":"float","value":"3f826e978d4fdf3b"},"kilobytes":{"status":"ok","type":"float","value":"40226e978d4fdf3b"}}}"""))
+end
+
 test("SDK arguments require exact literals and arity and retain JSON numbers") do
   let spec = """
     {"spec_version":1,"match":{"kind":"args","strings":[""," paid "," in ","ms"]},"fields":[
@@ -148,6 +177,97 @@ test("until selects the first literal and counts the UTF-8 byte limit") do
   verify(check(bound, TextInput(at_limit <> "a"), """{"matched":false}"""))
 end
 
+fn expected_text(value :: String) -> String do
+  """{"matched":true,"fields":{"value":{"status":"ok","type":"string","value":"""
+    <> Json.encode_string(value)
+    <> "}}}"
+end
+
+fn simple_text_spec(class :: String) -> String do
+  """{"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v","class":"""
+    <> Json.encode_string(class)
+    <> """}]},"fields":[{"name":"value","from":{"hole":"v"},"type":"string"}]}"""
+end
+
+test("only a complete recognized captured value is a redaction token") do
+  let until_spec = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"m","class":"until"},{"lit":";"}]},
+      "fields":[{"name":"value","from":{"hole":"m"},"type":"string"}]}
+    """
+  let tag = "<email:9f2c41d07a3b55e1>"
+  verify(check(until_spec, TextInput(tag <> " bounced;"), expected_text(tag <> " bounced")))
+  verify(check(until_spec,
+    TextInput("<card>;"),
+    """{"matched":true,"fields":{"value":{"status":"redacted","token":"<card>"}}}"""))
+  let word = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"w"},{"lit":" ok"}]},
+      "fields":[{"name":"value","from":{"hole":"w"},"type":"string"}]}
+    """
+  verify(check(word, TextInput("<div>hello ok"), expected_text("<div>hello")))
+  verify(check(word, TextInput("<card>hello ok"), expected_text("<card>hello")))
+  verify(check(simple_text_spec("word"), TextInput("<nil>"), expected_text("<nil>")))
+  verify(check(simple_text_spec("int"), TextInput("<nil>"), """{"matched":false}"""))
+  verify(check(simple_text_spec("int"),
+    TextInput("<email:9F2C41D07A3B55E1>"),
+    """{"matched":true,"fields":{"value":{"status":"redacted","token":"<email:9F2C41D07A3B55E1>"}}}"""))
+  let inner = "<email:~" <> String.repeat("a", 64) <> ">"
+  verify(check(simple_text_spec("word"),
+    TextInput(inner),
+    """{"matched":true,"fields":{"value":{"status":"redacted","token":"#{inner}"}}}"""))
+end
+
+test("fixed syntax consumes delimiters inside UUIDs and timestamps") do
+  let cases = [
+    ("uuid", "-", "550e8400-e29b-41d4-a716-446655440000"),
+    ("time", "Z", "2026-11-26T15:00:00Z")
+  ]
+  for (class, delimiter, value) in cases do
+    let spec = """
+      {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v","class":"#{class}"},{"lit":"#{delimiter}"}]},
+        "fields":[{"name":"value","from":{"hole":"v"},"type":"string"}]}
+      """
+    verify(check(spec, TextInput(value <> delimiter), expected_text(value)))
+  end
+end
+
+test("scalar captures stop at the first literal within the line") do
+  let cases = [
+    ("word", "-", "word", "word-with-hyphens"),
+    ("ip", ".1", "10.0.0.2", "10.1.0.2"),
+    ("ip", ":8080", "2001:db8::1", "2001:8080::1"),
+    ("float", ".0", "1.25", "1.0"),
+    ("float", "e1", "1.5", "1e11"),
+    ("hex", "f", "deadbee", "deafbe")
+  ]
+  for (class, delimiter, value, overlap) in cases do
+    let spec = """
+      {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v","class":"#{class}"},{"lit":"#{delimiter}"}]},
+        "fields":[{"name":"value","from":{"hole":"v"},"type":"string"}]}
+      """
+    verify(check(spec, TextInput(value <> delimiter), expected_text(value)))
+    verify(check(spec, TextInput(overlap <> delimiter), """{"matched":false}"""))
+  end
+end
+
+test("interior literals select the first complete capture and adjacent holes use the lexer") do
+  let word = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v"},{"lit":",id="},{"hole":"tail","class":"rest"}]},
+      "fields":[{"name":"value","from":{"hole":"v"},"type":"string"}]}
+    """
+  verify(check(word, TextInput("first,id=second,id=third"), expected_text("first")))
+  let ip = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v","class":"ip"},{"lit":".message"},{"hole":"tail","class":"rest"}]},
+      "fields":[{"name":"value","from":{"hole":"v"},"type":"string"}]}
+    """
+  verify(check(ip, TextInput("10.0.0.1.message tail"), expected_text("10.0.0.1")))
+  let adjacent = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v","class":"int"},{"hole":"word"}]},
+      "fields":[{"name":"value","from":{"hole":"v"},"type":"string"}]}
+    """
+  verify(check(adjacent, TextInput("42ready"), expected_text("42")))
+  verify(check(adjacent, TextInput("42"), """{"matched":false}"""))
+end
+
 test("float result encoding preserves signed zero and the smallest subnormal") do
   assert_eq(binary64(0.0), "0000000000000000")
   case String.to_float("-0") do
@@ -167,6 +287,9 @@ test("time holes handle ISO 8601, syslog, and Apache offsets") do
     """
   verify(check(spec,
     TextInput("2026-11-26T15:00:00+01:00"),
+    """{"matched":true,"fields":{"at":{"status":"ok","type":"timestamp","value":1795701600000}}}"""))
+  verify(check(spec,
+    TextInput("2026-11-26T15:00:00+0100"),
     """{"matched":true,"fields":{"at":{"status":"ok","type":"timestamp","value":1795701600000}}}"""))
   verify(check(spec,
     TextInput("Jan  2 03:04:05"),
@@ -193,16 +316,17 @@ test("IP prefixes, mask tokens, and dropped fields remain distinct") do
   verify(check(spec, TextInput("203.0.113.300 0xDEADBEEF discard this"), """{"matched":false}"""))
 end
 
-test("single-quoted escapes at the 64 KiB boundary decode completely") do
-  let spec = """
-    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"q","class":"quoted"}]},
-    "fields":[{"name":"value","from":{"hole":"q"},"type":"string"}]}
-    """
-  let input = "'" <> String.repeat("\\'", 32767) <> "'"
-  let expected = """{"matched":true,"fields":{"value":{"status":"ok","type":"string","value":""""
-    <> String.repeat("'", 32767)
-    <> "\"}}}"
-  verify(check(spec, TextInput(input), expected))
+test("both quote styles decode dense escapes at the 64 KiB boundary") do
+  let spec = simple_text_spec("quoted")
+  let body = String.repeat("\\'", 32767)
+  let expected = expected_text(String.repeat("'", 32767))
+  verify(check(spec, TextInput("'" <> body <> "'"), expected))
+  verify(check(spec, TextInput("\"" <> body <> "\""), expected))
+  verify(check(spec,
+    TextInput("'\\\\\"snow 雪\\\"\\t\\u0021'"),
+    expected_text("\\\"snow 雪\"\t!")))
+  verify(check(spec, TextInput("'bad\\q'"), """{"matched":false}"""))
+  verify(check(spec, TextInput("'bad\0'"), """{"matched":false}"""))
 end
 
 fn keyed_transform() -> Unit!String do
@@ -229,6 +353,36 @@ test("hash applies both project HMAC stages and requires keys") do
   verify(keyed_transform())
 end
 
+fn restrictive_transforms() -> Unit!String do
+  let spec = decode_spec("""
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v"}]},"fields":[
+      {"name":"keep","from":{"hole":"v"},"type":"string","transforms":[{"op":"hash","kind":"user"},{"op":"hash","kind":"phone"}]},
+      {"name":"drop","from":{"hole":"v"},"type":"string","transforms":[{"op":"hash","kind":"email"},{"op":"drop"}]},
+      {"name":"mask","from":{"hole":"v"},"type":"int","transforms":[{"op":"hash","kind":"email"},{"op":"mask","kind":"secret"}]},
+      {"name":"mapped","from":{"hole":"v"},"type":"enum","transforms":[{"op":"hash","kind":"email"},
+       {"op":"enum_map","map":{"<email:9fc5da563570de50>":"fixture"}}]}]}
+    """)?
+  let tag = "<email:9fc5da563570de50>"
+  let context = ParserContext {
+    syslog_year: 1970,
+    hash_keys: Some((Bytes.from_utf8("bind-fixture-edge"), Bytes.from_utf8("bind-fixture-server")))
+  }
+  let scrubbed = encode_json_value(result_json(run(spec, TextInput(tag), default_context())))?
+  assert_eq(scrubbed,
+    """{"matched":true,"fields":{"keep":{"status":"ok","type":"string","value":"#{tag}"},"drop":{"status":"ok","type":"string","value":"#{tag}"},"mask":{"status":"redacted","token":"#{tag}"},"mapped":{"status":"redacted","token":"#{tag}"}}}""")
+  let raw = encode_json_value(result_json(run(spec, TextInput("alice@example.com"), context)))?
+  assert_eq(raw,
+    """{"matched":true,"fields":{"keep":{"status":"ok","type":"string","value":"<user:9fc5da563570de50>"},"drop":{"status":"dropped"},"mask":{"status":"redacted","token":"<secret>"},"mapped":{"status":"ok","type":"enum","value":"fixture"}}}""")
+  let masked = encode_json_value(result_json(run(spec, TextInput("<card>"), default_context())))?
+  assert_eq(masked,
+    """{"matched":true,"fields":{"keep":{"status":"redacted","token":"<card>"},"drop":{"status":"redacted","token":"<card>"},"mask":{"status":"redacted","token":"<card>"},"mapped":{"status":"redacted","token":"<card>"}}}""")
+  Ok(())
+end
+
+test("input tokens stay intact and newly generated hashes continue through the pipeline") do
+  verify(restrictive_transforms())
+end
+
 fn exact_int_payload() -> Unit!String do
   let spec = """
     {"spec_version":1,"match":{"kind":"object","shape":["integral","fraction"]},"fields":[
@@ -243,6 +397,23 @@ end
 
 test("integral JSON exponent notation retains int64 precision") do
   verify(exact_int_payload())
+end
+
+fn exact_unix_seconds() -> Unit!String do
+  let spec = """
+    {"spec_version":1,"match":{"kind":"object","shape":["positive","negative","maximum"]},"fields":[
+    {"name":"positive","from":{"path":"positive"},"type":"timestamp","transforms":[{"op":"parse_time","format":"unix_s"}]},
+    {"name":"negative","from":{"path":"negative"},"type":"timestamp","transforms":[{"op":"parse_time","format":"unix_s"}]},
+    {"name":"maximum","from":{"path":"maximum"},"type":"timestamp","transforms":[{"op":"parse_time","format":"unix_s"}]}]}
+    """
+  let input = parse_json_value("""{"positive":1.001,"negative":-1.0019,"maximum":9223372036854775.807}""")?
+  check(spec,
+    ObjectInput(input),
+    """{"matched":true,"fields":{"positive":{"status":"ok","type":"timestamp","value":1001},"negative":{"status":"ok","type":"timestamp","value":-1001},"maximum":{"status":"ok","type":"timestamp","value":9223372036854775807}}}""")
+end
+
+test("unix_s scales the original JSON decimal and truncates toward zero") do
+  verify(exact_unix_seconds())
 end
 
 fn structured_types() -> Unit!String do

@@ -9,6 +9,7 @@ from ParserRuntime.Cursor import (
   digit,
   find_literal,
   hex_digit,
+  literal_at,
   lower_alpha,
   number_end,
   scan_while,
@@ -86,53 +87,34 @@ fn quoted_end(src :: ScanInput, at :: Int, quote :: Int) -> Int do
   end
 end
 
-# Combine equal-sized groups so repeated escapes do not repeatedly copy the
-# output prefix on the pinned runtime's immutable list implementation.
-fn add_quote_parts(chunks :: List<List<String>>, parts :: List<String>) -> List<List<String>> do
-  if List.length(chunks) == 0 do
-    return [parts]
+fn normalized_quote(src :: ScanInput, start :: Int, stop :: Int, quote :: Int) -> String!String do
+  let body = slice(src, start + 1, stop - 1)?
+  if String.contains(body, "\0") do
+    return Err("NUL in quoted value")
   end
-  let head = List.head(chunks)
-  if List.length(head) == List.length(parts) do
-    add_quote_parts(List.tail(chunks), head ++ parts)
+  # Protect escaped backslashes before rewriting quote escapes. NUL is
+  # forbidden in the input and restored before the JSON decoder sees it.
+  let pairs = String.replace(body, "\\\\", "\0")
+  let apostrophes = String.replace(pairs, "\\'", "'")
+  let quotes = if quote == 39 do
+    let bare = String.replace(apostrophes, "\\\"", "\"")
+    String.replace(bare, "\"", "\\\"")
   else
-    [parts] ++ chunks
+    apostrophes
   end
-end
-
-# A single-quoted hole uses the JSON escape vocabulary plus an escaped
-# apostrophe. Convert its string literal delimiters before JSON unescaping.
-fn single_parts(src :: ScanInput,
-  at :: Int,
-  start :: Int,
-  stop :: Int,
-  chunks :: List<List<String>>) -> List<String>!String do
-  if at == stop do
-    let tail = slice(src, start, stop)?
-    return Ok(List.flatten(List.reverse([[tail]] ++ chunks)))
-  end
-  let c = byte(src, at)
-  if c == 34 || (c == 92 && byte(src, at + 1) == 39) do
-    let prefix = slice(src, start, at)?
-    let (next, escape) = if c == 34 do
-      (at + 1, "\\\"")
-    else
-      (at + 2, "'")
-    end
-    single_parts(src, next, next, stop, add_quote_parts(chunks, [prefix, escape]))
-  else if c == 92 do
-    single_parts(src, at + 2, start, stop, chunks)
-  else
-    single_parts(src, at + 1, start, stop, chunks)
-  end
+  Ok("\"" <> String.replace(quotes, "\0", "\\\\") <> "\"")
 end
 
 fn quoted_value(src :: ScanInput, start :: Int, stop :: Int, quote :: Int) -> String!String do
   let encoded = if quote == 34 do
-    slice(src, start, stop)?
+    let raw = slice(src, start, stop)?
+    if String.contains(raw, "\\'") do
+      normalized_quote(src, start, stop, quote)?
+    else
+      raw
+    end
   else
-    let parts = single_parts(src, start + 1, start + 1, stop - 1, [])?
-    "\"" <> String.join(parts, "") <> "\""
+    normalized_quote(src, start, stop, quote)?
   end
   let decoded = Json.parse(encoded)?
   Json.as_string(decoded)
@@ -168,83 +150,134 @@ fn json_end(src :: ScanInput, at :: Int, depth :: Int) -> Int do
   end
 end
 
-fn token_kind_end(src :: ScanInput, at :: Int) -> Int do
-  if !lower_alpha(byte(src, at)) do
-    return at
-  end
-  scan_while(src, at + 1, src.size, fn c -> lower_alpha(c) || digit(c) || c == 95 end)
+pub type RedactionToken do
+  NoToken
+  MaskMarker
+  PseudonymTag
+  InnerEdgeTag
 end
 
-# Return the length of a replacement token prefix. A final HMAC tag has 16
-# hex digits. Descriptive tags, such as secret:jwt, are mask markers.
-pub fn token_end(src :: ScanInput, at :: Int) -> Int do
-  if byte(src, at) != 60 do
-    return at
+fn known_kind(kind :: String) -> Bool do
+  case kind do
+    "address" -> true
+    "auth_header" -> true
+    "card" -> true
+    "email" -> true
+    "free_text" -> true
+    "hash" -> true
+    "high_entropy" -> true
+    "ip" -> true
+    "jwt" -> true
+    "kv_secret" -> true
+    "long_digits" -> true
+    "name" -> true
+    "phone" -> true
+    "private_key" -> true
+    "pseudonymous_id" -> true
+    "redacted" -> true
+    "secret" -> true
+    "url_credentials" -> true
+    "us_ssn" -> true
+    "vendor_token" -> true
+    _ -> false
   end
-  let kind = token_kind_end(src, at + 1)
-  if kind == at + 1 do
-    return at
+end
+
+fn lower_hex(c :: Int) -> Bool do
+  digit(c) || (c >= 97 && c <= 102)
+end
+
+fn tag_category(src :: ScanInput, start :: Int, stop :: Int) -> RedactionToken do
+  let size = stop - start
+  if size == 16 && scan_while(src, start, stop, lower_hex) == stop do
+    PseudonymTag
+  else if size == 65
+    && byte(src, start) == 126
+    && scan_while(src, start + 1, stop, lower_hex) == stop do
+    InnerEdgeTag
+  else
+    MaskMarker
   end
-  case byte(src, kind) do
-    62 -> kind + 1
+end
+
+fn token_prefix(src :: ScanInput, at :: Int) -> (Int, RedactionToken) do
+  if byte(src, at) != 60 || !lower_alpha(byte(src, at + 1)) do
+    return (at, NoToken)
+  end
+  let kind_end = scan_while(src,
+    at + 2,
+    src.size,
+    fn c -> lower_alpha(c) || digit(c) || c == 95 end)
+  let kind = case slice(src, at + 1, kind_end) do
+    Ok(text) -> text
+    Err(_) -> return (at, NoToken)
+  end
+  if !known_kind(kind) do
+    return (at, NoToken)
+  end
+  case byte(src, kind_end) do
+    62 -> (kind_end + 1, MaskMarker)
     58 ->
+      let start = kind_end + 1
       let stop = scan_while(src,
-        kind + 1,
+        start,
         src.size,
         fn c -> c >= 33 && c <= 126 && c != 60 && c != 62 end)
-      if stop > kind + 1 && byte(src, stop) == 62 do
-        stop + 1
+      if stop > start && byte(src, stop) == 62 do
+        (stop + 1, tag_category(src, start, stop))
       else
-        at
+        (at, NoToken)
       end
-    _ -> at
+    _ -> (at, NoToken)
   end
 end
 
-pub fn token_category(text :: String) -> Int do
+pub fn token_category(text :: String) -> RedactionToken do
   if !String.starts_with(text, "<") || !String.ends_with(text, ">") do
-    return 0
+    return NoToken
   end
   let src = scan_input(text)
-  if src.size == 0 || token_end(src, 0) != src.size do
-    return 0
+  let (stop, category) = token_prefix(src, 0)
+  if stop == src.size do
+    category
+  else
+    NoToken
   end
-  let kind = token_kind_end(src, 1)
-  let last = src.size - 1
-  if byte(src, kind) == 58 do
-    let start = kind + 1
-    if (last - start == 16 && scan_while(src, start, last, hex_digit) == last)
-      || (byte(src, start) == 126
-        && last - start == 65
-        && scan_while(src, start + 1, last, hex_digit) == last) do
-      return 2
-    end
-  end
-  1
+end
+
+fn text_capture(src :: ScanInput, at :: Int, stop :: Int) -> (Int, ParserCapture)!String do
+  let captured = slice(src, at, stop)?
+  Ok((stop, CapturedText(captured)))
 end
 
 pub fn scan_hole(src :: ScanInput,
   at :: Int,
   class :: ParserHoleClass,
-  next :: Option<String>) -> (Int, ParserCapture)!String do
-  let token = token_end(src, at)
-  let token_matches = case class do
-    Rest -> token == src.size
-    _ -> true
+  following :: Option<(String, ScanInput)>,
+  remaining :: Int) -> (Int, ParserCapture)!String do
+  case class do
+    Rest -> return text_capture(src, at, src.size)
+    Until ->
+      let (lit, _) = Option.ok_or(following, "until requires a literal")?
+      let stop = find_literal(src, at, lit, 32, src.size)?
+      return text_capture(src, at, stop)
+    _ -> ()
   end
-  if token > at && token_matches do
-    let captured = slice(src, at, token)?
-    return Ok((token, CapturedText(captured)))
+  let (token, _) = token_prefix(src, at)
+  if token > at do
+    let bounded = case following do
+      Some((_, lit)) -> literal_at(src, token, lit)
+      None ->
+        case class do
+          Word -> token == src.size || ascii_space(byte(src, token))
+          _ -> token == src.size || remaining != 0
+        end
+    end
+    if bounded do
+      return text_capture(src, at, token)
+    end
   end
   case class do
-    Rest ->
-      let captured = slice(src, at, src.size)?
-      Ok((src.size, CapturedText(captured)))
-    Until ->
-      let lit = Option.ok_or(next, "until requires a literal")?
-      let stop = find_literal(src, at, lit, 32, src.size)?
-      let captured = slice(src, at, stop)?
-      Ok((stop, CapturedText(captured)))
     Quoted ->
       let quote = byte(src, at)
       if quote != 34 && quote != 39 do
@@ -268,35 +301,42 @@ pub fn scan_hole(src :: ScanInput,
       let encoded = slice(src, at, stop)?
       let captured = parse_json_value(encoded)?
       Ok((stop, CapturedJson(encoded, captured)))
-    _ -> scan_scalar(src, at, class, next)
+    _ ->
+      let stop = case class do
+        Uuid -> uuid_end(src, at)
+        TimeHole -> time_hole_end(src, at)
+        _ -> scalar_stop(src, at, class, following)?
+      end
+      if stop <= at do
+        return Err("hole did not match")
+      end
+      text_capture(src, at, stop)
   end
 end
 
-fn scan_scalar(src :: ScanInput,
+fn scalar_end(src :: ScanInput, at :: Int, class :: ParserHoleClass, limit :: Int) -> Int do
+  case class do
+    Word -> scan_while(src, at, limit, fn c -> !ascii_space(c) end)
+    IntegerHole -> number_end(src, at, limit, false)
+    FloatHole -> number_end(src, at, limit, true)
+    HexHole -> hex_end(src, at, limit)
+    Ip -> ip_hole_end(src, at, limit)
+    _ -> at
+  end
+end
+
+fn scalar_stop(src :: ScanInput,
   at :: Int,
   class :: ParserHoleClass,
-  next :: Option<String>) -> (Int, ParserCapture)!String do
-  let stop = case class do
-    Uuid -> uuid_end(src, at)
-    TimeHole -> time_hole_end(src, at)
-    _ ->
-      # A variable-width lexer only sees the bytes before its following literal.
-      let limit = case next do
-        Some(lit) -> find_literal(src, at, lit, 32, src.size)?
-        None -> src.size
-      end
-      case class do
-        Word -> scan_while(src, at, limit, fn c -> !ascii_space(c) end)
-        IntegerHole -> number_end(src, at, limit, false)
-        FloatHole -> number_end(src, at, limit, true)
-        HexHole -> hex_end(src, at, limit)
-        Ip -> ip_hole_end(src, at, limit)
-        _ -> at
+  following :: Option<(String, ScanInput)>) -> Int!String do
+  case following do
+    None -> Ok(scalar_end(src, at, class, src.size))
+    Some((text, _)) ->
+      let limit = find_literal(src, at, text, 32, src.size)?
+      if scalar_end(src, at, class, limit) == limit do
+        Ok(limit)
+      else
+        Err("incomplete lexeme before following literal")
       end
   end
-  if stop <= at do
-    return Err("hole did not match")
-  end
-  let captured = slice(src, at, stop)?
-  Ok((stop, CapturedText(captured)))
 end
