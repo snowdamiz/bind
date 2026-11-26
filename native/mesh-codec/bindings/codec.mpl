@@ -11,4 +11,6 @@ pub fn gzip_encode(input :: Bytes) -> Bytes!String
 pub fn gzip_decode(input :: Bytes, max_output_bytes :: Int) -> Bytes!String
 
 @native("bind_mesh_codec_otlp_decode_logs")
-pub fn otlp_decode_logs(input :: Bytes, authenticated_project_id :: Int, received_at_ns :: Int) -> Bytes!String
+pub fn otlp_decode_logs(input :: Bytes,
+  authenticated_project_id :: Int,
+  received_at_ns :: Int) -> Bytes!String
