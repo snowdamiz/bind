@@ -39,7 +39,7 @@ test("quotes and balanced JSON form one token each, while bracket labels stay li
   assert_eq(render(tokens("[app] key='unterminated")), "[app] key='unterminated")
 end
 
-test("uses token count, the first token and formatter scope to route candidates") do
+test("keeps unsupported length and first-token changes and formatter scopes apart") do
   let (miner, first) = observe(new_miner(), "", "job red completed", 1)
   let (miner, edited) = observe(miner, "", "job blue completed", 2)
   let (miner, longer) = observe(miner, "", "job blue completed successfully", 3)
@@ -50,6 +50,62 @@ test("uses token count, the first token and formatter scope to route candidates"
   assert(longer.id != first.id)
   assert(prefix.id != first.id)
   assert(scoped.id != first.id)
+end
+
+test("recovers a changed first word through a stable suffix") do
+  let (miner, first) = observe(new_miner(), "", "red worker queue saturated", 1)
+  let (miner, second) = observe(miner, "", "blue worker queue saturated", 2)
+  let (miner, third) = observe(miner, "", "green worker queue saturated", 3)
+  let (_, different) = observe(miner, "", "green queue saturated", 4)
+  assert_eq(second.id, first.id)
+  assert_eq(third.id, first.id)
+  assert_eq(third.count, 3)
+  assert_eq(render(third.tokens), "<*> worker queue saturated")
+  assert(different.id != first.id)
+end
+
+test("aligns a variable-length value before a shared field") do
+  let (miner, first) = observe(new_miner(), "", "worker stopped reason=lost lease host=edge", 1)
+  let (miner, second) = observe(miner,
+    "",
+    "worker stopped reason=upstream host= delayed host=edge",
+    2)
+  let (miner, third) = observe(miner, "", "worker stopped reason=timeout host=edge", 3)
+  let (_, different_key) = observe(miner, "", "worker stopped cause=timeout host=edge", 4)
+  assert_eq(second.id, first.id)
+  assert_eq(third.id, first.id)
+  assert_eq(render(third.tokens), "worker stopped reason=<*> host=edge")
+  assert(different_key.id != first.id)
+end
+
+test("keeps a terminal text span after a colon and separates appended assignments") do
+  let (miner, first) = observe(new_miner(),
+    "",
+    "worker flush failed for req_18452: closed connection",
+    1)
+  let (miner, second) = observe(miner,
+    "",
+    "worker flush failed for displaced: lease expired unexpectedly",
+    2)
+  let (miner, third) = observe(miner, "", "worker flush failed for req_92abc: retry", 3)
+  let (_, different) = observe(miner, "", "worker flush failed for req_03143: closed stage=1", 4)
+  assert_eq(second.id, first.id)
+  assert_eq(third.id, first.id)
+  assert_eq(render(third.tokens), "worker flush failed for <*>: <*>")
+  assert(different.id != first.id)
+end
+
+test("masks prefixed identifiers and leaves short suffixed literals intact") do
+  let parsed = tokens("req_84c23 req_1247 phase_2 latency=7µs")
+  assert(List.head(parsed).kind == TokenKind.Identifier)
+  assert(List.get(parsed, 1).kind == TokenKind.Identifier)
+  assert_eq(render(parsed), "<*> <*> phase_2 latency=<*>µs")
+end
+
+test("keeps a structured terminal value separate from appended free text") do
+  let (miner, first) = observe(new_miner(), "", "worker queue delays retry=12", 1)
+  let (_, next) = observe(miner, "", "worker queue delays retry=12 exhausted", 2)
+  assert(first.id != next.id)
 end
 
 test("equal similarity chooses the oldest id and merges only disagreements") do

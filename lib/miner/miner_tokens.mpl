@@ -1,4 +1,4 @@
-from Redact.Lexer import Input, alpha, byte, digit, input, quote_end, run, text
+from Redact.Lexer import Input, alpha, byte, digit, hex, input, quote_end, run, text
 from Redact.Personal import ip
 
 pub type TokenKind do
@@ -6,11 +6,13 @@ pub type TokenKind do
   Number
   Uuid
   Hex
+  Identifier
   Ip
   Time
   Quoted
   JsonValue
   Wildcard
+  Span
 end deriving(Eq)
 
 pub struct Token do
@@ -108,7 +110,15 @@ fn timestamp_end(source :: Input, at :: Int) -> Int do
   let c = byte(source, at)
   let second = byte(source, at + 1)
   let third = byte(source, at + 2)
-  if !(digit(c) && digit(second) || alpha(c) && alpha(second) && alpha(third)) do
+  let fourth = byte(source, at + 3)
+  let numeric = digit(c)
+    && (second == 47 || digit(second) && (third == 47 || byte(source, at + 4) == 45))
+  let syslog = alpha(c)
+    && alpha(second)
+    && alpha(third)
+    && fourth == 32
+    && (digit(byte(source, at + 4)) || byte(source, at + 4) == 32)
+  if !(numeric || syslog) do
     return at
   end
   let stop = if at + 64 < source.size do
@@ -132,21 +142,35 @@ fn ordinary(source :: Input, at :: Int, gap :: Bool) -> (Token, Int) do
     end_of_word
   end
   let value = fragment(source, at, stop)
-  if Regex.is_match(~r/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i, value) do
+  let first = byte(source, at)
+  if hex(first)
+    && stop - at == 36
+    && Regex.is_match(~r/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i, value) do
     return (token(Uuid, "", gap), stop)
   end
-  if Regex.is_match(~r/\A(?:0x[0-9a-f]+|[0-9a-f]{8,})\z/i, value)
-    && !Regex.is_match(~r/\A\d+\z/, value) do
+  if digit(first) || first == 43 || first == 45 || first == 46 || first >= 128 do
+    case Regex.captures(~r/\A([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(ns|us|µs|ms|s|m|h|B|KB|MB|GB|KiB|MiB|GiB|%)?\z/,
+      value) do
+      Some(parts) -> return (token(Number, "", gap),
+        stop - Bytes.length(Bytes.from_utf8(List.get(parts, 2))))
+      None -> ()
+    end
+  end
+  if hex(first)
+    && (stop - at >= 8 || first == 48)
+    && Regex.is_match(~r/\A(?:0x[0-9a-f]+|[0-9a-f]{8,})\z/i, value) do
     return (token(Hex, "", gap), stop)
   end
-  if Regex.is_match(~r/\A[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\z/, value) do
-    return (token(Number, "", gap), stop)
+  # Keep the identifier prefix as class evidence while masking the rendered value.
+  if alpha(first)
+    && stop - at >= 6
+    && (String.contains(value, "_") || String.contains(value, "-")) do
+    case Regex.captures(~r/\A([A-Za-z][A-Za-z0-9]*[_-])(?:[0-9]{4,}|[0-9a-fA-F]{5,})\z/, value) do
+      Some(parts) -> return (token(Identifier, List.get(parts, 1), gap), stop)
+      None -> ()
+    end
   end
-  case Regex.captures(~r/\A([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?:ns|us|µs|ms|s|m|h|B|KB|MB|GB|KiB|MiB|GiB|%)\z/,
-    value) do
-    Some(parts) -> (token(Number, "", gap), at + String.length(List.get(parts, 1)))
-    None -> (token(Literal, value, gap), stop)
-  end
+  (token(Literal, value, gap), stop)
 end
 
 fn next_token(source :: Input, at :: Int, gap :: Bool) -> (Token, Int) do
