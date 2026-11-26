@@ -42,14 +42,54 @@ including field statuses and details. The gate accepts
 or an object message pattern.
 
 The write transaction rechecks registry authority and publishes the immutable
-version with its live membership and project snapshot. Each bundle has a
-`specs` array of ParserSpec JSON strings ordered by template and version. The
-`spec_source` column preserves the exact text for replay, including signed
-zero and numeric exponent spelling. The `spec` JSONB column supports registry
-constraints and metadata queries. Existing live versions with no
-`spec_source` contribute the stored JSONB text. Repeating the same live
+version with its live membership and project snapshot. Repeating the same live
 version and exact source returns its original snapshot without rerunning
-ClickHouse tests. The replay still checks current registry authority.
+ClickHouse tests. The replay checks current registry authority and accepts
+the PII declaration from the stored source if the registry class has changed.
+
+## Project snapshot bundle
+
+New publications from `Publish.publish_draft` have this JSON shape.
+
+```json
+{
+  "specs": ["<ParserSpec JSON string>"],
+  "storage": {
+    "version": 1,
+    "parsers": [
+      {
+        "template_id": "tpl_Example",
+        "event_type_id": "evt_Example",
+        "parser_version": 2,
+        "template_storage_id": "9007199254740993",
+        "event_type_storage_id": "9223372036854775806",
+        "fields": [{"field_id": "fld_Example", "slot": "s01", "type": "string", "pii": "none"}]
+      }
+    ]
+  }
+}
+```
+
+- `specs` and `storage.parsers` are ordered by template ID and parser version.
+  Each entry in `storage.parsers` corresponds to the spec at the same index.
+  Several live versions of one template can appear in the same bundle.
+- `specs` holds exact `spec_source` text, including whitespace, signed zero,
+  and exponent spelling. A legacy parser row with no `spec_source` uses the
+  text of its stored `spec` JSONB value.
+- `parser_version` is a JSON integer. The two storage IDs are positive
+  PostgreSQL `bigint` values encoded as decimal strings. Read them with
+  integer precision when projecting ClickHouse `template_id` and `event_id`.
+- `fields` contains the exact IDs referenced by that parser version in spec
+  order. Each entry carries `slot`, `field_type` as `type`, and `pii_class` as
+  `pii` from the project and event type's registry. Retired fields remain
+  addressable by ID. The PII class can reflect a registry change made after
+  the spec was first published.
+
+The project advisory lock serializes publishes. The bundle insert reads live
+membership, specs, and storage metadata from one PostgreSQL statement snapshot.
+If any referenced field lacks a matching registry row, the publish rolls back.
+`RegistrySnapshot.read_at` returns the stored body for the selected pin.
+Historical bundles published before this format can contain only `specs`.
 
 ## Verify with disposable databases
 
@@ -61,8 +101,11 @@ MESHC_BIN=/path/to/meshc PG_BINDIR=/path/to/postgres/bin \
   python3 -B lib/registry/tests/verify.py
 ```
 
-The fixture covers typed parity, refusal of a draft whose second test fails,
-source and tenant checks, both balanced JSON-hole paths, concurrent publishes,
-and rollback after the database suppresses the live membership insert. It also
-captures a current runtime divergence. Casting the float value 2 to a string
-gives `"2.0"` in Mesh and `"2"` in ClickHouse. The publish gate refuses the draft.
+The fixture uses `bind_worker` to publish and `bind_loader` to read pinned
+bundles. It checks exact metadata for live and retired field references, IDs
+above JavaScript's safe integer range, tenant isolation with shared text IDs,
+legacy bundles, receipt replay after PII changes, and rollback after a missing
+field or a suppressed membership insert. It also covers typed parity, failing
+expectations, source checks, both balanced JSON-hole paths, and concurrent
+publishes. The gate refuses a draft that casts the float value 2 to a string
+because Mesh returns `"2.0"` and ClickHouse returns `"2"`.

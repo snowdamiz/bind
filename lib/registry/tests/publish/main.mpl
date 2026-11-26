@@ -3,6 +3,7 @@ from ParserRuntime.Transform import default_context, ParserContext
 from Publish import PublishTarget, publish_draft
 from Record import TemplateCapture
 from RecordJson import JsonValue
+from RegistrySnapshot import read_at
 
 fn exercise() -> Int!String do
   let args = Env.args()
@@ -41,9 +42,29 @@ fn exercise() -> Int!String do
   result
 end
 
+fn read_bundle() -> String!String do
+  let args = Env.args()
+  let project = Option.ok_or(String.to_int(List.get(args, 2)), "invalid project ID")?
+  let pin = Option.ok_or(String.to_int(List.get(args, 3)), "invalid snapshot pin")?
+  let pool = Pool.open(Env.get("BIND_REGISTRY_TEST_LOADER_PG", ""), 1, 1, 5000)?
+  let result = read_at(pool, project, pin, None)
+  Pool.close(pool)
+  let snapshot = result?
+  case snapshot.bundle do
+    Published(key, body) -> Ok("#{key.version}\n#{body}")
+    _ -> Err("expected a published project bundle")
+  end
+end
+
 fn main() do
-  case exercise() do
-    Ok(snapshot) -> println("published #{snapshot}")
+  let args = Env.args()
+  let result = if List.length(args) == 4 && List.get(args, 1) == "read" do
+    read_bundle()
+  else
+    Result.map(exercise(), fn(snapshot) do "published #{snapshot}" end)
+  end
+  case result do
+    Ok(output) -> println(output)
     Err(reason) ->
       println(reason)
       Process.exit(1)

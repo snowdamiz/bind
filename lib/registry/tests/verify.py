@@ -45,6 +45,7 @@ def clickhouse(work):
                 time.sleep(0.25)
         else:
             raise AssertionError("disposable ClickHouse did not start")
+        print(f"ClickHouse {query('SELECT version()')}", flush=True)
         migrations = ROOT / "db/migrations/clickhouse"
         for name in ("20261126000010_create_bind_backfill_profile.sql", "20261126000014_create_bind_backfill_role.sql"):
             query((migrations / name).read_text())
@@ -60,9 +61,10 @@ def clickhouse(work):
 
 def prepare(db):
     db.query("CREATE ROLE bind_worker LOGIN NOBYPASSRLS", database="postgres")
+    db.query("CREATE ROLE bind_loader LOGIN NOBYPASSRLS", database="postgres")
     db.query("CREATE DATABASE bind_test", database="postgres")
     for name in ("20261126193942_accounts", "20261126193943_projects_and_ingest",
-                 "20261126204539_registry", SOURCE):
+                 "20261126204539_registry", SOURCE, "20261126223857_registry_snapshot_read"):
         command(*db.psql("bind_test_admin", "bind_test"), "-1", "-f", MIGRATIONS / f"{name}.up.sql")
     command(*db.psql("bind_test_admin", "bind_test"), "-1", "-f", MIGRATIONS / f"{SOURCE}.down.sql")
     command(*db.psql("bind_test_admin", "bind_test"), "-1", "-f", MIGRATIONS / f"{SOURCE}.up.sql")
@@ -70,6 +72,8 @@ def prepare(db):
         INSERT INTO organizations (slug, name) VALUES ('one', 'One'), ('two', 'Two');
         INSERT INTO projects (org_id, slug, name)
             SELECT id, slug, name FROM organizations ORDER BY slug;
+        ALTER SEQUENCE registry_templates_storage_id_seq RESTART WITH 9007199254740993;
+        ALTER SEQUENCE registry_event_types_storage_id_seq RESTART WITH 9223372036854775806;
         INSERT INTO registry_event_types (project_id, id, name)
            VALUES (1, '{EVENT}', 'fixture.publish'), (2, '{EVENT}', 'fixture.publish');
     """)
@@ -94,6 +98,13 @@ def spec(template, match, fields, tests, *, version=1, source=None):
             "match": match, "fields": fields, "tests": tests}
 
 
+def storage_parser(draft, template_storage_id, event_type_storage_id, slots):
+    return {"template_id": draft["template"], "event_type_id": EVENT, "parser_version": draft["version"],
+            "template_storage_id": template_storage_id, "event_type_storage_id": event_type_storage_id,
+            "fields": [{"field_id": entry["id"], "slot": slots[entry["id"]], "type": entry["type"],
+                        "pii": entry.get("pii", "none")} for entry in draft["fields"]]}
+
+
 class Fixture:
     def __init__(self, db, work, clickhouse_url):
         self.db = db
@@ -102,17 +113,21 @@ class Fixture:
         meshc = os.getenv("MESHC_BIN", "meshc")
         subprocess.run([meshc, "build", HERE / "publish", "--output", self.binary], check=True, timeout=120)
         self.env = {**os.environ, "BIND_REGISTRY_TEST_PG": db.url("bind_worker", "bind_test"),
+                    "BIND_REGISTRY_TEST_LOADER_PG": db.url("bind_loader", "bind_test"),
                     "BIND_REGISTRY_TEST_CH": clickhouse_url}
 
-    def register(self, draft, project=1):
+    def register(self, draft, project=1, *, slots=None):
         self.db.query(f"""
             INSERT INTO registry_templates (project_id, id, source, match_pattern)
             VALUES ({project}, '{draft['template']}', {literal(draft['source'])}, {literal(draft['match'])});
         """)
+        slots = slots or {}
         for entry in draft["fields"]:
+            slot = slots.get(entry["id"], "extra")
+            pii = entry.get("pii", "none")
             self.db.query(f"""
-                INSERT INTO registry_fields (project_id, id, event_type_id, name, field_type, slot)
-                VALUES ({project}, '{entry['id']}', '{EVENT}', '{entry['name']}', '{entry['type']}', 'extra')
+                INSERT INTO registry_fields (project_id, id, event_type_id, name, field_type, slot, pii_class)
+                VALUES ({project}, '{entry['id']}', '{EVENT}', '{entry['name']}', '{entry['type']}', '{slot}', '{pii}')
                 ON CONFLICT (project_id, id) DO NOTHING;
             """)
 
@@ -141,6 +156,12 @@ class Fixture:
         result = self.run(draft, **options)
         assert result.returncode == 0 and result.stdout.startswith("published "), result
         return int(result.stdout.split()[1])
+
+    def read(self, project, pin, *, bundle_version=None):
+        output = command(self.binary, "read", str(project), str(pin), env=self.env)
+        version, body = output.split("\n", 1)
+        assert int(version) == (pin if bundle_version is None else bundle_version), output
+        return body
 
     def refuse(self, draft, message, **options):
         before = self.state()
@@ -182,7 +203,10 @@ def verify(fixture):
                                          "small": "EXPECTED_NUMBER"}},
     }], source={"kind": "callsite", "repo": "github.com/fixture/example", "path": "tests/example.ts",
                 "line": 7, "valid_from_commit": RELEASE})
-    fixture.register(obj)
+    slots = {"fld_largeid": "i01", "fld_amount": "f01", "fld_signedzero": "f02", "fld_enabled": "b01",
+             "fld_timestampms": "t01", "fld_tier": "s01", "fld_masked": "s02", "fld_discarded": "s03",
+             "fld_absent": "s04", "fld_payload": "extra"}
+    fixture.register(obj, slots=slots)
     fixture.refuse(obj, "authorized publish target")
     fixture.refuse(obj, "registered template", project=2, release=RELEASE, offline=True)
     fixture.refuse({**obj, "source": {**obj["source"], "path": "different.ts"}}, "registered template",
@@ -208,14 +232,42 @@ def verify(fixture):
 
     first = fixture.publish(obj, raw=raw, release=RELEASE)
     assert first == 2
+    first_body = fixture.read(1, first)
+    original_storage = storage_parser(obj, "9007199254740993", "9223372036854775806", slots)
+    assert json.loads(first_body) == {"specs": [raw], "storage": {"version": 1, "parsers": [original_storage]}}
     assert fixture.publish(obj, raw=raw, release=RELEASE, offline=True) == first
     fixture.refuse(obj, "parser version must advance", raw=" " + raw, release=RELEASE)
     source = db.query("SELECT spec_source FROM registry_parser_specs WHERE template_id = 'tpl_Objects'")
     assert source == raw
     assert fixture.state() == (2, 1, 1, 1, 2, 1)
-    second = raw.replace('"version":1,', '"version":2,', 1).replace(RELEASE, "f3a2c1b")
-    assert fixture.publish(obj, raw=second, release="f3a2c1b") == 3
+    db.query(f"""
+        BEGIN;
+        SET LOCAL bind.project_id = '1';
+        UPDATE registry_fields SET retired_at = now() WHERE id = 'fld_absent';
+        INSERT INTO registry_fields (project_id, id, event_type_id, name, field_type, slot, replaces_field_id)
+        VALUES (1, 'fld_absentV2', '{EVENT}', 'absent', 'string', 's05', 'fld_absent');
+        COMMIT;
+    """, "bind_worker")
+    replacement = {**obj, "version": 2, "source": {**obj["source"], "valid_from_commit": "f3a2c1b"}, "fields": [
+        {**entry, "id": "fld_absentV2"} if entry["id"] == "fld_absent" else entry for entry in obj["fields"]
+    ]}
+    second = encode(replacement).replace('"SMALL_NUMBER"', "1.0e-400").replace('"EXPECTED_NUMBER"', "10e-401")
+    assert fixture.publish(replacement, raw=second, release="f3a2c1b") == 3
+    replacement_storage = storage_parser(replacement, "9007199254740993", "9223372036854775806",
+                                         {**slots, "fld_absentV2": "s05"})
+    assert json.loads(fixture.read(1, 3)) == {
+        "specs": [raw, second], "storage": {"version": 1, "parsers": [original_storage, replacement_storage]}
+    }
     assert fixture.publish(obj, raw=raw, release=RELEASE) == first
+    db.query("SET bind.project_id = '1'; UPDATE registry_fields SET pii_class = 'email' WHERE id = 'fld_absent'",
+             "bind_worker")
+    assert fixture.publish(obj, raw=raw, release=RELEASE, offline=True) == first
+    assert fixture.read(1, first) == first_body
+    fixture.refuse(obj, "registered template", raw=raw, event="evt_Unrelated", release=RELEASE, offline=True)
+    fixture.refuse(obj, "registered template", raw=" " + raw, release=RELEASE, offline=True)
+    fixture.refuse({**obj, "version": 3}, "registered template",
+                   raw=raw.replace('"version":1,', '"version":3,', 1), release=RELEASE, offline=True)
+    print("PASS exact live receipt survives PII reclassification and current authority still gates new drafts", flush=True)
     print("PASS typed parity, exact source replay, prior release retry, and failing second test", flush=True)
 
     args = spec("tpl_Arguments", {"kind": "args", "strings": ["", " count ", ""]}, [
@@ -250,9 +302,21 @@ def verify(fixture):
         argument_result = workers.submit(fixture.publish, args)
         message_result = workers.submit(fixture.publish, json_message, offline=True)
         assert {argument_result.result(), message_result.result()} == {5, 6}
-    sources = json.loads(db.query("SELECT bundle->'specs' FROM registry_project_snapshots ORDER BY snapshot_version DESC LIMIT 1"))
-    assert len(sources) == 5 and raw in sources
+    latest_body = fixture.read(1, 6)
+    latest = json.loads(latest_body)
+    assert latest["specs"] == [encode(args), encode(json_message), encode(json_text), raw, second]
+    latest_parsers = latest["storage"]["parsers"]
+    assert [(entry["template_id"], entry["parser_version"]) for entry in latest_parsers] == [
+        (doc["template"], doc["version"]) for doc in map(json.loads, latest["specs"])
+    ]
+    original_storage["fields"] = [
+        {**entry, "pii": "email"} if entry["field_id"] == "fld_absent" else entry
+        for entry in original_storage["fields"]
+    ]
+    assert latest_parsers[-2:] == [original_storage, replacement_storage]
+    assert fixture.read(1, first) == first_body
     print("PASS args, explicit text and object-message JSON-hole refusal, and concurrent snapshots", flush=True)
+    print("PASS exact per-version slot metadata, retired field PII, and immutable prior pin through bind_loader", flush=True)
 
     div = spec("tpl_Divergence", {"kind": "text", "segments": [{"hole": "number", "class": "float"}]}, [
         field("decimal_text", "string", {"hole": "number"},
@@ -276,7 +340,64 @@ def verify(fixture):
     """)
     fixture.refuse(failing_template, "registry did not insert live membership")
     assert fixture.state() == (6, 5, 5, 5, 6, 4)
+    assert fixture.read(1, 6) == latest_body
+    assert fixture.read(1, first) == first_body
     print("PASS a late registry write error rolls back template, spec, membership, and snapshot clock", flush=True)
+
+    foreign = spec("tpl_Objects", obj["match"], [obj["fields"][0]],
+                   [{"object": {"id": 7}, "expect": {"large_id": 7}}])
+    foreign_slots = {"fld_largeid": "i12"}
+    fixture.register(foreign, project=2, slots=foreign_slots)
+    legacy = {**foreign, "version": 2}
+    db.query(f"""
+        BEGIN;
+        SET LOCAL bind.project_id = '2';
+        UPDATE registry_templates SET event_type_id = '{EVENT}', status = 'active' WHERE id = 'tpl_Objects';
+        INSERT INTO registry_parser_specs (project_id, template_id, event_type_id, version, spec, spec_source)
+        VALUES (2, 'tpl_Objects', '{EVENT}', 1, {literal(foreign)}, {literal(foreign)}),
+               (2, 'tpl_Objects', '{EVENT}', 2, {literal(legacy)}, NULL);
+        WITH snapshot AS (
+          INSERT INTO registry_project_snapshots (project_id, bundle)
+          SELECT 2, jsonb_build_object('specs', jsonb_agg(coalesce(spec_source, spec::text) ORDER BY version))
+          FROM registry_parser_specs WHERE project_id = 2
+          RETURNING snapshot_version
+        )
+        INSERT INTO registry_live_versions (project_id, template_id, parser_version, published_snapshot_version)
+        SELECT p.project_id, p.template_id, p.version, s.snapshot_version
+        FROM registry_parser_specs AS p CROSS JOIN snapshot AS s WHERE p.project_id = 2;
+        COMMIT;
+    """, "bind_worker")
+    legacy_body = fixture.read(2, 7)
+    legacy_source = db.query("SELECT spec::text FROM registry_parser_specs WHERE project_id = 2 AND version = 2")
+    assert json.loads(legacy_body) == {"specs": [encode(foreign), legacy_source]}
+    assert fixture.publish(foreign, project=2, offline=True) == 7
+
+    foreign_next = {**foreign, "version": 3, "fields": [], "tests": [{"object": {"id": 8}, "expect": {}}]}
+    assert fixture.publish(foreign_next, project=2) == 8
+    assert json.loads(fixture.read(2, 8)) == {
+        "specs": [encode(foreign), legacy_source, encode(foreign_next)],
+        "storage": {"version": 1, "parsers": [
+            storage_parser(draft, "9007199254740999", "9223372036854775807", foreign_slots)
+            for draft in (foreign, legacy, foreign_next)
+        ]},
+    }
+    assert fixture.read(2, 7) == legacy_body
+    assert fixture.read(1, 8, bundle_version=6) == latest_body
+    print("PASS same text IDs across projects, legacy source fallback, and original replay receipt", flush=True)
+
+    db.query("SET bind.project_id = '1'; DELETE FROM registry_live_versions "
+             "WHERE template_id = 'tpl_Objects' AND parser_version = 1", "bind_worker")
+    fixture.refuse(obj, "registered template", raw=raw, release=RELEASE, offline=True)
+    db.query("""
+        DROP TRIGGER fixture_reject_live ON registry_live_versions;
+        INSERT INTO registry_event_types (project_id, id, name, storage_id) OVERRIDING SYSTEM VALUE
+        VALUES (1, 'evt_Unrelated', 'fixture.unrelated', 29);
+        UPDATE registry_fields SET event_type_id = 'evt_Unrelated' WHERE project_id = 1 AND id = 'fld_largeid';
+    """)
+    fixture.refuse(failing_template, "registry snapshot is missing storage metadata for a live parser field")
+    assert fixture.read(1, 8, bundle_version=6) == latest_body
+    assert fixture.read(1, first) == first_body
+    print("PASS a missing event-scoped field rolls back publication despite identical field IDs elsewhere", flush=True)
 
 
 if __name__ == "__main__":
@@ -284,5 +405,6 @@ if __name__ == "__main__":
         work = Path(directory)
         work.chmod(0o755)
         with POSTGRES(work) as db, clickhouse(work) as endpoint:
+            print(db.run("postgres", "--version").strip(), flush=True)
             prepare(db)
             verify(Fixture(db, work, endpoint))
