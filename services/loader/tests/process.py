@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["psycopg[binary]==3.3.2"]
+# dependencies = ["psycopg[binary]==3.3.2", "websockets==16.0"]
 # ///
 """Run the Mesh gateway, loader and dispatcher against disposable stores."""
 
@@ -39,7 +39,9 @@ def configure(fixture):
             VALUES ('server01', sha256(convert_to(%s, 'UTF8')), 1, 'server', 1);
     """, (INGEST.SERVER_KEY,))
     fixture.execute((WRITE["MIGRATIONS"] / "20261126202202_load_finish.up.sql").read_text())
+    fixture.execute((WRITE["MIGRATIONS"] / "20261126214212_install_progress.up.sql").read_text())
     fixture.execute((WRITE["MIGRATIONS"] / "20261126215254_load_policy.up.sql").read_text())
+    fixture.execute((WRITE["MIGRATIONS"] / "20261126220343_load_install_sample.up.sql").read_text())
     fixture.execute("""
         INSERT INTO public.loader_raw_snapshots VALUES (%s, %s);
     """, (SNAPSHOT, Jsonb({"1": {"registry_empty": True, "logs_retention_days": RETENTION}})))
@@ -52,6 +54,8 @@ def run(args):
     with ExitStack() as stack:
         fixture = WRITE["WriteFixture"](stack)
         fixture.start(args.ddl_root)
+        if args.api:
+            fixture.execute(sql.SQL("CREATE ROLE bind_api LOGIN PASSWORD {}").format(sql.Literal(fixture.password)))
         configure(fixture)
         store, access, secret, aws = stack.enter_context(FENCE.minio(fixture.scratch, None))
         token = secrets.token_hex(32)
@@ -98,6 +102,10 @@ def run(args):
             }, fixture.scratch):
                 eventually("gateway key snapshot", lambda:
                            INGEST.request(gateway_port, {}, key="unknown")[0] == 401)
+                if args.api:
+                    from install_progress import verify_install_progress
+                    verify_install_progress(args, fixture, gateway_port, aws, GATEWAY, WRITE)
+                    return
                 batch = INGEST.payload(records=[{"ts": str(time.time_ns()), "severity": 9,
                                                 "body": {"message": "durable"}, "attrs": {"proof": "loader"}}])
                 INGEST.assert_status(INGEST.request(gateway_port, batch), 200)
@@ -176,6 +184,9 @@ def run(args):
             """) == [(ordinal, 1, flush_ns, 1, 200)]
             assert fixture.select("SELECT table_name, write_epoch > 0 FROM loader_unit_marks") == [("logs", True)]
             assert fixture.select("SELECT table_name, state FROM loader_write_attempts") == [("logs", "terminal")]
+            assert fixture.select("""
+                SELECT project_id, segment_id, record_index, shape, body FROM project_install_progress
+            """) == [(1, ordinal, 0, "unmatched", {"message": "durable"})]
             assert fixture.writer.sql("""
                 SELECT rec_seq, project_id, env, service, release, severity, body, attrs['proof'],
                     retention_days, template_id, event_id, parser_version, toUnixTimestamp64Milli(ingest_ts) > 0
@@ -191,6 +202,8 @@ def main():
     parser = ArgumentParser(description=__doc__)
     for binary in ("gateway", "loader", "dispatcher"):
         parser.add_argument(binary, type=lambda value: Path(value).resolve())
+    parser.add_argument("--api", type=lambda value: Path(value).resolve(),
+                        help="run the install-progress route through the native API")
     parser.add_argument("--ddl-root", type=Path, default=ROOT / "db/migrations/clickhouse")
     run(parser.parse_args())
 
