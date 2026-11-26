@@ -60,6 +60,18 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expectNoViolations(page);
     });
 
+    test("the registry list and template detail pass axe", async ({ page }, info) => {
+      await signInWithGitHub(page, "/acme/storefront/registry");
+      const templates = page.getByRole("list", { name: "Templates" });
+      await expect(templates).toBeVisible();
+      await expectNoViolations(page);
+      await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-registry.png` });
+      await templates.getByRole("link", { name: "order {order_id} paid {amount} in {elapsed}ms" }).click();
+      await expect(page.getByRole("list", { name: "Samples" })).toBeVisible();
+      await expectNoViolations(page);
+      await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-template.png` });
+    });
+
     test("the onboarding screens pass axe", async ({ page, request }, info) => {
       const account = freshAccount(`axe-${colorScheme}`);
       await signInWithEmail(page, request, account.email);

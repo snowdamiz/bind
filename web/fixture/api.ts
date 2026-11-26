@@ -14,6 +14,7 @@ import {
   type FixtureUser,
 } from "./data.ts";
 import { createLogStore, parseQuery, seedLogs } from "./logs.ts";
+import { templateDetail, templateList } from "./registry.ts";
 import { accept, readFrames, textFrame } from "./socket.ts";
 
 const FIXTURE_HEADER = "x-bind-fixture";
@@ -31,9 +32,13 @@ const INSTALL_ROUTE = /^\/v1\/projects\/([^/]+)\/onboarding\/install$/;
 const INSTALL_LIVE_ROUTE = /^\/v1\/projects\/([^/]+)\/onboarding\/install\/live$/;
 const LOGS_QUERY_ROUTE = /^\/v1\/projects\/([^/]+)\/logs\/query$/;
 const LOGS_LIVE_ROUTE = /^\/v1\/projects\/([^/]+)\/logs\/live$/;
+const REGISTRY_ROUTE = /^\/v1\/projects\/([^/]+)\/registry\/templates(?:\/([^/]+))?$/;
+const MAX_REGISTRY_DELAY_MS = 10_000;
 const MAX_STREAM_LINES = 120_000;
 
 type Session = { user: FixtureUser; csrf: string };
+// Set per session by POST /__fixture/registry/conditions, so parallel browser tests never share them.
+type RegistryConditions = { failNext: number; delayMs: number };
 type Link = { email: string; nonce: string; returnTo: string; expiresAt: number; used: boolean };
 type GitHubLogin = { returnTo: string; code: string | null };
 type Mail = { to: string; url: string };
@@ -115,6 +120,7 @@ export function createFixtureApi(): FixtureApi {
   const keys = new Map<string, IngestKey>();
   const firstRecords = new Map<string, FixtureFirstRecord>(Object.entries(SEEDED_FIRST_RECORDS));
   const watchers = new Map<string, Set<Duplex>>();
+  const registryConditions = new WeakMap<Session, RegistryConditions>();
   const logs = createLogStore();
   seedLogs(logs, BigInt(Date.now()) * 1_000_000n);
 
@@ -287,6 +293,38 @@ export function createFixtureApi(): FixtureApi {
     return send(res, 200, await logs.stream(key.projectId, { rate, seconds, tickMs, run }));
   }
 
+  async function answerRegistry(req: Request, res: ServerResponse, match: RegExpExecArray): Promise<void> {
+    const session = sessionOf(req);
+    if (!session) return fail(res, 401, "unauthenticated", "You are not signed in.", "Sign in at /login.");
+    const projectId = decodeURIComponent(match[1]!);
+    if (!visibleProject(session.user, projectId)) {
+      return fail(res, 404, "project_not_found", "There is no such project that you can open.", "Pick a project from the switcher.");
+    }
+    const conditions = registryConditions.get(session);
+    if (conditions && conditions.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, conditions.delayMs));
+    if (conditions && conditions.failNext > 0) {
+      conditions.failNext -= 1;
+      return fail(res, 503, "registry_unavailable", "The registry did not answer.", "Try again in a moment.");
+    }
+    if (match[2] === undefined) return send(res, 200, templateList(projectId));
+    const detail = templateDetail(projectId, decodeURIComponent(match[2]));
+    if (!detail) return fail(res, 404, "template_not_found", "There is no such template in this project.", "Pick a template from the registry.");
+    return send(res, 200, detail);
+  }
+
+  async function setRegistryConditions(req: Request, res: ServerResponse): Promise<void> {
+    const session = sessionOf(req);
+    if (!session) return fail(res, 401, "unauthenticated", "Registry conditions apply to a signed-in session.", "Sign in first.");
+    const body = await readJson(req);
+    const failNext = typeof body?.fail_next === "number" ? body.fail_next : 0;
+    const delayMs = typeof body?.delay_ms === "number" ? body.delay_ms : 0;
+    if (!Number.isInteger(failNext) || failNext < 0 || !Number.isInteger(delayMs) || delayMs < 0 || delayMs > MAX_REGISTRY_DELAY_MS) {
+      return fail(res, 422, "conditions_invalid", "fail_next and delay_ms must be whole numbers, with delay_ms up to 10,000.", "Send { fail_next?, delay_ms? }.");
+    }
+    registryConditions.set(session, { failNext, delayMs });
+    return send(res, 200, { fail_next: failNext, delay_ms: delayMs });
+  }
+
   async function route(req: Request, res: ServerResponse, url: URL): Promise<void> {
     const jar = cookies(req);
     const key = `${req.method} ${url.pathname}`;
@@ -406,6 +444,11 @@ export function createFixtureApi(): FixtureApi {
 
     const logsQuery = req.method === "POST" ? LOGS_QUERY_ROUTE.exec(url.pathname) : null;
     if (logsQuery) return queryLogs(req, res, logsQuery[1]!);
+
+    const registry = req.method === "GET" ? REGISTRY_ROUTE.exec(url.pathname) : null;
+    if (registry) return answerRegistry(req, res, registry);
+
+    if (key === "POST /__fixture/registry/conditions") return setRegistryConditions(req, res);
 
     if (key === "POST /__fixture/ingest") return ingest(req, res);
 
