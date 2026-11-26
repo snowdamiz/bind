@@ -38,7 +38,7 @@ compose_started=1
 MIGRATIONS_DIR="$storage/db/migrations/clickhouse" bash "$storage/evals/storage/apply_migrations.sh"
 BIND_QUERY_TEST_ENDPOINT="http://$("${compose[@]}" port clickhouse 8123)/"
 export BIND_QUERY_TEST_ENDPOINT
-BIND_QUERY_TEST_BASE_NS=$(python3 "$fixture/verify.py" "$storage/evals/storage")
+BIND_QUERY_TEST_BASE_NS=$(python3 -B "$fixture/verify.py" "$storage/evals/storage")
 export BIND_QUERY_TEST_BASE_NS
 "$meshc" test "$fixture/mesh"
-python3 "$fixture/verify.py" "$storage/evals/storage" --verify
+python3 -B "$fixture/verify.py" "$storage/evals/storage" --verify

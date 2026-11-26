@@ -9,6 +9,7 @@ sys.path.insert(0, sys.argv[1])
 from ch_http import CHClient
 
 READER = "bind_logs_query_fixture"
+SEEDER = "bind_logs_seed_fixture"
 HOST = os.environ["BIND_QUERY_TEST_ENDPOINT"]
 A = 101
 B = 202
@@ -32,6 +33,7 @@ def setup(ch):
     print(f"PASS: ClickHouse {version}, actual bind.logs ReplicatedMergeTree", file=sys.stderr)
 
     ch.execute(f"CREATE USER {READER} IDENTIFIED WITH no_password DEFAULT ROLE bind_dash_role")
+    ch.execute(f"CREATE USER {SEEDER} IDENTIFIED WITH no_password DEFAULT ROLE bind_admin_role")
     ch.execute(f"ALTER USER {READER} SETTINGS log_query_settings = 1")
     ch.execute(
         "CREATE USER bind_logs_index_fixture IDENTIFIED WITH no_password "
@@ -63,10 +65,11 @@ def setup(ch):
     ]
     ch.execute(
         "INSERT INTO bind.logs FORMAT JSONEachRow\n"
-        + "\n".join(json.dumps(row, ensure_ascii=False) for row in values)
+        + "\n".join(json.dumps(row, ensure_ascii=False) for row in values),
+        user=SEEDER,
     )
     assert ch.execute(
-        "SELECT arraySort(groupUniqArray(project_id)) FROM bind.logs"
+        "SELECT arraySort(groupUniqArray(project_id)) FROM bind.logs", user=SEEDER,
     ) == "[101,202,4294967295]"
     print(base_seconds * 1_000_000_000)
 

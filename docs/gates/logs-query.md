@@ -2,6 +2,8 @@
 
 The standalone gate passed on Linux arm64 ClickHouse 26.3.72.6 with Mesh 0.1.8 at the Bind pin `61f423a8a32eff8ab929df84c10411b17e5ff088`. The fixture applied all five storage migrations from `220aaac639a6465eab7c10b7026df202794aac0c` to a fresh server with embedded Keeper. It ran against the actual replicated `bind.logs` table and its `bind_dash_role` policies.
 
+The gate also passed against the 28 integrated ClickHouse migrations. A dedicated fixture user with `bind_admin_role` seeded the rows so the restrictive policies could remain active during setup. The Mesh queries ran as the separate `bind_dash_role` user.
+
 ## Run the gate
 
 From the repository root, with Docker Compose, Python 3, and the pinned Mesh toolchain installed, use this command.
@@ -26,4 +28,4 @@ Omit `STORAGE_REF` once the checkout includes the storage fixture and migrations
 
 The caller supplies the authorized project ID and an absolute, half-open time range. Reuse the same filters and bounds when passing a cursor to the next page. Pagination uses the storage contract's unique `rec_seq` and reads the rows available at each request.
 
-The gate covers the query package and the standalone storage fixture. Make integration, deployment of the read-role login, and service routing are separate work.
+The gate covers the query package with the standalone and integrated storage migrations. Deployment of the read-role login and service routing remain open.
