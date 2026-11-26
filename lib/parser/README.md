@@ -39,14 +39,18 @@ keys for the two-stage HMAC transform.
   `parse_time` with `unix_s` scales decimal seconds to milliseconds and
   truncates sub-millisecond digits toward zero.
 
-## Required compiler options
+## Compiler qualification
 
-Build every binary that links `bind-parser` with `--opt-level 0` until the
-optimizer is qualified. Both the 422-vector corpus and the 456-vector review
-corpus passed at level 0 with `meshc 0.1.8` from Mesh commit
-`61f423a8a32eff8ab929df84c10411b17e5ff088`.
-At level 2 the macOS artifact produced different results in suites 04, 06
-and 07. A separate build at the same pin also aborted in suite 01.
+Run local checks at `--opt-level 0`. Both the 422-vector corpus and the
+456-vector corpus passed at level 0 with `meshc 0.1.8` from Mesh commit
+`61f423a8a32eff8ab929df84c10411b17e5ff088`. At level 2, the macOS builds
+reported incorrect results in suites 04, 06 and 07. One build aborted in
+suite 01.
+
+`MESH_GC_STRESS=1` reproduces incorrect results in level 0 builds from the
+same pin. A nested sum can store a live string pointer at an offset the
+collector skips. Registry-backed production parsing requires a compiler
+with the alignment fix and a repeat of the loader checks on that pin.
 
 ## Run the focused checks
 
