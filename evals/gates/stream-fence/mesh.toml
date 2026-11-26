@@ -1,0 +1,6 @@
+[package]
+name = "bind-stream-fence-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-objectstore = { path = "../../../lib/objectstore" }

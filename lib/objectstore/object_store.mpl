@@ -1,4 +1,7 @@
-from SigV4 import QueryParameter, SignedRequest, SigningScope, sign_request, uri_encode
+from SigV4 import (
+  QueryParameter, SignedRequest, SigningHeader, SigningScope,
+  sign_request, sign_request_with_headers, uri_encode
+)
 from Listing import ListPage, parse_list_page
 
 pub struct ObjectStore do
@@ -6,6 +9,16 @@ pub struct ObjectStore do
   scope :: SigningScope
   bucket_path :: String
   client :: Int
+end
+
+pub type WriteCondition do
+  CreateOnly
+  MatchETag(String)
+end
+
+pub type ConditionalPut do
+  Stored
+  PreconditionFailed
 end
 
 pub fn open_store(host :: String,
@@ -106,6 +119,100 @@ pub fn put_object(store :: ObjectStore,
     |> Http.body_bytes(body)
   let _ = send_request(store, request, "PUT")?
   Ok(())
+end
+
+fn valid_metadata(headers :: List<SigningHeader>, names :: List<String>) -> Bool do
+  case headers do
+    [] -> true
+    header :: rest ->
+      String.starts_with(header.name, "x-amz-meta-")
+        && header.name != "x-amz-meta-"
+        && header.name == String.to_lower(header.name)
+        && uri_encode(header.name, false) == header.name
+        && header.value != "" && uri_encode(header.value, false) == header.value
+        && !List.contains(names, header.name)
+        && valid_metadata(rest, List.append(names, header.name))
+  end
+end
+
+pub fn put_object_conditionally(store :: ObjectStore,
+  signing_key :: borrow SecretBytes,
+  key :: String,
+  body :: Bytes,
+  condition :: WriteCondition,
+  metadata :: List<SigningHeader>) -> Result<ConditionalPut, String> do
+  let conditional = case condition do
+    WriteCondition.CreateOnly -> SigningHeader { name: "if-none-match", value: "*" }
+    WriteCondition.MatchETag(tag) ->
+      let length = String.length(tag)
+      if length < 3 || !String.starts_with(tag, "\"") || !String.ends_with(tag, "\"") do
+        return Err("invalid object ETag")
+      end
+      let value = String.slice(tag, 1, length - 1)
+      if uri_encode(value, false) != value do
+        return Err("invalid object ETag")
+      end
+      SigningHeader { name: "if-match", value: tag }
+  end
+  if !valid_metadata(metadata, []) do
+    return Err("invalid object write metadata")
+  end
+  let headers = [conditional] ++ metadata
+  let path = object_path(store, key)?
+  let signed = sign_request_with_headers(store.scope,
+    signing_key, "PUT", path, [], body, amz_timestamp(), headers)?
+  let request = Http.build(:put, "#{store.origin}#{signed.target}")
+    |> request_headers(store.scope.host, signed, 65536)
+    |> Http.body_bytes(body)
+  let request = List.reduce(headers, request, fn handle, header ->
+    Http.header(handle, header.name, header.value)
+  end)
+  case Http.send_with(store.client, request) do
+    Ok(response) ->
+      case response.status do
+        200 -> Ok(ConditionalPut.Stored)
+        412 -> Ok(ConditionalPut.PreconditionFailed)
+        _ -> Err("conditional PUT: HTTP #{response.status}")
+      end
+    Err(_) -> Err("conditional PUT: outcome unknown (HTTP transport failed)")
+  end
+end
+
+fn read_if_present(store :: ObjectStore,
+  signing_key :: borrow SecretBytes,
+  key :: String,
+  method :: String,
+  response_limit :: Int) -> Result<Option<HttpResponse>, String> do
+  let path = object_path(store, key)?
+  let signed = sign_request(store.scope, signing_key, method, path, [], Bytes.empty(), amz_timestamp())?
+  let request = if method == "HEAD" do
+    Http.build(:head, "#{store.origin}#{signed.target}")
+  else
+    Http.build(:get, "#{store.origin}#{signed.target}")
+  end
+  let request = request_headers(request, store.scope.host, signed, response_limit)
+  case Http.send_with(store.client, request) do
+    Ok(response) ->
+      case response.status do
+        200 -> Ok(Some(response))
+        404 -> Ok(None)
+        _ -> Err("#{method}: HTTP #{response.status}")
+      end
+    Err(_) -> Err("#{method}: HTTP transport failed")
+  end
+end
+
+pub fn head_object_if_present(store :: ObjectStore,
+  signing_key :: borrow SecretBytes,
+  key :: String) -> Result<Option<HttpResponse>, String> do
+  read_if_present(store, signing_key, key, "HEAD", 65536)
+end
+
+pub fn get_object_if_present(store :: ObjectStore,
+  signing_key :: borrow SecretBytes,
+  key :: String,
+  response_limit :: Int) -> Result<Option<HttpResponse>, String> do
+  read_if_present(store, signing_key, key, "GET", response_limit)
 end
 
 pub fn get_object(store :: ObjectStore,
