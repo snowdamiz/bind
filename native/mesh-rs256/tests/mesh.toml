@@ -1,0 +1,6 @@
+[package]
+name = "mesh-rs256-tests"
+version = "0.1.0"
+
+[dependencies]
+mesh-rs256 = { path = ".." }
