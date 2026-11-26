@@ -65,7 +65,7 @@ A first record is `{ received_at, service, env, release \| null, severity, body,
 
 Every request sends `credentials: "include"`. Every POST has a JSON body and `Content-Type: application/json`, so the `Origin` check and the JSON-only rule in section 13 hold. A POST made while signed in also sends `X-CSRF-Token` with the `csrf_token` from the session. Sign-in requests have no session yet, so they rely on the `Origin` and JSON checks alone. Errors use the envelope from section 19: `{ error: { code, message, fix } }`.
 
-The keys from `POST /v1/onboarding` stay in the page's memory and nowhere else, as section 13 shows each key once. A reload of the install page drops them, and the snippets then show a placeholder.
+The app checks that `keys.server.key` is a `bsk_` key and `keys.public.key` a `bpk_` key in the section 13 format, `<prefix>_<8-character key ID>_<base62 secret>`, and that each `id` is the key ID inside its key. Any other answer is a contract failure, so a server key can never reach the device snippet. The keys from `POST /v1/onboarding` stay in the page's memory and nowhere else, as section 13 shows each key once. A reload of the install page drops them, and the snippets then show a placeholder.
 
 The magic link in the email must point at the app, as `https://app.<domain>/login/confirm?token=<token>`. That page sends the POST, because no GET may change state. The `api` stores `return_to` with the token and returns it on confirm.
 
