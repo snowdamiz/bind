@@ -15,6 +15,14 @@ on:
       - scripts/build-mesh
       - vendor/mesh
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      verify_bind:
+        type: boolean
+        default: false
+      smoke_services:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -62,7 +70,9 @@ jobs:
           MESH_PIN: ${{ steps.mesh.outputs.pin }}
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-          host=$(rustc -vV | sed -n 's/^host: //p')
+          rust=$(rustc -vV)
+          test "$(sed -n 's/^release: //p' <<< "$rust")" = "$RUSTUP_TOOLCHAIN"
+          host=$(sed -n 's/^host: //p' <<< "$rust")
           test "$host" = x86_64-unknown-linux-gnu
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libssl-dev libxml2-dev libzstd-dev zlib1g-dev
@@ -86,10 +96,7 @@ jobs:
           cd .build/toolchain
           printf '%s\n' "$MESH_PIN" > mesh-pin.txt
           bin/meshc --version > meshc-version.txt
-          {
-            printf 'Mesh LLVM version: %s\n' "$llvm_version"
-            rustc -vV
-          } > build-toolchain.txt
+          printf 'Mesh LLVM version: %s\n%s\n' "$llvm_version" "$rust" > build-toolchain.txt
           sha256sum bin/meshc lib/libmesh_rt.a lib/libmesh_test_rt.a \
             mesh-pin.txt meshc-version.txt build-toolchain.txt > SHA256SUMS
 
@@ -111,6 +118,18 @@ jobs:
           test "$("$RUNNER_TEMP/mesh-hello")" = 'Hello, World!'
           tar -czf "$RUNNER_TEMP/mesh-toolchain-$MESH_PIN-linux-x86_64.tar.gz" -C .build/toolchain \
             bin lib mesh-pin.txt meshc-version.txt build-toolchain.txt SHA256SUMS
+
+      - name: Check Bind Mesh sources
+        if: inputs.verify_bind
+        run: |
+          export MESHC_BIN="$PWD/.build/toolchain/bin/meshc"
+          bash scripts/ci/gate-mesh.sh --root .
+
+      - name: Build and smoke test the Bind services
+        if: inputs.smoke_services
+        run: |
+          MESHC="$PWD/.build/toolchain/bin/meshc" scripts/build-services
+          services/smoke-health
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
