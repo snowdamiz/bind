@@ -1,4 +1,5 @@
 mod gzip;
+mod otlp;
 
 use core::ffi::c_void;
 use core::slice;
@@ -178,6 +179,27 @@ pub unsafe extern "C" fn bind_mesh_codec_gzip_decode(
     unsafe {
         run_codec(input, "GZIP_INVALID_INPUT", |input| {
             gzip::decode(input, max_output_bytes)
+        })
+    }
+}
+
+/// # Safety
+/// `input` must be null or a live Mesh ABI 1 Bytes allocation for this call.
+#[no_mangle]
+pub unsafe extern "C" fn bind_mesh_codec_otlp_decode_logs(
+    input: *const MeshBytes,
+    authenticated_project_id: i64,
+    received_at_ns: i64,
+) -> MeshResult {
+    unsafe {
+        run_codec(input, "OTLP_INVALID_INPUT", |input| {
+            match otlp::decode(input, authenticated_project_id, received_at_ns) {
+                Ok(response) => MeshResult {
+                    tag: 0,
+                    value: mesh_bytes_copy_from(response.as_ptr(), response.len() as u64).cast(),
+                },
+                Err(error) => mesh_error(error),
+            }
         })
     }
 }
