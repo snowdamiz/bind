@@ -1,0 +1,66 @@
+#!/bin/sh
+set -eu
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+pids=
+
+cleanup() {
+    for pid in $pids; do
+        kill -TERM "$pid" 2>/dev/null || true
+    done
+    for pid in $pids; do
+        wait "$pid" 2>/dev/null || true
+    done
+}
+
+health() {
+    service=$1
+    address=$2
+    expected='{"status":"ok","name":"'"$service"'"}'
+    response=$(curl --disable --noproxy '*' --fail --silent --max-time 2 \
+        --retry 5 --retry-connrefused --retry-delay 1 "$address/healthz") || return 1
+    if [ "$response" != "$expected" ]; then
+        printf 'Unexpected health response from %s at %s\n' "$service" "$address" >&2
+        return 1
+    fi
+    printf '%s ready at %s\n' "$service" "$address"
+}
+
+check_all() {
+    health gateway "http://127.0.0.1:${GATEWAY_PORT:-8081}"
+    health api "http://127.0.0.1:${API_PORT:-8082}"
+    health loader "http://127.0.0.1:${LOADER_PORT:-8083}"
+    health worker "http://127.0.0.1:${WORKER_PORT:-8084}"
+}
+
+start() {
+    HTTP_PORT=$2 MESH_SCHEDULER_WORKERS=${MESH_SCHEDULER_WORKERS:-2} \
+        "$root/.build/bin/$1" &
+    pids="$pids $!"
+}
+
+case ${1:-start} in
+    check) check_all; exit ;;
+    start) ;;
+    *) printf 'Usage: %s [start|check]\n' "$0" >&2; exit 2 ;;
+esac
+
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' HUP TERM
+
+start gateway "${GATEWAY_PORT:-8081}"
+start api "${API_PORT:-8082}"
+start loader "${LOADER_PORT:-8083}"
+start worker "${WORKER_PORT:-8084}"
+check_all
+
+while :; do
+    for pid in $pids; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            printf 'A Bind process exited (PID %s).\n' "$pid" >&2
+            exit 1
+        fi
+    done
+    sleep 1
+done
