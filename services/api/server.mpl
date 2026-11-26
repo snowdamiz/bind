@@ -4,6 +4,7 @@ from AuthSession import register_session_auth
 from BrowserHttp import browser_response, browser_error
 from GithubProvider import GithubOAuth
 from Health import serve_health
+from InstallStatus import register_install_status, start_install_live
 from MagicLink import MagicLinkConfig
 from Postmark import Postmark
 from ProjectsRoutes import ProjectRoutesConfig, register_project_routes
@@ -103,7 +104,40 @@ fn register_browser_auth(router :: Router,
     |> register_email_auth(config, ip_header)
     |> register_session_auth(config.pool, origin)
     |> register_project_routes(config.pool, projects)
-    |> HTTP.route("/v1/*", fn(request :: Request) -> preflight(request, origin) end)
+end
+
+fn valid_ingest_origin(origin :: String) -> Bool do
+  if !Regex.is_match(~r/\Ahttps?:\/\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::[1-9][0-9]{0,4})?\z/,
+    origin) do
+    return false
+  end
+  case String.split(origin, ":") do
+    [scheme, _, port] ->
+      let number = Option.unwrap_or(String.to_int(port), 0)
+      number <= 65535
+        && !(scheme == "http" && number == 80)
+        && !(scheme == "https" && number == 443)
+    _ -> true
+  end
+end
+
+fn register_install(router :: Router,
+  config :: MagicLinkConfig,
+  http_port :: Int) -> Router!String do
+  let ingest = Env.get("BIND_INGEST_ORIGIN", "")
+  let ws = Env.get("BIND_INSTALL_WS_PORT", "")
+  if ingest == "" && ws == "" do
+    return Ok(router)
+  end
+  if !valid_ingest_origin(ingest) do
+    return Err("BIND_INGEST_ORIGIN must be a bare HTTP(S) origin")
+  end
+  let port = Option.unwrap_or(String.to_int(ws), 0)
+  if port < 1 || port > 65535 || port == http_port do
+    return Err("BIND_INSTALL_WS_PORT must be a private listener port distinct from HTTP_PORT")
+  end
+  start_install_live(config.pool, config.app_origin, port)?
+  Ok(register_install_status(router, config.pool, config.app_origin, ingest))
 end
 
 fn serve_api(config :: MagicLinkConfig,
@@ -111,9 +145,11 @@ fn serve_api(config :: MagicLinkConfig,
   port :: Int,
   public_daily_byte_cap :: Int) -> Result<Unit, String> do
   Process.install_shutdown_signals()
-  HTTP.router()
+  let router = HTTP.router()
     |> HTTP.on_get("/healthz", health)
     |> register_browser_auth(config, github, public_daily_byte_cap)
+  register_install(router, config, port)?
+    |> HTTP.route("/v1/*", fn(request :: Request) -> preflight(request, config.app_origin) end)
     |> HTTP.serve(port)
   if !Process.shutdown_requested() do
     return Err("HTTP server stopped unexpectedly")
