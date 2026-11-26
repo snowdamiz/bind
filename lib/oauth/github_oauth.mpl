@@ -1,4 +1,9 @@
-from GithubProvider import GithubOAuth, VerifiedGithubIdentity, authorization_url, fetch_github_identity
+from GithubProvider import (
+  GithubOAuth,
+  VerifiedGithubIdentity,
+  authorization_url,
+  fetch_github_identity
+)
 from OauthForm import decode_query, encode_component, local_return_path
 from Session import allow_browser_mutation
 
@@ -58,13 +63,14 @@ fn start_return_path(request :: Request) -> String!String do
 end
 
 fn allowed_post(request :: Request, app_origin :: String) -> Bool do
-  allow_browser_mutation(app_origin, Request.header(request, "Origin"),
+  allow_browser_mutation(app_origin,
+    Request.header(request, "Origin"),
     Request.header(request, "Content-Type"))
 end
 
 fn random_credential() -> Bytes!String do
   case Crypto.random_bytes(32) do
-    Ok(bytes) -> Ok(bytes)
+    Ok(bytes)
     Err(_) -> Err("could not generate OAuth credential")
   end
 end
@@ -97,7 +103,9 @@ fn consume_state(pool :: PoolHandle, state :: String, browser :: String) -> Opti
 end
 
 pub fn prune_github_oauth_states(pool :: PoolHandle) -> Int!String do
-  Pool.execute(pool, "DELETE FROM public.github_oauth_states WHERE expires_at <= statement_timestamp()", [])
+  Pool.execute(pool,
+    "DELETE FROM public.github_oauth_states WHERE expires_at <= statement_timestamp()",
+    [])
 end
 
 fn headers() -> Map<String, String> do
@@ -114,20 +122,29 @@ fn success(body :: String, cookie :: String) -> Response do
 end
 
 fn error_response(status :: Int, code :: String, message :: String, fix :: String) -> Response do
-  HTTP.response_with_headers(status, json { error: json { code: code, message: message, fix: fix } }, headers())
+  HTTP.response_with_headers(status,
+    json { error: json { code: code, message: message, fix: fix } },
+    headers())
 end
 
 fn unavailable() -> Response do
-  error_response(503, "sign_in_unavailable", "GitHub sign-in is unavailable.", "Try again in a moment.")
+  error_response(503,
+    "sign_in_unavailable",
+    "GitHub sign-in is unavailable.",
+    "Try again in a moment.")
 end
 
 fn invalid_sign_in() -> Response do
-  error_response(400, "github_oauth_invalid", "This GitHub sign-in request is invalid or expired.",
+  error_response(400,
+    "github_oauth_invalid",
+    "This GitHub sign-in request is invalid or expired.",
     "Start again in the same browser.")
 end
 
 fn rejected_request() -> Response do
-  error_response(403, "request_rejected", "This GitHub sign-in request was rejected.",
+  error_response(403,
+    "request_rejected",
+    "This GitHub sign-in request was rejected.",
     "Start again from the Bind app.")
 end
 
@@ -137,7 +154,9 @@ fn start(pool :: PoolHandle, config :: GithubOAuth, request :: Request) -> Respo
   end
   let path = case start_return_path(request) do
     Ok(path) -> path
-    Err(_) -> return error_response(400, "invalid_request", "A return path is required.",
+    Err(_) -> return error_response(400,
+      "invalid_request",
+      "A return path is required.",
       "Send return_to as a JSON string.")
   end
   case create_state(pool, path) do
@@ -148,12 +167,18 @@ fn start(pool :: PoolHandle, config :: GithubOAuth, request :: Request) -> Respo
   end
 end
 
-fn complete_sign_in(config :: GithubOAuth, issue_session :: IssueGithubSession,
-  cookie :: Option<String>, path :: String, code :: String, verifier :: String) -> Response do
+fn complete_sign_in(config :: GithubOAuth,
+  issue_session :: IssueGithubSession,
+  cookie :: Option<String>,
+  path :: String,
+  code :: String,
+  verifier :: String) -> Response do
   case fetch_github_identity(config, code, verifier) do
     Err(_) -> unavailable()
     Ok(None) ->
-      error_response(403, "github_verified_primary_email_required", "GitHub did not provide a verified primary email.",
+      error_response(403,
+        "github_verified_primary_email_required",
+        "GitHub did not provide a verified primary email.",
         "Verify your primary email in GitHub and try again.")
     Ok(Some(identity)) ->
       case issue_session(identity, cookie) do
@@ -164,14 +189,17 @@ fn complete_sign_in(config :: GithubOAuth, issue_session :: IssueGithubSession,
 end
 
 fn callback(app_origin :: String, request :: Request) -> Response do
-  case (Request.query(request, "error"), query_field(request, "code"), query_field(request, "state")) do
+  case (Request.query(request, "error"),
+    query_field(request, "code"),
+    query_field(request, "state")) do
     (None, Ok(code), Ok(state)) when valid_code(code) && valid_credential(state) ->
       redirect(app_origin <> "/login/github/confirm#code=#{encode_component(code)}&state=#{state}")
     _ -> invalid_sign_in()
   end
 end
 
-fn confirmation_credentials(request :: Request, cookie :: Option<String>) -> (String, String, String, String)!String do
+fn confirmation_credentials(request :: Request,
+  cookie :: Option<String>) -> (String, String, String, String)!String do
   let body = Json.parse(Request.body(request))?
   let code = json_string(body, "code")?
   if !valid_code(code) do
@@ -182,7 +210,9 @@ fn confirmation_credentials(request :: Request, cookie :: Option<String>) -> (St
   Ok((state_hash, token_hash(verifier)?, code, verifier))
 end
 
-fn confirm(pool :: PoolHandle, config :: GithubOAuth, issue_session :: IssueGithubSession,
+fn confirm(pool :: PoolHandle,
+  config :: GithubOAuth,
+  issue_session :: IssueGithubSession,
   request :: Request) -> Response do
   let cookie = Request.header(request, "Cookie")
   case confirmation_credentials(request, cookie) do
@@ -196,8 +226,11 @@ fn confirm(pool :: PoolHandle, config :: GithubOAuth, issue_session :: IssueGith
   end
 end
 
-pub fn register_github_oauth_routes(router :: Router, pool :: PoolHandle, config :: GithubOAuth,
-  allow_confirmation :: AllowGithubConfirmation, issue_session :: IssueGithubSession) -> Router do
+pub fn register_github_oauth_routes(router :: Router,
+  pool :: PoolHandle,
+  config :: GithubOAuth,
+  allow_confirmation :: AllowGithubConfirmation,
+  issue_session :: IssueGithubSession) -> Router do
   let start_handler = fn(request :: Request) -> start(pool, config, request) end
   let app_origin = config.app_origin
   let callback_handler = fn(request :: Request) -> callback(app_origin, request) end
@@ -207,7 +240,10 @@ pub fn register_github_oauth_routes(router :: Router, pool :: PoolHandle, config
     end
     case allow_confirmation(request) do
       Ok(true) -> confirm(pool, config, issue_session, request)
-      Ok(false) -> error_response(429, "sign_in_rate_limited", "Too many sign-in attempts.", "Try again later.")
+      Ok(false) -> error_response(429,
+        "sign_in_rate_limited",
+        "Too many sign-in attempts.",
+        "Try again later.")
       Err(_) -> unavailable()
     end
   end

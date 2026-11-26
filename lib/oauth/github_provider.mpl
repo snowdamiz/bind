@@ -19,14 +19,15 @@ fn callback_path() -> String do
   "/v1/auth/github/callback"
 end
 
-pub fn github_oauth_from_environment(app_origin :: String, api_origin :: String) -> GithubOAuth!String do
+pub fn github_oauth_from_environment(app_origin :: String,
+  api_origin :: String) -> GithubOAuth!String do
   let client_id = Env.get("BIND_GITHUB_OAUTH_CLIENT_ID", "")
   let https_origin = ~r/^https:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?$/
-  if !Regex.is_match(https_origin, app_origin) || !Regex.is_match(https_origin, api_origin)
+  if !Regex.is_match(https_origin, app_origin)
+    || !Regex.is_match(https_origin, api_origin)
     || !Regex.is_match(~r/^[A-Za-z0-9_-]{1,128}$/, client_id) do
     return Err("invalid GitHub OAuth configuration")
   end
-
   Ok(GithubOAuth {
     app_origin: app_origin,
     callback_url: api_origin <> callback_path(),
@@ -56,7 +57,9 @@ end
 
 pub fn authorization_url(config :: GithubOAuth, state :: String, verifier :: String) -> String do
   let digest = Bytes.to_base64(Crypto.sha256(Bytes.from_utf8(verifier)))
-  let challenge = String.replace(String.replace(String.replace(digest, "+", "-"), "/", "_"), "=", "")
+  let challenge = String.replace(String.replace(String.replace(digest, "+", "-"), "/", "_"),
+    "=",
+    "")
   "#{config.authorize_url}?client_id=#{encode_component(config.client_id)}"
     <> "&redirect_uri=#{encode_component(config.callback_url)}&scope=user%3Aemail"
     <> "&state=#{state}&code_challenge=#{challenge}&code_challenge_method=S256"
@@ -91,14 +94,18 @@ fn exchange_code(config :: GithubOAuth, code :: String, verifier :: String) -> S
   let token = string_field(response, "access_token")?
   let token_type = string_field(response, "token_type")?
   let scope = string_field(response, "scope")?
-  if String.to_lower(token_type) != "bearer" || scope != "user:email"
+  if String.to_lower(token_type) != "bearer"
+    || scope != "user:email"
     || !Regex.is_match(~r/^[A-Za-z0-9._~+\/-]{1,1024}=*$/, token) do
     return Err("invalid GitHub OAuth token")
   end
   Ok(token)
 end
 
-fn github_get(config :: GithubOAuth, path :: String, token :: String, timeout_ms :: Int) -> Json!String do
+fn github_get(config :: GithubOAuth,
+  path :: String,
+  token :: String,
+  timeout_ms :: Int) -> Json!String do
   let request = Http.build(:get, config.api_url <> path)
     |> Http.header("Accept", "application/vnd.github+json")
     |> Http.header("Authorization", "Bearer #{token}")
@@ -113,11 +120,13 @@ type PrimaryEmail do
   VerifiedPrimary(String)
 end
 
-fn primary_email(emails :: Json, index :: Int, length :: Int, primary :: PrimaryEmail) -> PrimaryEmail!String do
+fn primary_email(emails :: Json,
+  index :: Int,
+  length :: Int,
+  primary :: PrimaryEmail) -> PrimaryEmail!String do
   if index >= length do
     return Ok(primary)
   end
-
   let item = Json.array_get(emails, index)?
   let is_primary = Json.as_bool(Json.object_get(item, "primary")?)?
   if !is_primary do
@@ -126,13 +135,19 @@ fn primary_email(emails :: Json, index :: Int, length :: Int, primary :: Primary
   let verified = Json.as_bool(Json.object_get(item, "verified")?)?
   let email = string_field(item, "email")?
   let mailbox = ~r/^[A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z0-9.-]+$/
-  if !verified || primary != MissingPrimary || String.length(email) > 254 || !Regex.is_match(mailbox, email) do
+  if !verified
+    || primary != MissingPrimary
+    || String.length(email) > 254
+    || !Regex.is_match(mailbox, email) do
     return Ok(RejectedPrimary)
   end
   primary_email(emails, index + 1, length, VerifiedPrimary(email))
 end
 
-fn read_primary_email(config :: GithubOAuth, token :: String, page :: Int, deadline :: Int) -> Option<String>!String do
+fn read_primary_email(config :: GithubOAuth,
+  token :: String,
+  page :: Int,
+  deadline :: Int) -> Option<String>!String do
   let timeout_ms = (deadline - Monotonic.now_nanos()) / 1_000_000
   if timeout_ms <= 0 do
     return Err("GitHub email lookup timed out")
@@ -147,7 +162,8 @@ fn read_primary_email(config :: GithubOAuth, token :: String, page :: Int, deadl
   end
 end
 
-pub fn fetch_github_identity(config :: GithubOAuth, code :: String,
+pub fn fetch_github_identity(config :: GithubOAuth,
+  code :: String,
   verifier :: String) -> Option<VerifiedGithubIdentity>!String do
   let token = exchange_code(config, code, verifier)?
   let email = read_primary_email(config, token, 1, Monotonic.now_nanos() + 5_000_000_000)?
@@ -163,6 +179,10 @@ pub fn fetch_github_identity(config :: GithubOAuth, code :: String,
         Ok(name) -> name
         Err(_) -> string_field(profile, "login")?
       end
-      Ok(Some(VerifiedGithubIdentity { subject: "#{subject}", email: address, display_name: display_name }))
+      Ok(Some(VerifiedGithubIdentity {
+        subject: "#{subject}",
+        email: address,
+        display_name: display_name
+      }))
   end
 end

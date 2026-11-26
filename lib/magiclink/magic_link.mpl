@@ -36,8 +36,10 @@ pub fn safe_return_to(path :: String) -> String do
   let unsafe_character = ~r/[\x00-\x20\x7f\\]/
   let path_part = List.head(String.split(List.head(String.split(path, "?")), "#"))
   let ambiguous_path = ~r/^(?:\/\/|\/%(?:2f|5c))|\/(?:\.|%2e){1,2}(?:\/|$)/i
-  if String.length(path) <= 2048 && String.starts_with(path, "/")
-    && !Regex.is_match(unsafe_character, path) && !Regex.is_match(ambiguous_path, path_part) do
+  if String.length(path) <= 2048
+    && String.starts_with(path, "/")
+    && !Regex.is_match(unsafe_character, path)
+    && !Regex.is_match(ambiguous_path, path_part) do
     path
   else
     "/"
@@ -114,7 +116,13 @@ pub fn send_magic_link(config :: MagicLinkConfig,
             VALUES (decode($1, 'hex'), decode($2, 'hex'), $3::uuid, $4, $5,
                     statement_timestamp(), statement_timestamp() + interval '15 minutes')
             """,
-            [Crypto.sha256_hex(token), nonce_hash, address.user_id, address.email, safe_return_to(return_to)])?
+            [
+              Crypto.sha256_hex(token),
+              nonce_hash,
+              address.user_id,
+              address.email,
+              safe_return_to(return_to)
+            ])?
           send_email(config.provider, address.email, content)
       end
   end
@@ -147,7 +155,10 @@ pub fn consume_magic_link(conn :: borrow PgConn,
           # Check again after a possible wait on the row lock.
           if Map.get(row, "valid") == "true" do
             Ok(MagicLinkUsed(UsedMagicLink {
-              address: VerifiedAddress { user_id: Map.get(row, "user_id"), email: Map.get(row, "email") },
+              address: VerifiedAddress {
+                user_id: Map.get(row, "user_id"),
+                email: Map.get(row, "email")
+              },
               return_to: safe_return_to(Map.get(row, "return_to"))
             }))
           else

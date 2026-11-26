@@ -6,7 +6,12 @@ from MagicLink import (
   new_browser_nonce,
   prune_expired_magic_links
 )
-from MagicLinkRoutes import MagicLinkAdmission, MagicLinkConfirmation, ConfirmedMagicLink, register_magic_link_routes
+from MagicLinkRoutes import (
+  MagicLinkAdmission,
+  MagicLinkConfirmation,
+  ConfirmedMagicLink,
+  register_magic_link_routes
+)
 from Postmark import Postmark
 
 fn issue_fixture_session(conn :: borrow PgConn, user_id :: String) -> Result<String, String> do
@@ -50,7 +55,10 @@ fn confirm_fixture(pool :: PoolHandle,
             [] -> Ok(MagicLinkConfirmation.EmailExpired)
             _ ->
               let cookie = issue_fixture_session(conn, address.user_id)?
-              Ok(MagicLinkConfirmation.EmailSignedIn(ConfirmedMagicLink { set_cookie: cookie, return_to: used.return_to }))
+              Ok(MagicLinkConfirmation.EmailSignedIn(ConfirmedMagicLink {
+                set_cookie: cookie,
+                return_to: used.return_to
+              }))
           end
         MagicLinkUse.MagicLinkExpired -> Ok(MagicLinkConfirmation.EmailExpired)
         MagicLinkUse.MagicLinkOtherBrowser -> Ok(MagicLinkConfirmation.EmailOtherBrowser)
@@ -72,8 +80,11 @@ fn run() -> Result<Unit, String> do
     }
   }
   let resolve = fn(email :: String) -> resolve_verified_fixture(pool, email) end
-  let admit = fn(_request :: Request, _email :: String) -> Ok(MagicLinkAdmission.DeliverMagicLink) end
-  let confirm = fn(_request :: Request, token :: String, nonce :: Option<String>) -> confirm_fixture(pool, token, nonce) end
+  let admit = fn(_request :: Request,
+    _email :: String) -> Ok(MagicLinkAdmission.DeliverMagicLink) end
+  let confirm = fn(_request :: Request,
+    token :: String,
+    nonce :: Option<String>) -> confirm_fixture(pool, token, nonce) end
   let prune = fn(_request :: Request) do
     case prune_expired_magic_links(pool) do
       Ok(count) -> HTTP.response(200, json { deleted: count })

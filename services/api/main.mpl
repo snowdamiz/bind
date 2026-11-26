@@ -13,16 +13,29 @@ end
 
 fn preflight(request :: Request, origin :: String) -> Response do
   if Request.method(request) != "OPTIONS" do
-    return browser_error(request, origin, 404, "not_found", "This route does not exist.", "Check the request path and method.")
+    return browser_error(request,
+      origin,
+      404,
+      "not_found",
+      "This route does not exist.",
+      "Check the request path and method.")
   end
   if !matches_app_origin(origin, Request.header(request, "Origin")) do
-    return browser_error(request, origin, 403, "origin_mismatch",
-      "This request did not come from the Bind web app.", "Send the request from the app origin.")
+    return browser_error(request,
+      origin,
+      403,
+      "origin_mismatch",
+      "This request did not come from the Bind web app.",
+      "Send the request from the app origin.")
   end
-  browser_response(request, origin, 204, "", %{
-    "Access-Control-Allow-Methods" => "GET, POST, DELETE",
-    "Access-Control-Allow-Headers" => "Content-Type, X-CSRF-Token"
-  })
+  browser_response(request,
+    origin,
+    204,
+    "",
+    %{
+      "Access-Control-Allow-Methods" => "GET, POST, DELETE",
+      "Access-Control-Allow-Headers" => "Content-Type, X-CSRF-Token"
+    })
 end
 
 fn email_config(pool :: PoolHandle, app_origin :: String) -> Result<MagicLinkConfig, String> do
@@ -31,7 +44,11 @@ fn email_config(pool :: PoolHandle, app_origin :: String) -> Result<MagicLinkCon
   let support_email = Env.get("BIND_AUTH_SUPPORT_EMAIL", "")
   let endpoint = Env.get("BIND_AUTH_POSTMARK_ENDPOINT", "")
   let credentials = Env.get("CREDENTIALS_DIRECTORY", "")
-  let default_token_file = if credentials == "" do "" else "#{credentials}/email_api_key" end
+  let default_token_file = if credentials == "" do
+    ""
+  else
+    "#{credentials}/email_api_key"
+  end
   let token_file = Env.get("BIND_AUTH_POSTMARK_TOKEN_FILE", default_token_file)
   if sender == "" || support_email == "" || endpoint == "" || token_file == "" do
     return Err("email sender, support address, Postmark endpoint, and token file are required")
@@ -41,21 +58,38 @@ fn email_config(pool :: PoolHandle, app_origin :: String) -> Result<MagicLinkCon
   if token == "" do
     return Err("Postmark token file is empty")
   end
-  Ok(MagicLinkConfig { pool: pool, app_origin: app_origin, template: template,
-    support_email: support_email, provider: Postmark { endpoint: endpoint, server_token: token, sender: sender } })
+  Ok(MagicLinkConfig {
+    pool: pool,
+    app_origin: app_origin,
+    template: template,
+    support_email: support_email,
+    provider: Postmark { endpoint: endpoint, server_token: token, sender: sender }
+  })
 end
 
-fn register_browser_auth(router :: Router, config :: MagicLinkConfig, public_daily_byte_cap :: Int) -> Router do
+fn register_browser_auth(router :: Router,
+  config :: MagicLinkConfig,
+  public_daily_byte_cap :: Int) -> Router do
   let origin = config.app_origin
   let ip_header = Env.get("BIND_AUTH_CLIENT_IP_HEADER", "")
   let address = fn(request :: Request) do
-    if ip_header == "" do None else Request.header(request, ip_header) end
+    if ip_header == "" do
+      None
+    else
+      Request.header(request, ip_header)
+    end
   end
-  let respond = fn(request :: Request, status :: Int, body :: String) ->
-    browser_response(request, origin, status, body, %{})
-  end
-  let projects = ProjectRoutesConfig { app_origin: origin, public_daily_byte_cap: public_daily_byte_cap,
-    client_address: address, respond: respond }
+  let respond = fn(request :: Request, status :: Int, body :: String) -> browser_response(request,
+    origin,
+    status,
+    body,
+    %{}) end
+  let projects = ProjectRoutesConfig {
+    app_origin: origin,
+    public_daily_byte_cap: public_daily_byte_cap,
+    client_address: address,
+    respond: respond
+  }
   # Register GitHub OAuth here when its POST start and confirm routes are available.
   router
     |> register_email_auth(config, ip_header)
@@ -64,7 +98,9 @@ fn register_browser_auth(router :: Router, config :: MagicLinkConfig, public_dai
     |> HTTP.route("/v1/*", fn(request :: Request) -> preflight(request, origin) end)
 end
 
-fn serve_api(config :: MagicLinkConfig, port :: Int, public_daily_byte_cap :: Int) -> Result<Unit, String> do
+fn serve_api(config :: MagicLinkConfig,
+  port :: Int,
+  public_daily_byte_cap :: Int) -> Result<Unit, String> do
   Process.install_shutdown_signals()
   HTTP.router()
     |> HTTP.on_get("/healthz", health)
@@ -96,7 +132,7 @@ fn run_auth(database_url :: String) -> Result<Unit, String> do
   end
   let result = case email_config(pool, app_origin) do
     Ok(config) -> serve_api(config, port, public_daily_byte_cap)
-    Err(error) -> Err(error)
+    Err(error)
   end
   Pool.close(pool)
   result

@@ -2,7 +2,8 @@ from GithubOauth import register_github_oauth_routes, prune_github_oauth_states
 from GithubIdentity import resolve_github_user
 from GithubProvider import GithubOAuth, VerifiedGithubIdentity, github_oauth_from_environment
 
-fn fixture_session(conn :: borrow PgConn, identity :: VerifiedGithubIdentity,
+fn fixture_session(conn :: borrow PgConn,
+  identity :: VerifiedGithubIdentity,
   cookie :: Option<String>) -> String!String do
   let user_id = resolve_github_user(conn, identity)?
   let token = case Crypto.random_bytes(32) do
@@ -15,7 +16,8 @@ fn fixture_session(conn :: borrow PgConn, identity :: VerifiedGithubIdentity,
   if identity.email == "rollback@example.test" do
     return Err("fixture session issuance failed")
   end
-  if cookie != None && !String.contains(Option.unwrap_or(cookie, ""), "__Host-bind_github_oauth=") do
+  if cookie != None
+    && !String.contains(Option.unwrap_or(cookie, ""), "__Host-bind_github_oauth=") do
     return Err("fixture did not receive browser cookie")
   end
   Ok("__Host-bind_session=#{token}; Path=/; Secure; HttpOnly; SameSite=Lax")
@@ -34,9 +36,9 @@ fn serve() -> Unit!String do
     token_url: origin <> "/login/oauth/access_token",
     api_url: origin
   }
-  let issue_session = fn(identity :: VerifiedGithubIdentity, cookie :: Option<String>) do
-    Repo.transaction(pool, fn(conn :: borrow PgConn) do fixture_session(conn, identity, cookie) end)
-  end
+  let issue_session = fn(identity :: VerifiedGithubIdentity,
+    cookie :: Option<String>) do Repo.transaction(pool,
+    fn(conn :: borrow PgConn) do fixture_session(conn, identity, cookie) end) end
   let allow_confirmation = fn(request :: Request) do
     let _ = Pool.execute(pool, "INSERT INTO public.fixture_confirmation_checks DEFAULT VALUES", [])?
     Ok(Request.header(request, "X-Fixture-Rate-Limit") != Some("deny"))
@@ -47,10 +49,15 @@ fn serve() -> Unit!String do
       Err(_) -> HTTP.response(500, "")
     end
   end
-  let router = register_github_oauth_routes(HTTP.router(), pool, config, allow_confirmation, issue_session)
+  let router = register_github_oauth_routes(HTTP.router(),
+    pool,
+    config,
+    allow_confirmation,
+    issue_session)
     |> HTTP.on_post("/__fixture/prune", prune)
   Process.install_shutdown_signals()
-  HTTP.serve_tls(router, Env.get_int("BIND_OAUTH_TEST_API_PORT", 8443),
+  HTTP.serve_tls(router,
+    Env.get_int("BIND_OAUTH_TEST_API_PORT", 8443),
     Env.get("BIND_OAUTH_TEST_CERT", ""),
     Env.get("BIND_OAUTH_TEST_KEY", ""))
   Pool.close(pool)

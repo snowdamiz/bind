@@ -1,6 +1,11 @@
 fn encode_byte(byte :: Int) -> String do
-  if (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
-    || (byte >= 48 && byte <= 57) || byte == 45 || byte == 46 || byte == 95 || byte == 126 do
+  if (byte >= 65 && byte <= 90)
+    || (byte >= 97 && byte <= 122)
+    || (byte >= 48 && byte <= 57)
+    || byte == 45
+    || byte == 46
+    || byte == 95
+    || byte == 126 do
     let ascii = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
     String.slice(ascii, byte - 32, byte - 31)
   else
@@ -27,7 +32,10 @@ fn hex_digit(byte :: Int) -> Int do
   end
 end
 
-fn decode_into(input :: Bytes, index :: Int, builder :: borrow BytesBuilder, form_plus :: Bool) -> Unit!String do
+fn decode_into(input :: Bytes,
+  index :: Int,
+  builder :: borrow BytesBuilder,
+  form_plus :: Bool) -> Unit!String do
   if index == Bytes.length(input) do
     return Ok(())
   end
@@ -70,7 +78,8 @@ pub fn decode_query(value :: String) -> String!String do
 end
 
 pub fn local_return_path(value :: String) -> String do
-  if String.length(value) > 2048 || !String.starts_with(value, "/")
+  if String.length(value) > 2048
+    || !String.starts_with(value, "/")
     || Regex.is_match(~r/[\x00-\x20\x7f-\x{10ffff}\\]/, value) do
     return "/"
   end

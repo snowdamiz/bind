@@ -1,10 +1,12 @@
 from GithubProvider import VerifiedGithubIdentity
 
-pub fn resolve_github_user(conn :: borrow PgConn, identity :: VerifiedGithubIdentity) -> String!String do
+pub fn resolve_github_user(conn :: borrow PgConn,
+  identity :: VerifiedGithubIdentity) -> String!String do
   # GitHub sign-ins take the subject lock first. Any identity writer that can
   # claim a verified email takes the same address lock before matching it.
   let _ = Pg.query(conn,
-    "SELECT pg_advisory_xact_lock(1112491079, hashtext($1))::text", [identity.subject])?
+    "SELECT pg_advisory_xact_lock(1112491079, hashtext($1))::text",
+    [identity.subject])?
   let _ = Pg.query(conn,
     """SELECT pg_advisory_xact_lock(1112491080, hashtext(lower($1 COLLATE "C")))::text""",
     [identity.email])?
@@ -17,7 +19,6 @@ pub fn resolve_github_user(conn :: borrow PgConn, identity :: VerifiedGithubIden
     WHERE email_verified AND lower(email COLLATE "C") = lower($1 COLLATE "C")
     """,
     [identity.email])?
-
   let user_id = case (subjects, addresses) do
     ([subject], [address]) ->
       let user_id = Map.get(subject, "user_id")
@@ -34,7 +35,6 @@ pub fn resolve_github_user(conn :: borrow PgConn, identity :: VerifiedGithubIden
       Map.get(List.head(users), "user_id")
     _ -> return Err("ambiguous verified identity")
   end
-
   let affected = Pg.execute(conn,
     """
     INSERT INTO public.identities (provider, subject, user_id, email, email_verified)
