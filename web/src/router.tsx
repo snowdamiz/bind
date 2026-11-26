@@ -6,6 +6,7 @@ import { Home } from "./pages/home.tsx";
 import { Login } from "./pages/login.tsx";
 import { NewProject } from "./pages/new.tsx";
 import { NotFound } from "./pages/not-found.tsx";
+import { LogsPage } from "./logs/logs-page.tsx";
 import { InstallPage } from "./onboarding/install-page.tsx";
 import { AreaPage } from "./shell/area-page.tsx";
 import { ProjectLayout } from "./shell/project-layout.tsx";
@@ -25,6 +26,7 @@ export const Router = createRouter({
       children: [
         { path: "/", component: ProjectIndex },
         { path: "/onboarding/install", component: InstallPage },
+        { path: "/logs", component: LogsPage },
         { path: "/:area/*rest", component: AreaPage, matchFilters: { area: AREA_SLUGS } },
       ],
     },

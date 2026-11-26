@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import {
@@ -13,6 +13,8 @@ import {
   type FixtureOrg,
   type FixtureUser,
 } from "./data.ts";
+import { createLogStore, parseQuery, seedLogs } from "./logs.ts";
+import { accept, readFrames, textFrame } from "./socket.ts";
 
 const FIXTURE_HEADER = "x-bind-fixture";
 
@@ -25,9 +27,11 @@ const MAX_BODY_BYTES = 16 * 1024;
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const RESERVED_ORG_SLUGS = new Set(["login", "new", "account"]);
 const RESERVED_PROJECT_SLUGS = new Set(["settings"]);
-const WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const INSTALL_ROUTE = /^\/v1\/projects\/([^/]+)\/onboarding\/install$/;
 const INSTALL_LIVE_ROUTE = /^\/v1\/projects\/([^/]+)\/onboarding\/install\/live$/;
+const LOGS_QUERY_ROUTE = /^\/v1\/projects\/([^/]+)\/logs\/query$/;
+const LOGS_LIVE_ROUTE = /^\/v1\/projects\/([^/]+)\/logs\/live$/;
+const MAX_STREAM_LINES = 120_000;
 
 type Session = { user: FixtureUser; csrf: string };
 type Link = { email: string; nonce: string; returnTo: string; expiresAt: number; used: boolean };
@@ -102,21 +106,6 @@ function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function textFrame(payload: string): Buffer {
-  const body = Buffer.from(payload, "utf8");
-  if (body.length < 126) return Buffer.concat([Buffer.from([0x81, body.length]), body]);
-  if (body.length < 65_536) {
-    const header = Buffer.from([0x81, 126, 0, 0]);
-    header.writeUInt16BE(body.length, 2);
-    return Buffer.concat([header, body]);
-  }
-  const header = Buffer.alloc(10);
-  header[0] = 0x81;
-  header[1] = 127;
-  header.writeBigUInt64BE(BigInt(body.length), 2);
-  return Buffer.concat([header, body]);
-}
-
 export function createFixtureApi(): FixtureApi {
   const sessions = new Map<string, Session>();
   const links = new Map<string, Link>();
@@ -126,6 +115,8 @@ export function createFixtureApi(): FixtureApi {
   const keys = new Map<string, IngestKey>();
   const firstRecords = new Map<string, FixtureFirstRecord>(Object.entries(SEEDED_FIRST_RECORDS));
   const watchers = new Map<string, Set<Duplex>>();
+  const logs = createLogStore();
+  seedLogs(logs, BigInt(Date.now()) * 1_000_000n);
 
   function startSession(user: FixtureUser): string {
     const id = token();
@@ -255,7 +246,45 @@ export function createFixtureApi(): FixtureApi {
       });
       broadcast(key.projectId);
     }
+    const raw = body?.body ?? "";
+    logs.append(key.projectId, {
+      env,
+      service,
+      release: text(body?.release),
+      severity: typeof body?.severity === "number" ? body.severity : 9,
+      body: typeof raw === "string" ? raw : JSON.stringify(raw),
+    });
     return send(res, 202, { accepted: 1 });
+  }
+
+  function keyOf(req: IncomingMessage): IngestKey | undefined {
+    return keys.get(req.headers.authorization?.replace(/^Bearer /, "") ?? "");
+  }
+
+  async function queryLogs(req: Request, res: ServerResponse, rawProjectId: string): Promise<void> {
+    const session = signedInMutation(req, res);
+    if (!session) return;
+    const projectId = decodeURIComponent(rawProjectId);
+    if (!visibleProject(session.user, projectId)) {
+      return fail(res, 404, "project_not_found", "There is no such project that you can open.", "Pick a project from the switcher.");
+    }
+    const query = parseQuery(await readJson(req), false);
+    if ("message" in query) return fail(res, 422, "logs_query_invalid", query.message, query.fix);
+    return send(res, 200, logs.query(projectId, query));
+  }
+
+  async function streamLogs(req: Request, res: ServerResponse): Promise<void> {
+    const key = keyOf(req);
+    if (!key) return fail(res, 401, "ingest_key_invalid", "This ingest key is unknown to the fixture.", "Use a key from POST /v1/onboarding.");
+    const body = await readJson(req);
+    const rate = typeof body?.rate === "number" ? body.rate : 0;
+    const seconds = typeof body?.seconds === "number" ? body.seconds : 0;
+    const tickMs = typeof body?.tick_ms === "number" ? body.tick_ms : 10;
+    if (rate <= 0 || seconds <= 0 || rate * seconds > MAX_STREAM_LINES || tickMs < 1) {
+      return fail(res, 422, "stream_invalid", "rate and seconds must be positive, for up to 120,000 lines.", "Send { rate, seconds, tick_ms?, run? }.");
+    }
+    const run = text(body?.run) || "run";
+    return send(res, 200, await logs.stream(key.projectId, { rate, seconds, tickMs, run }));
   }
 
   async function route(req: Request, res: ServerResponse, url: URL): Promise<void> {
@@ -375,15 +404,21 @@ export function createFixtureApi(): FixtureApi {
       return send(res, 200, { ingest_origin: FIXTURE_INGEST_ORIGIN, first_record: firstRecords.get(projectId) ?? null });
     }
 
+    const logsQuery = req.method === "POST" ? LOGS_QUERY_ROUTE.exec(url.pathname) : null;
+    if (logsQuery) return queryLogs(req, res, logsQuery[1]!);
+
     if (key === "POST /__fixture/ingest") return ingest(req, res);
 
+    if (key === "POST /__fixture/logs/stream") return streamLogs(req, res);
+
     if (key === "POST /__fixture/drop-live") {
-      const ingestKey = keys.get(req.headers.authorization?.replace(/^Bearer /, "") ?? "");
+      const ingestKey = keyOf(req);
       if (!ingestKey) return fail(res, 401, "ingest_key_invalid", "This ingest key is unknown to the fixture.", "Use a key from POST /v1/onboarding.");
       const sockets = watchers.get(ingestKey.projectId) ?? new Set<Duplex>();
+      const dropped = sockets.size + logs.dropLive(ingestKey.projectId);
       for (const socket of sockets) socket.destroy();
       sockets.clear();
-      return send(res, 200, { dropped: true });
+      return send(res, 200, { dropped });
     }
 
     if (key === "GET /__fixture/outbox") {
@@ -408,31 +443,45 @@ export function createFixtureApi(): FixtureApi {
     upgrade(req, socket) {
       const url = new URL(req.url ?? "/", "http://fixture.invalid");
       if (!url.pathname.startsWith("/v1/")) return;
-      const live = INSTALL_LIVE_ROUTE.exec(url.pathname);
+      const install = INSTALL_LIVE_ROUTE.exec(url.pathname);
+      const tail = LOGS_LIVE_ROUTE.exec(url.pathname);
       const session = sessionOf(req);
       let projectId = "";
       try {
-        projectId = live ? decodeURIComponent(live[1]!) : "";
+        projectId = decodeURIComponent((install ?? tail)?.[1] ?? "");
       } catch {
         return refuseUpgrade(socket, "400 Bad Request");
       }
-      const wsKey = req.headers["sec-websocket-key"];
-      if (!live || typeof wsKey !== "string") return refuseUpgrade(socket, "404 Not Found");
+      if ((!install && !tail) || typeof req.headers["sec-websocket-key"] !== "string") return refuseUpgrade(socket, "404 Not Found");
       if (!sameOrigin(req) || !session) return refuseUpgrade(socket, "403 Forbidden");
       if (!visibleProject(session.user, projectId)) return refuseUpgrade(socket, "404 Not Found");
+      accept(req, socket, `${FIXTURE_HEADER}: 1`);
+      socket.on("error", () => socket.destroy());
 
-      const accept = createHash("sha1").update(wsKey + WEBSOCKET_GUID).digest("base64");
-      socket.write(
-        ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "Connection: Upgrade", `Sec-WebSocket-Accept: ${accept}`, `${FIXTURE_HEADER}: 1`, "", ""].join("\r\n"),
-      );
+      if (tail) {
+        let subscribed = false;
+        readFrames(socket, (message) => {
+          if (subscribed) return;
+          subscribed = true;
+          let body: unknown = null;
+          try {
+            body = JSON.parse(message);
+          } catch {
+            body = null;
+          }
+          const query = parseQuery(isRecord(body) ? body : null, true);
+          if ("message" in query) logs.refuse(socket, query);
+          else logs.subscribe(projectId, socket, query);
+        });
+        return;
+      }
+
       const set = watchers.get(projectId) ?? new Set<Duplex>();
       watchers.set(projectId, set.add(socket));
       const forget = () => set.delete(socket);
       socket.on("close", forget);
       socket.on("error", forget);
-      socket.on("data", (chunk: Buffer) => {
-        if (((chunk[0] ?? 0) & 0x0f) === 0x8) socket.end(Buffer.from([0x88, 0]));
-      });
+      readFrames(socket, () => undefined);
       socket.write(textFrame(JSON.stringify({ type: "install", first_record: firstRecords.get(projectId) ?? null })));
     },
   };

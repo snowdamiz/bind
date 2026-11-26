@@ -22,6 +22,8 @@
   --color-danger: light-dark(oklch(50% 0.19 27), oklch(74% 0.14 27));
   --color-danger-surface: light-dark(oklch(96.5% 0.02 27), oklch(25% 0.05 27));
   --color-danger-border: light-dark(oklch(85% 0.07 27), oklch(42% 0.09 27));
+  --color-warning: light-dark(oklch(52% 0.13 70), oklch(80% 0.13 80));
+  --color-warning-surface: light-dark(oklch(96.5% 0.04 85), oklch(26% 0.05 75));
   --color-info-surface: light-dark(oklch(96.5% 0.02 272), oklch(24% 0.04 272));
   --color-info-border: light-dark(oklch(86% 0.06 272), oklch(40% 0.08 272));
 

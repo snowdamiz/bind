@@ -46,6 +46,20 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-switcher.png` });
     });
 
+    test("the log stream with live tail, filters and an open line passes axe", async ({ page }, info) => {
+      await signInWithGitHub(page, "/acme/storefront/logs?range=24h&live=1&f=service:eq:checkout");
+      await expect(page.getByText("Live", { exact: true })).toBeVisible();
+      await page.getByRole("list", { name: "Log lines" }).getByRole("button").first().click();
+      await expect(page.getByRole("complementary", { name: "Log line" })).toBeVisible();
+      await expectNoViolations(page);
+      await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-logs.png` });
+
+      await page.getByLabel("Time range", { exact: true }).selectOption("custom");
+      await page.goto("/acme/payments/logs");
+      await expect(page.getByText("No log lines in the last hour")).toBeVisible();
+      await expectNoViolations(page);
+    });
+
     test("the onboarding screens pass axe", async ({ page, request }, info) => {
       const account = freshAccount(`axe-${colorScheme}`);
       await signInWithEmail(page, request, account.email);
