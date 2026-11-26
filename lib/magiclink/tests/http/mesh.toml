@@ -1,0 +1,6 @@
+[package]
+name = "magiclink-http-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-magiclink = { path = "../.." }
