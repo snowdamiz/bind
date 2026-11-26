@@ -5,6 +5,7 @@ The native Mesh API passed on macOS arm64 with PostgreSQL 17.11 and Mesh pin `61
 - Real HTTP and WebSocket clients received the install wire shapes. The test covered two tenants, a member excluded from a restricted project, exact WebSocket Origin and path checks, and HTTP CORS.
 - PostgreSQL rejected samples before loader settlement and from a different project's record position. The test exercised separate API, loader, and dispatcher roles, migration down and up, invalid timestamps, and credential redaction in nested JSON.
 - Two sockets watching one project shared its one-second progress read. Both received the first record within five seconds of the commit command. The second tenant received only its own record. The test confirmed that polling stopped after the last disconnect and that a reconnect received the stored state on open.
+- A disposable end-to-end run sent the first SDK record through the gateway, MinIO, the write dispatcher, and ClickHouse. The API sent the scrubbed sample over WebSocket **4.241 seconds** after the gateway acknowledgement. Replay preserved the first sample, rollback allowed a retry, and project deletion cleared or suppressed the sample. [End-to-end fixture](../../services/loader/tests/process.py)
 
 ## Reproduce the gate
 
@@ -18,8 +19,16 @@ python -B services/api/tests/verify_install.py
 python -B services/api/tests/verify_auth.py
 ```
 
+Run the loader and API together after compiling the four binaries with the
+pinned compiler. The fixture starts disposable stores.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 uv run --script services/loader/tests/process.py \
+  .build/bin/gateway .build/bin/loader .build/bin/dispatcher --api .build/bin/api
+```
+
 ## Service boundaries
 
 Set `BIND_INGEST_ORIGIN` to the bare ingest origin and `BIND_INSTALL_WS_PORT` to a separate, private listener port to enable the routes in the assembled API. Mesh binds the WebSocket port on all IPv4 interfaces. The ingress deployment must keep that port private, route the public install upgrade to it over HTTP/1.1, and reject requests with anything other than one Origin header equal to the app origin. Mesh sends HTTP 101 before the callback and collapses repeated header names with identical casing in its map. The callback closes rejected upgrades with code 1008 before sending install data.
 
-The loader integration calls `loader_observe_install_record` as `bind_loader` with the first eligible, redacted sample and its settled segment and record position. The loader owns sample selection, the deletion check, and the repo-match result. The gate exercises PostgreSQL's dispatcher mark and finish with fixture membership evidence. Loader publication, live ClickHouse ingestion, and ingress routing remain outside the verified path.
+The loader selects a first sample from the exact prepared log membership and publishes it in the same PostgreSQL transaction as settlement. The empty-registry path publishes `unmatched` and preserves the gateway receive timestamp. The service checks cover disposable ClickHouse ingestion. Live ingress routing and registry-backed match results remain open.

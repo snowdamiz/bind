@@ -119,7 +119,7 @@ Org slugs must not be `login`, `new` or `account`, and project slugs must not be
 - The snippets live in `src/onboarding/stacks.ts`. Section 19 wants the docs quickstarts and this screen to share one source, which can happen once the quickstarts exist.
 - The other nine areas show an empty state until their own tasks land.
 - The logs page does not yet filter by template, show a line's parsed fields and template text, link to the call site, open the event type, or save the view as a dashboard item. The `logs` kind has no template filter, and the rest needs the registry and dashboard APIs.
-- The `api` serves neither logs route yet. Until it does, the logs page against a real `api` shows the failed query and the refused live socket.
+- The assembled `api` serves historical logs at `POST /v1/projects/{project_id}/logs/query`. Browser fixture builds provide the live logs WebSocket while the API route is in development. [Historical API checks](../docs/gates/logs-http.md)
 - A link opens a view, not one line. A permalink to a line could reuse `page_after` with a one-nanosecond range.
 - The production CSP is set only by `vite preview`. The Cloudflare Pages headers file is deployment work.
 - Firefox is not in the Playwright projects. Its Nightly build would not launch on the machine that wrote this, with "Could not find profile folder".
