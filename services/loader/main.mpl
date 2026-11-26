@@ -1,18 +1,9 @@
 from Health import serve_health
-from LoadMeta import LoaderLease
 from ShardLoader import ShardConfig, run_shard
 from StreamRegistration import with_stream_registration
-from Writer import prepared_write_processor
-
-fn claim_only(_lease :: LoaderLease) -> Unit!String = Ok(())
 
 actor claim_shard(config :: ShardConfig, request_writes :: Bool) do
-  let processor = if request_writes do
-    prepared_write_processor(config.database_url)
-  else
-    claim_only
-  end
-  case run_shard(config, processor) do
+  case run_shard(config, request_writes) do
     Ok(_) -> ()
     Err(reason) ->
       io_eprintln("loader: #{reason}")
@@ -32,7 +23,20 @@ fn required_int(name :: String, default :: String, minimum :: Int, maximum :: In
   end
 end
 
-fn run(database_url :: String, registration_url :: String, token :: String) -> Unit!String do
+fn loader_credential(directory :: String, name :: String, fixture_env :: String) -> String do
+  if directory == "" do
+    return Env.get(fixture_env, "")
+  end
+  case File.read("#{directory}/#{name}") do
+    Ok(contents) -> String.trim(contents)
+    Err(_) -> ""
+  end
+end
+
+fn run(database_url :: String,
+  registration_url :: String,
+  token :: String,
+  credential_dir :: String) -> Unit!String do
   let port = required_int("HTTP_PORT", "8083", 1, 65535)?
   let shard = required_int("BIND_SHARD_ID", "0", 0, 2147483647)?
   let request_writes = case Env.get("BIND_LOADER_REQUEST_WRITES", "false") do
@@ -43,6 +47,9 @@ fn run(database_url :: String, registration_url :: String, token :: String) -> U
   if (registration_url == "") != (token == "") do
     return Err("stream registration requires both database URL and token")
   end
+  if request_writes && database_url == "" do
+    return Err("load processing requires a loader database credential")
+  end
   Process.install_shutdown_signals()
   if database_url != "" do
     let tls = case Env.get("BIND_OBJECT_STORE_TLS", "true") do
@@ -50,17 +57,22 @@ fn run(database_url :: String, registration_url :: String, token :: String) -> U
       "false" -> false
       _ -> return Err("invalid BIND_OBJECT_STORE_TLS")
     end
-    let secret = Env.get("BIND_OBJECT_STORE_SECRET_KEY", "")
-    if secret == "" do
-      return Err("BIND_OBJECT_STORE_SECRET_KEY is required for discovery")
+    let host = Env.get("BIND_OBJECT_STORE_HOST", "")
+    if !tls && (credential_dir != "" || !String.starts_with(host, "127.0.0.1:")) do
+      return Err("object-store discovery requires TLS outside loopback fixtures")
+    end
+    let access = loader_credential(credential_dir, "r2_segments_access_key_id", "BIND_OBJECT_STORE_ACCESS_KEY")
+    let secret = loader_credential(credential_dir, "r2_segments_secret_access_key", "BIND_OBJECT_STORE_SECRET_KEY")
+    if access == "" || secret == "" do
+      return Err("object-store discovery requires its access and signing credentials")
     end
     let config = ShardConfig {
       shard_id: shard,
       database_url: database_url,
-      host: Env.get("BIND_OBJECT_STORE_HOST", ""),
+      host: host,
       bucket: Env.get("BIND_OBJECT_STORE_BUCKET", ""),
       region: Env.get("BIND_OBJECT_STORE_REGION", "auto"),
-      access_key: Env.get("BIND_OBJECT_STORE_ACCESS_KEY", ""),
+      access_key: access,
       secret_key: secret,
       use_tls: tls
     }
@@ -83,13 +95,16 @@ fn run(database_url :: String, registration_url :: String, token :: String) -> U
 end
 
 fn main() do
-  let database_url = Env.get("BIND_LOADER_DATABASE_URL", "")
-  let registration_url = Env.get("BIND_STREAM_REGISTER_DATABASE_URL", "")
-  let token = Env.get("BIND_STREAM_REGISTER_TOKEN", "")
-  if database_url == "" && registration_url == "" && token == "" do
+  let credential_dir = Env.get("CREDENTIALS_DIRECTORY", "")
+  let database_url = loader_credential(credential_dir, "loader_database_url", "BIND_LOADER_DATABASE_URL")
+  let registration_url = loader_credential(credential_dir, "stream_register_database_url",
+    "BIND_STREAM_REGISTER_DATABASE_URL")
+  let token = loader_credential(credential_dir, "stream_register_token", "BIND_STREAM_REGISTER_TOKEN")
+  if database_url == "" && registration_url == "" && token == ""
+    && Env.get("BIND_LOADER_REQUEST_WRITES", "false") == "false" do
     serve_health("loader", 8083)
   else
-    case run(database_url, registration_url, token) do
+    case run(database_url, registration_url, token, credential_dir) do
       Ok(_) -> ()
       Err(reason) ->
         io_eprintln("loader: #{reason}")

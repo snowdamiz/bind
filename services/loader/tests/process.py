@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["psycopg[binary]==3.3.2"]
+# ///
+"""Run the Mesh gateway, loader and dispatcher against disposable stores."""
+
+from argparse import ArgumentParser
+from contextlib import ExitStack
+from hashlib import sha256
+import os
+from pathlib import Path
+import runpy
+import secrets
+import time
+
+from psycopg import sql
+from psycopg.types.json import Jsonb
+
+LOADER = Path(__file__).resolve().parents[1]
+ROOT = LOADER.parents[1]
+GATEWAY = runpy.run_path(str(ROOT / "services/gateway/tests/run.py"))
+WRITE = runpy.run_path(str(ROOT / "lib/loadwrite/tests/verify.py"))
+FENCE = GATEWAY["fence"]
+INGEST = GATEWAY["ingest"]
+SNAPSHOT = 43
+RETENTION = 17
+
+
+def configure(fixture):
+    fixture.execute(sql.SQL("CREATE ROLE bind_gateway LOGIN PASSWORD {}").format(sql.Literal(fixture.password)))
+    fixture.execute("""
+        GRANT SELECT (key_id, key_hash, project_id, env, service) ON public.ingest_keys TO bind_gateway;
+        GRANT EXECUTE ON FUNCTION public.loader_register_stream(integer, text, text) TO bind_gateway;
+        INSERT INTO public.loader_shards (shard_id) VALUES (0);
+    """)
+    fixture.execute("""
+        INSERT INTO public.ingest_keys (key_id, key_hash, project_id, key_type, slot)
+            VALUES ('server01', sha256(convert_to(%s, 'UTF8')), 1, 'server', 1);
+    """, (INGEST.SERVER_KEY,))
+    fixture.execute((WRITE["MIGRATIONS"] / "20261126202202_load_finish.up.sql").read_text())
+    fixture.execute((LOADER / "sql/20261126215254_load_policy.sql").read_text())
+    fixture.execute("""
+        INSERT INTO public.loader_raw_snapshots VALUES (%s, %s);
+    """, (SNAPSHOT, Jsonb({"1": {"registry_empty": True, "logs_retention_days": RETENTION}})))
+    fixture.execute("INSERT INTO public.loader_raw_project_states VALUES (1, false)")
+    fixture.execute("INSERT INTO public.loader_write_shards VALUES (0, %s)", (WRITE["TARGET"],))
+
+
+def run(args):
+    eventually = WRITE["eventually"]
+    with ExitStack() as stack:
+        fixture = WRITE["WriteFixture"](stack)
+        fixture.start(args.ddl_root)
+        configure(fixture)
+        store, access, secret, aws = stack.enter_context(FENCE.minio(fixture.scratch, None))
+        token = secrets.token_hex(32)
+        gateway_port, loader_port = INGEST.port(), INGEST.port()
+        gateway_url = f"postgres://bind_gateway:{fixture.password}@127.0.0.1:{fixture.pg_port}/postgres?sslmode=disable"
+        loader_url = f"postgres://bind_loader:{fixture.password}@127.0.0.1:{fixture.pg_port}/postgres?sslmode=disable"
+        env = {"PATH": os.environ["PATH"], "MESH_SCHEDULER_MAX_WORKERS": "4"}
+        with GATEWAY["launch"](args.loader, {
+            **env,
+            "HTTP_PORT": str(loader_port),
+            "BIND_LOADER_REQUEST_WRITES": "true",
+            "BIND_LOADER_DATABASE_URL": loader_url,
+            "BIND_STREAM_REGISTER_DATABASE_URL": gateway_url,
+            "BIND_STREAM_REGISTER_TOKEN": token,
+            "BIND_OBJECT_STORE_HOST": store,
+            "BIND_OBJECT_STORE_BUCKET": FENCE.BUCKET,
+            "BIND_OBJECT_STORE_REGION": "us-east-1",
+            "BIND_OBJECT_STORE_ACCESS_KEY": access,
+            "BIND_OBJECT_STORE_SECRET_KEY": secret,
+            "BIND_OBJECT_STORE_TLS": "false",
+        }, fixture.scratch), ExitStack() as services:
+            def units():
+                return fixture.select("""
+                    SELECT first_ordinal, snapshot_version, target_incarnation, retention, log_rows, event_rows, drop_counts
+                    FROM loader_units WHERE settled_at IS NOT NULL ORDER BY first_ordinal
+                """)
+
+            with GATEWAY["launch"](args.gateway, {
+                **env,
+                "HTTP_PORT": str(gateway_port),
+                "BIND_GATEWAY_PG_URL": gateway_url,
+                "BIND_GATEWAY_ID": "loader-process-check",
+                "BIND_SHARD_COUNT": "1",
+                "BIND_LOADER_REGISTER_ORIGIN": f"http://127.0.0.1:{loader_port}",
+                "BIND_STREAM_REGISTER_TOKEN": token,
+                "BIND_R2_ENDPOINT": f"http://{store}",
+                "BIND_R2_SEGMENTS_BUCKET": FENCE.BUCKET,
+                "BIND_R2_REGION": "us-east-1",
+                "BIND_R2_ACCESS_KEY_ID": access,
+                "BIND_R2_SECRET_ACCESS_KEY": secret,
+            }, fixture.scratch):
+                eventually("gateway key snapshot", lambda:
+                           INGEST.request(gateway_port, {}, key="unknown")[0] == 401)
+                batch = INGEST.payload(records=[{"ts": str(time.time_ns()), "severity": 9,
+                                                "body": {"message": "durable"}, "attrs": {"proof": "loader"}}])
+                INGEST.assert_status(INGEST.request(gateway_port, batch), 200)
+                eventually("loader claim", lambda: fixture.select("SELECT ordinal FROM loader_segments"))
+                eventually("frozen target rejection", lambda:
+                           "no qualified target" in (fixture.scratch / f"{args.loader.name}.log").read_text())
+                assert fixture.select("SELECT count(*) FROM loader_units") == [(0,)]
+                assert fixture.writer.sql("SELECT count() FROM logs") == "0"
+
+                fixture.open_target()
+                (ordinal, wire_sha256, segment_no, boot), = eventually("prepared dispatcher handoff", lambda:
+                    fixture.select("""
+                        SELECT first_ordinal, wire_sha256, segment_no, boot_id
+                        FROM loader_write_requests JOIN loader_unit_segments USING (shard_id, first_ordinal)
+                        JOIN loader_segments USING (ordinal, shard_id)
+                    """))
+                raw = fixture.scratch / "gateway.slot"
+                key = FENCE.slot(f"segments/0/loader-process-check/{boot}/", segment_no)
+                aws("get-object", "--key", key, str(raw))
+                assert sha256(raw.read_bytes()).hexdigest() == wire_sha256
+                assert fixture.select("SELECT count(*) FROM usage_ledger") == [(0,)]
+                assert fixture.select("SELECT count(*) FROM loader_unit_marks") == [(0,)]
+                assert fixture.writer.sql("SELECT count() FROM logs") == "0"
+
+                fixture.execute("INSERT INTO public.loader_raw_snapshots VALUES (%s, %s)", (
+                    SNAPSHOT + 1, Jsonb({"1": {"registry_empty": True, "logs_retention_days": RETENTION + 1}}),
+                ))
+                services.enter_context(fixture.dispatcher(args.dispatcher))
+                expected_pin = (SNAPSHOT, WRITE["TARGET"], {"1": RETENTION})
+                expected_first = (ordinal, *expected_pin, 1, 0, [0, 0, 0, 0, 0])
+                eventually("first exact mark and settlement", lambda: units() == [expected_first])
+                (flush_ns,), = fixture.select("SELECT flush_ns FROM loader_segments WHERE ordinal = %s", (ordinal,))
+                INGEST.assert_status(INGEST.request(gateway_port, batch), 200)
+                def repeated_unit():
+                    settled = units()
+                    return settled[1] if len(settled) >= 2 else None
+
+                repeated = eventually("duplicate batch settles", repeated_unit)
+                assert repeated[1:] == (
+                    SNAPSHOT + 1, WRITE["TARGET"], {"1": RETENTION + 1}, 0, 0, [1, 0, 0, 0, 0],
+                ), repeated
+                eventually("idle heartbeat settles", lambda: fixture.select("""
+                    SELECT 1 FROM loader_segments JOIN loader_unit_segments USING (ordinal)
+                    WHERE original_rows = 0 AND loader_segments.closed = false AND loader_segments.flush_ns IS NOT NULL
+                """), timeout=40)
+                assert fixture.select("SELECT watermark_ns > %s FROM loader_shards WHERE shard_id=0", (flush_ns,)) == [(True,)]
+
+            eventually("clean stream retirement", lambda:
+                       fixture.select("SELECT retirement_kind FROM loader_streams") == [("clean",)])
+            assert fixture.select("""
+                SELECT s.closed, m.original_rows FROM loader_segments AS s
+                JOIN loader_unit_segments AS m USING (ordinal) ORDER BY ordinal
+            """) == [(False, 1), (False, 1), (False, 0), (True, 0)]
+            assert fixture.select("""
+                SELECT project_id, batch_id, ordinal, batch_position FROM batches_seen
+            """) == [(1, batch["batch_id"], ordinal, 0)]
+            assert fixture.select("""
+                SELECT segment_id, project_id, flush_ns, record_count, billable_bytes FROM usage_ledger
+            """) == [(ordinal, 1, flush_ns, 1, 200)]
+            assert fixture.select("SELECT table_name, write_epoch > 0 FROM loader_unit_marks") == [("logs", True)]
+            assert fixture.select("SELECT table_name, state FROM loader_write_attempts") == [("logs", "terminal")]
+            assert fixture.writer.sql("""
+                SELECT rec_seq, project_id, env, service, release, severity, body, attrs['proof'],
+                    retention_days, template_id, event_id, parser_version, toUnixTimestamp64Milli(ingest_ts) > 0
+                FROM logs
+            """) == f'{ordinal << 24}\t1\tproduction\tmobile\tv1.2.3\t9\t{{"message":"durable"}}\tloader\t{RETENTION}\t0\t0\t0\t1'
+            assert fixture.writer.sql("SELECT count() FROM events") == "0"
+            print(f"PASS real object hash, snapshot {SNAPSHOT}, qualified exact mark and raw log rec_seq {ordinal << 24}")
+            print("PASS repeated batch: one owner, one log, one ledger charge of 200 bytes, zero events")
+            print("PASS heartbeat advanced the watermark and closed trailer retired the stream")
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    for binary in ("gateway", "loader", "dispatcher"):
+        parser.add_argument(binary, type=lambda value: Path(value).resolve())
+    parser.add_argument("--ddl-root", type=Path, default=ROOT / "db/migrations/clickhouse")
+    run(parser.parse_args())
+
+
+if __name__ == "__main__":
+    main()
