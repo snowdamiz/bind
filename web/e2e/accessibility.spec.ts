@@ -70,6 +70,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.getByRole("list", { name: "Samples" })).toBeVisible();
       await expectNoViolations(page);
       await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-template.png` });
+
+      await page.goto("/acme/payments/registry");
+      await expect(page.getByText("No templates yet")).toBeVisible();
+      await expectNoViolations(page);
     });
 
     test("the onboarding screens pass axe", async ({ page, request }, info) => {

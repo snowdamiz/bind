@@ -67,6 +67,7 @@ test.describe("the registry templates page", () => {
     await row.getByRole("link").click();
     await expect(page).toHaveURL("/acme/storefront/registry/templates/tpl_fxOrderPaid");
     await expect(page).toHaveTitle("tpl_fxOrderPaid · Registry · Storefront · Bind");
+    await expect(page.getByRole("navigation", { name: "Project" }).getByRole("link", { name: "Registry" })).toHaveAttribute("data-active");
     const heading = page.getByRole("heading", { level: 1 });
     await expect(heading).toHaveText("order {order_id} paid {amount} in {elapsed}ms");
     await expect(heading).toBeFocused();
@@ -75,9 +76,11 @@ test.describe("the registry templates page", () => {
     await expect(article).toContainText("order.paid");
     await expect(article).toContainText("tpl_fxOrderPaid");
     await expect(fact(article, "Records")).toHaveText("48,210");
-    await expect(fact(article, "First seen").locator("time")).toHaveText("Nov 20, 2026, 09:14:03 UTC");
+    await expect(fact(article, "First seen").locator("time")).toHaveAttribute("datetime", "2026-11-20T09:14:03.120Z");
+    await expect(fact(article, "First seen").locator("time")).toHaveText(/^Nov 20, 2026(?:,| at) 09:14:03 UTC$/);
     await expect(fact(article, "First seen")).toContainText("6 days ago");
-    await expect(fact(article, "Last seen").locator("time")).toHaveText("Nov 26, 2026, 11:58:12 UTC");
+    await expect(fact(article, "Last seen").locator("time")).toHaveAttribute("datetime", "2026-11-26T11:58:12.004Z");
+    await expect(fact(article, "Last seen").locator("time")).toHaveText(/^Nov 26, 2026(?:,| at) 11:58:12 UTC$/);
     await expect(fact(article, "Last seen")).toContainText("1 minute ago");
     await expect(fact(article, "Source")).toHaveText("src/checkout/pay.ts:88Text line");
 
@@ -166,18 +169,29 @@ test.describe("the registry templates page", () => {
     await expect(templates(page).getByRole("listitem")).toHaveCount(STOREFRONT_ORDER.length);
     await expect(page.getByRole("alert")).toHaveCount(0);
 
-    await setConditions(page, { fail_next: 1 });
+    await setConditions(page, { fail_next: 1, delay_ms: 1500 });
     await page.goto("/acme/storefront/registry/templates/tpl_fxCartAbandoned");
+    await expect(page.getByRole("status").filter({ hasText: "Loading the template" })).toBeVisible();
     await expect(page.getByRole("alert")).toContainText("/v1/projects/prj_fx_storefront/registry/templates/tpl_fxCartAbandoned answered 503");
     await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Loading the template" })).toBeVisible();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("cart {cart_id} abandoned after {minutes} minutes");
     await expect(page.getByRole("list", { name: "Samples" }).getByRole("listitem")).toHaveCount(6);
   });
 
-  test("fits a phone, with long samples wrapped instead of scrolling sideways", async ({ page }, info) => {
-    await page.setViewportSize({ width: 390, height: 844 });
+  test("fits a phone and narrow desktop without clipping or scrolling sideways", async ({ page }, info) => {
+    await page.setViewportSize({ width: 780, height: 844 });
     await signInWithGitHub(page, "/acme/storefront/registry");
     await expect(templates(page).getByRole("listitem")).toHaveCount(STOREFRONT_ORDER.length);
+    await expectNoSideScroll(page);
+    const heartbeat = templates(page).getByRole("listitem").first();
+    const listBox = await templates(page).boundingBox();
+    const firstSeenBox = await fact(heartbeat, "First seen").boundingBox();
+    expect(listBox && firstSeenBox && firstSeenBox.x + firstSeenBox.width, "facts stay inside the list at tablet width").toBeLessThanOrEqual(
+      (listBox?.x ?? 0) + (listBox?.width ?? 0),
+    );
+
+    await page.setViewportSize({ width: 390, height: 844 });
     await expectNoSideScroll(page);
     await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-phone-registry.png`, fullPage: true });
 
