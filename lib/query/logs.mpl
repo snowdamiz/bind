@@ -62,6 +62,11 @@ pub type LogQueryError do
   LogReadUnavailable(String)
 end
 
+type LogReadOrder do
+  History
+  Append(Option<U64>)
+end
+
 # Set from service configuration with the ClickHouse read-role login.
 pub struct ClickHouseLogReader do
   endpoint :: String
@@ -241,7 +246,20 @@ fn compile_cursor(query :: LogsQuery) -> List<Predicate>!String do
   end
 end
 
-fn request_for(reader :: ClickHouseLogReader, project :: Int, query :: LogsQuery) -> Int!String do
+fn read_position(query :: LogsQuery, order :: LogReadOrder) -> List<Predicate>!String do
+  case order do
+    LogReadOrder.History -> compile_cursor(query)
+    LogReadOrder.Append(None) -> Ok([])
+    LogReadOrder.Append(Some(seq)) -> Ok([
+      Predicate { sql: "rec_seq > {append_after:UInt64}", parameters: [bind("append_after", U64.to_string(seq))] }
+    ])
+  end
+end
+
+fn request_for(reader :: ClickHouseLogReader,
+  project :: Int,
+  query :: LogsQuery,
+  order :: LogReadOrder) -> Int!String do
   if project < 1 || project > 4294967295 do
     return Err("authenticated project must be a positive UInt32")
   end
@@ -260,7 +278,7 @@ fn request_for(reader :: ClickHouseLogReader, project :: Int, query :: LogsQuery
   let filters = for entry in List.enumerate(query.filters) do
     compile_filter(entry)?
   end
-  let extra = filters ++ compile_text(query.text)? ++ compile_cursor(query)?
+  let extra = filters ++ compile_text(query.text)? ++ read_position(query, order)?
   let parameters = [
     bind("project", "#{project}"),
     bind("from_ns", "#{query.from_ns}"),
@@ -284,13 +302,17 @@ fn request_for(reader :: ClickHouseLogReader, project :: Int, query :: LogsQuery
   ]
     ++ List.map(extra, fn predicate -> predicate.sql end)
   let where_clause = String.join(predicates, " AND ")
+  let (ordering, timeout) = case order do
+    LogReadOrder.History -> ("ts DESC, rec_seq DESC", 12000)
+    LogReadOrder.Append(_) -> ("rec_seq ASC", 3000)
+  end
   let sql = """
 SELECT toString(toUnixTimestamp64Nano(ts)) AS ts_ns, toString(rec_seq) AS seq,
        env, service, release, severity, toString(template_id) AS template,
        toString(event_id) AS event, body
 FROM bind.logs
 WHERE #{where_clause}
-ORDER BY ts DESC, rec_seq DESC
+ORDER BY #{ordering}
 LIMIT {page_size:UInt64}
 FORMAT JSON
 """
@@ -301,7 +323,7 @@ FORMAT JSON
     |> Http.query("readonly", "1")
     |> Http.query("quota_key", "#{project}")
     |> Http.query("wait_end_of_query", "1")
-    |> Http.timeout(12000)
+    |> Http.timeout(timeout)
     |> Http.max_redirects(0)
     |> Http.max_response_bytes(8388608)
     |> Http.body(sql)
@@ -372,7 +394,14 @@ end
 pub fn read_logs(reader :: ClickHouseLogReader,
   authenticated_project_id :: Int,
   query :: LogsQuery) -> Result<LogsPage, LogQueryError> do
-  let request = case request_for(reader, authenticated_project_id, query) do
+  read_logs_in_order(reader, authenticated_project_id, query, LogReadOrder.History)
+end
+
+fn read_logs_in_order(reader :: ClickHouseLogReader,
+  authenticated_project_id :: Int,
+  query :: LogsQuery,
+  order :: LogReadOrder) -> Result<LogsPage, LogQueryError> do
+  let request = case request_for(reader, authenticated_project_id, query, order) do
     Ok(value) -> value
     Err(error) -> return Err(LogQueryError.InvalidLogQuery(error))
   end
@@ -380,9 +409,16 @@ pub fn read_logs(reader :: ClickHouseLogReader,
     fn error -> LogQueryError.LogReadUnavailable(error) end)
 end
 
+pub fn read_logs_after(reader :: ClickHouseLogReader,
+  project :: Int,
+  query :: LogsQuery,
+  after_seq :: Option<U64>) -> Result<List<LogRow>, LogQueryError> do
+  Result.map(read_logs_in_order(reader, project, query, LogReadOrder.Append(after_seq)), fn page -> page.rows end)
+end
+
 pub fn query_logs(reader :: ClickHouseLogReader,
   authenticated_project_id :: Int,
   query :: LogsQuery) -> LogsPage!String do
-  let request = request_for(reader, authenticated_project_id, query)?
+  let request = request_for(reader, authenticated_project_id, query, LogReadOrder.History)?
   fetch_logs(request, query.limit)
 end

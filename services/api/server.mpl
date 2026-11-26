@@ -6,6 +6,7 @@ from GithubProvider import GithubOAuth
 from Health import serve_health
 from InstallStatus import register_install_status, start_install_live
 from Logs import ClickHouseLogReader
+from LogsLive import start_logs_live
 from LogsRoute import logs_reader_from_environment, register_logs_route
 from MagicLink import MagicLinkConfig
 from Postmark import Postmark
@@ -148,6 +149,16 @@ fn serve_api(config :: MagicLinkConfig,
   port :: Int,
   public_daily_byte_cap :: Int) -> Result<Unit, String> do
   Process.install_shutdown_signals()
+  let logs_ws = Env.get("BIND_LOGS_WS_PORT", "")
+  if logs_ws != "" do
+    let ws_port = Option.unwrap_or(String.to_int(logs_ws), 0)
+    let install_port = Option.unwrap_or(String.to_int(Env.get("BIND_INSTALL_WS_PORT", "")), 0)
+    if ws_port < 1 || ws_port > 65535 || ws_port == port || ws_port == install_port do
+      return Err("BIND_LOGS_WS_PORT must be a private port distinct from HTTP and install WebSocket ports")
+    end
+    let reader = Option.ok_or(logs, "BIND_LOGS_WS_PORT requires a ClickHouse logs reader")?
+    start_logs_live(config.pool, config.app_origin, reader, ws_port)?
+  end
   let router = HTTP.router()
     |> HTTP.on_get("/healthz", health)
     |> register_browser_auth(config, github, public_daily_byte_cap)

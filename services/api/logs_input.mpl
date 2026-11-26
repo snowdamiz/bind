@@ -117,17 +117,15 @@ fn decode_cursor(body :: Json) -> Option<LogCursor>!String do
   end
 end
 
-pub fn decode_logs_query(raw :: String) -> LogsQuery!String do
-  let body = Json.parse(raw)?
+fn decode_query(body :: Json, history :: Bool) -> LogsQuery!String do
   if Json.as_string(Json.object_get(body, "kind")?)? != "logs" do
     return Err("Use kind logs.")
   end
   let from_ns = decimal_int(Json.object_get(body, "from_ns")?)?
   let until_ns = decimal_int(Json.object_get(body, "until_ns")?)?
-  # Cap each scan at the plan's default logs retention without clipping its bounds.
   let max_span = 2_592_000_000_000_000
-  if from_ns >= until_ns
-    || (from_ns <= 9_223_372_036_854_775_807 - max_span && until_ns > from_ns + max_span) do
+  if history && (from_ns >= until_ns
+    || (from_ns <= 9_223_372_036_854_775_807 - max_span && until_ns > from_ns + max_span)) do
     return Err("Use a nonempty time range of at most 30 days.")
   end
   let text = case Json.object_get(body, "text") do
@@ -146,4 +144,16 @@ pub fn decode_logs_query(raw :: String) -> LogsQuery!String do
     limit: limit,
     page_after: decode_cursor(body)?
   })
+end
+
+pub fn decode_logs_query(raw :: String) -> LogsQuery!String do
+  decode_query(Json.parse(raw)?, true)
+end
+
+pub fn decode_logs_subscription(raw :: String) -> LogsQuery!String do
+  let body = Json.parse(raw)?
+  case (Json.object_get(body, "project_id"), Json.object_get(body, "scope")) do
+    (Err(_), Err(_)) -> decode_query(body, false)
+    _ -> Err("The live scope is the project in the socket path.")
+  end
 end

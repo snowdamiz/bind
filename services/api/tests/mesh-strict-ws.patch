@@ -1,0 +1,89 @@
+diff --git a/compiler/mesh-rt/src/ws/rooms.rs b/compiler/mesh-rt/src/ws/rooms.rs
+index 4637278c4..56f479482 100644
+--- a/compiler/mesh-rt/src/ws/rooms.rs
++++ b/compiler/mesh-rt/src/ws/rooms.rs
+@@ -31 +30,0 @@ use super::server::WsConnection;
+-use super::WsOpcode;
+@@ -167 +166 @@ fn deliver_locally(room: &str, msg: &str, except: usize) -> i64 {
+-        if conn.io.send(WsOpcode::Text, msg.as_bytes()).is_err() {
++        if conn.send_text(msg).is_err() {
+@@ -472 +471,7 @@ mod tests {
+-        (Box::new(WsConnection { io }), peer)
++        (
++            Box::new(WsConnection {
++                strict_text: false,
++                io,
++            }),
++            peer,
++        )
+diff --git a/compiler/mesh-rt/src/ws/server.rs b/compiler/mesh-rt/src/ws/server.rs
+index 205e987c3..349f1c389 100644
+--- a/compiler/mesh-rt/src/ws/server.rs
++++ b/compiler/mesh-rt/src/ws/server.rs
+@@ -76,0 +77 @@ struct WsHandler {
++    strict_text: bool,
+@@ -93,0 +95 @@ pub(crate) struct WsConnection {
++    pub(crate) strict_text: bool,
+@@ -260,0 +263 @@ pub extern "C" fn mesh_ws_serve(
++        strict_text: port < 0,
+@@ -268 +271 @@ pub extern "C" fn mesh_ws_serve(
+-    ws_serve(callbacks, port, None);
++    ws_serve(callbacks, port.saturating_abs(), None);
+@@ -273 +276,6 @@ fn ws_serve(callbacks: WsHandler, port: i64, tls: Option<Arc<ServerConfig>>) {
+-    let addr = format!("0.0.0.0:{}", port);
++    let host = if callbacks.strict_text {
++        "127.0.0.1"
++    } else {
++        "0.0.0.0"
++    };
++    let addr = format!("{host}:{port}");
+@@ -387 +395,5 @@ fn ws_accept_loop(
+-            ReactorConfig::server(SERVER_MAX_MESSAGE_BYTES),
++            ReactorConfig::server(if callbacks.strict_text {
++                262_144
++            } else {
++                SERVER_MAX_MESSAGE_BYTES
++            }),
+@@ -418,0 +431 @@ pub extern "C" fn mesh_ws_serve_tls(
++        strict_text: false,
+@@ -443 +456 @@ pub extern "C" fn mesh_ws_send(conn: *mut u8, msg: *const MeshString) -> i64 {
+-    match conn.io.send(WsOpcode::Text, text.as_bytes()) {
++    match conn.send_text(text) {
+@@ -448,0 +462,11 @@ pub extern "C" fn mesh_ws_send(conn: *mut u8, msg: *const MeshString) -> i64 {
++impl WsConnection {
++    pub(crate) fn send_text(&self, text: &str) -> Result<(), String> {
++        if self.strict_text {
++            if let Some(reason) = text.strip_prefix('\0') {
++                return self.io.graceful_close(WS_POLICY_VIOLATION, reason);
++            }
++        }
++        self.io.send(WsOpcode::Text, text.as_bytes())
++    }
++}
++
+@@ -465,0 +490 @@ extern "C" fn ws_connection_entry(args: *const u8) {
++        strict_text: handler.strict_text,
+@@ -475 +500,10 @@ extern "C" fn ws_connection_entry(args: *const u8) {
+-    let refusal = if !call_on_connect(&handler, conn_ptr, &path, &headers) {
++    let has_one = |name: &str| {
++        headers
++            .iter()
++            .filter(|(key, _)| key.eq_ignore_ascii_case(name))
++            .count()
++            == 1
++    };
++    let refusal = if handler.strict_text && (!has_one("origin") || !has_one("cookie")) {
++        Some((WS_POLICY_VIOLATION, "expected one Origin and Cookie header"))
++    } else if !call_on_connect(&handler, conn_ptr, &path, &headers) {
+@@ -557,0 +592,3 @@ fn actor_message_loop(handler: &WsHandler, conn_ptr: *mut u8) -> (u16, String) {
++            WS_BINARY_TAG if handler.strict_text => {
++                return (1003, "expected a text subscription".to_string());
++            }
+@@ -843,0 +881 @@ mod tests {
++            strict_text: false,
+@@ -1019,0 +1058 @@ mod tests {
++            strict_text: false,
+@@ -1432,0 +1472 @@ mod tests {
++                        strict_text: false,
+@@ -1482,0 +1523 @@ mod tests {
++                    strict_text: false,

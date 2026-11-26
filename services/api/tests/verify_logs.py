@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify the assembled historical logs route against disposable PostgreSQL and ClickHouse."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import json
 import os
@@ -185,7 +185,8 @@ def verify(port, mail, sql, ch, base):
     print("PASS current role and revoked membership/session, ClickHouse readonly=1 and only authorized quota keys")
 
 
-def main():
+@contextmanager
+def logs_api(*, live=False, reader_proxy=None):
     with TemporaryDirectory(prefix="bind-logs-api-") as tmp:
         directory = Path(tmp)
         binary = directory / "api"
@@ -202,8 +203,7 @@ def main():
             (directory / "clickhouse_password").write_text(password + "\n")
             base = seed(ch, password)
             mail.release.set()
-            env = {key: value for key, value in os.environ.items()
-                   if not key.startswith(("BIND_AUTH_", "BIND_GITHUB_OAUTH_", "BIND_API_", "BIND_LOGS_"))}
+            env = {key: value for key, value in os.environ.items() if not key.startswith("BIND_")}
             env.update({
                 "CREDENTIALS_DIRECTORY": str(directory),
                 "BIND_AUTH_DATABASE_URL_FILE": str(auth_url),
@@ -217,8 +217,30 @@ def main():
                 "BIND_CLICKHOUSE_URL": ch.url,
             })
             port = open_port()
-            with api_process(binary, env, port):
-                verify(port, mail, sql, ch, base)
+            ws_port = None
+            if live:
+                ws_port = open_port()
+                while ws_port == port:
+                    ws_port = open_port()
+                env["BIND_LOGS_WS_PORT"] = str(ws_port)
+                stock = directory / "stock-api"
+                stock_env = {key: value for key, value in os.environ.items() if key != "MESH_RT_LIB_PATH"}
+                subprocess.run([os.environ.get("MESHC", "meshc"), "build", ROOT / "services/api",
+                                "--output", stock], cwd=ROOT, env=stock_env, check=True)
+                result = subprocess.run([stock], env={**env, "HTTP_PORT": str(port)}, timeout=8,
+                                        capture_output=True, text=True)
+                assert result.returncode == 1 and "requires the strict Mesh WebSocket runtime" in result.stderr, result
+                print("PASS stock runtime fails closed with the live listener enabled")
+            endpoint = reader_proxy(ch) if reader_proxy else nullcontext(ch.url)
+            with endpoint as url:
+                env["BIND_CLICKHOUSE_URL"] = url
+                with api_process(binary, env, port):
+                    yield port, ws_port, mail, sql, ch, base
+
+
+def main():
+    with logs_api() as (port, _, mail, sql, ch, base):
+        verify(port, mail, sql, ch, base)
 
 
 if __name__ == "__main__":

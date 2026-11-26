@@ -1,6 +1,6 @@
 from BrowserHttp import browser_error, browser_post_rejection, browser_response
 from Logs import ClickHouseLogReader, LogCursor, LogQueryError, LogRow, LogsPage, read_logs
-from LogsAccess import authorize_logs
+from LogsAccess import authorize_logs, logs_project_id
 from LogsInput import decode_logs_query
 from Session import read_session_cookie
 
@@ -34,7 +34,7 @@ fn cursor_json(cursor :: LogCursor) -> Json do
   json { ts_ns: "#{cursor.ts_ns}", rec_seq: U64.to_string(cursor.rec_seq) }
 end
 
-fn row_json(row :: LogRow) -> String do
+pub fn log_row_json(row :: LogRow) -> String do
   # The JSON literal syntax cannot use the Mesh keyword service as a key.
   """
   {"ts_ns":"#{row.cursor.ts_ns}","rec_seq":"#{U64.to_string(row.cursor.rec_seq)}",
@@ -50,7 +50,7 @@ fn page_json(page :: LogsPage) -> String do
     Some(value) -> Json.encode(cursor_json(value))
     None -> "null"
   end
-  let rows = String.join(List.map(page.rows, row_json), ",")
+  let rows = String.join(List.map(page.rows, log_row_json), ",")
   "{\"rows\":[#{rows}],\"next_cursor\":#{cursor}}"
 end
 
@@ -89,9 +89,8 @@ fn respond_to_query(request :: Request,
     None -> return unauthenticated(request, origin)
   end
   let project_id = Option.unwrap_or(Request.param(request, "project_id"), "")
-  case String.to_int(project_id) do
-    Some(value) when value > 0 && value <= 4_294_967_295 && "#{value}" == project_id -> ()
-    _ -> return invalid_query(request, origin, "Use the decimal project ID from your session.")
+  if logs_project_id(project_id) == None do
+    return invalid_query(request, origin, "Use the decimal project ID from your session.")
   end
   let project = case authorize_logs(pool, origin, request, token, project_id) do
     Ok(value) -> value
