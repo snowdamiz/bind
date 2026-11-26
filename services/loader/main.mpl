@@ -45,6 +45,14 @@ fn run(database_url :: String,
     "false" -> false
     _ -> return Err("invalid BIND_LOADER_REQUEST_WRITES")
   end
+  let hosted_fixture = case Env.get("BIND_LOADER_HOSTED_FIXTURE", "false") do
+    "true" -> true
+    "false" -> false
+    _ -> return Err("invalid BIND_LOADER_HOSTED_FIXTURE")
+  end
+  if hosted_fixture && (!request_writes || credential_dir != "") do
+    return Err("hosted loading requires an explicit disposable write launcher")
+  end
   let retire_payloads = case Env.get("BIND_LOADER_RETIRE_PAYLOADS", "false") do
     "true" -> true
     "false" -> false
@@ -73,6 +81,9 @@ fn run(database_url :: String,
     if !tls && (credential_dir != "" || !String.starts_with(host, "127.0.0.1:")) do
       return Err("object-store discovery requires TLS outside loopback fixtures")
     end
+    if hosted_fixture && tls do
+      return Err("hosted loading requires a loopback fixture store")
+    end
     let access = loader_credential(credential_dir,
       "r2_segments_access_key_id",
       "BIND_OBJECT_STORE_ACCESS_KEY")
@@ -91,6 +102,7 @@ fn run(database_url :: String,
       access_key: access,
       secret_key: secret,
       use_tls: tls,
+      hosted_fixture: hosted_fixture,
       retire_payloads: retire_payloads
     }
     let _ = spawn(claim_shard, config, request_writes)
@@ -134,6 +146,7 @@ fn main() do
     && token == ""
     && Env.get("NOTIFY_SOCKET", "") == ""
     && Env.get("BIND_LOADER_REQUEST_WRITES", "false") == "false"
+    && Env.get("BIND_LOADER_HOSTED_FIXTURE", "false") == "false"
     && Env.get("BIND_LOADER_RETIRE_PAYLOADS", "false") == "false" do
     serve_health("loader", 8083)
   else

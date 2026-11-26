@@ -29,6 +29,7 @@ LAG = 'bind_loader_lag_seconds{shard="0"}'
 COMPLETED_LOGS = 'bind_loader_completed_rows_per_second{shard="0",table="logs"}'
 COMPLETED_EVENTS = 'bind_loader_completed_rows_per_second{shard="0",table="events"}'
 UNCLAIMED = 'bind_loader_oldest_unclaimed_segment_age_seconds{shard="0"}'
+SNAPSHOT_SOURCES = WRITE["MIGRATIONS"] / "20261126234336_loader_snapshot_sources"
 
 
 def configure(fixture):
@@ -49,6 +50,7 @@ def configure(fixture):
     fixture.execute((WRITE["MIGRATIONS"] / "20261126230809_loader_segment_discovery.up.sql").read_text())
     fixture.execute((WRITE["MIGRATIONS"] / "20261126230810_loader_metrics.up.sql").read_text())
     fixture.execute((WRITE["MIGRATIONS"] / "20261126230811_loader_lease_confirmation.up.sql").read_text())
+    fixture.execute(Path(f"{SNAPSHOT_SOURCES}.up.sql").read_text())
     fixture.execute("""
         INSERT INTO public.loader_raw_snapshots VALUES (%s, %s);
     """, (SNAPSHOT, Jsonb({"1": {"registry_empty": True, "logs_retention_days": RETENTION}})))
@@ -64,13 +66,13 @@ def run(args):
         if args.api:
             fixture.execute(sql.SQL("CREATE ROLE bind_api LOGIN PASSWORD {}").format(sql.Literal(fixture.password)))
         configure(fixture)
-        store, access, secret, aws = stack.enter_context(FENCE.minio(fixture.scratch, None))
+        store, access, secret, aws = stack.enter_context(FENCE.minio(fixture.scratch, args.minio_bin))
         token = secrets.token_hex(32)
         gateway_port, loader_port = INGEST.port(), INGEST.port()
         gateway_url = f"postgres://bind_gateway:{fixture.password}@127.0.0.1:{fixture.pg_port}/postgres?sslmode=disable"
         loader_url = f"postgres://bind_loader:{fixture.password}@127.0.0.1:{fixture.pg_port}/postgres?sslmode=disable"
         env = {"PATH": os.environ["PATH"], "MESH_SCHEDULER_MAX_WORKERS": "4"}
-        with GATEWAY["launch"](args.loader, {
+        loader_env = {
             **env,
             "HTTP_PORT": str(loader_port),
             "BIND_LOADER_REQUEST_WRITES": "true",
@@ -83,7 +85,25 @@ def run(args):
             "BIND_OBJECT_STORE_ACCESS_KEY": access,
             "BIND_OBJECT_STORE_SECRET_KEY": secret,
             "BIND_OBJECT_STORE_TLS": "false",
-        }, fixture.scratch), ExitStack() as services:
+        }
+        gateway_env = {
+            **env,
+            "BIND_GATEWAY_PG_URL": gateway_url,
+            "BIND_SHARD_COUNT": "1",
+            "BIND_LOADER_REGISTER_ORIGIN": f"http://127.0.0.1:{loader_port}",
+            "BIND_STREAM_REGISTER_TOKEN": token,
+            "BIND_R2_ENDPOINT": f"http://{store}",
+            "BIND_R2_SEGMENTS_BUCKET": FENCE.BUCKET,
+            "BIND_R2_REGION": "us-east-1",
+            "BIND_R2_ACCESS_KEY_ID": access,
+            "BIND_R2_SECRET_ACCESS_KEY": secret,
+        }
+        if args.hosted_publisher:
+            from hosted import verify_hosted
+            verify_hosted(args, fixture, loader_env, gateway_env, aws, GATEWAY, WRITE, SNAPSHOT_SOURCES)
+            return
+
+        with GATEWAY["launch"](args.loader, loader_env, fixture.scratch), ExitStack() as services:
             def metrics():
                 status, headers, body = GATEWAY["exchange"](f"127.0.0.1:{loader_port}", "GET", "/metrics")
                 assert status == 200, body
@@ -99,19 +119,6 @@ def run(args):
                     SELECT first_ordinal, snapshot_version, target_incarnation, retention, log_rows, event_rows, drop_counts
                     FROM loader_units WHERE settled_at IS NOT NULL ORDER BY first_ordinal
                 """)
-
-            gateway_env = {
-                **env,
-                "BIND_GATEWAY_PG_URL": gateway_url,
-                "BIND_SHARD_COUNT": "1",
-                "BIND_LOADER_REGISTER_ORIGIN": f"http://127.0.0.1:{loader_port}",
-                "BIND_STREAM_REGISTER_TOKEN": token,
-                "BIND_R2_ENDPOINT": f"http://{store}",
-                "BIND_R2_SEGMENTS_BUCKET": FENCE.BUCKET,
-                "BIND_R2_REGION": "us-east-1",
-                "BIND_R2_ACCESS_KEY_ID": access,
-                "BIND_R2_SECRET_ACCESS_KEY": secret,
-            }
 
             @contextmanager
             def retry_gateway():
@@ -275,6 +282,9 @@ def main():
     parser.add_argument("--api", type=lambda value: Path(value).resolve(),
                         help="run the install-progress route through the native API")
     parser.add_argument("--outage", action="store_true", help="stop and restart the disposable ClickHouse writer")
+    parser.add_argument("--hosted-publisher", type=lambda value: Path(value).resolve(),
+                        help="run the qualified hosted path using this native registry publish driver")
+    parser.add_argument("--minio-bin", type=Path, help="start a disposable local MinIO executable")
     parser.add_argument("--ddl-root", type=Path, default=ROOT / "db/migrations/clickhouse")
     run(parser.parse_args())
 

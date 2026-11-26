@@ -1,4 +1,5 @@
 from LoadJanitor import sweep_retirements
+from HostedLoad import HostedMatchers, start_hosted_matchers, stop_hosted_matchers
 from LeaseWatchdog import start_lease_watchdog
 from LoadMeta import LoaderLease, acquire_lease, renew_lease
 from LoadRun import process_claimed_load
@@ -15,6 +16,7 @@ pub struct ShardConfig do
   access_key :: String
   secret_key :: String
   use_tls :: Bool
+  hosted_fixture :: Bool
   retire_payloads :: Bool
 end
 
@@ -24,6 +26,7 @@ fn run_connection(conn :: borrow PgConn,
   secret :: borrow SecretBytes,
   holder :: String,
   request_writes :: Bool,
+  matchers :: Option<HostedMatchers>,
   held :: Option<LoaderLease>,
   idle_since :: Map<String, Int>,
   retirement_cursor :: Int) -> Unit!String do
@@ -43,7 +46,7 @@ fn run_connection(conn :: borrow PgConn,
       let observed = poll_streams(conn, store, secret, lease, ttl_ms, idle_since)?
       if request_writes && !Process.shutdown_requested() do
         renew_lease(conn, lease, ttl_ms)?
-        case process_claimed_load(conn, store, secret, lease, ttl_ms) do
+        case process_claimed_load(conn, store, secret, lease, ttl_ms, matchers) do
           Ok(_) -> ()
           Err(reason) -> io_eprintln("loader: shard #{shard}: #{reason}")
         end
@@ -69,6 +72,7 @@ fn run_connection(conn :: borrow PgConn,
     secret,
     holder,
     request_writes,
+    matchers,
     held,
     idle_since,
     retirement_cursor)
@@ -78,7 +82,8 @@ fn run_store(config :: ShardConfig,
   store :: ObjectStore,
   secret :: borrow SecretBytes,
   holder :: String,
-  request_writes :: Bool) do
+  request_writes :: Bool,
+  matchers :: Option<HostedMatchers>) do
   while !Process.shutdown_requested() do
     case Pg.connect(config.database_url) do
       Ok(conn) ->
@@ -88,6 +93,7 @@ fn run_store(config :: ShardConfig,
           secret,
           holder,
           request_writes,
+          matchers,
           None,
           Map.new(),
           0)
@@ -104,6 +110,25 @@ fn run_store(config :: ShardConfig,
   end
 end
 
+fn run_with_matchers(config :: ShardConfig,
+  store :: ObjectStore,
+  secret :: borrow SecretBytes,
+  holder :: String,
+  request_writes :: Bool) -> Unit!String do
+  let matchers = if config.hosted_fixture do
+    Some(start_hosted_matchers(config.database_url)?)
+  else
+    None
+  end
+  start_lease_watchdog(config.database_url, config.shard_id, holder)
+  run_store(config, store, secret, holder, request_writes, matchers)
+  case matchers do
+    Some(cache) -> stop_hosted_matchers(cache)
+    None -> ()
+  end
+  Ok(())
+end
+
 pub fn run_shard(config :: ShardConfig, request_writes :: Bool) -> Unit!String do
   let holder = case Crypto.random_bytes(32) do
     Ok(bytes) -> Bytes.to_hex(bytes)
@@ -116,10 +141,9 @@ pub fn run_shard(config :: ShardConfig, request_writes :: Bool) -> Unit!String d
     config.use_tls)?
   let result = case signing_key(config.secret_key) do
     Ok(secret) ->
-      start_lease_watchdog(config.database_url, config.shard_id, holder)
-      run_store(config, store, secret, holder, request_writes)
+      let outcome = run_with_matchers(config, store, secret, holder, request_writes)
       Secret.destroy(secret)
-      Ok(())
+      outcome
     Err(_) -> Err("invalid object-store signing key")
   end
   close_store(store)

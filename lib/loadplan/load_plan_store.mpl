@@ -20,8 +20,14 @@ from LoadPlan import (
   table_text,
   rec_seq
 )
-from Segment import DecodedSegment
+from Record import RawRecord
+from Segment import DecodedSegment, RecordDisposition
 from RecordJson import JsonValue, parse_json_value, encode_json_value
+
+pub type ClaimedSnapshot do
+  RawOnly
+  Registry(String)
+end
 
 struct UnitRow do
   shard_id :: Int
@@ -186,18 +192,53 @@ pub fn pin_unit(conn :: borrow PgConn,
   pin_by_ordinal(conn, lease.shard_id, Map.get(List.head(rows), "first_ordinal"))
 end
 
-pub fn pin_claimed_raw_unit(conn :: borrow PgConn,
+pub fn pin_claimed_unit(conn :: borrow PgConn,
   lease :: LoaderLease,
-  segments :: List<SegmentInput>) -> UnitPin!String do
+  segments :: List<SegmentInput>,
+  hosted :: Bool) -> UnitPin!String do
   let project_ids = Set.from_list(List.flatten(for segment in segments do
     List.map(segment.decoded.batches, fn batch -> batch.project_id end)
   end))
   let projects = encode_json_value(JsonArray(List.map(Set.to_list(project_ids), number)))?
   let specs = segment_specs(lease, segments)?
-  let rows = Pg.query(conn,
-    "SELECT public.loader_pin_raw_unit($1::integer, $2::bigint, $3::jsonb, $4::jsonb) AS first_ordinal",
-    ["#{lease.shard_id}", "#{lease.epoch}", projects, specs])?
+  let params = ["#{lease.shard_id}", "#{lease.epoch}", projects, specs]
+  let rows = if hosted do
+    let keys = Set.from_list(List.flatten(List.flatten(for segment in segments do
+      for batch in segment.decoded.batches do
+        List.flat_map(batch.records, fn row -> case row.disposition do
+          ValidRecord(record) -> [(batch.project_id, record.service_name, record.release)]
+          _ -> []
+        end end)
+      end
+    end)))
+    let release_keys = encode_json_value(JsonArray(for (project, service_name, release) in Set.to_list(keys) do
+      JsonObject([("project_id", number(project)), ("service", JsonString(service_name)), ("release", JsonString(release))])
+    end))?
+    Pg.query(conn,
+      "SELECT public.loader_pin_registry_unit($1::integer, $2::bigint, $3::jsonb, $4::jsonb, $5::jsonb) AS first_ordinal",
+      params ++ [release_keys])?
+  else
+    Pg.query(conn,
+      "SELECT public.loader_pin_raw_unit($1::integer, $2::bigint, $3::jsonb, $4::jsonb) AS first_ordinal",
+      params)?
+  end
   pin_by_ordinal(conn, lease.shard_id, Map.get(List.head(rows), "first_ordinal"))
+end
+
+pub fn claimed_snapshot(conn :: borrow PgConn, pin :: UnitPin) -> ClaimedSnapshot!String do
+  let rows = Pg.query(conn,
+    "SELECT snapshot_kind, hosted_authority::text AS hosted_authority FROM public.loader_units "
+      <> "WHERE (shard_id, first_ordinal) = ($1::integer, $2::bigint)",
+    ["#{pin.shard_id}", "#{pin.first_ordinal}"])?
+  case rows do
+    [row] ->
+      case Map.get(row, "snapshot_kind") do
+        "raw_only" -> Ok(RawOnly)
+        "registry" -> Ok(Registry(Map.get(row, "hosted_authority")))
+        _ -> Err("load unit has an invalid snapshot source")
+      end
+    _ -> Err("load unit snapshot source is missing")
+  end
 end
 
 pub fn unit_manifest_prepared(conn :: borrow PgConn,

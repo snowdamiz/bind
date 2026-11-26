@@ -1,10 +1,13 @@
 from LoadFinish import finish_unit
+from HostedLoad import HostedMatchers, pin_hosted_unit, project_hosted_record
 from InstallSample import publish_install_samples
 from LoadMeta import LoaderLease, pending_segments, renew_lease
 from LoadPlan import SelectedUnit, UnitInputs, UnitPin, WriteTarget, bind_inputs, plan_unit
 from LoadPlanStore import (
+  ClaimedSnapshot,
   active_unit,
-  pin_claimed_raw_unit,
+  claimed_snapshot,
+  pin_claimed_unit,
   prepare_unit,
   select_batches,
   unit_manifest_prepared
@@ -48,16 +51,24 @@ end
 fn prepare_selected_unit(conn :: borrow PgConn,
   lease :: LoaderLease,
   target :: WriteTarget,
-  selected :: SelectedUnit) -> Unit!String do
+  selected :: SelectedUnit,
+  hosted :: Option<(HostedMatchers, String)>) -> Unit!String do
   Pg.transaction(conn,
     fn(tx :: borrow PgConn) do
       let deleted = locked_deleted_projects(tx, selected.pin)?
+      let projection = case hosted do
+        Some((matchers, authority)) -> Some(pin_hosted_unit(matchers, selected, deleted, authority)?)
+        None -> None
+      end
       let plan = plan_unit(selected,
-        fn(_snapshot, _ordinal, _index, record :: RawRecord) do
+        fn(snapshot, _ordinal, _index, record :: RawRecord) do
           if Set.contains(deleted, record.project_id) do
             Ok(DeletedRecord)
           else
-            project_raw_log(record)
+            case projection do
+              Some(unit) -> project_hosted_record(unit, snapshot, record)
+              None -> project_raw_log(record)
+            end
           end
         end)?
       prepare_unit(tx, lease, target, plan)
@@ -77,7 +88,8 @@ end
 fn finish_marked_unit(conn :: borrow PgConn,
   lease :: LoaderLease,
   target :: WriteTarget,
-  inputs :: UnitInputs) -> Unit!String do
+  inputs :: UnitInputs,
+  raw_only :: Bool) -> Unit!String do
   Pg.transaction(conn,
     fn(tx :: borrow PgConn) do # Keep the qualification and lease locks through the first ledger charge.
       if !request_loaded_unit(tx, lease)? do
@@ -90,7 +102,7 @@ fn finish_marked_unit(conn :: borrow PgConn,
         inputs,
         fn(_ordinal, _index, record :: RawRecord) -> Ok(Set.contains(deleted,
           record.project_id)) end)?
-      if finished.log_rows > 0 do
+      if raw_only && finished.log_rows > 0 do
         publish_install_samples(tx, inputs)?
       end
       Ok(())
@@ -100,11 +112,23 @@ end
 fn prepare_pinned_inputs(conn :: borrow PgConn,
   lease :: LoaderLease,
   target :: WriteTarget,
-  inputs :: UnitInputs) -> Unit!String do
+  inputs :: UnitInputs,
+  hosted :: Option<(HostedMatchers, String)>) -> Unit!String do
   let selected = select_batches(conn, lease, inputs)?
-  prepare_selected_unit(conn, lease, target, selected)?
+  prepare_selected_unit(conn, lease, target, selected, hosted)?
   let _ = request_loaded_unit(conn, lease)?
   Ok(())
+end
+
+fn pinned_projection(conn :: borrow PgConn,
+  pin :: UnitPin,
+  matchers :: Option<HostedMatchers>) -> Option<(HostedMatchers, String)>!String do
+  case claimed_snapshot(conn, pin)? do
+    RawOnly -> Ok(None)
+    Registry(authority) ->
+      let cache = Option.ok_or(matchers, "registry receipt requires the qualified hosted loader")?
+      Ok(Some((cache, authority)))
+  end
 end
 
 fn resume_load_unit(conn :: borrow PgConn,
@@ -112,8 +136,10 @@ fn resume_load_unit(conn :: borrow PgConn,
   secret :: borrow SecretBytes,
   lease :: LoaderLease,
   ttl_ms :: Int,
-  pin :: UnitPin) -> Unit!String do
+  pin :: UnitPin,
+  matchers :: Option<HostedMatchers>) -> Unit!String do
   let target = unit_target(pin)?
+  let hosted = pinned_projection(conn, pin, matchers)?
   let prepared = unit_manifest_prepared(conn, lease, pin.first_ordinal)?
   if prepared && !request_loaded_unit(conn, lease)? do
     return Ok(())
@@ -122,9 +148,9 @@ fn resume_load_unit(conn :: borrow PgConn,
   let inputs = bind_inputs(pin, segments)?
   renew_lease(conn, lease, ttl_ms)?
   if prepared do
-    finish_marked_unit(conn, lease, target, inputs)
+    finish_marked_unit(conn, lease, target, inputs, Option.is_none(hosted))
   else
-    prepare_pinned_inputs(conn, lease, target, inputs)
+    prepare_pinned_inputs(conn, lease, target, inputs, hosted)
   end
 end
 
@@ -132,24 +158,27 @@ fn start_claimed_load_unit(conn :: borrow PgConn,
   store :: ObjectStore,
   secret :: borrow SecretBytes,
   lease :: LoaderLease,
-  ttl_ms :: Int) -> Unit!String do
+  ttl_ms :: Int,
+  matchers :: Option<HostedMatchers>) -> Unit!String do
   let claims = pending_segments(conn, lease.shard_id, 32)?
   let segments = read_unpinned_slots(conn, store, secret, lease, ttl_ms, claims)?
   if List.length(segments) == 0 do
     return Ok(())
   end
   renew_lease(conn, lease, ttl_ms)?
-  let pin = pin_claimed_raw_unit(conn, lease, segments)?
-  prepare_pinned_inputs(conn, lease, unit_target(pin)?, bind_inputs(pin, segments)?)
+  let pin = pin_claimed_unit(conn, lease, segments, Option.is_some(matchers))?
+  let hosted = pinned_projection(conn, pin, matchers)?
+  prepare_pinned_inputs(conn, lease, unit_target(pin)?, bind_inputs(pin, segments)?, hosted)
 end
 
 pub fn process_claimed_load(conn :: borrow PgConn,
   store :: ObjectStore,
   secret :: borrow SecretBytes,
   lease :: LoaderLease,
-  ttl_ms :: Int) -> Unit!String do
+  ttl_ms :: Int,
+  matchers :: Option<HostedMatchers>) -> Unit!String do
   case active_unit(conn, lease.shard_id)? do
-    Some(pin) -> resume_load_unit(conn, store, secret, lease, ttl_ms, pin)
-    None -> start_claimed_load_unit(conn, store, secret, lease, ttl_ms)
+    Some(pin) -> resume_load_unit(conn, store, secret, lease, ttl_ms, pin, matchers)
+    None -> start_claimed_load_unit(conn, store, secret, lease, ttl_ms, matchers)
   end
 end
