@@ -1,4 +1,16 @@
-from MatchTokens import TextBody, after_token_at, byte_at, slice_text
+from MatchTime import time_ends
+from MatchTokens import slice_text
+from ParserRuntime.Address import ip_hole_end
+from ParserRuntime.Cursor import (
+  ScanInput,
+  byte,
+  digit,
+  hex_digit,
+  lower_alpha,
+  number_end,
+  scan_while
+)
+from ParserRuntime.Scan import token_end
 
 pub type HoleClass do
   Uuid
@@ -18,198 +30,170 @@ pub fn wildcard_order() -> List<HoleClass> do
   [Uuid, Ip, Time, Quoted, JsonValue, Integer, Decimal, Hex, Word, Until, Rest]
 end
 
-fn ipv4(text :: String) -> Bool do
-  Regex.is_match(~r/\A(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\z/,
-    text)
-end
-
-fn ipv6_groups(text :: String, allow_ipv4_tail :: Bool) -> Int!String do
-  if text == "" do
-    return Ok(0)
+fn uuid_stop(source :: ScanInput, at :: Int, limit :: Int) -> Int do
+  let stop = at + 36
+  if stop > limit do
+    return at
   end
-  let parts = String.split(text, ":")
-  let last = List.length(parts) - 1
-  let dotted_tail = allow_ipv4_tail && ipv4(List.get(parts, last))
-  let hex_count = if dotted_tail do
-    last
-  else
-    last + 1
-  end
-  let valid = List.all(List.take(parts, hex_count),
-    fn part -> Regex.is_match(~r/\A[0-9a-fA-F]{1,4}\z/, part) end)
-  if !valid do
-    Err("invalid IPv6 group")
-  else if dotted_tail do
-    Ok(hex_count + 2)
-  else
-    Ok(hex_count)
-  end
-end
-
-fn ipv6(text :: String) -> Bool!String do
-  let sides = String.split(text, "::")
-  case List.length(sides) do
-    1 ->
-      let groups = ipv6_groups(text, true)?
-      Ok(groups == 8)
-    2 ->
-      let left = ipv6_groups(List.get(sides, 0), false)?
-      let right = ipv6_groups(List.get(sides, 1), true)?
-      Ok(left + right < 8)
-    _ -> Ok(false)
-  end
-end
-
-fn ip(text :: String) -> Bool do
-  if String.contains(text, ":") do
-    case ipv6(text) do
-      Ok(valid) -> valid
-      Err(_) -> false
-    end
-  else
-    ipv4(text)
-  end
-end
-
-fn iso_time(text :: String) -> Bool do
-  Regex.is_match(~r/\A[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?:[Tt ](?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])?)?\z/,
-    text)
-end
-
-fn apache_time(text :: String) -> Bool do
-  let bare = if String.starts_with(text, "[") && String.ends_with(text, "]") do
-    String.slice(text, 1, String.length(text) - 1)
-  else
-    text
-  end
-  Regex.is_match(~r/\A(?:0[1-9]|[12][0-9]|3[01])\/(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\/[0-9]{4}:(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9][ \t]+[+-](?:[01][0-9]|2[0-3])[0-5][0-9]\z/,
-    bare)
-end
-
-fn syslog_time(text :: String) -> Bool do
-  Regex.is_match(~r/\A(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[ \t]+(?:[1-9]|0[1-9]|[12][0-9]|3[01])[ \t]+(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\z/,
-    text)
-end
-
-fn time_ends(body :: TextBody, index :: Int) -> List<Int> do
-  let first = List.get(body.tokens, index)
-  for next in (index + 1)..(index + 4) when next <= body.count do
-    let stop = List.get(body.tokens, next - 1).stop
-    let text = slice_text(body.raw, first.start, stop)
-    case next - index do
-      1 -> if iso_time(text) do
-        [next]
-      else
-        []
+  for i in 0..36 do
+    let c = byte(source, at + i)
+    if i == 8 || i == 13 || i == 18 || i == 23 do
+      if c != 45 do
+        return at
       end
-      2 -> if iso_time(text) || apache_time(text) do
-        [next]
-      else
-        []
-      end
-      _ -> if syslog_time(text) do
-        [next]
-      else
-        []
-      end
+    else if !hex_digit(c) do
+      return at
     end
   end
-    |> List.flatten()
+  stop
 end
 
-fn quoted_stop(body :: TextBody, index :: Int, quote :: Int) -> Int do
-  if index >= body.size do
+fn hex_stop(source :: ScanInput, at :: Int, limit :: Int) -> Int do
+  let x = byte(source, at + 1)
+  let start = if at + 2 <= limit && byte(source, at) == 48 && (x == 120 || x == 88) do
+    at + 2
+  else
+    at
+  end
+  let stop = scan_while(source, start, limit, hex_digit)
+  if stop == start do
+    at
+  else
+    stop
+  end
+end
+
+fn number_stop(source :: ScanInput, at :: Int, limit :: Int, decimal :: Bool) -> Int do
+  let stop = number_end(source, at, limit, decimal)
+  if stop == at do
+    return at
+  end
+  let text = slice_text(source, at, stop)
+  let valid = if decimal do
+    case String.to_float(text) do
+      Some(value) -> value >= -1.7976931348623157e308 && value <= 1.7976931348623157e308
+      None -> false
+    end
+  else
+    case String.to_int(text) do
+      Some(_) -> true
+      None -> false
+    end
+  end
+  if valid do
+    stop
+  else
+    at
+  end
+end
+
+fn quoted_stop(source :: ScanInput, at :: Int, quote :: Int) -> Int do
+  if at >= source.size do
     return -1
   end
-  let byte = byte_at(body, index)
-  case byte do
-    92 -> quoted_stop(body, index + 2, quote)
-    _ when byte == quote -> index + 1
-    _ -> quoted_stop(body, index + 1, quote)
+  case byte(source, at) do
+    92 -> quoted_stop(source, at + 2, quote)
+    c when c == quote -> at + 1
+    _ -> quoted_stop(source, at + 1, quote)
   end
 end
 
-fn json_stop(body :: TextBody, index :: Int, depth :: Int) -> Int do
+fn json_stop(source :: ScanInput, at :: Int, depth :: Int) -> Int do
   if depth == 0 do
-    return index
+    return at
   end
-  if index < 0 || index >= body.size || depth > 128 do
+  if at < 0 || at >= source.size || depth > 128 do
     return -1
   end
-  case byte_at(body, index) do
-    34 -> json_stop(body, quoted_stop(body, index + 1, 34), depth)
-    91 -> json_stop(body, index + 1, depth + 1)
-    123 -> json_stop(body, index + 1, depth + 1)
-    93 -> json_stop(body, index + 1, depth - 1)
-    125 -> json_stop(body, index + 1, depth - 1)
-    _ -> json_stop(body, index + 1, depth)
+  case byte(source, at) do
+    34 -> json_stop(source, quoted_stop(source, at + 1, 34), depth)
+    91 -> json_stop(source, at + 1, depth + 1)
+    123 -> json_stop(source, at + 1, depth + 1)
+    93 -> json_stop(source, at + 1, depth - 1)
+    125 -> json_stop(source, at + 1, depth - 1)
+    _ -> json_stop(source, at + 1, depth)
   end
 end
 
-fn structured_ends(class :: HoleClass, body :: TextBody, index :: Int) -> List<Int> do
-  let start = List.get(body.tokens, index).start
-  let first = byte_at(body, start)
-  let stop = case class do
-    Quoted when first == 34 || first == 39 -> quoted_stop(body, start + 1, first)
-    JsonValue when first == 91 || first == 123 -> json_stop(body, start + 1, 1)
-    _ -> -1
-  end
-  if stop < 0 do
-    return []
-  end
-  case after_token_at(body, stop, index, body.count) do
-    Some(next) ->
-      if class == JsonValue do
-        case Json.parse(slice_text(body.raw, start, stop)) do
-          Ok(_) -> [next]
-          Err(_) -> []
-        end
-      else
-        [next]
-      end
-    None -> []
-  end
-end
-
-fn redaction_token(text :: String) -> Bool do
-  Regex.is_match(~r/\A<(?:card|us_ssn|email|phone|ip|long_digits|name|address|free_text|secret:[a-z][a-z0-9_]*|(?:email|phone):[0-9a-f]{16})>\z/,
-    text)
-end
-
-fn single_token(class :: HoleClass, text :: String) -> Bool do
+fn structured_stop(class :: HoleClass, source :: ScanInput, at :: Int) -> Int do
+  let first = byte(source, at)
   case class do
-    Uuid -> Regex.is_match(~r/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i,
-      text)
-    Ip -> ip(text)
-    Integer ->
-      case String.to_int(text) do
-        Some(_) -> true
-        None -> false
+    Quoted when first == 34 || first == 39 -> quoted_stop(source, at + 1, first)
+    JsonValue when first == 91 || first == 123 ->
+      let stop = json_stop(source, at + 1, 1)
+      if stop <= at do
+        return at
       end
-    Decimal ->
-      case String.to_float(text) do
-        Some(value) -> value >= -1.7976931348623157e308 && value <= 1.7976931348623157e308
-        None -> false
+      case Json.parse(slice_text(source, at, stop)) do
+        Ok(_) -> stop
+        Err(_) -> at
       end
-    Hex -> Regex.is_match(~r/\A(?:0x)?[0-9a-f]+\z/i, text)
-    Word -> true
+    _ -> at
+  end
+end
+
+fn lower_hex(c :: Int) -> Bool do
+  digit(c) || (c >= 97 && c <= 102)
+end
+
+pub fn redaction_stop(source :: ScanInput, at :: Int, limit :: Int) -> Int do
+  let stop = token_end(source, at)
+  if stop <= at || stop > limit do
+    return at
+  end
+  let kind_end = scan_while(source, at + 1, stop - 1, fn c -> c != 58 end)
+  let kind = slice_text(source, at + 1, kind_end)
+  let bare = kind_end == stop - 1
+  let valid = case kind do
+    "email" | "phone" ->
+      let start = kind_end + 1
+      let extended = byte(source, start) == 126
+      let tag_start = if extended do
+        start + 1
+      else
+        start
+      end
+      let size = if extended do
+        64
+      else
+        16
+      end
+      bare
+        || (stop - 1 - tag_start == size
+          && scan_while(source, tag_start, stop - 1, lower_hex) == stop - 1)
+    "secret" ->
+      let start = kind_end + 1
+      !bare
+        && lower_alpha(byte(source, start))
+        && scan_while(source,
+          start + 1,
+          stop - 1,
+          fn c -> lower_alpha(c) || digit(c) || c == 95 end) == stop - 1
+    "card" | "us_ssn" | "ip" | "long_digits" | "name" | "address" | "free_text" -> bare
     _ -> false
   end
+  if valid do
+    stop
+  else
+    at
+  end
 end
 
-pub fn typed_ends(class :: HoleClass, body :: TextBody, index :: Int) -> List<Int> do
-  let token = List.get(body.tokens, index)
-  if String.starts_with(token.text, "<") && redaction_token(token.text) do
-    return [index + 1]
+pub fn typed_ends(class :: HoleClass, source :: ScanInput, at :: Int, limit :: Int) -> List<Int> do
+  if class == HoleClass.Time do
+    return time_ends(source, at)
   end
-  case class do
-    Time -> time_ends(body, index)
-    Quoted -> structured_ends(class, body, index)
-    JsonValue -> structured_ends(class, body, index)
-    _ -> if single_token(class, token.text) do
-      [index + 1]
-    else
-      []
-    end
+  let stop = case class do
+    Uuid -> uuid_stop(source, at, limit)
+    Ip -> ip_hole_end(source, at, limit)
+    Integer -> number_stop(source, at, limit, false)
+    Decimal -> number_stop(source, at, limit, true)
+    Hex -> hex_stop(source, at, limit)
+    _ -> structured_stop(class, source, at)
+  end
+  if stop > at do
+    [stop]
+  else
+    []
   end
 end

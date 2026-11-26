@@ -21,6 +21,18 @@ fn text_steps() -> List<Step> do
   [Literal("order"), Wildcard(HoleClass.Integer), Literal("paid")]
 end
 
+fn section5_steps() -> List<Step> do
+  [
+    Literal("order "),
+    Wildcard(HoleClass.Word),
+    Literal(" paid "),
+    Wildcard(HoleClass.Integer),
+    Literal(" in "),
+    Wildcard(HoleClass.Integer),
+    Literal("ms")
+  ]
+end
+
 fn bundle() -> RouteBundle!String do
   let rules = Map.from_list([
     ("cents", EdgeFieldRule { field_type: IntType, privacy_transforms: [] }),
@@ -52,6 +64,15 @@ fn bundle() -> RouteBundle!String do
     symbol: "structured",
     pattern: ObjectSkeleton(signature)
   }
+  let section5_site = SiteCandidate {
+    site_id: "33",
+    template_id: 33,
+    line: 24,
+    end_line: 24,
+    column: 1,
+    symbol: "completeCheckout",
+    pattern: TextSkeleton(section5_steps())
+  }
   let head_site = %{release_site | site_id: "31", template_id: 31}
   let index = ServiceCallsites {
     release_commits: Map.from_list([("r1", "old"), ("r3", "not-indexed")]),
@@ -59,13 +80,14 @@ fn bundle() -> RouteBundle!String do
     paths_by_commit: Map.from_list([
       ("old",
         index_paths(Map.from_list([
-          ("src/orders.ts", [release_site, object_site]),
+          ("src/orders.ts", [release_site, object_site, section5_site]),
           ("Checkout/Orders.swift", [release_site])
         ]))),
       ("head", index_paths(Map.from_list([("src/orders.ts", [head_site])])))
     ])
   }
   let prefix = add_template(empty_trie(), 50, text_steps())?
+  let prefix = add_template(prefix, 51, section5_steps())?
   Ok(RouteBundle {
     project_id: 42,
     as_of_snapshot: 7,
@@ -251,12 +273,29 @@ fn check_object(bundle :: RouteBundle) -> RoutePlan!String do
   end
 end
 
+fn check_section5(bundle :: RouteBundle) -> Unit!String do
+  let body = """"body":"order ord_8f2a paid 1999 in 212ms""""
+  let site = resolved(bundle, "r1", body <> ""","callsite":{"file":"src/orders.ts","line":24}""")?
+  let prefix = resolved(bundle, "r1", body)?
+  let trailing = resolved(bundle, "r1", """"body":"order ord_8f2a paid 1999 in 212ms extra"""")?
+  case (site, prefix, trailing) do
+    (CallsiteHit(33, Some("33"), site_captures), PrefixHit(51, prefix_captures), MineUnknown) ->
+      let expected = [("ord_8f2a", 6, 14), ("1999", 20, 24), ("212", 28, 31)]
+      let spans = fn captures -> List.map(captures,
+        fn capture -> (capture.text, capture.start, capture.stop) end) end
+      check(spans(site_captures) == expected && spans(prefix_captures) == expected,
+        "section 5 order captures or byte offsets differ between routes")
+    _ -> Err("section 5 order did not resolve through both text routes")
+  end
+end
+
 fn verify() -> String!String do
   let bundle = bundle()?
   let edge = check_edge(bundle)?
   let (sdk, registration) = check_sdk(bundle)?
   let site = check_callsite(bundle)?
   let object = check_object(bundle)?
+  check_section5(bundle)?
   let prefix = resolved(bundle, "r1", """"body":"order 42 paid"""")?
   let miss = resolved(bundle, "r1", """"body":"order far paid"""")?
   case (prefix, miss) do

@@ -2,3 +2,6 @@
 name = "bind-matcher"
 version = "0.1.0"
 description = "Bind's text template prefix tree"
+
+[dependencies]
+bind-parser = { path = "../parser" }

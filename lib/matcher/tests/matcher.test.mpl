@@ -115,6 +115,7 @@ test("UUID, IPv4, IPv6, and all supported timestamp forms bind original text") d
     "ff:192.0.2.1::",
     "Nov,26 14:38:27",
     "Nov 32 14:38:27",
+    "2026-02-30",
     "2026-13-26T14:38:27Z"
   ] do
     expect_miss(trie, value)
@@ -220,6 +221,58 @@ test("capture spans identify repeated values by their byte offsets") do
   end
 end
 
+test("literal and wildcard edges can meet inside a token without erasing separators") do
+  let trie = Matcher.empty_trie()
+    |> insert(1,
+      [
+        Step.Literal("order "),
+        Step.Wildcard(HoleClass.Word),
+        Step.Literal(" paid "),
+        Step.Wildcard(HoleClass.Integer),
+        Step.Literal(" in "),
+        Step.Wildcard(HoleClass.Integer),
+        Step.Literal("ms")
+      ])
+    |> insert(2, [Step.Literal("user:"), Step.Wildcard(HoleClass.Word)])
+    |> insert(3, [Step.Literal("⏱["), Step.Wildcard(HoleClass.Integer), Step.Literal("]")])
+    |> insert(4, [Step.Literal("state "), Step.Wildcard(HoleClass.Word), Step.Literal(".")])
+    |> insert(5, [Step.Literal("payload["), Step.Wildcard(HoleClass.JsonValue), Step.Literal("]")])
+    |> insert(6, [Step.Literal("split "), Step.Wildcard(HoleClass.Word), Step.Literal(":ok end")])
+  expect_hit(trie, "order ord_8f2a paid 1999 in 212ms", 1, ["ord_8f2a", "1999", "212"])
+  expect_hit(trie, "user:é😺", 2, ["é😺"])
+  expect_hit(trie, "⏱[-42]", 3, ["-42"])
+  expect_hit(trie, "⏱[<secret:jwt>]", 3, ["<secret:jwt>"])
+  expect_hit(trie, "state valid.", 4, ["valid"])
+  expect_hit(trie, "payload[[\"深\", \"valid\"]]", 5, ["[\"深\", \"valid\"]"])
+  expect_hit(trie, "split café:ok=end", 6, ["café"])
+  for line in [
+    "orderord_8f2a paid 1999 in 212ms",
+    "order ord_8f2apaid 1999 in 212ms",
+    "order ord_8f2a paid1999 in 212ms",
+    "useré😺",
+    "⏱[-42}",
+    "split café:okend"
+  ] do
+    expect_miss(trie, line)
+  end
+end
+
+test("time prefers a complete longer timestamp and falls back to a matching date") do
+  let time = Step.Wildcard(HoleClass.Time)
+  let word = Step.Wildcard(HoleClass.Word)
+  let trie = Matcher.empty_trie()
+    |> insert(1, [time, word, Step.Wildcard(HoleClass.Rest)])
+  expect_hit(trie,
+    "2026-11-26 14:38:27+02:30 café detail",
+    1,
+    ["2026-11-26 14:38:27+02:30", "café", "detail"])
+  expect_hit(trie, "2026-11-26 14:38:27+02:30", 1, ["2026-11-26", "14:38:27+02:30", ""])
+  let more_literals = insert(trie, 2, [time, Step.Literal(" 14:38:27+02:30 detail")])
+  expect_hit(more_literals, "2026-11-26 14:38:27+02:30 detail", 2, ["2026-11-26"])
+  let fraction_suffix = insert(Matcher.empty_trie(), 3, [time, Step.Literal(".123Z")])
+  expect_hit(fraction_suffix, "2026-11-26T14:38:27.123Z", 3, ["2026-11-26T14:38:27"])
+end
+
 test("later until anchors can win with more literals and repeated anchors can miss") do
   let trie = Matcher.empty_trie()
     |> insert(10,
@@ -239,6 +292,23 @@ test("later until anchors can win with more literals and repeated anchors can mi
     for _ in 0..32 do
       ""
     end)
+end
+
+test("until can bind a joined delimiter within its eight-token limit") do
+  let trie = Matcher.empty_trie()
+    |> insert(1, [Step.Literal("msg["), Step.Wildcard(HoleClass.Until), Step.Literal("]")])
+  expect_hit(trie, "msg[日本, 🐈]", 1, ["日本, 🐈"])
+  expect_hit(trie, "msg[]", 1, [""])
+  expect_hit(trie, "msg[a b c d e f g h]", 1, ["a b c d e f g h"])
+  expect_miss(trie, "msg[a b c d e f g h i]")
+end
+
+test("overlapping joined anchors preserve the earliest successful capture split") do
+  let until = Step.Wildcard(HoleClass.Until)
+  let shape = [until, Step.Literal("a"), until, Step.Literal("a"), until, Step.Literal("z")]
+  let trie = insert(Matcher.empty_trie(), 1, shape)
+  expect_miss(trie, String.repeat("a", 1024))
+  expect_hit(trie, "αaaaßz", 1, ["α", "", "aß"])
 end
 
 test("the byte cap accepts dense and long records and reports oversized input") do
