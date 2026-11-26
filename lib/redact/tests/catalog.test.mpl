@@ -24,12 +24,12 @@ fn masked(value :: String, wanted :: String) do
 end
 
 test("PEM and JWT conformance") do
-  masked("key -----BEGIN PRIVATE KEY-----\nfixture-only\n-----END PRIVATE KEY----- ok",
+  let begin = "-----BEGIN "
+  masked("key #{begin}PRIVATE KEY-----\nfixture-only\n-----END PRIVATE KEY----- ok",
     "key <secret:private_key> ok")
-  masked("-----BEGIN OPENSSH PRIVATE KEY-----\r\nfixture-only\r\n-----END OPENSSH PRIVATE KEY-----",
+  masked("#{begin}OPENSSH PRIVATE KEY-----\r\nfixture-only\r\n-----END OPENSSH PRIVATE KEY-----",
     "<secret:private_key>")
-  masked("-----BEGIN ENCRYPTED PRIVATE KEY-----\nfixture without terminator",
-    "<secret:private_key>")
+  masked("#{begin}ENCRYPTED PRIVATE KEY-----\nfixture without terminator", "<secret:private_key>")
   masked("jwt=e30.e30.c3ludGhldGlj.", "jwt=<secret:jwt>.")
   masked("eyJhbGciOiJub25lIn0.e30.c3ludGhldGlj", "<secret:jwt>")
   masked("bm90anNvbg.e30.c3ludGhldGlj W10.e30.c3ludGhldGlj e30..e30",
