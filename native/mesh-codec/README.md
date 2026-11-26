@@ -1,12 +1,14 @@
 # mesh-codec
 
-`Bindings.Codec` exports two Mesh ABI 1 functions backed by a Rust static
-archive and a vendored copy of zstd.
+`Bindings.Codec` exports Mesh ABI 1 functions for zstd and gzip backed by a
+Rust static archive.
 
 | Function | Contract |
 | --- | --- |
 | `zstd_encode(input :: Bytes) -> Bytes!String` | Writes one zstd frame at level 3. Input can be empty or up to 16 MiB. |
 | `zstd_decode(input :: Bytes, max_output_bytes :: Int) -> Bytes!String` | Decodes a zstd stream, including concatenated frames. The inclusive output limit is 0 through 16 MiB. Each frame must fit a 16 MiB decoder window. |
+| `gzip_encode(input :: Bytes) -> Bytes!String` | Writes one gzip member at level 3. Input can be empty or up to 16 MiB. |
+| `gzip_decode(input :: Bytes, max_output_bytes :: Int) -> Bytes!String` | Decodes one or more concatenated gzip members. The inclusive output limit is 0 through 16 MiB across the entire stream. |
 
 `ZSTD_OUTPUT_TOO_LARGE` means the decoded stream exceeds the caller's limit.
 `ZSTD_INVALID_LIMIT` means the caller supplied a limit outside the supported
@@ -14,12 +16,20 @@ range. Empty wire input, malformed or truncated streams, and unsupported
 frames return `ZSTD_DECODE_FAILED`. An oversized encode input returns
 `ZSTD_INPUT_TOO_LARGE`. An encoder failure returns `ZSTD_ENCODE_FAILED`.
 
+`gzip_decode` returns `GZIP_OUTPUT_TOO_LARGE` if the stream exceeds the limit
+and `GZIP_INVALID_LIMIT` if the limit is outside the supported range. It
+returns `GZIP_DECODE_FAILED` for empty wire input, malformed or truncated
+members, checksum failures, and trailing garbage. A valid empty gzip member
+decodes with a zero limit. `gzip_encode` returns `GZIP_INPUT_TOO_LARGE` for an
+oversized input and `GZIP_ENCODE_FAILED` for an encoder failure.
+
 ## Build and run the package test
 
 Run these commands from the Bind checkout with Rust, Cargo, a C compiler, and
 the pinned Mesh compiler and test runtime on the host.
 
 ```sh
+cargo test --locked --manifest-path native/mesh-codec/Cargo.toml
 native/mesh-codec/build-native.sh
 meshc test native/mesh-codec/tests/codec.test.mpl
 ```
