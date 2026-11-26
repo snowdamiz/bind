@@ -23,6 +23,9 @@ pub type ParserCapture do
   CapturedText(String)
   CapturedJson(String, JsonValue)
   CapturedValue(JsonValue)
+  CapturedInteger(String)
+  CapturedFloat(String)
+  InnerEdgeCapture
 end
 
 pub type ParserHoleClass do
@@ -200,14 +203,21 @@ fn tag_category(src :: ScanInput, start :: Int, stop :: Int) -> RedactionToken d
   end
 end
 
-pub fn token_prefix(src :: ScanInput, at :: Int) -> (Int, RedactionToken) do
+fn token_kind_end(src :: ScanInput, at :: Int) -> Int do
   if byte(src, at) != 60 || !lower_alpha(byte(src, at + 1)) do
-    return (at, NoToken)
+    return at
   end
-  let kind_end = scan_while(src,
+  scan_while(src,
     at + 2,
     src.size,
     fn c -> lower_alpha(c) || digit(c) || c == 95 end)
+end
+
+pub fn token_prefix(src :: ScanInput, at :: Int) -> (Int, RedactionToken) do
+  let kind_end = token_kind_end(src, at)
+  if kind_end == at do
+    return (at, NoToken)
+  end
   let kind = case slice(src, at + 1, kind_end) do
     Ok(text) -> text
     Err(_) -> return (at, NoToken)
@@ -232,6 +242,61 @@ pub fn token_prefix(src :: ScanInput, at :: Int) -> (Int, RedactionToken) do
   end
 end
 
+fn inner_edge_end(src :: ScanInput, at :: Int) -> Int do
+  let kind_end = token_kind_end(src, at)
+  let digest = kind_end + 2
+  let end_of_digest = digest + 64
+  if kind_end > at && byte(src, kind_end) == 58 && byte(src, kind_end + 1) == 126
+    && byte(src, end_of_digest) == 62
+    && scan_while(src, digest, end_of_digest, lower_hex) == end_of_digest do
+    end_of_digest + 1
+  else
+    at
+  end
+end
+
+# The label grammar includes custom hash kinds. Labels cannot contain '<',
+# so probing each candidate start scans at most one label per input byte.
+pub fn next_inner_edge(src :: ScanInput, offset :: Int, capture_start :: Int) -> (Int, Int) do
+  for at in offset..src.size do
+    let stop = inner_edge_end(src, at)
+    if stop > at && stop > capture_start do
+      return (at, stop)
+    end
+  end
+  (src.size, src.size)
+end
+
+pub fn contains_inner_edge(text :: String) -> Bool do
+  if !String.contains(text, "<") do
+    return false
+  end
+  let src = scan_input(text)
+  let (start, _) = next_inner_edge(src, 0, 0)
+  start < src.size
+end
+
+pub fn json_contains_inner_edge(value :: JsonValue) -> Bool do
+  case value do
+    JsonString(text) -> contains_inner_edge(text)
+    JsonArray(values) ->
+      for entry in values do
+        if json_contains_inner_edge(entry) do
+          return true
+        end
+      end
+      false
+    JsonObject(members) ->
+      for (name, entry) in members do
+        if contains_inner_edge(name) || json_contains_inner_edge(entry) do
+          return true
+        end
+      end
+      false
+    _ -> false
+  end
+end
+
 pub fn token_category(text :: String) -> RedactionToken do
   if !String.starts_with(text, "<") || !String.ends_with(text, ">") do
     return NoToken
@@ -240,6 +305,8 @@ pub fn token_category(text :: String) -> RedactionToken do
   let (stop, category) = token_prefix(src, 0)
   if stop == src.size do
     category
+  else if inner_edge_end(src, 0) == src.size do
+    InnerEdgeTag
   else
     NoToken
   end
@@ -264,6 +331,15 @@ pub fn scan_hole(src :: ScanInput,
     _ -> ()
   end
   let (token, _) = token_prefix(src, at)
+  let token = case class do
+    Word -> token
+    _ ->
+      if token == at do
+        inner_edge_end(src, at)
+      else
+        token
+      end
+  end
   if token > at do
     let bounded = case following do
       Some((_, lit)) -> literal_at(src, token, lit)
@@ -310,7 +386,13 @@ pub fn scan_hole(src :: ScanInput,
       if stop <= at do
         return Err("hole did not match")
       end
-      text_capture(src, at, stop)
+      let text = slice(src, at, stop)?
+      let capture = case class do
+        IntegerHole -> CapturedInteger(text)
+        FloatHole -> CapturedFloat(text)
+        _ -> CapturedText(text)
+      end
+      Ok((stop, capture))
   end
 end
 

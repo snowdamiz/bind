@@ -10,6 +10,8 @@ from ParserRuntime.Cursor import (
 from ParserRuntime.Scan import (
   ParserCapture,
   RedactionToken,
+  contains_inner_edge,
+  json_contains_inner_edge,
   token_category
 )
 from ParserRuntime.Timestamp import calendar_time
@@ -450,7 +452,10 @@ fn hash_with_keys(text :: String, edge_bytes :: Bytes, server_bytes :: Bytes) ->
 end
 
 fn hashed(value :: FieldValue, kind :: String, context :: ParserContext) -> String!String do
-  let text = text_value(value)?
+  let text = case value do
+    IntValue(n) -> Int.to_string(n)
+    _ -> text_value(value)?
+  end
   let (edge, server) = Option.ok_or(context.hash_keys, "type_mismatch")?
   let tag = hash_with_keys(text, edge, server)?
   Ok("<" <> kind <> ":" <> tag <> ">")
@@ -568,6 +573,7 @@ fn transform_fields(current :: TransformValue,
       end
       case apply_transform(value, op, context) do
         Err(reason) -> ParseFailure(reason)
+        Ok(JsonField(raw)) when json_contains_inner_edge(raw) -> Redacted("<redacted>")
         Ok(next) -> transform_fields(next_value(current, next), target, tail, context)
       end
   end
@@ -602,6 +608,9 @@ fn parse_text_field(text :: String,
   pipeline :: List<Transform>,
   context :: ParserContext,
   structured :: Bool) -> FieldResult do
+  if contains_inner_edge(text) do
+    return Redacted("<redacted>")
+  end
   case token_category(text) do
     MaskMarker -> Redacted(text)
     InnerEdgeTag -> Redacted("<redacted>")
@@ -616,18 +625,53 @@ fn parse_text_field(text :: String,
   end
 end
 
+fn text_field(text :: String,
+  target :: FieldType,
+  pipeline :: List<Transform>,
+  context :: ParserContext) -> FieldResult do
+  let result = parse_text_field(text, target, pipeline, context, false)
+  case (result, List.length(pipeline) == 0) do
+    (ParseFailure("type_mismatch"), true) -> ParseFailure("cast_failed")
+    _ -> result
+  end
+end
+
+fn float_hole_field(text :: String,
+  target :: FieldType,
+  pipeline :: List<Transform>,
+  context :: ParserContext) -> FieldResult do
+  # Preserve the decimal lexeme for direct unix_s and string conversions.
+  # Int conversion can reuse the exact decimal conversion for JSON numbers.
+  let decimal = JsonField(JsonNumber(text))
+  if List.length(pipeline) == 0 do
+    return case target do
+      IntType -> finish(convert(decimal, target, context, false))
+      _ -> text_field(text, target, pipeline, context)
+    end
+  end
+  case List.head(pipeline) do
+    Cast(IntType) -> transform_fields(OrdinaryValue(decimal), target, pipeline, context)
+    _ -> text_field(text, target, pipeline, context)
+  end
+end
+
 pub fn parse_field(capture :: ParserCapture,
   target :: FieldType,
   pipeline :: List<Transform>,
   context :: ParserContext) -> FieldResult do
   case capture do
-    CapturedText(text) ->
-      let result = parse_text_field(text, target, pipeline, context, false)
-      case (result, List.length(pipeline) == 0) do
-        (ParseFailure("type_mismatch"), true) -> ParseFailure("cast_failed")
-        _ -> result
+    InnerEdgeCapture -> Redacted("<redacted>")
+    CapturedText(text) -> text_field(text, target, pipeline, context)
+    CapturedInteger(text) ->
+      case strict_int(text) do
+        Ok(_) -> text_field(text, target, pipeline, context)
+        Err(reason) -> ParseFailure(reason)
       end
+    CapturedFloat(text) -> float_hole_field(text, target, pipeline, context)
     CapturedJson(text, raw) ->
+      if contains_inner_edge(text) || json_contains_inner_edge(raw) do
+        return Redacted("<redacted>")
+      end
       case target do
         StringType -> transform_fields(OrdinaryValue(StringValue(text)), target, pipeline, context)
         _ -> transform_fields(OrdinaryValue(JsonField(raw)), target, pipeline, context)
@@ -635,6 +679,11 @@ pub fn parse_field(capture :: ParserCapture,
     CapturedValue(JsonNull) -> Missing
     CapturedValue(JsonString(text)) -> parse_text_field(text, target, pipeline, context, true)
     CapturedValue(JsonBool(b)) -> structured_field(BoolValue(b), target, pipeline, context)
-    CapturedValue(raw) -> structured_field(JsonField(raw), target, pipeline, context)
+    CapturedValue(raw) ->
+      if json_contains_inner_edge(raw) do
+        Redacted("<redacted>")
+      else
+        structured_field(JsonField(raw), target, pipeline, context)
+      end
   end
 end
