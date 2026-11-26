@@ -57,6 +57,8 @@
     - "{{ clickhouse_data_dir }}/coordination"
     - "{{ clickhouse_data_dir }}/coordination/log"
     - "{{ clickhouse_data_dir }}/coordination/snapshots"
+    - "{{ clickhouse_data_dir }}/disks"
+    - "{{ clickhouse_data_dir }}/disks/cold"
     - "{{ clickhouse_data_dir }}/r2_cache"
 
 - name: Ensure ClickHouse config drop-in directories exist

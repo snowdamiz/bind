@@ -219,23 +219,104 @@ def validate_clickhouse_xml(name: str, rendered: str) -> None:
         assert root.find("http_port").attrib.get("remove") == "1"
         assert root.find("tcp_port").attrib.get("remove") == "1"
     elif name == "20-storage-policy.xml.j2":
+        data_path = root.find("path").text
+        for disk in root.findall("./storage_configuration/disks/*"):
+            disk_path = disk.find("path")
+            if disk_path is not None:
+                assert disk_path.text != data_path, (
+                    f"ClickHouse rejects custom disk '{disk.tag}' whose path equals <path> ({data_path})"
+                )
         policy = root.find("./storage_configuration/policies/hot_cold")
         assert policy is not None, "hot_cold storage policy is required for events DDL"
-        assert policy.find("./volumes/hot") is not None
-        assert policy.find("./volumes/cold") is not None
+        assert policy.find("./volumes/hot/disk").text == "default"
+        assert policy.find("./volumes/cold/disk") is not None
+    elif name == "30-keeper.xml.j2":
+        assert root.find("default_replica_path").text == "/clickhouse/tables/{shard}/{database}/{table}"
+        assert root.find("default_replica_name").text == "{replica}"
     elif name == "40-metrics.xml.j2":
         assert root.find("custom_settings_prefixes").text == "SQL_"
+        aci = root.find("access_control_improvements")
+        assert aci is not None, "access_control_improvements block is required in 40-metrics.xml.j2"
+        for flag in (
+            "throw_on_unmatched_row_policies",
+            "select_from_system_db_requires_grant",
+            "select_from_information_schema_requires_grant",
+            "readonly_restricts_set_role",
+        ):
+            assert aci.find(flag).text == "true", f"access_control_improvements.{flag} must be true"
         assert root.find("./prometheus/port").text == "9363"
     elif name == "50-access-profiles.xml.j2":
-        for prof_name in ("bind_chat", "bind_chat_long", "bind_dash", "bind_dash_long"):
+        # ClickHouse 26.3 rejects throw_on_unmatched_row_policies inside <profiles> (it belongs in config.d).
+        assert root.find(".//throw_on_unmatched_row_policies") is None, (
+            "throw_on_unmatched_row_policies must live in config.d <access_control_improvements>, not <profiles>"
+        )
+        expected_read_profiles = {
+            "bind_chat": ("10", "1000000000", "5000"),
+            "bind_chat_long": ("15", "1000000000", "5000"),
+            "bind_dash": ("5", "500000000", "10000"),
+            "bind_dash_long": ("15", "500000000", "10000"),
+        }
+        for prof_name, (max_time, max_rows, max_result) in expected_read_profiles.items():
             prof = root.find(f"./profiles/{prof_name}")
             assert prof is not None, f"Missing ClickHouse profile {prof_name}"
             assert prof.find("readonly").text == "0", f"{prof_name} must leave readonly=0 in profile (section 9)"
-            assert prof.find("throw_on_unmatched_row_policies").text == "1"
             assert prof.find("serialize_query_plan").text == "0"
-            assert prof.find("./constraints/throw_on_unmatched_row_policies/const") is not None
+            assert prof.find("max_execution_time").text == max_time
+            assert prof.find("max_rows_to_read").text == max_rows
+            assert prof.find("max_result_rows").text == max_result
+            assert prof.find("timeout_overflow_mode").text == "throw"
+            assert prof.find("./constraints/max_execution_time/const") is not None
+            assert prof.find("./constraints/serialize_query_plan/const") is not None
+        for sys_prof in ("bind_migrator", "bind_admin"):
+            prof = root.find(f"./profiles/{sys_prof}")
+            assert prof is not None and prof.find("readonly").text == "0"
         ops_prof = root.find("./profiles/ops_agent")
         assert ops_prof is not None and ops_prof.find("readonly").text == "1"
+
+
+def validate_clickhouse_sql(name: str, rendered: str) -> None:
+    if name == "init-roles.sql.j2":
+        lines = [
+            line.strip()
+            for line in rendered.splitlines()
+            if line.strip() and not line.lstrip().startswith("--")
+        ]
+        statements = "\n".join(lines)
+        assert "CREATE DATABASE IF NOT EXISTS bind ENGINE = Atomic;" in statements
+        assert "DROP QUOTA IF EXISTS bind_project_read_quota;" in statements
+        assert "CREATE ROLE IF NOT EXISTS bind_migrator_role SETTINGS PROFILE 'bind_migrator';" in statements
+        assert "GRANT ALL ON bind.* TO bind_migrator_role WITH GRANT OPTION;" in statements
+        assert "GRANT SELECT ON system.databases TO bind_migrator_role;" in statements
+        assert "GRANT CREATE ROLE, ALTER ROLE, SHOW ROLES ON *.* TO bind_migrator_role;" in statements
+        assert (
+            "GRANT CREATE SETTINGS PROFILE, ALTER SETTINGS PROFILE, SHOW SETTINGS PROFILES ON *.* TO bind_migrator_role;"
+            in statements
+        )
+        assert "GRANT CREATE QUOTA, ALTER QUOTA, SHOW QUOTAS ON *.* TO bind_migrator_role;" in statements
+        assert "GRANT ALL ON bind.* TO bind_admin_role;" in statements
+        assert "TO bind_admin_role WITH GRANT OPTION" not in statements
+        assert "CREATE ROLE IF NOT EXISTS ops_agent_role SETTINGS PROFILE 'ops_agent';" in statements
+        for stmt in lines:
+            for forbidden_prefix in (
+                "CREATE USER",
+                "CREATE QUOTA",
+                "CREATE SETTINGS PROFILE",
+                "CREATE ROW POLICY",
+            ):
+                assert not stmt.upper().startswith(forbidden_prefix), (
+                    f"init-roles.sql.j2 must not run {forbidden_prefix!r}: {stmt}"
+                )
+        for forbidden in (
+            "ACCESS MANAGEMENT",
+            "ROLE ADMIN",
+            "CREATE ROLE IF NOT EXISTS bind_chat_role",
+            "CREATE ROLE IF NOT EXISTS bind_chat_long_range_role",
+            "CREATE ROLE IF NOT EXISTS bind_dash_role",
+            "CREATE ROLE IF NOT EXISTS bind_dash_long_range_role",
+            "CREATE ROLE IF NOT EXISTS bind_backfill_role",
+            "CREATE ROLE IF NOT EXISTS bind_load_role",
+        ):
+            assert forbidden not in statements, f"init-roles.sql.j2 must not contain {forbidden!r}"
 
 
 def validate_postgres(name: str, rendered: str) -> None:
@@ -403,6 +484,8 @@ def main() -> int:
                     validate_envoy(rendered)
                 elif role_name == "clickhouse" and tpl.name.endswith(".xml.j2"):
                     validate_clickhouse_xml(tpl.name, rendered)
+                elif role_name == "clickhouse" and tpl.name.endswith(".sql.j2"):
+                    validate_clickhouse_sql(tpl.name, rendered)
                 elif role_name == "postgres":
                     validate_postgres(tpl.name, rendered)
                 elif role_name == "firewall" and tpl.name == "nftables.conf.j2":

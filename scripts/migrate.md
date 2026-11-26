@@ -3,12 +3,14 @@
 Run `./scripts/migrate` with Python 3 and `psql` on `PATH`. Point the command at existing databases with roles that can run the migration SQL and write the migration history. Set `DATABASE_URL` to a libpq PostgreSQL URI and `CLICKHOUSE_URL` to a direct HTTP or HTTPS endpoint on one ClickHouse server.
 
 ```sh
-export DATABASE_URL='postgresql://bind@127.0.0.1:5432/bind'
+export DATABASE_URL='postgresql://bind_migrator@127.0.0.1:5432/bind'
 export CLICKHOUSE_URL='http://127.0.0.1:8123/'
 export CLICKHOUSE_DATABASE=bind
-export CLICKHOUSE_USER=bind
+export CLICKHOUSE_USER=bind_migrator
 ./scripts/migrate
 ```
+
+In staging and production, run ClickHouse migrations as `bind_migrator` (`DEFAULT ROLE bind_migrator_role`, provisioned by `infra/config/roles/clickhouse/templates/init-roles.sql.j2`), not `bind_admin` or any runtime service user. Local development (`make migrate`) uses the local bootstrap user configured in `infra/local/`.
 
 `psql` accepts the URI as its database argument. A password-free URI can use a libpq password file such as one supplied with `PGPASSFILE`. Set `CLICKHOUSE_PASSWORD` when the ClickHouse user requires a password. `CLICKHOUSE_DATABASE` and `CLICKHOUSE_USER` each default to `default`. Put ClickHouse credentials and database name in the environment variables shown above. The endpoint uses a 120-second socket timeout.
 
@@ -34,4 +36,5 @@ If ClickHouse returns a SQL error, the runner releases the lock and keeps the `s
 
 ## Check migrations locally
 
-Run `python3 tests/migrations/verify.py` with Docker, Git, and `psql` available. The fixture runs PostgreSQL 18 and ClickHouse 26.3.72.6 on ephemeral loopback ports and removes its own containers when done. It verifies PostgreSQL reversal by executing the paired down files in reverse order inside a test transaction, checking the removed objects, and rolling back the test transaction.
+- Run `python3 tests/migrations/verify.py` with Docker, Git, and `psql` available. The fixture runs PostgreSQL 18 and ClickHouse 26.3.72.6 on ephemeral loopback ports and removes its own containers when done. It verifies PostgreSQL reversal by executing the paired down files in reverse order inside a test transaction, checking the removed objects, and rolling back the test transaction.
+- Run `python3 tests/migrations/verify_clickhouse_deployment.py` to verify the staged ClickHouse `26.3.72.6` deployment role separation (`bind_migrator` vs `bind_admin` vs least-privilege runtime users, clean apply + no-op replay via `scripts/migrate`, short-range and long-range profiles, restrictive tenant row policies, and `bind_project_quota`) against the rendered Ansible templates without XML `access_management=1`.
