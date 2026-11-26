@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import socket
 import subprocess
 import sys
 import tempfile
@@ -54,6 +55,12 @@ class WriteFixture(Fixture):
 </clickhouse>
 """.strip())
             options += ("--mount", f"type=bind,source={config},target=/etc/clickhouse-server/config.d/layout.xml,readonly")
+        if alias == "ch-a":
+            # Pin the writer's endpoint for the stop/start recovery case.
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1", 0))
+                host_port = listener.getsockname()[1]
+            return super().container(alias, image, port, *options, host_port=host_port)
         return super().container(alias, image, port, *options)
 
     def connection(self, user="postgres"):

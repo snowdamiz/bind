@@ -23,3 +23,10 @@ uv run --script lib/loadwrite/tests/verify.py .build/load-write-dispatcher
 ```
 
 Use `--ddl-root /path/to/db/migrations/clickhouse` when the T1.1.3 table migrations are in a sibling worktree.
+
+The compiled dispatcher passed this fixture with PostgreSQL 18.7, ClickHouse
+26.3.72.6, and Keeper. It recovered 40 expected records once per table across
+20 daily log partitions and the corresponding event partitions. Duplicate or
+misplaced rows kept the shard blocked. The restart check revoked the old
+credential, restarted the same replica at its pinned endpoint, and repaired
+only the missing rows under the new credential.

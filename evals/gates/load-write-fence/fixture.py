@@ -123,10 +123,11 @@ class Fixture:
         docker("network", "create", "--label", "bind.gate=load-write-fence", self.prefix)
         stack.callback(docker, "network", "rm", self.prefix)
 
-    def container(self, alias, image, port, *options):
+    def container(self, alias, image, port, *options, host_port=None):
         name = f"{self.prefix}-{alias}"
+        binding = f"127.0.0.1:{host_port or ''}:{port}"
         docker("create", "--name", name, "--hostname", alias, "--network", self.prefix,
-               "--network-alias", alias, "--publish", f"127.0.0.1::{port}",
+               "--network-alias", alias, "--publish", binding,
                "--label", "bind.gate=load-write-fence", *options, image, timeout=180)
         self.stack.callback(docker, "rm", "--force", "--volumes", name, timeout=90)
         docker("start", name)
