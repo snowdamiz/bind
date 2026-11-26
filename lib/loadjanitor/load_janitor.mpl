@@ -1,5 +1,5 @@
 from LoadMeta import LoaderLease, SegmentClaim
-from LoadSlot import SourceSlot, read_source, store_identity
+from JanitorSlot import SourceSlot, read_source, store_identity
 from ObjectStore import ObjectStore
 from Segment import IndexedRecord, decode_segment
 from StreamFence import Retirement, retire_verified_settled_slot
@@ -122,6 +122,9 @@ fn retire_candidate(conn :: borrow PgConn,
         return Ok(JanitorResult.Retained)
       end
   end
+  if Process.shutdown_requested() do
+    return Ok(JanitorResult.Retained)
+  end
   let attempt = case Crypto.random_bytes(32) do
     Ok(bytes) -> Bytes.to_hex(bytes)
     Err(_) -> return Err("cannot create retirement admission identity")
@@ -169,6 +172,47 @@ pub fn retire_segment(database_url :: String,
   end
   let conn = Pg.connect(database_url)?
   let outcome = retire_on_connection(conn, store, secret, lease, ordinal)
+  Pg.close(conn)
+  outcome
+end
+
+fn sweep_candidates(conn :: borrow PgConn,
+  store :: ObjectStore,
+  secret :: borrow SecretBytes,
+  lease :: LoaderLease,
+  rows :: List<Candidate>,
+  cursor :: Int,
+  deadline_ns :: Int) -> Int do
+  if Process.shutdown_requested() || Monotonic.now_nanos() >= deadline_ns do
+    return cursor
+  end
+  case rows do
+    [] -> cursor
+    row :: rest ->
+      case retire_candidate(conn, store, secret, lease, row) do
+        Ok(_) -> ()
+        Err(reason) ->
+          io_eprintln("loader: shard #{lease.shard_id}: retire ordinal #{row.ordinal}: #{reason}")
+      end
+      sweep_candidates(conn, store, secret, lease, rest, row.ordinal, deadline_ns)
+  end
+end
+
+## Return the scan cursor even when an individual payload is retained or fails.
+## Admission runs in autocommit and is durable before the conditional PUT.
+pub fn sweep_retirements(database_url :: String,
+  store :: ObjectStore,
+  secret :: borrow SecretBytes,
+  lease :: LoaderLease,
+  cursor :: Int) -> Int!String do
+  let conn = Pg.connect(database_url)?
+  let outcome = case candidates(conn, store, lease, cursor, 16) do
+    Ok([]) -> Ok(0)
+    Ok(rows) ->
+      let deadline_ns = Monotonic.now_nanos() + 2_000_000_000
+      Ok(sweep_candidates(conn, store, secret, lease, rows, cursor, deadline_ns))
+    Err(reason) -> Err("could not list retirement candidates: #{reason}")
+  end
   Pg.close(conn)
   outcome
 end
