@@ -22,6 +22,8 @@ pub struct PublishedParser do
   spec_source :: String
   spec :: ParserSpec
   fields :: List<StorageField>
+  has_protected_fields :: Bool
+  requires_hash_keys :: Bool
 end
 
 pub struct PublishedTemplate do
@@ -251,6 +253,14 @@ fn canonical_pattern(value :: JsonValue) -> JsonValue do
   end
 end
 
+fn uses_hash(field :: JsonValue) -> Bool do
+  case property(field, "transforms") do
+    Some(JsonArray(ops)) ->
+      List.any(ops, fn op -> property(op, "op") == Some(JsonString("hash")) end)
+    _ -> false
+  end
+end
+
 fn compile_entry(state :: Compilation, raw :: String, storage :: JsonValue) -> Compilation!String do
   exact_members(storage, ["template_id", "event_type_id", "parser_version",
     "template_storage_id", "event_type_storage_id", "fields"], "storage parser")?
@@ -285,7 +295,9 @@ fn compile_entry(state :: Compilation, raw :: String, storage :: JsonValue) -> C
     valid_from_commit: draft.release_commit,
     spec_source: raw,
     spec: draft.mesh,
-    fields: fields
+    fields: fields,
+    has_protected_fields: List.any(fields, fn field -> field.pii != "none" end),
+    requires_hash_keys: List.any(declarations, uses_hash)
   }
 
   let matcher = state.matcher

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Verify the compiled loader projection through the canonical ClickHouse tables."""
 
+from contextlib import contextmanager
 from copy import deepcopy
 import hmac
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 from tempfile import TemporaryDirectory
 import time
@@ -104,18 +106,21 @@ def checked(result):
     return result.stdout
 
 
-def project(binary, directory, bundle, record, name, *, version=VERSION, pin=PIN, hash_keys=False, error=None):
+def project(binary, directory, bundle, record, name, *, version=VERSION, pin=PIN, hash_keys=False,
+            error=None, loader_url=""):
     bundle_path = directory / "bundle.json"
     record_path = directory / "record.json"
-    bundle_path.write_text(compact(bundle))
+    if bundle is not None:
+        bundle_path.write_text(compact(bundle))
     record_path.write_text(compact(record))
     prefix = directory / name
     result = run(binary, bundle_path, record_path, prefix, str(version), str(pin),
-                 "hash-keys" if hash_keys else "default")
+                 "hash-keys" if hash_keys else "default",
+                 env={**os.environ, "BIND_REGISTRY_TEST_LOADER_PG": loader_url})
     logs = prefix.with_suffix(".logs")
     events = prefix.with_suffix(".events")
     if error:
-        assert result.returncode == 1 and result.stderr.strip() == error, result
+        assert result.returncode == 1 and result.stderr.strip().endswith(error), result
         assert not logs.exists() and not events.exists()
         return
     checked(result)
@@ -146,7 +151,8 @@ def verify_projection(binary, directory, bundle, record):
     args_spec.update(source={"kind": "sdk_template"}, match={"kind": "args", "strings": parts},
                      tests=[{"args": ["NEW"], "expect": {"old_label": "new"}}])
     args_spec["fields"][0]["from"] = {"arg": 0}
-    args_bundle["specs"][0] = compact(args_spec)
+    args_bundle["specs"] = [compact(args_spec)]
+    args_bundle["storage"]["parsers"] = args_bundle["storage"]["parsers"][:1]
     args_record = {key: value for key, value in record.items() if key != "body"}
     args_record["tpl"] = {"strings": parts, "args": ["NEW"]}
     args_log, args_event = project(binary, directory, args_bundle, args_record, "args", version=1)
@@ -163,29 +169,29 @@ def verify_projection(binary, directory, bundle, record):
     project(binary, directory, bundle, record, "wrong_version", version=2,
             error="selected parser is absent from the pinned bundle")
     project(binary, directory, {"specs": bundle["specs"]}, record, "legacy",
-            error="registry bundle is missing storage metadata")
+            error="legacy specs-only registry bundle lacks pinned storage authority")
     edge = {"template": "tpl_Purchase", "parser_version": 1, "fields": {"label": "edge"}}
     project(binary, directory, bundle, dict(record, edge=edge), "edge",
             error="edge record requires a separate projection route")
 
     metadata_errors = {
-        "parser_version": (2, "published parser identity differs from its spec"),
-        "template_storage_id": ("9223372036854775808", "invalid registry storage ID"),
+        "parser_version": (2, "storage parser template or version differs from parser declaration"),
+        "template_storage_id": ("9223372036854775808", "out of range template_storage_id decimal ID"),
         "event_type_storage_id": (EVENT, "expected string"),
-        "template_id": ("tpl_Unrelated", "published parser identity differs from its spec"),
+        "template_id": ("tpl_Unrelated", "storage parser template or version differs from parser declaration"),
     }
     for key, (value, error) in metadata_errors.items():
         invalid = deepcopy(bundle)
         invalid["storage"]["parsers"][1][key] = value
         project(binary, directory, invalid, record, key, error=error)
     for key, value, error in (
-        ("type", "int", "published field ID or type differs from its spec"),
-        ("field_id", "fld_Unrelated", "published field ID or type differs from its spec"),
-        ("slot", "s09", "invalid published field slot or PII class"),
-        ("slot", "f13", "invalid published field slot or PII class"),
-        ("slot", "f02", "published parser repeats a field ID or a typed slot"),
-        ("slot", "rec_seq", "invalid published field slot or PII class"),
-        ("pii", "unknown", "invalid published field slot or PII class"),
+        ("type", "int", "ordered storage field ID or type differs from parser declaration"),
+        ("field_id", "fld_Unrelated", "ordered storage field ID or type differs from parser declaration"),
+        ("slot", "s09", "invalid slot for storage field fld_ratio"),
+        ("slot", "f13", "invalid slot for storage field fld_ratio"),
+        ("slot", "f02", "conflicting field IDs for slot f02"),
+        ("slot", "rec_seq", "invalid slot for storage field fld_ratio"),
+        ("pii", "unknown", "invalid publication PII class for storage field fld_ratio"),
     ):
         invalid = deepcopy(bundle)
         invalid["storage"]["parsers"][1]["fields"][5][key] = value
@@ -221,8 +227,8 @@ def verify_projection(binary, directory, bundle, record):
     return logs, events
 
 
-def verify_clickhouse(bundle, record, logs, events):
-    started = time.monotonic()
+@contextmanager
+def clickhouse_rows(logs, events):
     config = ROOT / "infra/local/clickhouse/config.d/bind-local.xml"
     container = checked(run("docker", "run", "--rm", "--detach", "--network", "none",
                             "--mount", f"type=bind,source={config},target=/etc/clickhouse-server/config.d/bind.xml,readonly",
@@ -242,7 +248,14 @@ def verify_clickhouse(bundle, record, logs, events):
             checked(client((MIGRATIONS / f"2026112600000{number}_create_{table}.sql").read_text()))
             checked(client(f"INSERT INTO {table} SETTINGS input_format_skip_unknown_fields = 0, "
                            "input_format_allow_errors_num = 0 FORMAT JSONEachRow", rows))
+        yield client
+    finally:
+        checked(run("docker", "rm", "--force", container))
 
+
+def verify_clickhouse(bundle, record, logs, events):
+    started = time.monotonic()
+    with clickhouse_rows(logs, events) as client:
         selected = checked(client("""
             SELECT e.project_id, e.event_id, e.template_id, e.parser_version,
                    e.rec_seq, e.gen, e.edge, e.retention_days, e.env, e.service, e.release, e.severity,
@@ -289,9 +302,73 @@ def verify_clickhouse(bundle, record, logs, events):
             "Nullable(DateTime64(3, 'UTC'))", "String", "Nullable(Int64)", "Nullable(Float64)",
             "Nullable(Bool)", "Map(LowCardinality(String), String)",
         )
-    finally:
-        checked(run("docker", "rm", "--force", container))
     print(f"PASS canonical ClickHouse DDL, inserts and typed SELECT ({time.monotonic() - started:.2f}s including startup)")
+
+
+def verify_published(binary, work, record):
+    publisher = runpy.run_path(str(ROOT / "lib/registry/tests/verify.py"))
+    field = publisher["field"]
+    spec = publisher["spec"]
+    strings = ["buyer=", " account=", " count=", ""]
+    values = ["buyer_雪", "account-42", 17]
+    expected = dict(zip(("user_id", "org_id", "count"), values))
+    draft = spec("tpl_Purchase", {"kind": "args", "strings": strings}, [
+        {**field("user_id", "string", {"arg": 0}), "semantic": "id.actor", "entity": "actor"},
+        {**field("org_id", "string", {"arg": 1}), "semantic": "id.account", "entity": "account"},
+        field("count", "int", {"arg": 2}),
+    ], [{"args": values, "expect": expected}], source={"kind": "sdk_template"})
+    raw = json.dumps(draft, ensure_ascii=False, indent=2) + "\n"
+    other = spec("tpl_Other", {"kind": "text", "segments": [{"lit": "other event"}]}, [],
+                 [{"line": "other event", "expect": {}}])
+    hosted = {key: value for key, value in record.items() if key != "body"}
+    hosted.update(project_id=1, tpl={"strings": strings, "args": values})
+
+    with publisher["POSTGRES"](work) as db, publisher["clickhouse"](work) as url:
+        publisher["prepare"](db)
+        fixture = publisher["Fixture"](db, work, url)
+        fixture.register({**draft, "fields": draft["fields"][2:]}, slots={"fld_count": "i01"})
+        event_id = publisher["EVENT"]
+        db.query(f"""
+            INSERT INTO registry_entities (project_id, id, name)
+                VALUES (1, 'ent_Actor', 'actor'), (1, 'ent_Account', 'account');
+            INSERT INTO registry_fields (project_id, id, event_type_id, name, field_type, semantic, entity_id, slot)
+                VALUES (1, 'fld_userid', '{event_id}', 'user_id', 'string', 'id.actor', 'ent_Actor', 'actor'),
+                       (1, 'fld_orgid', '{event_id}', 'org_id', 'string', 'id.account', 'ent_Account', 'account');
+        """)
+        published = fixture.publish(draft, raw=raw)
+        fixture.register(other, project=2)
+        global_pin = fixture.publish(other, project=2)
+        assert global_pin > published
+        persisted = fixture.read(1, global_pin, bundle_version=published)
+        assert persisted == db.query("SELECT bundle::text FROM registry_project_snapshots WHERE project_id = 1")
+        assert json.loads(persisted)["specs"] == [raw]
+        options = {"version": 1, "loader_url": fixture.env["BIND_REGISTRY_TEST_LOADER_PG"]}
+        logs, events = project(binary, work, None, hosted, "published", pin=global_pin, **options)
+
+        db.query("UPDATE registry_fields SET pii_class = 'pseudonymous_id' "
+                 "WHERE project_id = 1 AND id = 'fld_userid'")
+        fixture.register(other)
+        protected_pin = fixture.publish(other)
+        project(binary, work, None, hosted, "protected_publish", pin=protected_pin,
+                error="requires stage 3", **options)
+        assert (logs, events) == project(binary, work, None, hosted, "published_replay", pin=global_pin, **options)
+
+    with clickhouse_rows(logs, events) as client:
+        selected = checked(client("""
+            SELECT e.project_id, e.template_id, e.event_id, e.parser_version, e.edge, e.rec_seq,
+                   e.actor AS user_id, e.account AS org_id, e.i01 AS count, toTypeName(e.i01) AS count_type,
+                   l.body, l.args, l.src
+            FROM events AS e INNER JOIN logs AS l
+              ON (e.project_id, e.rec_seq, e.template_id, e.event_id, e.parser_version)
+               = (l.project_id, l.rec_seq, l.template_id, l.event_id, l.parser_version)
+            SETTINGS output_format_json_quote_64bit_integers = 0 FORMAT JSONEachRow
+        """))
+        assert json.loads(selected) == {
+            "project_id": 1, "template_id": TEMPLATE, "event_id": EVENT, "parser_version": 1,
+            "edge": 0, "rec_seq": SEQUENCE, **expected, "count_type": "Nullable(Int64)",
+            "body": "buyer=buyer_雪 account=account-42 count=17", "args": compact(values), "src": 1,
+        }
+    print("PASS immutable Publisher/read_at body, published SDK route, typed rows, protected publication and replay")
 
 
 if __name__ == "__main__":
@@ -305,3 +382,4 @@ if __name__ == "__main__":
         print(f"PASS fixture compile ({time.monotonic() - start:.2f}s)")
         logs, events = verify_projection(binary, directory, bundle, record)
         verify_clickhouse(bundle, record, logs, events)
+        verify_published(binary, directory, record)

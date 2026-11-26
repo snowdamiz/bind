@@ -1,14 +1,23 @@
 from Matcher import empty_trie
+from PublishedMatcher import PublishedMatcher
 from RegistrySnapshot import BundleKey, ProjectSnapshot, current_version, read_at
 from Resolve import RouteBundle
 
 ## Compile every index using the immutable contents and any authority for this key.
 ## The returned bundle identifies the project publication. Acquisition sets the unit pin.
 pub type CompileBundle = Fun(BundleKey, String) -> RouteBundle!String
+pub type CompilePublishedBundle = Fun(BundleKey, String) -> PublishedMatcher!String
 
+type Compiler do
+  RoutesCompiler(CompileBundle)
+  PublishedCompiler(CompilePublishedBundle)
+end
+
+## Routes carry the global pin. The publication retains its original key version.
 pub struct PinnedMatcher do
   key :: Option<BundleKey>
   routes :: RouteBundle
+  published :: Option<PublishedMatcher>
 end
 
 pub struct RefreshFailure do
@@ -101,7 +110,7 @@ pub struct ProjectMatcher do
   project_id :: Int
   generation :: Int
   pool :: PoolHandle
-  compiler :: CompileBundle
+  compiler :: Compiler
   views :: Pid
   watcher :: Pid
 end
@@ -132,26 +141,30 @@ end
 
 fn prepare(snapshot :: ProjectSnapshot,
   cached :: Option<PinnedMatcher>,
-  compiler :: CompileBundle) -> PinnedMatcher!String do
+  compiler :: Compiler) -> PinnedMatcher!String do
   let global_pin = snapshot.as_of_snapshot
   case snapshot.bundle do
     Empty ->
-      Ok(PinnedMatcher { key: None, routes: empty_routes(snapshot.project_id, global_pin) })
+      Ok(PinnedMatcher { key: None, routes: empty_routes(snapshot.project_id, global_pin), published: None })
     Unchanged(key) ->
       case cached do
         Some(bundle) ->
-          Ok(PinnedMatcher {
-            key: Some(key),
-            routes: %{bundle.routes | as_of_snapshot: global_pin}
-          })
+          Ok(%{bundle | key: Some(key), routes: %{bundle.routes | as_of_snapshot: global_pin}})
         None -> Err("registry returned an unchanged bundle without cached routes")
       end
     Published(key, body) ->
-      let routes = compiler(key, body)?
+      let (routes, published) = case compiler do
+        RoutesCompiler(compile) -> (compile(key, body)?, None)
+        PublishedCompiler(compile) ->
+          let bundle = compile(key, body)?
+          (bundle.routes, Some(bundle))
+      end
       if routes.project_id != key.project_id || routes.as_of_snapshot != key.version do
         return Err("compiled routes identify a different registry publication")
       end
-      Ok(PinnedMatcher { key: Some(key), routes: %{routes | as_of_snapshot: global_pin} })
+      Ok(PinnedMatcher {
+        key: Some(key), routes: %{routes | as_of_snapshot: global_pin}, published: published
+      })
   end
 end
 
@@ -159,7 +172,7 @@ fn acquire(pool :: PoolHandle,
   project_id :: Int,
   global_pin :: Int,
   cached :: Option<PinnedMatcher>,
-  compiler :: CompileBundle) -> PinnedMatcher!String do
+  compiler :: Compiler) -> PinnedMatcher!String do
   case cached do
     Some(bundle) when bundle.routes.as_of_snapshot == global_pin -> Ok(bundle)
     _ ->
@@ -178,7 +191,7 @@ end
 fn observe(pool :: PoolHandle,
   project_id :: Int,
   ready :: Option<PinnedMatcher>,
-  compiler :: CompileBundle) -> MatcherStatus do
+  compiler :: Compiler) -> MatcherStatus do
   case current_version(pool) do
     Err(reason) ->
       MatcherStatus {
@@ -211,7 +224,7 @@ end
 fn watch(views :: Pid,
   pool :: PoolHandle,
   project_id :: Int,
-  compiler :: CompileBundle,
+  compiler :: Compiler,
   previous :: MatcherStatus) -> Unit do
   if !MatcherViews.is_stopping(views, project_id) do
     let status = observe(pool, project_id, previous.ready, compiler)
@@ -223,12 +236,10 @@ fn watch(views :: Pid,
   end
 end
 
-## Start one refresh worker for an authenticated project. The owner stops it
-## before closing the loader pool. The compiler can also run on replay.
-pub fn start(registry :: MatcherRegistry,
+fn start_worker(registry :: MatcherRegistry,
   pool :: PoolHandle,
   project_id :: Int,
-  compiler :: CompileBundle) -> ProjectMatcher!String do
+  compiler :: Compiler) -> ProjectMatcher!String do
   if project_id < 1 || project_id > 4294967295 do
     return Err("invalid matcher project")
   end
@@ -244,6 +255,22 @@ pub fn start(registry :: MatcherRegistry,
     views: views,
     watcher: watcher
   })
+end
+
+## Start a refresh worker that publishes routing indexes.
+pub fn start(registry :: MatcherRegistry,
+  pool :: PoolHandle,
+  project_id :: Int,
+  compiler :: CompileBundle) -> ProjectMatcher!String do
+  start_worker(registry, pool, project_id, RoutesCompiler(compiler))
+end
+
+## Start a refresh worker that also retains the published parsers for projection.
+pub fn start_published(registry :: MatcherRegistry,
+  pool :: PoolHandle,
+  project_id :: Int,
+  compiler :: CompilePublishedBundle) -> ProjectMatcher!String do
+  start_worker(registry, pool, project_id, PublishedCompiler(compiler))
 end
 
 pub fn read_status(matcher :: ProjectMatcher) -> MatcherStatus!String do

@@ -9,15 +9,16 @@ from ProjectMatcher import (
   ProjectMatcher,
   pin,
   start,
+  start_published,
   start_registry,
   read_status,
   stop
 )
-from PublishedMatcher import ReleaseSelection, compile_bundle, compile_routes, select_parser
+from PublishedMatcher import PublishedMatcher, ReleaseSelection, compile_bundle, compile_routes, select_parser
 from Record import RawRecord, decode_segment_record
 from RecordJson import parse_json_value
 from RegistrySnapshot import BundleKey, read_at
-from Resolve import RouteBundle, RoutePlan, plan_route
+from Resolve import RoutePlan, plan_route
 
 fn mark(name :: String) -> Unit!String do
   File.write(Env.get("BIND_MATCHER_SIGNALS", "") <> "/" <> name, "ready")
@@ -52,13 +53,13 @@ fn wait_signal(name :: String) -> Unit!String do
     "missing signal " <> name)
 end
 
-fn compile_paused(key :: BundleKey, body :: String) -> RouteBundle!String do
-  let routes = compile_routes(key, body)?
+fn compile_paused(key :: BundleKey, body :: String) -> PublishedMatcher!String do
+  let bundle = compile_bundle(key, body)?
   if key.project_id == 1 && key.version == 5 do
     mark("compiling")?
     wait_signal("allow_compile")?
   end
-  Ok(routes)
+  Ok(bundle)
 end
 
 fn body_at(loader :: PoolHandle, project :: Int, pin :: Int) -> (BundleKey, String)!String do
@@ -188,13 +189,14 @@ end
 fn exercise(loader :: PoolHandle) -> Unit!String do
   let compiler = compile_paused
   let registry = start_registry()
-  let matcher = start(registry, loader, 1, compiler)?
-  let other = start(registry, loader, 2, compiler)?
-  check(Result.is_err(start(registry, loader, 1, compiler)), "duplicate project watcher started")?
+  let matcher = start_published(registry, loader, 1, compiler)?
+  let other = start(registry, loader, 2, compile_routes)?
+  check(Result.is_err(start(registry, loader, 1, compile_routes)), "duplicate project watcher started")?
   let saved = read_saved_pin(loader)?
   check(saved == 4, "unit did not save the observed global pin")?
   let held = ready(matcher, saved, 3)?
   let other_bundle = ready(other, saved, 4)?
+  check(Option.is_none(other_bundle.published), "route-only matcher supplied published parsers")?
   let sdk_id = persisted_id(loader, 1, saved, "tpl_Args")?
   let object_id = persisted_id(loader, 1, saved, "tpl_Object")?
   let other_id = persisted_id(loader, 2, saved, "tpl_Prefix")?
@@ -206,7 +208,7 @@ fn exercise(loader :: PoolHandle) -> Unit!String do
   check(Result.is_err(plan_route(held.routes, saved, other_line, default_context())),
     "project one accepted a record from project two")?
   let empty = pin(matcher, 1)?
-  check(empty.routes.as_of_snapshot == 1 && Option.is_none(empty.key),
+  check(empty.routes.as_of_snapshot == 1 && Option.is_none(empty.key) && Option.is_none(empty.published),
     "empty pin lost its identity")?
   let records = [
     record(1, "\"tpl\":{\"strings\":[\"order \",\" paid\"],\"args\":[17]}")?,
@@ -257,6 +259,10 @@ fn exercise(loader :: PoolHandle) -> Unit!String do
   mark("new")?
   let unchanged = ready(matcher, 6, 5)?
   let _ = verify_routes(unchanged, records, new_ids)?
+  let publication = Option.ok_or(unchanged.published, "unchanged pin lost the compiled publication")?
+  let protected = select_parser(publication, sdk_id, UnknownRelease)?
+  check(publication.routes.as_of_snapshot == 5 && protected.has_protected_fields,
+    "global pin advance changed the project publication or its PII metadata")?
   mark("unchanged")?
   wait_for(fn do
       case read_status(matcher) do
@@ -278,8 +284,7 @@ fn exercise(loader :: PoolHandle) -> Unit!String do
   let recovered = ready(matcher, 8, 8)?
   let recovery_id = persisted_id(loader, 1, 8, "tpl_Recover")?
   let _ = verify_routes(recovered, records, [Some(sdk_id), Some(object_id), Some(prefix_id), Some(recovery_id)])?
-  let (current_key, current_body) = body_at(loader, 1, 8)?
-  let current = compile_bundle(current_key, current_body)?
+  let current = Option.ok_or(recovered.published, "recovery lost the published parsers")?
   let latest = select_parser(current, recovery_id, UnknownRelease)?
   let earlier = select_parser(current, recovery_id, KnownReleaseVersion(1))?
   check(latest.version == 2 && earlier.version == 1
@@ -298,7 +303,7 @@ fn exercise(loader :: PoolHandle) -> Unit!String do
   end
   let _ = verify_routes(held, records, old_ids)?
   stop(matcher)?
-  let restarted = start(registry, loader, 1, compiler)?
+  let restarted = start_published(registry, loader, 1, compiler)?
   let _ = ready(restarted, 8, 8)?
   check(Result.is_err(stop(matcher)), "stale matcher stopped its replacement")?
   check(Result.is_err(read_status(matcher)), "stale matcher acquired its replacement view")?
@@ -307,8 +312,7 @@ fn exercise(loader :: PoolHandle) -> Unit!String do
   check(replay.routes.as_of_snapshot == saved && key.version == 3,
     "replay changed the unit pin or key")?
   let _ = verify_routes(replay, records, old_ids)?
-  let (old_key, old_body) = body_at(loader, 1, saved)?
-  let historical = compile_bundle(old_key, old_body)?
+  let historical = Option.ok_or(replay.published, "historical pin lost the published parsers")?
   let old_parser = select_parser(historical, sdk_id, UnknownRelease)?
   check(old_parser.spec_source == sdk_parser.spec_source && List.head(old_parser.fields).pii == "none",
     "historical replay read a later field classification")?
