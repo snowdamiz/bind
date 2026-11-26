@@ -18,13 +18,13 @@ from ParserRuntime.Cursor import (
 from ParserRuntime.Address import ip_hole_end
 from ParserRuntime.Timestamp import time_hole_end
 
-pub type Capture do
+pub type ParserCapture do
   CapturedText(String)
   CapturedJson(String, JsonValue)
   CapturedValue(JsonValue)
 end
 
-pub type HoleClass do
+pub type ParserHoleClass do
   Word
   IntegerHole
   FloatHole
@@ -225,8 +225,8 @@ end
 
 pub fn scan_hole(src :: ScanInput,
   at :: Int,
-  class :: HoleClass,
-  next :: Option<String>) -> (Int, Capture)!String do
+  class :: ParserHoleClass,
+  next :: Option<String>) -> (Int, ParserCapture)!String do
   let token = token_end(src, at)
   let token_matches = case class do
     Rest -> token == src.size
@@ -274,8 +274,8 @@ end
 
 fn scan_scalar(src :: ScanInput,
   at :: Int,
-  class :: HoleClass,
-  next :: Option<String>) -> (Int, Capture)!String do
+  class :: ParserHoleClass,
+  next :: Option<String>) -> (Int, ParserCapture)!String do
   let stop = case class do
     Uuid -> uuid_end(src, at)
     TimeHole -> time_hole_end(src, at)

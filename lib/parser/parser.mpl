@@ -13,8 +13,8 @@ from ParserRuntime.Cursor import (
   scan_input
 )
 from ParserRuntime.Scan import (
-  Capture,
-  HoleClass,
+  ParserCapture,
+  ParserHoleClass,
   scan_hole
 )
 from ParserRuntime.Transform import (
@@ -51,7 +51,7 @@ end
 
 type Segment do
   Literal(ScanInput)
-  Hole(String, HoleClass, Option<String>)
+  Hole(String, ParserHoleClass, Option<String>)
 end
 
 type FieldSource do
@@ -78,7 +78,7 @@ pub struct ParserSpec do
   fields :: List<Field>
 end
 
-fn hole_class(name :: String) -> HoleClass!String do
+fn hole_class(name :: String) -> ParserHoleClass!String do
   case name do
     "word" -> Ok(Word)
     "int" -> Ok(IntegerHole)
@@ -309,7 +309,7 @@ end
 fn scan_segments(src :: ScanInput,
   at :: Int,
   segments :: List<Segment>,
-  bindings :: Map<String, Capture>) -> Map<String, Capture>!String do
+  bindings :: Map<String, ParserCapture>) -> Map<String, ParserCapture>!String do
   if List.length(segments) == 0 do
     if at == src.size do
       return Ok(bindings)
@@ -329,7 +329,7 @@ fn scan_segments(src :: ScanInput,
   end
 end
 
-fn match_text(line :: String, segments :: List<Segment>) -> Map<String, Capture>!String do
+fn match_text(line :: String, segments :: List<Segment>) -> Map<String, ParserCapture>!String do
   if Bytes.length(Bytes.from_utf8(line)) > 65536 do
     return Err("text exceeds 64 KiB")
   end
@@ -355,7 +355,7 @@ end
 
 fn match_object(object :: JsonValue,
   shape :: List<List<String>>,
-  message :: Option<(List<String>, List<Segment>)>) -> Map<String, Capture>!String do
+  message :: Option<(List<String>, List<Segment>)>) -> Map<String, ParserCapture>!String do
   if !bounded(object) do
     return Err("object exceeds 64 KiB")
   end
@@ -373,7 +373,7 @@ fn match_object(object :: JsonValue,
   end
 end
 
-fn match_args(tpl :: TemplateCapture, strings :: List<String>) -> Map<String, Capture>!String do
+fn match_args(tpl :: TemplateCapture, strings :: List<String>) -> Map<String, ParserCapture>!String do
   let n = List.length(strings)
   if List.length(tpl.strings) != n || List.length(tpl.args) != n - 1 do
     return Err("args count differs")
@@ -393,7 +393,7 @@ fn match_args(tpl :: TemplateCapture, strings :: List<String>) -> Map<String, Ca
   Ok(Map.new())
 end
 
-fn match_input(input :: ParserInput, pattern :: Pattern) -> Map<String, Capture>!String do
+fn match_input(input :: ParserInput, pattern :: Pattern) -> Map<String, ParserCapture>!String do
   case (input, pattern) do
     (TextInput(line), TextPattern(segments)) -> match_text(line, segments)
     (ObjectInput(object), ObjectPattern(shape, message)) -> match_object(object, shape, message)
@@ -404,7 +404,7 @@ end
 
 fn field_input(source :: FieldSource,
   input :: ParserInput,
-  holes :: Map<String, Capture>) -> Option<Capture> do
+  holes :: Map<String, ParserCapture>) -> Option<ParserCapture> do
   case (source, input) do
     (HoleSource(name), _) ->
       if Map.has_key(holes, name) do
