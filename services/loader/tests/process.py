@@ -6,7 +6,7 @@
 """Run the Mesh gateway, loader and dispatcher against disposable stores."""
 
 from argparse import ArgumentParser
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -95,6 +95,21 @@ def run(args):
                 "BIND_R2_ACCESS_KEY_ID": access,
                 "BIND_R2_SECRET_ACCESS_KEY": secret,
             }
+
+            @contextmanager
+            def retry_gateway():
+                port = INGEST.port()
+                directory = fixture.scratch / "retry"
+                directory.mkdir()
+                with GATEWAY["launch"](args.gateway, {
+                    **gateway_env,
+                    "HTTP_PORT": str(port),
+                    "BIND_GATEWAY_ID": "loader-process-retry",
+                }, directory):
+                    eventually("retry gateway key snapshot", lambda:
+                               INGEST.request(port, {}, key="unknown")[0] == 401)
+                    yield port
+
             with GATEWAY["launch"](args.gateway, {
                 **gateway_env,
                 "HTTP_PORT": str(gateway_port),
@@ -104,7 +119,7 @@ def run(args):
                            INGEST.request(gateway_port, {}, key="unknown")[0] == 401)
                 if args.api:
                     from install_progress import verify_install_progress
-                    verify_install_progress(args, fixture, gateway_port, aws, GATEWAY, WRITE)
+                    verify_install_progress(args, fixture, gateway_port, retry_gateway, aws, GATEWAY, WRITE)
                     return
                 batch = INGEST.payload(records=[{"ts": str(time.time_ns()), "severity": 9,
                                                 "body": {"message": "durable"}, "attrs": {"proof": "loader"}}])
@@ -146,16 +161,7 @@ def run(args):
                     """)
                     return next((entry for entry in units() if (entry[0],) in copies), None)
 
-                retry_port = INGEST.port()
-                retry_dir = fixture.scratch / "retry"
-                retry_dir.mkdir()
-                with GATEWAY["launch"](args.gateway, {
-                    **gateway_env,
-                    "HTTP_PORT": str(retry_port),
-                    "BIND_GATEWAY_ID": "loader-process-retry",
-                }, retry_dir):
-                    eventually("retry gateway key snapshot", lambda:
-                               INGEST.request(retry_port, {}, key="unknown")[0] == 401)
+                with retry_gateway() as retry_port:
                     INGEST.assert_status(INGEST.request(retry_port, batch), 200)
                     repeated = eventually("cross-node duplicate batch settles", repeated_unit)
                     assert repeated[1:] == (

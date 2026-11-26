@@ -53,7 +53,7 @@ def provision(fixture):
     return keys, cookies
 
 
-def verify_install_progress(args, fixture, gateway_port, aws, gateway, write):
+def verify_install_progress(args, fixture, gateway_port, retry_gateway, aws, gateway, write):
     ingest = gateway["ingest"]
     eventually = write["eventually"]
     (second_key, deleted_key), (first_cookie, second_cookie) = provision(fixture)
@@ -173,7 +173,8 @@ def verify_install_progress(args, fixture, gateway_port, aws, gateway, write):
             assert fixture.writer.sql("SELECT count() FROM logs WHERE project_id = 2") == "2"
             assert fixture.select("SELECT record_index FROM project_install_progress WHERE project_id = 2") == [(0,)]
             expect_idle(first, 0.2)
-            ingest.assert_status(ingest.request(gateway_port, batch), 200)
+            with retry_gateway() as retry_port:
+                ingest.assert_status(ingest.request(retry_port, batch), 200)
             eventually("batch replay is settled as a duplicate", lambda: fixture.select("""
                 SELECT 1 FROM loader_units WHERE settled_at IS NOT NULL AND drop_counts = '[3,0,0,0,0]'
             """))
