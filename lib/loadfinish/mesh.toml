@@ -1,0 +1,9 @@
+[package]
+name = "bind-loadfinish"
+version = "0.1.0"
+
+[dependencies]
+bind-loadmeta = { path = "../loadmeta" }
+bind-loadplan = { path = "../loadplan" }
+bind-record = { path = "../record" }
+bind-segment = { path = "../segment" }
