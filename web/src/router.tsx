@@ -8,6 +8,8 @@ import { NewProject } from "./pages/new.tsx";
 import { NotFound } from "./pages/not-found.tsx";
 import { LogsPage } from "./logs/logs-page.tsx";
 import { InstallPage } from "./onboarding/install-page.tsx";
+import { RegistryPage } from "./registry/registry-page.tsx";
+import { TemplatePage } from "./registry/template-page.tsx";
 import { AreaPage } from "./shell/area-page.tsx";
 import { ProjectLayout } from "./shell/project-layout.tsx";
 import { OrgIndex, ProjectIndex } from "./shell/redirects.tsx";
@@ -27,6 +29,8 @@ export const Router = createRouter({
         { path: "/", component: ProjectIndex },
         { path: "/onboarding/install", component: InstallPage },
         { path: "/logs", component: LogsPage },
+        { path: "/registry", component: RegistryPage },
+        { path: "/registry/templates/:template", component: TemplatePage },
         { path: "/:area/*rest", component: AreaPage, matchFilters: { area: AREA_SLUGS } },
       ],
     },

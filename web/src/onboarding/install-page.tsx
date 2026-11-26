@@ -8,7 +8,6 @@ import {
   Loading,
   Match,
   onCleanup,
-  onSettled,
   Show,
   Switch,
   useContext,
@@ -20,11 +19,9 @@ import type { Project } from "../api/session.ts";
 import { projectPath } from "../lib/paths.ts";
 import { severityLabel } from "../lib/severity.ts";
 import { useDocumentTitle } from "../lib/title.ts";
-import { ApiFailure } from "../api/client.ts";
-import { explainFailure } from "../pages/failure.tsx";
-import { SessionContext } from "../session/session.tsx";
+import { LoadFailure } from "../pages/failure.tsx";
 import { ProjectContext } from "../shell/project-context.ts";
-import { Button, buttonClass } from "../ui/button.tsx";
+import { buttonClass } from "../ui/button.tsx";
 import { CodeBlock } from "../ui/code-block.tsx";
 import { Icon } from "../ui/icon.tsx";
 import { Notice } from "../ui/notice.tsx";
@@ -65,7 +62,7 @@ export function InstallPage() {
         <h1 id="install-title">Install the SDK</h1>
         <p class={styles.lead}>Pick your stack, add the snippet, and run your app. A run on your laptop counts.</p>
       </header>
-      <Errored fallback={(error, reset) => <InstallFailure error={error()} onRetry={reset} />}>
+      <Errored fallback={(error, reset) => <LoadFailure error={error()} onRetry={reset} />}>
         <Loading fallback={<Spinner label="Loading the install steps" />}>
           <InstallBody
             project={project()}
@@ -293,27 +290,5 @@ function ShapeNote(props: { shape: RecordShape }) {
         </Match>
       </Switch>
     </p>
-  );
-}
-
-function InstallFailure(props: { error: unknown; onRetry: () => void }) {
-  const { reload } = useContext(SessionContext);
-  const explanation = createMemo(() => explainFailure(props.error));
-  onSettled(() => {
-    if (props.error instanceof ApiFailure && props.error.reason.kind === "status" && props.error.reason.status === 401) {
-      void reload().catch(() => undefined);
-    }
-  });
-  return (
-    <div class={styles.failure}>
-      <Notice tone="danger" title={explanation().title}>
-        {explanation().detail}
-      </Notice>
-      <div>
-        <Button variant="primary" onClick={() => props.onRetry()}>
-          Try again
-        </Button>
-      </div>
-    </div>
   );
 }

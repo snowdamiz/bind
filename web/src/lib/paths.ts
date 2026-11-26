@@ -18,3 +18,7 @@ export function loginPath(returnTo: string): string {
 export function installPath(project: ProjectRef): string {
   return `/${encodeURIComponent(project.org.slug)}/${encodeURIComponent(project.slug)}/onboarding/install`;
 }
+
+export function templatePath(project: ProjectRef, templateId: string): string {
+  return `${projectPath(project, "registry")}/templates/${encodeURIComponent(templateId)}`;
+}
