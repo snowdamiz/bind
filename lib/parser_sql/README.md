@@ -35,6 +35,20 @@ projections use the corresponding `String`, `Int64`, `Float64`, or
 missing value, drop, mask, or parse error. The detail holds the mask marker
 or parse error code.
 
+## Hash labels and replay
+
+Incoming scrub tokens use the catalog in [section 14](../../docs/plan/14-privacy-security-compliance.md).
+The SQL parser masks an unfinalized inner-edge tag with `<redacted>`.
+Within a transform pipeline, each generated hash carries its identity through
+an unchanged string cast, `lower`, or another `hash`. Text produced by other
+transforms goes through the normal HMAC step when it reaches `hash`.
+
+The public schema allows custom `hash.kind` and `mask.kind` labels, while the
+incoming scrub-token catalog is closed. On replay, SQL treats labels outside
+the catalog as ordinary text. The contract leaves open which custom labels
+qualify as incoming scrub tokens and how replay could identify generated tags
+if it receives only their text.
+
 ## Check conformance on local ClickHouse
 
 Point the test fixture to a loopback ClickHouse server. The fixture compiles
