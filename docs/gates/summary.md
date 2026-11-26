@@ -16,4 +16,4 @@ The Mesh checks use revision `61f423a8a32eff8ab929df84c10411b17e5ff088`.
 | T0.3.11 WebSocket | Local pass | The original 1,000 connections received 600 frames each through Envoy with zero drops or sequence errors. [WebSocket gate](websocket.md) |
 | T0.3.12 Cold volume | Pending | Run the R2 move, merge, read, delete, and restore checks before choosing a cold store. |
 
-The loader protocol model passed one million schedules, 25 named cases, and 16 negative controls. Live qualification still needs to prove stream closure on R2 and write fencing and partition recovery on ClickHouse. [Loader protocol evaluation](../../evals/loader-protocol/README.md)
+The loader protocol model passed one million schedules, 26 named cases, and 16 negative controls after the oracle fix for log expiry during backfill. Live R2 stream closure and ClickHouse writer fencing and partition recovery remain open. [Loader protocol evaluation](../../evals/loader-protocol/README.md)
