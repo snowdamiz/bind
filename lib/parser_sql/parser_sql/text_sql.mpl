@@ -1,6 +1,5 @@
 pub fn text_sql() -> String do
   """
-  (s -> extractGroups(s, '\\\\A(<[a-z][a-z0-9_]*(?::[!-;=?-~]+)?>)')[1]) AS bps_token_prefix,
   (bps_arg0 -> arrayMap(s -> extractGroups(s, '\\\\A("(?:(?:[^"\\\\\\\\]|\\\\\\\\(?s:.)))*"|\\'(?:(?:[^\\'\\\\\\\\]|\\\\\\\\(?s:.)))*\\')')[1], [bps_arg0])[1]) AS bps_quote,
   (bps_arg0 -> arrayMap(s -> concat('"', arrayStringConcat(arrayMap(part -> multiIf(
       part = unhex('5C27'), unhex('27'), part = '"', unhex('5C22'), part),
@@ -32,10 +31,13 @@ pub fn text_sql() -> String do
           AND (kind != 'quoted' OR isValidJSON(bps_quote_json(capture)))
           AND (kind != 'time' OR isNotNull(bps_calendar(capture,'auto',2000)))),
       arrayPushBack(state.3, if(kind = 'quoted', JSONExtractString(bps_quote_json(capture)),capture))), [bps_arg0],[bps_arg1],[bps_arg2])[1]) AS bps_add_hole,
+  ((s,next_) -> empty(s) OR substring(s,1,1) IN (' ',unhex('09'),unhex('0A'),unhex('0D'))
+      OR (NOT empty(next_) AND startsWith(s,next_))) AS bps_word_token_end,
   ((bps_arg0,bps_arg1,bps_arg2,bps_arg3,bps_arg4) -> arrayMap((state,segment,tail,token,pos_) -> multiIf(
       NOT state.2, state,
       segment.1 = 'lit', (state.1 + length(segment.2), toUInt8(startsWith(tail,segment.2)), state.3),
-      NOT empty(token) AND segment.1 NOT IN ('until','rest'),
+      NOT empty(token) AND segment.1 NOT IN ('until','rest') AND
+          (segment.1 != 'word' OR bps_word_token_end(substring(tail,length(token)+1),segment.3)),
           (state.1 + length(token),state.2,arrayPushBack(state.3,token)),
       segment.1 = 'until' AND pos_ = 0, (state.1,0::UInt8,state.3),
       bps_add_hole(state,segment.1,bps_capture(segment.1,tail,segment.3,pos_))), [bps_arg0],[bps_arg1],[bps_arg2],[bps_arg3],[bps_arg4])[1]) AS bps_scan_part,
