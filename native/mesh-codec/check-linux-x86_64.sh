@@ -10,4 +10,10 @@ package_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 meshc=${MESHC:-meshc}
 "$meshc" --version
 "$package_dir/build-native.sh" x86_64-unknown-linux-gnu
-exec "$meshc" test "$package_dir/tests/codec.test.mpl"
+(cd "$package_dir" && cargo test --locked)
+"$meshc" test "$package_dir/tests/codec.test.mpl"
+
+staging=$(mktemp -d)
+trap 'rm -rf "$staging"' EXIT
+"$meshc" build "$package_dir/tests/smoke" --output "$staging/codec-smoke"
+"$staging/codec-smoke"

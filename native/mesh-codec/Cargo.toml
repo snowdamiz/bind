@@ -10,6 +10,3 @@ crate-type = ["staticlib"]
 [dependencies]
 libz-rs-sys = { version = "0.6.9", default-features = false, features = ["c-allocator"] }
 zstd-safe = { version = "8.4.0", default-features = false, features = ["vendored"] }
-
-[profile.release]
-panic = "abort"
