@@ -47,6 +47,31 @@ run_expect_fail() {
   fi
 }
 
+run_expect_secret_fail_redacted() {
+  local name="$1"
+  local raw_secret="$2"
+  local expected_rule="$3"
+  shift 3
+  local report_file="$TMP_DIR/report-${PASS_COUNT}-${FAIL_COUNT}.json"
+  local out
+  if out="$("$@" --report-path "$report_file" 2>&1)"; then
+    echo "FAIL (expected FAIL, got exit 0): $name" >&2
+    printf '%s\n' "$out" >&2
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+  elif printf '%s\n' "$out" | grep -qF "$raw_secret" || { [ -f "$report_file" ] && grep -qF "$raw_secret" "$report_file"; }; then
+    echo "FAIL (secret leaked unredacted in output or report): $name" >&2
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+  elif [ -n "$expected_rule" ] && ! { [ -f "$report_file" ] && grep -qF "\"RuleID\": \"$expected_rule\"" "$report_file"; }; then
+    echo "FAIL (expected rule '$expected_rule' not matched in report): $name" >&2
+    printf '%s\n' "$out" >&2
+    [ -f "$report_file" ] && cat "$report_file" >&2
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+  else
+    echo "PASS (failed as expected, redacted, rule=$expected_rule): $name"
+    PASS_COUNT=$((PASS_COUNT + 1))
+  fi
+}
+
 # ---------------------------------------------------------------------------
 # 1. Secret scanning gate (real gitleaks binary)
 # ---------------------------------------------------------------------------
@@ -70,62 +95,78 @@ GH_PREFIX="ghp_"
 GH_BODY="A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
 GH_FULL="${GH_PREFIX}${GH_BODY}"
 printf 'token = "%s"\n' "$GH_FULL" > "$SECRET_GH/leaked.env"
-if gh_out="$("$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_GH" --config "$REPO_ROOT/.gitleaks.toml" 2>&1)"; then
-  echo "FAIL (expected FAIL, got exit 0): secrets: seeded GitHub PAT fails build" >&2
-  FAIL_COUNT=$((FAIL_COUNT + 1))
-elif printf '%s\n' "$gh_out" | grep -qF "$GH_FULL"; then
-  echo "FAIL (secret leaked unredacted in output): secrets: seeded GitHub PAT redaction" >&2
-  FAIL_COUNT=$((FAIL_COUNT + 1))
-else
-  echo "PASS (failed as expected, redacted): secrets: seeded GitHub PAT fails build"
-  PASS_COUNT=$((PASS_COUNT + 1))
-fi
+run_expect_secret_fail_redacted \
+  "secrets: seeded GitHub PAT fails build" "$GH_FULL" "github-pat" \
+  "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_GH" --config "$REPO_ROOT/.gitleaks.toml"
 
-# 1b. Seeded OpenRouter API key (custom .gitleaks.toml rule)
+# 1b. Seeded OpenRouter API key (bare token proving custom .gitleaks.toml rule, no KEY= prefix)
 SECRET_OR="$TMP_DIR/secret-or"
 mkdir -p "$SECRET_OR"
 OR_PREFIX="sk-or-v1-"
 OR_HEX="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-printf 'OPENROUTER_KEY=%s%s\n' "$OR_PREFIX" "$OR_HEX" > "$SECRET_OR/leaked.env"
-run_expect_fail "secrets: seeded OpenRouter API key fails build" \
+OR_FULL="${OR_PREFIX}${OR_HEX}"
+printf '%s\n' "$OR_FULL" > "$SECRET_OR/leaked.txt"
+run_expect_secret_fail_redacted \
+  "secrets: bare OpenRouter API key fails custom rule" "$OR_FULL" "openrouter-api-key" \
   "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_OR" --config "$REPO_ROOT/.gitleaks.toml"
 
-# 1c. Seeded Bind ingest key (custom .gitleaks.toml rule)
+# 1c. Seeded Bind ingest/API keys (bare tokens proving custom .gitleaks.toml rules, no KEY= prefix)
 SECRET_BIND="$TMP_DIR/secret-bind"
 mkdir -p "$SECRET_BIND"
 BIND_PREFIX="bind_live_"
 BIND_BODY="9xKmP4qR7sT2vW5yZ8aB1cD3eF6gH0jL"
-printf 'BIND_KEY=%s%s\n' "$BIND_PREFIX" "$BIND_BODY" > "$SECRET_BIND/leaked.env"
-run_expect_fail "secrets: seeded Bind ingest key fails build" \
+BIND_FULL="${BIND_PREFIX}${BIND_BODY}"
+printf '%s\n' "$BIND_FULL" > "$SECRET_BIND/leaked.txt"
+run_expect_secret_fail_redacted \
+  "secrets: bare bind_live_ key fails custom rule" "$BIND_FULL" "bind-ingest-or-api-key" \
   "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_BIND" --config "$REPO_ROOT/.gitleaks.toml"
 
-for bind_prefix in bpk_ bsk_; do
+for bind_prefix in bpk_ bsk_ bpat_ bprj_; do
   bind_key_fixture="$TMP_DIR/secret-$bind_prefix"
   mkdir -p "$bind_key_fixture"
-  printf '%s%s_%s\n' "$bind_prefix" "AbCd0123" \
-    "9xKmP4qR7sT2vW5yZ8aB1cD3eF6gH0jL3m1N5o7P9qR" > "$bind_key_fixture/leaked.txt"
-  run_expect_fail "secrets: seeded ${bind_prefix} ingest key fails build" \
+  bind_token="${bind_prefix}AbCd0123_9xKmP4qR7sT2vW5yZ8aB1cD3eF6gH0jL3m1N5o7P9qR"
+  printf '%s\n' "$bind_token" > "$bind_key_fixture/leaked.txt"
+  run_expect_secret_fail_redacted \
+    "secrets: bare ${bind_prefix} token fails custom rule" "$bind_token" "bind-current-ingest-key" \
     "$SCRIPT_DIR/gate-secrets.sh" --root "$bind_key_fixture" --config "$REPO_ROOT/.gitleaks.toml"
 done
 
-# 1d. Seeded secret committed in git history (removed in HEAD, still caught by --git)
+# 1d. Seeded secret committed in git history (removed in HEAD, still caught by --git and base..head)
 SECRET_GIT="$TMP_DIR/secret-git"
 mkdir -p "$SECRET_GIT"
 git -C "$SECRET_GIT" init -q
 git -C "$SECRET_GIT" config user.email "ci-verify@bind.local"
 git -C "$SECRET_GIT" config user.name "Bind CI Verify"
+printf 'token = "initial"\n' > "$SECRET_GIT/app.env"
+git -C "$SECRET_GIT" add app.env
+git -C "$SECRET_GIT" commit -q -m "initial clean commit"
+BASE_COMMIT="$(git -C "$SECRET_GIT" rev-parse HEAD)"
 printf 'token = "%s"\n' "$GH_FULL" > "$SECRET_GIT/app.env"
 git -C "$SECRET_GIT" add app.env
 git -C "$SECRET_GIT" commit -q -m "seed secret"
+LEAK_COMMIT="$(git -C "$SECRET_GIT" rev-parse HEAD)"
 printf 'token = "placeholder"\n' > "$SECRET_GIT/app.env"
 git -C "$SECRET_GIT" add app.env
 git -C "$SECRET_GIT" commit -q -m "remove secret from HEAD"
+HEAD_COMMIT="$(git -C "$SECRET_GIT" rev-parse HEAD)"
+BLOB_OID="$(git -C "$SECRET_GIT" rev-parse HEAD:app.env)"
+
 run_expect_pass "secrets: working tree clean after removal" \
   "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_GIT" --config "$REPO_ROOT/.gitleaks.toml"
 run_expect_fail "secrets: seeded secret in git history still fails --git scan" \
   "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_GIT" --config "$REPO_ROOT/.gitleaks.toml" --git
+run_expect_fail "secrets: seeded secret in base..head range fails scan" \
+  "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_GIT" --config "$REPO_ROOT/.gitleaks.toml" --log-opts "${BASE_COMMIT}..${HEAD_COMMIT}"
+run_expect_pass "secrets: clean base..head range passes scan" \
+  "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_GIT" --config "$REPO_ROOT/.gitleaks.toml" --log-opts "${LEAK_COMMIT}..${HEAD_COMMIT}"
 
-# 1e. Upstream vendor/mesh/ allowlist prevents false positives on submodule fixtures
+# 1e. Malformed git revision ranges and invalid --log-opts must fail closed (gitleaks 8.30.1 regression)
+for bad_range in "deadbeef..HEAD" "HEAD..deadbeef" "..HEAD" "HEAD.." "HEAD..HEAD..HEAD" "${BLOB_OID}..HEAD" "nonexistent-ref" "--bogus-flag" "   "; do
+  run_expect_fail "secrets: malformed --log-opts '$bad_range' fails closed" \
+    "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_GIT" --config "$REPO_ROOT/.gitleaks.toml" --log-opts "$bad_range"
+done
+
+# 1f. Upstream vendor/mesh/ allowlist prevents false positives on submodule fixtures
 SECRET_VENDOR="$TMP_DIR/secret-vendor"
 mkdir -p "$SECRET_VENDOR/vendor/mesh/tests"
 printf 'fixture = "%s"\n' "$GH_FULL" > "$SECRET_VENDOR/vendor/mesh/tests/fixture.txt"
@@ -139,8 +180,19 @@ echo "=== Verifying mesh-fmt-lint gate ==="
 
 EMPTY_REPO="$TMP_DIR/empty"
 mkdir -p "$EMPTY_REPO"
-run_expect_pass "mesh: repo without Mesh files skips cleanly" \
+run_expect_fail "mesh: repo without Mesh files fails closed by default" \
   "$SCRIPT_DIR/gate-mesh.sh" --root "$EMPTY_REPO"
+run_expect_pass "mesh: repo without Mesh files skips cleanly with --allow-empty" \
+  "$SCRIPT_DIR/gate-mesh.sh" --root "$EMPTY_REPO" --allow-empty
+
+# Real repo discovery must find Bind-owned .mpl sources
+if [ "$(bash "$SCRIPT_DIR/gate-mesh.sh" --root "$REPO_ROOT" --list-files | wc -l | tr -d ' ')" -gt 0 ]; then
+  echo "PASS: mesh: real repo discovery finds Bind-owned .mpl files"
+  PASS_COUNT=$((PASS_COUNT + 1))
+else
+  echo "FAIL: mesh: real repo discovery returned 0 Bind-owned .mpl files" >&2
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
 
 # Mock meshc matching snowdamiz/mesh-lang compiler/meshc/src/main.rs CLI contract:
 #   - `meshc --version`
@@ -188,12 +240,27 @@ esac
 EOF
 chmod +x "$MOCK_BIN/meshc"
 
-# 2a. Only vendor/mesh/*.mpl exists -> ignored (0 Bind-owned files)
+# 2a. Only vendor/mesh/*.mpl exists -> excluded (0 Bind-owned files -> fails closed unless --allow-empty)
 MESH_VENDOR_ONLY="$TMP_DIR/mesh-vendor-only"
 mkdir -p "$MESH_VENDOR_ONLY/vendor/mesh/tests"
 printf 'UNFORMATTED if x == true do end\n' > "$MESH_VENDOR_ONLY/vendor/mesh/tests/bad.mpl"
-run_expect_pass "mesh: vendor/mesh/*.mpl is excluded" \
+run_expect_fail "mesh: vendor/mesh/*.mpl alone fails closed (0 Bind-owned files)" \
   env MESHC_BIN="$MOCK_BIN/meshc" "$SCRIPT_DIR/gate-mesh.sh" --root "$MESH_VENDOR_ONLY"
+run_expect_pass "mesh: vendor/mesh/*.mpl is excluded with --allow-empty" \
+  env MESHC_BIN="$MOCK_BIN/meshc" "$SCRIPT_DIR/gate-mesh.sh" --root "$MESH_VENDOR_ONLY" --allow-empty
+
+# 2a2. vendor/mesh/*.mpl bad + Bind-owned clean .mpl -> passes (excludes vendor/mesh)
+mkdir -p "$MESH_VENDOR_ONLY/services/app"
+printf 'fn main() do\n  0\nend\n' > "$MESH_VENDOR_ONLY/services/app/main.mpl"
+run_expect_pass "mesh: vendor/mesh/*.mpl excluded while Bind-owned .mpl passes" \
+  env MESHC_BIN="$MOCK_BIN/meshc" "$SCRIPT_DIR/gate-mesh.sh" --root "$MESH_VENDOR_ONLY"
+
+# 2a3. Root directory named 'build' is not pruned by -name build
+MESH_BUILD_ROOT="$TMP_DIR/build"
+mkdir -p "$MESH_BUILD_ROOT/services/app"
+printf 'fn main() do\n  0\nend\n' > "$MESH_BUILD_ROOT/services/app/main.mpl"
+run_expect_pass "mesh: root directory named 'build' still discovers Bind .mpl files" \
+  env MESHC_BIN="$MOCK_BIN/meshc" "$SCRIPT_DIR/gate-mesh.sh" --root "$MESH_BUILD_ROOT"
 
 # 2b. Bind-owned .mpl exists but meshc missing -> fail closed
 MESH_NO_BIN="$TMP_DIR/mesh-no-bin"
@@ -365,7 +432,14 @@ cat > "$LIC_OK/web/package-lock.json" <<'EOF'
   "name": "bind-web",
   "lockfileVersion": 3,
   "packages": {
-    "": {"name": "bind-web", "version": "0.0.1"},
+    "": {
+      "name": "bind-web",
+      "version": "0.0.1",
+      "dependencies": {
+        "solid-js": "2.0.0",
+        "dual-pkg": "1.0.0"
+      }
+    },
     "node_modules/solid-js": {"version": "2.0.0", "license": "MIT"},
     "node_modules/dual-pkg": {"version": "1.0.0", "license": "(Apache-2.0 OR GPL-3.0-only)"}
   }
@@ -383,6 +457,78 @@ EOF
 run_expect_fail "licenses: package.json without package-lock.json fails closed" \
   "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_NOLOCK"
 
+# 4b2. Stale npm lockfiles (added dep, changed version, missing resolved entry, removed dep) -> fail closed
+LIC_STALE_ADD="$TMP_DIR/lic-stale-add"
+mkdir -p "$LIC_STALE_ADD/web"
+cat > "$LIC_STALE_ADD/web/package.json" <<'EOF'
+{"name": "bind-web", "private": true, "dependencies": {"solid-js": "2.0.0", "added-dep": "1.0.0"}}
+EOF
+cat > "$LIC_STALE_ADD/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "bind-web", "dependencies": {"solid-js": "2.0.0"}},
+    "node_modules/solid-js": {"version": "2.0.0", "license": "MIT"}
+  }
+}
+EOF
+run_expect_fail "licenses: stale npm lockfile missing added dependency fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_STALE_ADD"
+
+LIC_STALE_VER="$TMP_DIR/lic-stale-ver"
+mkdir -p "$LIC_STALE_VER/web"
+cat > "$LIC_STALE_VER/web/package.json" <<'EOF'
+{"name": "bind-web", "private": true, "dependencies": {"solid-js": "3.0.0"}}
+EOF
+cat > "$LIC_STALE_VER/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "bind-web", "dependencies": {"solid-js": "2.0.0"}},
+    "node_modules/solid-js": {"version": "2.0.0", "license": "MIT"}
+  }
+}
+EOF
+run_expect_fail "licenses: stale npm lockfile with changed dependency version fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_STALE_VER"
+
+LIC_STALE_UNRESOLVED="$TMP_DIR/lic-stale-unresolved"
+mkdir -p "$LIC_STALE_UNRESOLVED/web"
+cat > "$LIC_STALE_UNRESOLVED/web/package.json" <<'EOF'
+{"name": "bind-web", "private": true, "dependencies": {"solid-js": "2.0.0"}}
+EOF
+cat > "$LIC_STALE_UNRESOLVED/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "bind-web", "dependencies": {"solid-js": "2.0.0"}}
+  }
+}
+EOF
+run_expect_fail "licenses: npm lockfile missing resolved node_modules entry fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_STALE_UNRESOLVED"
+
+LIC_STALE_REMOVED="$TMP_DIR/lic-stale-removed"
+mkdir -p "$LIC_STALE_REMOVED/web"
+cat > "$LIC_STALE_REMOVED/web/package.json" <<'EOF'
+{"name": "bind-web", "private": true, "dependencies": {}}
+EOF
+cat > "$LIC_STALE_REMOVED/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "bind-web", "dependencies": {"solid-js": "2.0.0"}},
+    "node_modules/solid-js": {"version": "2.0.0", "license": "MIT"}
+  }
+}
+EOF
+run_expect_fail "licenses: stale npm lockfile retaining removed dependency fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_STALE_REMOVED"
+
 # 4c. Disallowed GPL-3.0-only npm dependency -> fail
 LIC_GPL="$TMP_DIR/lic-gpl"
 mkdir -p "$LIC_GPL/web"
@@ -398,6 +544,23 @@ cat > "$LIC_GPL/web/package-lock.json" <<'EOF'
 EOF
 run_expect_fail "licenses: GPL-3.0-only npm dependency fails gate" \
   "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_GPL"
+
+# 4c2. Inherited Object.prototype property name must not bypass packageOverrides
+LIC_PROTO="$TMP_DIR/lic-proto"
+mkdir -p "$LIC_PROTO/web"
+cat > "$LIC_PROTO/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "bind-web"},
+    "node_modules/constructor": {"version": "1.0.0", "license": "GPL-3.0-only"},
+    "node_modules/toString": {"version": "1.0.0", "license": "GPL-3.0-only"}
+  }
+}
+EOF
+run_expect_fail "licenses: inherited object properties do not match npm packageOverrides" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_PROTO"
 
 # 4d. Compound AND with AGPL -> fail
 LIC_AND_AGPL="$TMP_DIR/lic-and-agpl"
@@ -438,12 +601,41 @@ printf '// SPDX-License-Identifier: AGPL-3.0-only\n' > "$LIC_SPDX_BAD/lib/bad.ts
 run_expect_fail "licenses: disallowed SPDX-License-Identifier header fails gate" \
   "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_SPDX_BAD"
 
-# 4g. Prohibited non-commercial/research dataset under evals/ (section 17 / risk B9) -> fail
+# 4g. Eval corpus hygiene: prohibited dataset fails, in-place score evidence passes, copyleft dataset/source fails
 LIC_EVAL_BAD="$TMP_DIR/lic-eval-bad"
 mkdir -p "$LIC_EVAL_BAD/evals/fixtures"
 printf '{}\n' > "$LIC_EVAL_BAD/evals/fixtures/loghub-2.0-sample.json"
 run_expect_fail "licenses: prohibited Loghub-2.0 fixture under evals/ fails gate (B9)" \
   "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_EVAL_BAD"
+
+LIC_EVAL_SCORE_OK="$TMP_DIR/lic-eval-score-ok"
+mkdir -p "$LIC_EVAL_SCORE_OK/evals/scores" "$LIC_EVAL_SCORE_OK/evals/results"
+cat > "$LIC_EVAL_SCORE_OK/evals/scores/signal-ios-scores.json" <<'EOF'
+{"repo": "signalapp/Signal-iOS", "mode": "in-place", "callsite_resolution_rate": 0.94, "parse_failure_rate": 0.01}
+EOF
+printf '# Firefox iOS in-place score summary\n- callsite_resolution_rate: 0.95\n' > "$LIC_EVAL_SCORE_OK/evals/results/firefox-ios-score.md"
+run_expect_pass "licenses: permitted in-place copyleft score evidence under evals/ passes" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_EVAL_SCORE_OK"
+
+LIC_EVAL_COPYLEFT_FIXTURE="$TMP_DIR/lic-eval-copyleft-fixture"
+mkdir -p "$LIC_EVAL_COPYLEFT_FIXTURE/evals/fixtures/signal-ios"
+printf '{"line": "imported log"}\n' > "$LIC_EVAL_COPYLEFT_FIXTURE/evals/fixtures/signal-ios/sample.ndjson"
+run_expect_fail "licenses: imported Signal-iOS fixture under evals/ fails gate (B9)" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_EVAL_COPYLEFT_FIXTURE"
+
+LIC_EVAL_COPYLEFT_SRC="$TMP_DIR/lic-eval-copyleft-src"
+mkdir -p "$LIC_EVAL_COPYLEFT_SRC/evals/corpus/element-x-ios"
+printf 'func log(_ msg: String) {}\n' > "$LIC_EVAL_COPYLEFT_SRC/evals/corpus/element-x-ios/Logger.swift"
+run_expect_fail "licenses: imported Element-X-iOS source under evals/ fails gate (B9)" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_EVAL_COPYLEFT_SRC"
+
+LIC_EVAL_COPYLEFT_PAYLOAD="$TMP_DIR/lic-eval-copyleft-payload"
+mkdir -p "$LIC_EVAL_COPYLEFT_PAYLOAD/evals/scores"
+cat > "$LIC_EVAL_COPYLEFT_PAYLOAD/evals/scores/element-x-ios-scores.json" <<'EOF'
+{"repo": "element-hq/element-x-ios", "lines": ["raw log line that must not be stored"]}
+EOF
+run_expect_fail "licenses: disguised copyleft corpus payload in score-named JSON fails gate (B9)" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_EVAL_COPYLEFT_PAYLOAD"
 
 # 4h. Rust native/ license check via cargo-deny (missing binary -> fail closed, pass -> pass, GPL -> fail)
 LIC_RUST_OK="$TMP_DIR/lic-rust-ok"
@@ -460,6 +652,47 @@ mkdir -p "$LIC_RUST_BAD/native/mesh-bad"
 printf '[package]\nname = "mesh-bad"\nversion = "0.1.0"\nlicense = "GPL-3.0-only"\n' > "$LIC_RUST_BAD/native/mesh-bad/Cargo.toml"
 run_expect_fail "licenses: GPL-3.0 native/ Rust crate fails cargo-deny" \
   env CARGO_DENY_BIN="$MOCK_BIN/cargo-deny" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_RUST_BAD"
+
+# 4i. Root native/ Cargo workspace must NOT skip independent excluded or nested workspace crates
+LIC_RUST_WS_EXCLUDED_BAD="$TMP_DIR/lic-rust-ws-excluded-bad"
+mkdir -p "$LIC_RUST_WS_EXCLUDED_BAD/native/mesh-codec" "$LIC_RUST_WS_EXCLUDED_BAD/native/mesh-excluded"
+cat > "$LIC_RUST_WS_EXCLUDED_BAD/native/Cargo.toml" <<'EOF'
+[workspace]
+members = ["mesh-codec"]
+exclude = ["mesh-excluded"]
+EOF
+printf '[package]\nname = "mesh-codec"\nversion = "0.1.0"\nlicense = "MIT"\n' > "$LIC_RUST_WS_EXCLUDED_BAD/native/mesh-codec/Cargo.toml"
+printf '[package]\nname = "mesh-excluded"\nversion = "0.1.0"\nlicense = "GPL-3.0-only"\n' > "$LIC_RUST_WS_EXCLUDED_BAD/native/mesh-excluded/Cargo.toml"
+run_expect_fail "licenses: excluded independent crate under native/ workspace is audited and fails on GPL-3.0" \
+  env CARGO_DENY_BIN="$MOCK_BIN/cargo-deny" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_RUST_WS_EXCLUDED_BAD"
+
+LIC_RUST_WS_EXCLUDED_OK="$TMP_DIR/lic-rust-ws-excluded-ok"
+mkdir -p "$LIC_RUST_WS_EXCLUDED_OK/native/mesh-codec" "$LIC_RUST_WS_EXCLUDED_OK/native/mesh-excluded"
+cat > "$LIC_RUST_WS_EXCLUDED_OK/native/Cargo.toml" <<'EOF'
+[workspace]
+members = ["mesh-codec"]
+exclude = ["mesh-excluded"]
+EOF
+printf '[package]\nname = "mesh-codec"\nversion = "0.1.0"\nlicense = "MIT"\n' > "$LIC_RUST_WS_EXCLUDED_OK/native/mesh-codec/Cargo.toml"
+printf '[package]\nname = "mesh-excluded"\nversion = "0.1.0"\nlicense = "Apache-2.0"\n' > "$LIC_RUST_WS_EXCLUDED_OK/native/mesh-excluded/Cargo.toml"
+run_expect_pass "licenses: compliant excluded independent crate under native/ workspace passes" \
+  env CARGO_DENY_BIN="$MOCK_BIN/cargo-deny" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_RUST_WS_EXCLUDED_OK"
+
+LIC_RUST_WS_NESTED_BAD="$TMP_DIR/lic-rust-ws-nested-bad"
+mkdir -p "$LIC_RUST_WS_NESTED_BAD/native/crates/mesh-nested"
+cat > "$LIC_RUST_WS_NESTED_BAD/native/Cargo.toml" <<'EOF'
+[workspace]
+members = ["crates/*"]
+EOF
+cat > "$LIC_RUST_WS_NESTED_BAD/native/crates/mesh-nested/Cargo.toml" <<'EOF'
+[workspace]
+[package]
+name = "mesh-nested"
+version = "0.1.0"
+license = "GPL-3.0-only"
+EOF
+run_expect_fail "licenses: independent nested [workspace] under native/ is audited and fails on GPL-3.0" \
+  env CARGO_DENY_BIN="$MOCK_BIN/cargo-deny" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_RUST_WS_NESTED_BAD"
 
 echo "=== Summary: passed=$PASS_COUNT failed=$FAIL_COUNT ==="
 if [ "$FAIL_COUNT" -gt 0 ]; then

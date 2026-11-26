@@ -30,7 +30,9 @@
     "llm-srclog",
     "llmsrclog",
     "n8n",
-    "directus",
+    "directus"
+  ],
+  "inPlaceMeasuredEvalTokens": [
     "signal-ios",
     "element-x-ios",
     "firefox-ios"

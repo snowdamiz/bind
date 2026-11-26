@@ -91,6 +91,72 @@ else
   fi
 fi
 
+validate_git_history_input() {
+  local repo="$1"
+  local raw_opts="$2"
+
+  if [ -z "$raw_opts" ]; then
+    if ! git -C "$repo" rev-list --all --max-count=1 >/dev/null 2>&1; then
+      echo "FAIL [secret-scan]: unable to enumerate git history in '$repo'" >&2
+      return 1
+    fi
+    return 0
+  fi
+
+  case "$raw_opts" in
+    *$'\n'*|*$'\r'*)
+      echo "FAIL [secret-scan]: --log-opts must be a single line" >&2
+      return 1
+      ;;
+  esac
+
+  local -a opt_args=()
+  read -r -a opt_args <<< "$raw_opts"
+  if [ "${#opt_args[@]}" -eq 0 ]; then
+    echo "FAIL [secret-scan]: --log-opts must not be empty or whitespace-only" >&2
+    return 1
+  fi
+
+  local has_dashdash=0
+  local arg left right
+  for arg in "${opt_args[@]}"; do
+    if [ "$arg" = "--" ]; then
+      has_dashdash=1
+      break
+    fi
+    if [[ "$arg" == *..* ]]; then
+      if [[ "$arg" == *...* ]]; then
+        left="${arg%%...*}"
+        right="${arg#*...}"
+      else
+        left="${arg%%..*}"
+        right="${arg#*..}"
+      fi
+      if [ -z "$left" ] || [ -z "$right" ] || [[ "$right" == *..* ]]; then
+        echo "FAIL [secret-scan]: malformed git revision range in --log-opts" >&2
+        return 1
+      fi
+      if ! git -C "$repo" rev-parse --verify --quiet "${left}^{commit}" >/dev/null 2>&1 || \
+         ! git -C "$repo" rev-parse --verify --quiet "${right}^{commit}" >/dev/null 2>&1; then
+        echo "FAIL [secret-scan]: unknown or non-commit revision in --log-opts range" >&2
+        return 1
+      fi
+    fi
+  done
+
+  if [ "$has_dashdash" = "1" ]; then
+    if ! git -C "$repo" rev-list --max-count=1 "${opt_args[@]}" >/dev/null 2>&1; then
+      echo "FAIL [secret-scan]: invalid --log-opts git history input" >&2
+      return 1
+    fi
+  else
+    if ! git -C "$repo" rev-list --max-count=1 "${opt_args[@]}" -- >/dev/null 2>&1; then
+      echo "FAIL [secret-scan]: invalid --log-opts git history input" >&2
+      return 1
+    fi
+  fi
+}
+
 echo "INFO [secret-scan]: using gitleaks $("$GITLEAKS" version) with config $CONFIG"
 
 common_args=(
@@ -113,6 +179,10 @@ if [ "$SCAN_GIT" = "1" ]; then
     exit 1
   fi
 
+  if ! validate_git_history_input "$ROOT" "$LOG_OPTS"; then
+    exit 1
+  fi
+
   git_args=("${common_args[@]}")
   if [ -n "$LOG_OPTS" ]; then
     echo "INFO [secret-scan]: scanning git history ($LOG_OPTS)"
@@ -120,7 +190,18 @@ if [ "$SCAN_GIT" = "1" ]; then
   else
     echo "INFO [secret-scan]: scanning full git history"
   fi
-  "$GITLEAKS" git "${git_args[@]}" "$ROOT"
+
+  gitleaks_err="$(mktemp)"
+  trap 'rm -f "${gitleaks_err:-}"' EXIT
+  if ! "$GITLEAKS" git "${git_args[@]}" "$ROOT" 2>"$gitleaks_err"; then
+    cat "$gitleaks_err" >&2
+    exit 1
+  fi
+  cat "$gitleaks_err" >&2
+  if grep -qE 'ERR[[:space:]]+(\[git\]|error=)' "$gitleaks_err"; then
+    echo "FAIL [secret-scan]: gitleaks reported git errors while scanning history" >&2
+    exit 1
+  fi
 fi
 
 echo "PASS [secret-scan]: no secrets detected"
