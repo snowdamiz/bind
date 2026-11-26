@@ -1,0 +1,41 @@
+name: Mesh build image
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/mesh-build-image.yml'
+      - '.gitmodules'
+      - 'infra/build/**'
+      - 'scripts/build-mesh'
+      - 'vendor/mesh'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/mesh-build-image.yml'
+      - '.gitmodules'
+      - 'infra/build/**'
+      - 'scripts/build-mesh'
+      - 'vendor/mesh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Build Linux x86_64 image
+        shell: bash
+        run: |
+          mesh_revision=$(git rev-parse --verify HEAD:vendor/mesh)
+          test "$(git -C vendor/mesh rev-parse HEAD)" = "$mesh_revision"
+          docker build --platform linux/amd64 --file infra/build/Dockerfile \
+            --build-arg MESH_REVISION="$mesh_revision" --tag bind-build .
+      - name: Run the installed compiler
+        run: docker run --rm --network none --platform linux/amd64 bind-build meshc --version
