@@ -19,6 +19,8 @@ All commands run from `web/` and need Node 22.12 or later.
 
 Run `npx playwright install chromium webkit` once before the first `npm run test:e2e`.
 
+For concurrent runs, give each checkout two free consecutive ports. For example, `BIND_E2E_BASE_PORT=18773 npm run test:e2e` uses ports 18773 and 18774.
+
 To sign in against the fixture, open `/login` and click **Continue with GitHub**. You are signed in as Ada Lovelace at once. The email path also works. The fixture keeps each sign-in link it "sends" at `GET /__fixture/outbox?to=<address>`. An address whose local part contains `+ratelimited` gets the 429 answer.
 
 ## The app never chooses the fixture
