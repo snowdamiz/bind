@@ -12,13 +12,17 @@ function parseApiOrigin(raw: string | undefined): string {
   return origin;
 }
 
+function socketOrigin(apiOrigin: string): string {
+  return apiOrigin.replace(/^http/, "ws");
+}
+
 function contentSecurityPolicy(apiOrigin: string): string {
   return [
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self'",
     "img-src 'self' data:",
-    `connect-src 'self'${apiOrigin ? ` ${apiOrigin}` : ""}`,
+    `connect-src 'self'${apiOrigin ? ` ${apiOrigin} ${socketOrigin(apiOrigin)}` : ""}`,
     "base-uri 'none'",
     "form-action 'self'",
     "frame-ancestors 'none'",

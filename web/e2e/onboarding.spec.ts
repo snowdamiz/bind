@@ -227,3 +227,19 @@ test("a first record says whether it matched a logging call in the repo", async 
   await expect(unmatched.getByText("Warn")).toBeVisible();
   await expect(unmatched.getByText('"entries": 512')).toBeVisible();
 });
+
+test("a failed install request explains itself and recovers on retry", async ({ page }) => {
+  let failures = 1;
+  await page.route("**/v1/projects/*/onboarding/install", async (route) => {
+    if (failures-- > 0) {
+      await route.fulfill({ status: 500, json: { error: { code: "internal", message: "The api had a problem.", fix: "Try again." } } });
+    } else {
+      await route.fallback();
+    }
+  });
+  await signInWithGitHub(page, "/acme/payments/onboarding/install");
+  await expect(page.getByRole("alert")).toContainText("answered 500 (internal). The api had a problem.");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("region", { name: "Waiting for the first log" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Node" })).toBeChecked();
+});

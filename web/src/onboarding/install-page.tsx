@@ -26,12 +26,12 @@ export function InstallPage() {
   const stack = createMemo(() => findStack(search.stack));
   useDocumentTitle(() => `Install the SDK · ${project().name}`);
 
-  const [live, setLive] = createSignal<FirstRecord | null | undefined>(undefined);
+  const [live, setLive] = createSignal<FirstRecord | null>(null);
   const [status, setStatus] = createSignal<LiveStatus>("connecting");
   createEffect(
     () => project().id,
     (id) => {
-      setLive(undefined);
+      setLive(null);
       return watchInstall(id, { onStatus: setStatus, onFirstRecord: setLive });
     },
   );
@@ -64,12 +64,12 @@ function InstallBody(props: {
   project: Project;
   stackId: StackId;
   onPick: (id: StackId) => void;
-  live: FirstRecord | null | undefined;
+  live: FirstRecord | null;
   status: LiveStatus;
 }) {
   const info = createMemo(() => fetchInstallInfo(props.project.id));
   const fresh = createMemo(() => freshInstall(props.project.id));
-  const record = () => (props.live === undefined ? info().firstRecord : props.live);
+  const record = () => props.live ?? info().firstRecord;
   const steps = createMemo(() => {
     const f = fresh();
     return stackSteps(findStack(props.stackId), {

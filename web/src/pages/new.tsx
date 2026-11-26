@@ -112,7 +112,7 @@ function NewProjectForm(props: { session: Session }) {
         return showErrors({}, { message: result.error.message, fix: result.error.fix ?? null });
       case "signed_out":
         await reload().catch(() => undefined);
-        return;
+        return showErrors({}, { message: "Your session ended.", fix: "Sign in again, then create the project." });
       default: {
         const exhaustive: never = result;
         return exhaustive;

@@ -9,13 +9,20 @@ export type OnboardingInput = {
 };
 
 const Ref = v.object({ id: v.string(), slug: v.pipe(v.string(), v.nonEmpty()), name: v.string() });
-const WireKey = v.object({ id: v.string(), key: v.pipe(v.string(), v.nonEmpty()) });
+
+function ingestKey(prefix: "bsk" | "bpk") {
+  const format = new RegExp(`^${prefix}_([0-9A-Za-z]{8})_[0-9A-Za-z]+$`);
+  return v.pipe(
+    v.object({ id: v.string(), key: v.pipe(v.string(), v.regex(format, `must be a ${prefix}_ key`)) }),
+    v.check((k) => format.exec(k.key)?.[1] === k.id, "id must be the key ID inside the key"),
+  );
+}
 
 const Created = v.object({
   org: Ref,
   project: Ref,
   env: v.string(),
-  keys: v.object({ server: WireKey, public: WireKey }),
+  keys: v.object({ server: ingestKey("bsk"), public: ingestKey("bpk") }),
 });
 
 export type IngestKeys = v.InferOutput<typeof Created>["keys"];

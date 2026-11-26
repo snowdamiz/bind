@@ -40,7 +40,7 @@ The fixture is `fixture/api.ts`, a Vite plugin that answers `/v1/*` and `/__fixt
 To run against the real `api`, choose one:
 
 - Same origin through a proxy. `BIND_API_PROXY=http://127.0.0.1:<api port> npm run dev` forwards `/v1`, WebSocket upgrades included, to the `api` process. `npm run preview` accepts the same variable.
-- Two origins, as in production. Build with `VITE_BIND_API_ORIGIN=https://api.<domain>`. The `api` must then allow the app origin in CORS with credentials (section 13). The preview CSP adds that origin to `connect-src`.
+- Two origins, as in production. Build with `VITE_BIND_API_ORIGIN=https://api.<domain>`. The `api` must then allow the app origin in CORS with credentials (section 13). The preview CSP adds that origin, and its `wss:` form for the live sockets, to `connect-src`. A deployed CSP needs both, because an `https:` source does not match a `wss:` URL.
 
 `--mode fixture` refuses to start when either variable is set.
 
