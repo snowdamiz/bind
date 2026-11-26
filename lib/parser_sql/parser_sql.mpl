@@ -360,7 +360,12 @@ fn convert(kind :: String,
   text_match :: String) -> String!String do
   case kind do
     "string" -> Ok("bps_to_string(#{value},#{explicit})")
-    "int" -> Ok("bps_to_int(#{value},#{explicit})")
+    "int" ->
+      if explicit == "true" do
+        Ok("bps_cast_int(#{value})")
+      else
+        Ok("bps_to_int(#{value},false)")
+      end
     "float" -> Ok("bps_to_float(#{value},#{explicit})")
     "bool" -> Ok("bps_to_bool(#{value},#{explicit})")
     "json" -> Ok("bps_to_json(#{value},#{explicit})")
@@ -515,7 +520,6 @@ fn compile_transform(op :: JsonValue,
       let label = "multiIf(NOT empty(#{kind}),#{kind},NOT empty(#{pii}) AND #{pii} != 'none',#{pii},'hash')"
       let digest = "lower(hex(HMAC('sha256',HMAC('sha256',#{value}.2,unhex({bind_parser_edge:String})),unhex({bind_parser_server:String}))))"
       Ok("multiIf(#{value}.1 = 'hashed',#{value},"
-        <> "bps_is_text(#{value}) AND bps_is_pseudonym(#{value}.2),bps_value('hashed',#{value}.2),"
         <> "parser_has_hash_keys AND bps_is_text(#{value}),bps_value('hashed',concat('<',#{label},':',left(#{digest},16),'>')),"
         <> "bps_error('type_mismatch'))")
     "mask" -> compile_mask(op, value, path)
