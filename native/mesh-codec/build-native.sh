@@ -8,10 +8,40 @@ if [ "$#" -gt 1 ]; then
 fi
 
 package_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+cd "$package_dir"
+
+rust_toolchain_help() {
+    printf '%s\n' 'Install it with: rustup toolchain install 1.99.0 --profile minimal' \
+        'Check RUSTUP_TOOLCHAIN, RUSTC, and CARGO_BUILD_RUSTC for overrides.' >&2
+    exit 2
+}
+
+require_pinned_rustc() {
+    if rustc_version=$("$1" -vV) &&
+        printf '%s\n' "$rustc_version" | grep -qx 'release: 1\.99\.0' &&
+        printf '%s\n' "$rustc_version" | grep -qx 'commit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4'; then
+        return
+    fi
+
+    printf 'mesh-codec requires Rust 1.99.0 (b940084d7) to match the pinned Mesh runtimes.\n' >&2
+    printf 'Compiler %s reported: %s\n' "$1" "${rustc_version:-version unavailable}" >&2
+    rust_toolchain_help
+}
+
+if ! rustc_bin=$(rustup which rustc) || ! cargo_bin=$(rustup which cargo); then
+    printf 'mesh-codec requires the Rust 1.99.0 toolchain from rustup.\n' >&2
+    rust_toolchain_help
+fi
+# Check rustup's selection even when Cargo has a separate compiler override.
+compiler_override=${RUSTC:-${CARGO_BUILD_RUSTC:-}}
+if [ -n "$compiler_override" ]; then
+    require_pinned_rustc "$compiler_override"
+fi
+require_pinned_rustc "$rustc_bin"
+
 if [ "$#" -eq 1 ]; then
     target=$1
 else
-    rustc_version=$("${RUSTC:-rustc}" -vV)
     target=$(printf '%s\n' "$rustc_version" | sed -n 's/^host: //p')
 fi
 
@@ -26,10 +56,11 @@ case "$target" in
         ;;
 esac
 
-cd "$package_dir"
 # Keep the vendored zstd build independent of the host's pkg-config.
 unset ZSTD_SYS_USE_PKG_CONFIG
-cargo build --locked --release --target "$target" --target-dir target
+# Pass the checked compiler directly so Cargo configuration cannot substitute it.
+RUSTC="$rustc_bin" RUSTC_WRAPPER='' RUSTC_WORKSPACE_WRAPPER='' \
+    "$cargo_bin" build --locked --release --target "$target" --target-dir target
 
 staging=$(mktemp -d .native-build.XXXXXXXX)
 trap 'rm -rf "$staging"' EXIT

@@ -55,6 +55,11 @@ fn accepts_external_fixture_and_enforces_exact_limit() {
 #[test]
 fn enforces_aggregate_limit_for_concatenated_members() {
     let empty = result(encode(&[])).unwrap();
+    assert!(result(decode(&empty.repeat(2), 0)).unwrap().is_empty());
+    assert_eq!(
+        result(decode(&[empty.as_slice(), HELLO].concat(), 0)).unwrap_err(),
+        "GZIP_OUTPUT_TOO_LARGE"
+    );
     let members = [HELLO, empty.as_slice(), HELLO, empty.as_slice()].concat();
     assert_eq!(result(decode(&members, 10)).unwrap(), b"hellohello");
     assert_eq!(
@@ -96,9 +101,13 @@ fn rejects_invalid_or_incomplete_streams() {
     bad_crc[HELLO.len() - 8] ^= 1;
     let mut bad_size = HELLO.to_vec();
     bad_size[HELLO.len() - 4] ^= 1;
+    // The same payload in a zlib wrapper and in a raw DEFLATE stream.
+    let zlib = b"\x78\x9c\xcb\x48\xcd\xc9\xc9\x07\x00\x06\x2c\x02\x15";
     for invalid in [
         bad_crc,
         bad_size,
+        zlib.to_vec(),
+        zlib[2..zlib.len() - 4].to_vec(),
         [HELLO, &HELLO[..15]].concat(),
         [HELLO, &[0]].concat(),
         b"garbage".to_vec(),

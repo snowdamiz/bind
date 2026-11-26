@@ -1,6 +1,7 @@
 # mesh-codec
 
 `Bindings.Codec` exports Mesh ABI 1 functions backed by a Rust static archive.
+It uses vendored zstd and libz-rs with its C allocator for gzip.
 
 | Function | Contract |
 | --- | --- |
@@ -85,15 +86,33 @@ examples' hexadecimal trace and span IDs to binary protobuf bytes.
 [Events example](https://github.com/open-telemetry/opentelemetry-proto/blob/v1.8.0/examples/events.json) ·
 [Service definition](https://github.com/open-telemetry/opentelemetry-proto/blob/v1.8.0/opentelemetry/proto/collector/logs/v1/logs_service.proto)
 
-## Build and run the package test
+## Build and test
 
-Run these commands from the Bind checkout with Rust, Cargo, a C compiler, and
-the pinned Mesh compiler and test runtime on the host.
+Install Rust 1.99.0 through rustup and use a C compiler for the target. The
+codec and both Mesh runtime archives share Rust's standard library and default
+unwind panic strategy. Build all three archives with the same rustc from the
+[Bind Mesh toolchain](../../docs/mesh-pin.md). For a packaged toolchain, check
+`mesh-pin.txt`, `build-toolchain.txt`, and `SHA256SUMS` before using its
+`meshc` and runtime archives.
+
+`build-native.sh` checks the active rustup compiler and any compiler override
+from `RUSTC` or `CARGO_BUILD_RUSTC` before building or publishing an archive.
+It invokes Cargo with the checked rustup compiler and disables compiler
+wrappers for the archive build. Set `RUSTUP_TOOLCHAIN` to `1.99.0` or leave it
+unset to use the package pin.
+
+Run these commands from the Bind checkout with the pinned `meshc` on `PATH`.
+For an unpacked toolchain, set `MESH_RT_LIB_PATH` and `MESH_TEST_RT_LIB_PATH`
+to the absolute paths to its `libmesh_rt.a` and `libmesh_test_rt.a`.
 
 ```sh
-cargo test --locked --manifest-path native/mesh-codec/Cargo.toml
+rustup toolchain install 1.99.0 --profile minimal
+(cd native/mesh-codec && cargo test --locked)
 native/mesh-codec/build-native.sh
 meshc test native/mesh-codec/tests
+mkdir -p .build
+meshc build native/mesh-codec/tests/smoke --output .build/codec-smoke
+.build/codec-smoke
 ```
 
 Use an explicit Rust target triple as the argument to `build-native.sh` when
@@ -107,8 +126,9 @@ and import `Bindings.Codec`. The test project uses this same dependency setup.
 
 ## Run the Linux x86_64 check
 
-Use this entrypoint in the Linux x86_64 toolchain job. Set `MESHC` to the
-compiler path when it is outside `PATH`.
+The Linux x86_64 check builds the archive, runs the Rust and Mesh tests, and
+builds and runs the smoke program against the normal Mesh runtime. Set
+`MESHC` to the compiler path when it is outside `PATH`.
 
 ```sh
 native/mesh-codec/check-linux-x86_64.sh
