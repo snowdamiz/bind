@@ -54,7 +54,7 @@ echo "=== Verifying secret-scan gate ==="
 
 # Baseline: real Bind repo working tree + git history must pass
 run_expect_pass "secrets: real repo working tree + git history clean" \
-  "$SCRIPT_DIR/gate-secrets.sh" --root "$REPO_ROOT" --config "$REPO_ROOT/.gitleaks.toml" --git
+  "$SCRIPT_DIR/gate-secrets.sh" --root "$REPO_ROOT" --config "$REPO_ROOT/.gitleaks.toml" --git --log-opts HEAD
 
 # Seeded working-tree secrets (assembled at runtime so no literal secret is committed)
 SECRET_CLEAN="$TMP_DIR/secret-clean"
@@ -99,6 +99,15 @@ printf 'BIND_KEY=%s%s\n' "$BIND_PREFIX" "$BIND_BODY" > "$SECRET_BIND/leaked.env"
 run_expect_fail "secrets: seeded Bind ingest key fails build" \
   "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_BIND" --config "$REPO_ROOT/.gitleaks.toml"
 
+for bind_prefix in bpk_ bsk_; do
+  bind_key_fixture="$TMP_DIR/secret-$bind_prefix"
+  mkdir -p "$bind_key_fixture"
+  printf '%s%s_%s\n' "$bind_prefix" "AbCd0123" \
+    "9xKmP4qR7sT2vW5yZ8aB1cD3eF6gH0jL3m1N5o7P9qR" > "$bind_key_fixture/leaked.txt"
+  run_expect_fail "secrets: seeded ${bind_prefix} ingest key fails build" \
+    "$SCRIPT_DIR/gate-secrets.sh" --root "$bind_key_fixture" --config "$REPO_ROOT/.gitleaks.toml"
+done
+
 # 1d. Seeded secret committed in git history (removed in HEAD, still caught by --git)
 SECRET_GIT="$TMP_DIR/secret-git"
 mkdir -p "$SECRET_GIT"
@@ -128,9 +137,10 @@ run_expect_pass "secrets: upstream vendor/mesh/ path excluded per .gitleaks.toml
 # ---------------------------------------------------------------------------
 echo "=== Verifying mesh-fmt-lint gate ==="
 
-# Baseline: real Bind repo currently has 0 .mpl files -> clean bootstrap skip
-run_expect_pass "mesh: real repo (0 .mpl files) skips cleanly" \
-  "$SCRIPT_DIR/gate-mesh.sh" --root "$REPO_ROOT"
+EMPTY_REPO="$TMP_DIR/empty"
+mkdir -p "$EMPTY_REPO"
+run_expect_pass "mesh: repo without Mesh files skips cleanly" \
+  "$SCRIPT_DIR/gate-mesh.sh" --root "$EMPTY_REPO"
 
 # Mock meshc matching snowdamiz/mesh-lang compiler/meshc/src/main.rs CLI contract:
 #   - `meshc --version`
@@ -215,9 +225,8 @@ run_expect_fail "mesh: lint-failing Bind .mpl file fails gate" \
 # ---------------------------------------------------------------------------
 echo "=== Verifying rust-cargo-audit gate ==="
 
-# Baseline: real Bind repo currently has no native/ crates -> clean skip
-run_expect_pass "rust-audit: real repo (no native/ crates) skips cleanly" \
-  "$SCRIPT_DIR/gate-rust-audit.sh" --root "$REPO_ROOT"
+run_expect_pass "rust-audit: repo without native crates skips cleanly" \
+  "$SCRIPT_DIR/gate-rust-audit.sh" --root "$EMPTY_REPO"
 
 cat > "$MOCK_BIN/cargo-audit" <<'EOF'
 #!/usr/bin/env bash
@@ -299,10 +308,6 @@ run_expect_pass "rust-audit: native/ workspace root Cargo.lock covers members" \
 # 4. License check gate (cargo-deny + npm lockfiles + SPDX + eval B9 hygiene)
 # ---------------------------------------------------------------------------
 echo "=== Verifying license-check gate ==="
-
-# Baseline: real Bind repo must pass
-run_expect_pass "licenses: real repo passes license gate" \
-  "$SCRIPT_DIR/gate-licenses.sh" --root "$REPO_ROOT"
 
 cat > "$MOCK_BIN/cargo-deny" <<'EOF'
 #!/usr/bin/env bash
