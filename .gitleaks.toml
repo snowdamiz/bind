@@ -1,0 +1,25 @@
+# Gitleaks configuration for Bind CI secret scanning (T0.1.7).
+# Extends the default gitleaks ruleset with Bind-specific credential patterns.
+
+title = "Bind secret scanning policy"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "openrouter-api-key"
+description = "OpenRouter API key"
+regex = '''\bsk-or-v1-[0-9a-fA-F]{64}\b'''
+keywords = ["sk-or-v1-"]
+
+[[rules]]
+id = "bind-ingest-or-api-key"
+description = "Bind ingest or API key"
+regex = '''\bbind_(?:live|test|pub|sec)_[A-Za-z0-9_-]{24,}\b'''
+keywords = ["bind_live_", "bind_test_", "bind_pub_", "bind_sec_"]
+
+[allowlist]
+description = "Exclude upstream Mesh submodule fixtures and git metadata"
+paths = [
+  '''(^|/)vendor/mesh/''',
+]

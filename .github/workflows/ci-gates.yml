@@ -1,0 +1,187 @@
+name: CI Gates
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-gates-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+  CARGO_AUDIT_VERSION: "0.23.0"
+  CARGO_AUDIT_SHA256: "4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811"
+  CARGO_DENY_VERSION: "0.22.1"
+  CARGO_DENY_SHA256: "13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d"
+
+jobs:
+  mesh-fmt-lint:
+    name: Mesh fmt and lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Check for Bind-owned Mesh sources
+        id: mesh_files
+        run: |
+          count="$(bash scripts/ci/gate-mesh.sh --list-files | wc -l | tr -d ' ')"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          echo "Discovered $count Bind-owned .mpl file(s)"
+
+      # Note: The compiler build/cache workflow (T0.1.3) and build image (T0.1.4)
+      # are owned elsewhere. Once integrated, attach the cached meshc binary (or
+      # run this job inside the bind-build image) and expose it via PATH or MESHC_BIN.
+      # When Bind-owned .mpl files exist and meshc is missing, gate-mesh.sh fails closed.
+      - name: Run Mesh fmt --check and lint gate
+        env:
+          MESHC_BIN: ${{ vars.MESHC_BIN }}
+        run: bash scripts/ci/gate-mesh.sh --root .
+
+  secret-scan:
+    name: Secret scanning
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: false
+
+      - name: Install pinned gitleaks
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          archive="$tmp/gitleaks.tar.gz"
+          curl -fsSL \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            -o "$archive"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$tmp"
+          bin="$(find "$tmp" -type f -name gitleaks | head -n 1)"
+          install -m 0755 "$bin" /usr/local/bin/gitleaks
+          rm -rf "$tmp"
+
+      - name: Run secret scanning gate (PR range)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          bash scripts/ci/gate-secrets.sh \
+            --root . \
+            --config .gitleaks.toml \
+            --log-opts "${BASE_SHA}..${HEAD_SHA}"
+
+      - name: Run secret scanning gate (full history)
+        if: github.event_name != 'pull_request'
+        run: |
+          bash scripts/ci/gate-secrets.sh \
+            --root . \
+            --config .gitleaks.toml \
+            --git
+
+  rust-cargo-audit:
+    name: Rust native/ cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Check for native/ Rust crates
+        id: native_crates
+        run: |
+          has_crates="$(bash scripts/ci/gate-rust-audit.sh --root . --has-crates)"
+          echo "has_crates=$has_crates" >> "$GITHUB_OUTPUT"
+          echo "native/ has Rust crates: $has_crates"
+
+      - name: Install pinned cargo-audit
+        if: steps.native_crates.outputs.has_crates == 'true'
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          archive="$tmp/cargo-audit.tgz"
+          curl -fsSL \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v${CARGO_AUDIT_VERSION}/cargo-audit-x86_64-unknown-linux-musl-v${CARGO_AUDIT_VERSION}.tgz" \
+            -o "$archive"
+          echo "${CARGO_AUDIT_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$tmp"
+          bin="$(find "$tmp" -type f -name cargo-audit | head -n 1)"
+          install -m 0755 "$bin" /usr/local/bin/cargo-audit
+          rm -rf "$tmp"
+
+      - name: Run Rust native/ cargo audit gate
+        run: bash scripts/ci/gate-rust-audit.sh --root .
+
+  license-check:
+    name: License check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Check for native/ Rust manifests
+        id: native_rust
+        run: |
+          has_rust="$(bash scripts/ci/gate-licenses.sh --root . --has-rust-crates)"
+          echo "has_rust=$has_rust" >> "$GITHUB_OUTPUT"
+          echo "native/ has Rust manifests: $has_rust"
+
+      - name: Install pinned cargo-deny
+        if: steps.native_rust.outputs.has_rust == 'true'
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          archive="$tmp/cargo-deny.tar.gz"
+          curl -fsSL \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+            -o "$archive"
+          echo "${CARGO_DENY_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$tmp"
+          bin="$(find "$tmp" -type f -name cargo-deny | head -n 1)"
+          install -m 0755 "$bin" /usr/local/bin/cargo-deny
+          rm -rf "$tmp"
+
+      - name: Run license check gate
+        run: bash scripts/ci/gate-licenses.sh --root .
+
+  gate-self-test:
+    name: Gate pass/fail verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: false
+
+      - name: Install pinned gitleaks
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          archive="$tmp/gitleaks.tar.gz"
+          curl -fsSL \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            -o "$archive"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$tmp"
+          bin="$(find "$tmp" -type f -name gitleaks | head -n 1)"
+          install -m 0755 "$bin" /usr/local/bin/gitleaks
+          rm -rf "$tmp"
+
+      - name: Run CI gate pass/fail self-test (includes seeded secret check)
+        run: bash scripts/ci/verify-gates.sh
