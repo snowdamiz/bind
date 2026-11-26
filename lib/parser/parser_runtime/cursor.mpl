@@ -35,7 +35,7 @@ pub fn hex_digit(c :: Int) -> Bool do
 end
 
 pub fn ascii_space(c :: Int) -> Bool do
-  c == 32 || (c >= 9 && c <= 13)
+  c == 32 || c == 9 || c == 10 || c == 13
 end
 
 pub fn scan_while(src :: ScanInput, at :: Int, limit :: Int, accepts) -> Int do
