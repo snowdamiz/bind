@@ -108,7 +108,7 @@ fn run() -> Unit!String do
       let outcome = exercise(gateway, conn)
       Pg.close(conn)
       outcome
-    Err(error) -> Err(error)
+      Err(error)
   end
   Pg.close(gateway)
   response

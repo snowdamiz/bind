@@ -71,7 +71,7 @@ end
 
 fn random_credential() -> Bytes!String do
   case Crypto.random_bytes(32) do
-    Ok(bytes) -> Ok(bytes)
+    Ok(bytes)
     Err(_) -> Err("could not generate OAuth credential")
   end
 end

@@ -153,7 +153,7 @@ fn run_auth(database_url :: String, configure :: ConfigureGithub) -> Result<Unit
   end
   let result = case email_config(pool, app_origin) do
     Ok(config) -> serve_api(config, github, port, public_daily_byte_cap)
-    Err(error) -> Err(error)
+    Err(error)
   end
   Pool.close(pool)
   result

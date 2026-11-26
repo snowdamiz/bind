@@ -337,7 +337,7 @@ pub fn query_logs(reader :: ClickHouseLogReader,
     Ok(response) ->
       if response.status == 200 do
         case decode_page(response.body, query.limit) do
-          Ok(page) -> Ok(page)
+          Ok(page)
           Err(_) -> Err("invalid ClickHouse log response")
         end
       else
