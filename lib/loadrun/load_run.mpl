@@ -1,4 +1,5 @@
 from LoadFinish import finish_unit
+from InstallSample import publish_install_samples
 from LoadMeta import LoaderLease, pending_segments, renew_lease
 from LoadPlan import SelectedUnit, UnitInputs, UnitPin, WriteTarget, bind_inputs, plan_unit
 from LoadPlanStore import active_unit, pin_claimed_raw_unit, prepare_unit, select_batches, unit_manifest_prepared
@@ -72,8 +73,11 @@ fn finish_marked_unit(conn :: borrow PgConn,
       return Ok(())
     end
     let deleted = locked_deleted_projects(tx, inputs.pin)?
-    let _ = finish_unit(tx, lease, target, inputs,
+    let finished = finish_unit(tx, lease, target, inputs,
       fn(_ordinal, _index, record :: RawRecord) -> Ok(Set.contains(deleted, record.project_id)) end)?
+    if finished.log_rows > 0 do
+      publish_install_samples(tx, inputs)?
+    end
     Ok(())
   end)
 end
@@ -83,7 +87,9 @@ fn prepare_pinned_inputs(conn :: borrow PgConn,
   target :: WriteTarget,
   inputs :: UnitInputs) -> Unit!String do
   let selected = select_batches(conn, lease, inputs)?
-  prepare_selected_unit(conn, lease, target, selected)
+  prepare_selected_unit(conn, lease, target, selected)?
+  let _ = request_loaded_unit(conn, lease)?
+  Ok(())
 end
 
 fn resume_load_unit(conn :: borrow PgConn,
