@@ -1,0 +1,55 @@
+# Isolated local witness stack for T0.3.12 (ClickHouse 26.3 LTS + local MinIO).
+#
+# - Uses ephemeral loopback host ports (`127.0.0.1:0:...`) so it never collides with
+#   other local stacks.
+# - Uses container-local `/var/lib/clickhouse` (preserving image `clickhouse:clickhouse`
+#   ownership) and an isolated MinIO data volume wiped on `docker compose down -v`.
+# - Passes MinIO and ClickHouse S3 credentials ONLY via mounted runtime secret files
+#   from an ephemeral 0700 temp directory (`RUNTIME_DIR`) — never in source, env values,
+#   command args, or logs.
+
+services:
+  minio:
+    image: ${BIND_MINIO_IMAGE:-cgr.dev/chainguard/minio@sha256:35c1d3c16b7c042cf841993813a59533ac5b05638bb0dde72ebef5af8c8104b0}
+    command: ["server", "/data", "--address", ":9000", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER_FILE: /run/secrets/minio_root_user
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_root_password
+      GOMEMLIMIT: "256MiB"
+    ports:
+      - "127.0.0.1:0:9000"
+    volumes:
+      - minio-data:/data
+      - ${RUNTIME_DIR}/secrets/minio_root_user:/run/secrets/minio_root_user:ro
+      - ${RUNTIME_DIR}/secrets/minio_root_password:/run/secrets/minio_root_password:ro
+
+  clickhouse-primary:
+    image: ${BIND_CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:26.3.72.6}
+    ports:
+      - "127.0.0.1:0:8123"
+    volumes:
+      - ${RUNTIME_DIR}/primary/90-cold-volume.xml:/etc/clickhouse-server/config.d/90-cold-volume.xml:ro
+      - ${RUNTIME_DIR}/primary/91-local-limits.xml:/etc/clickhouse-server/config.d/91-local-limits.xml:ro
+      - ${RUNTIME_DIR}/primary/90-gate-users.xml:/etc/clickhouse-server/users.d/90-gate-users.xml:ro
+      - ${RUNTIME_DIR}/secrets/clickhouse-secrets.xml:/run/secrets/cold-volume-secrets.xml:ro
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+
+  clickhouse-restore:
+    image: ${BIND_CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:26.3.72.6}
+    ports:
+      - "127.0.0.1:0:8123"
+    volumes:
+      - ${RUNTIME_DIR}/restore/90-cold-volume.xml:/etc/clickhouse-server/config.d/90-cold-volume.xml:ro
+      - ${RUNTIME_DIR}/restore/91-local-limits.xml:/etc/clickhouse-server/config.d/91-local-limits.xml:ro
+      - ${RUNTIME_DIR}/restore/90-gate-users.xml:/etc/clickhouse-server/users.d/90-gate-users.xml:ro
+      - ${RUNTIME_DIR}/secrets/clickhouse-secrets.xml:/run/secrets/cold-volume-secrets.xml:ro
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+
+volumes:
+  minio-data:
