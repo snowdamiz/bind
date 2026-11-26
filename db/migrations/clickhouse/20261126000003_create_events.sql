@@ -4,7 +4,7 @@
 -- `ttl_only_drop_parts = 0` ensures mixed-plan tenants with shorter `retention_days`
 -- expire on schedule instead of waiting for longer-retention rows in the same weekly part.
 
-CREATE TABLE IF NOT EXISTS bind.events
+CREATE TABLE IF NOT EXISTS events
 (
     project_id      UInt32,
     event_id        UInt64,

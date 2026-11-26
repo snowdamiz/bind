@@ -13,9 +13,7 @@
 --   4. `enable_block_number_column = 1` and `enable_block_offset_column = 1` enable
 --      lightweight `UPDATE` on `retention_days` for plan upgrades (§6 Retention).
 
-CREATE DATABASE IF NOT EXISTS bind;
-
-CREATE TABLE IF NOT EXISTS bind.logs
+CREATE TABLE IF NOT EXISTS logs
 (
     project_id      UInt32,
     env             LowCardinality(String),

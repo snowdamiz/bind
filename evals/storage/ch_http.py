@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
+import os
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any
+from typing import Any, Iterator
 
 UINT32_MAX = (1 << 32) - 1
 
@@ -31,10 +33,16 @@ class ClickHouseError(RuntimeError):
 
 
 class CHClient:
-    def __init__(self, url: str, user: str = "default", password: str = "", timeout: float = 60.0):
+    def __init__(
+        self,
+        url: str,
+        user: str | None = None,
+        password: str | None = None,
+        timeout: float = 60.0,
+    ):
         self.url = url.rstrip("/") + "/"
-        self.user = user
-        self.password = password
+        self.user = user if user is not None else os.environ.get("CLICKHOUSE_USER", "default")
+        self.password = password if password is not None else os.environ.get("CLICKHOUSE_PASSWORD", "")
         self.timeout = timeout
 
     def raw(
@@ -50,8 +58,14 @@ class CHClient:
         p = {k: str(v) for k, v in (params or {}).items()}
         full_url = self.url + ("?" + urllib.parse.urlencode(p) if p else "")
         req = urllib.request.Request(full_url, data=sql.encode("utf-8"), method="POST")
-        req.add_header("X-ClickHouse-User", user if user is not None else self.user)
-        pw = password if password is not None else self.password
+        eff_user = user if user is not None else self.user
+        req.add_header("X-ClickHouse-User", eff_user)
+        if password is not None:
+            pw = password
+        elif user is None or user == self.user:
+            pw = self.password
+        else:
+            pw = ""
         if pw:
             req.add_header("X-ClickHouse-Key", pw)
         if headers:
@@ -108,3 +122,13 @@ class CHClient:
                 f"Expected error containing any of {needles!r}, got HTTP {status}: {body[:400]!r}\nSQL: {sql}"
             )
         return status, body.strip()
+
+    @contextmanager
+    def ephemeral_admin(self, username: str = "bind_admin_test") -> Iterator[str]:
+        """Provision a temporary SQL user with `bind_admin_role` for admin reads on row-policy tables."""
+        self.execute(f"DROP USER IF EXISTS {username}")
+        self.execute(f"CREATE USER {username} IDENTIFIED WITH no_password DEFAULT ROLE bind_admin_role")
+        try:
+            yield username
+        finally:
+            self.execute(f"DROP USER IF EXISTS {username}")

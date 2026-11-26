@@ -1,6 +1,6 @@
 # ClickHouse DDL Migrations
 
-Versioned, timestamped ClickHouse DDL for Bind (Plan §6 & §9), verified by the T0.3.8 storage spike.
+Versioned, timestamped ClickHouse DDL for Bind (Plan §6 & §9), verified by the T0.3.8 storage spike and integrated with `scripts/migrate` in T1.1.3.
 
 ## Pinned ClickHouse Version
 
@@ -17,11 +17,12 @@ All ClickHouse nodes (local dev, staging, and production) must configure:
 3. Keeper (3-node Keeper ensemble in staging/prod; embedded single-node Keeper in local dev) plus `default_replica_path` / `default_replica_name` macros so `ENGINE = ReplicatedMergeTree` applies identically across environments.
 4. Storage policy `hot_cold` with `hot` (NVMe) and `cold` (object storage disk in staging/prod, local cold disk in local dev).
 
-See [evals/storage/config.d/bind.xml](../../evals/storage/config.d/bind.xml) for the verified reference configuration.
+See [infra/local/clickhouse/config.d/bind-local.xml](../../infra/local/clickhouse/config.d/bind-local.xml) and [evals/storage/config.d/bind.xml](../../evals/storage/config.d/bind.xml) for the verified single-node configurations.
 
 ## Migration Convention
 
-- Each change is a new timestamped `.sql` file (`YYYYMMDDHHMMSS_<description>.sql`).
-- Every statement is idempotent (`IF NOT EXISTS`). Re-applying all files produces no changes.
-- Service users (`bind_chat`, `bind_dash`, `bind_load`, `bind_backfill`, `bind_admin`) and their credentials are provisioned per environment and granted the roles defined in `20261126000005_create_roles_and_policies.sql`.
+- Each change is a new timestamped `.sql` file (`YYYYMMDDHHMMSS_<description>.sql`) containing **exactly one synchronous, replay-safe DDL statement**, executed by `scripts/migrate` (`make migrate`) against the target `Atomic` database (`CLICKHOUSE_DATABASE`).
+- All table, materialized view, grant, and row-policy statements use the runner's database context (`currentDatabase()`), never hardcoding `bind.` or `CREATE DATABASE`.
+- Every statement is idempotent (`IF NOT EXISTS` or natively idempotent `GRANT`). Re-applying via `make migrate` produces no schema or history drift.
+- Service users (`bind_chat`, `bind_dash`, `bind_load`, `bind_backfill`, `bind_admin`) and their credentials are provisioned per environment and granted the roles defined in `20261126000011`–`20261126000015`. Permissive system row policies (`20261126000021`, `000023`, `000025`, `000027`) target only `bind_admin_role` and `bind_load_role`, failing closed for any unmatched user or role.
 - `project_id` is `UInt32` in ClickHouse, matching PostgreSQL positive `UInt32`-compatible `bigint` project IDs (`1..4294967295`). Row policies enforce `accurateCast(getSetting('SQL_bind_project'), 'UInt32') AND project_id > 0` to prevent silent 32-bit integer wrap-around.

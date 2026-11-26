@@ -1,8 +1,8 @@
 -- Migration: 20261126000002_create_template_counts_1m.sql
--- Plan §6: 1-minute log/template rollup fed by a materialized view on `bind.logs`.
+-- Plan §6: 1-minute log/template rollup target table fed by `template_counts_1m_mv` on `logs`.
 -- Stays on NVMe for the full 13-month (396-day) rollup retention (§6 / D16).
 
-CREATE TABLE IF NOT EXISTS bind.template_counts_1m
+CREATE TABLE IF NOT EXISTS template_counts_1m
 (
     project_id      UInt32,
     env             LowCardinality(String),
@@ -21,26 +21,3 @@ TTL minute + INTERVAL 396 DAY DELETE
 SETTINGS
     index_granularity = 8192,
     ttl_only_drop_parts = 1;
-
-CREATE MATERIALIZED VIEW IF NOT EXISTS bind.template_counts_1m_mv
-TO bind.template_counts_1m
-AS
-SELECT
-    project_id,
-    env,
-    service,
-    template_id,
-    event_id,
-    severity,
-    toStartOfMinute(ts) AS minute,
-    count() AS record_count,
-    sum(toUInt64(length(body)) + toUInt64(length(args))) AS raw_bytes
-FROM bind.logs
-GROUP BY
-    project_id,
-    env,
-    service,
-    template_id,
-    event_id,
-    severity,
-    minute;

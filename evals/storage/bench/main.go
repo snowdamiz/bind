@@ -70,13 +70,21 @@ func assertValidProjectID(id uint64) uint32 {
 }
 
 type chClient struct {
-	baseURL string
-	http    *http.Client
+	baseURL  string
+	user     string
+	password string
+	http     *http.Client
 }
 
 func newCHClient(baseURL string) *chClient {
+	user := os.Getenv("CLICKHOUSE_USER")
+	if user == "" {
+		user = "default"
+	}
 	return &chClient{
-		baseURL: strings.TrimRight(baseURL, "/"),
+		baseURL:  strings.TrimRight(baseURL, "/"),
+		user:     user,
+		password: os.Getenv("CLICKHOUSE_PASSWORD"),
 		http: &http.Client{
 			Timeout: 30 * time.Minute,
 			Transport: &http.Transport{
@@ -85,6 +93,15 @@ func newCHClient(baseURL string) *chClient {
 				IdleConnTimeout:     90 * time.Second,
 			},
 		},
+	}
+}
+
+func (c *chClient) withUser(user, password string) *chClient {
+	return &chClient{
+		baseURL:  c.baseURL,
+		user:     user,
+		password: password,
+		http:     c.http,
 	}
 }
 
@@ -106,7 +123,10 @@ func (c *chClient) exec(query string, body io.Reader, params map[string]string) 
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("X-ClickHouse-User", "default")
+	req.Header.Set("X-ClickHouse-User", c.user)
+	if c.password != "" {
+		req.Header.Set("X-ClickHouse-Key", c.password)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, err
@@ -453,6 +473,19 @@ func main() {
 	}
 	chVersion := strings.TrimSpace(string(verBytes))
 
+	// Provision an ephemeral admin user with bind_admin_role for row-policy-protected SELECTs
+	for _, sql := range []string{
+		"DROP USER IF EXISTS bind_bench_admin",
+		"CREATE USER bind_bench_admin IDENTIFIED WITH no_password DEFAULT ROLE bind_admin_role",
+	} {
+		if _, err := ch.exec(sql, nil, nil); err != nil {
+			fmt.Fprintf(os.Stderr, "ERROR provisioning bind_bench_admin (%s): %v\n", sql, err)
+			os.Exit(1)
+		}
+	}
+	defer func() { _, _ = ch.exec("DROP USER IF EXISTS bind_bench_admin", nil, nil) }()
+	chAdmin := ch.withUser("bind_bench_admin", "")
+
 	// Truncate tables for a clean, deterministic measurement
 	for _, sql := range []string{
 		"TRUNCATE TABLE bind.logs SYNC",
@@ -498,13 +531,13 @@ func main() {
 			defer wg.Done()
 			for bIdx := range jobs {
 				logsBuf, eventsBuf, st := generateBatch(int64(bIdx), *batchRows, bIdx == needleBatchIdx)
-				if _, err := ch.exec(logsInsertQuery, bytes.NewReader(logsBuf.Bytes()), map[string]string{
+				if _, err := chAdmin.exec(logsInsertQuery, bytes.NewReader(logsBuf.Bytes()), map[string]string{
 					"insert_deduplication_token": fmt.Sprintf("spike-b%d-logs", bIdx),
 				}); err != nil {
 					errOnce.Do(func() { firstErr = fmt.Errorf("logs batch %d: %w", bIdx, err) })
 					return
 				}
-				if _, err := ch.exec(eventsInsertQuery, bytes.NewReader(eventsBuf.Bytes()), map[string]string{
+				if _, err := chAdmin.exec(eventsInsertQuery, bytes.NewReader(eventsBuf.Bytes()), map[string]string{
 					"insert_deduplication_token": fmt.Sprintf("spike-b%d-events", bIdx),
 				}); err != nil {
 					errOnce.Do(func() { firstErr = fmt.Errorf("events batch %d: %w", bIdx, err) })
@@ -536,7 +569,7 @@ func main() {
 	// Populate bind.event_counts_1m using the exact §6 worker aggregation query
 	fmt.Println("Populating bind.event_counts_1m rollup from bind.events...")
 	tRollup := time.Now()
-	if _, err := ch.exec(`
+	if _, err := chAdmin.exec(`
 		INSERT INTO bind.event_counts_1m (project_id, event_id, env, minute, event_count, actors_hll)
 		SELECT project_id, event_id, env, toStartOfMinute(ts) AS minute,
 		       count() AS event_count, uniqHLL12State(actor) AS actors_hll
@@ -669,7 +702,7 @@ func main() {
 
 	// Text index search latency & needle verification on the loaded dataset
 	tSearch := time.Now()
-	searchRes, err := ch.queryJSON(`
+	searchRes, err := chAdmin.queryJSON(`
 		SELECT count() AS hits
 		FROM bind.logs
 		WHERE hasAllTokens(lower(body), 'stripewebhooktimeout inv_spike_994210')
@@ -684,7 +717,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "ERROR: expected 5 planted needle hits, got %d\n", searchHits)
 		os.Exit(1)
 	}
-	searchExpBytes, _ := ch.exec(
+	searchExpBytes, _ := chAdmin.exec(
 		"EXPLAIN indexes = 1 SELECT count() FROM bind.logs WHERE hasAllTokens(lower(body), 'stripewebhooktimeout inv_spike_994210')",
 		nil, nil,
 	)
@@ -722,7 +755,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "ERROR creating _spike_events_map: %v\n", err)
 			os.Exit(1)
 		}
-		if _, err := ch.exec(fmt.Sprintf(`
+		if _, err := chAdmin.exec(fmt.Sprintf(`
 			INSERT INTO bind._spike_events_map
 			SELECT
 				project_id, event_id, template_id, parser_version, ts, ingest_ts,
@@ -749,7 +782,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "ERROR optimizing _spike_events_map: %v\n", err)
 			os.Exit(1)
 		}
-		p1001RowsRes, _ := ch.queryJSON("SELECT count() AS c FROM bind.events WHERE project_id = 1001")
+		p1001RowsRes, _ := chAdmin.queryJSON("SELECT count() AS c FROM bind.events WHERE project_id = 1001")
 		mapRowsRes, _ := ch.queryJSON("SELECT count() AS c FROM bind._spike_events_map")
 		p1001Rows := asInt64(p1001RowsRes["data"].([]any)[0].(map[string]any)["c"])
 		mapRows := asInt64(mapRowsRes["data"].([]any)[0].(map[string]any)["c"])
@@ -761,7 +794,7 @@ func main() {
 
 		timeQuery := func(q string) (float64, int64, []byte) {
 			// 1 warmup + 3 timed runs
-			if _, err := ch.queryJSON(q); err != nil {
+			if _, err := chAdmin.queryJSON(q); err != nil {
 				panic(err)
 			}
 			var times []float64
@@ -769,7 +802,7 @@ func main() {
 			var dataBytes []byte
 			for i := 0; i < 3; i++ {
 				t0 := time.Now()
-				res, err := ch.queryJSON(q)
+				res, err := chAdmin.queryJSON(q)
 				if err != nil {
 					panic(err)
 				}

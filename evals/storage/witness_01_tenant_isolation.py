@@ -45,11 +45,12 @@ def main() -> int:
 
     # Provision ephemeral test users bound to migration roles
     for sql in [
-        "DROP USER IF EXISTS bind_chat_test, bind_dash_test, bind_load_test, bind_backfill_test",
+        "DROP USER IF EXISTS bind_chat_test, bind_dash_test, bind_load_test, bind_backfill_test, bind_admin_test",
         "CREATE USER bind_chat_test IDENTIFIED WITH no_password DEFAULT ROLE bind_chat_role",
         "CREATE USER bind_dash_test IDENTIFIED WITH no_password DEFAULT ROLE bind_dash_role",
         "CREATE USER bind_load_test IDENTIFIED WITH no_password DEFAULT ROLE bind_load_role",
         "CREATE USER bind_backfill_test IDENTIFIED WITH no_password DEFAULT ROLE bind_backfill_role",
+        "CREATE USER bind_admin_test IDENTIFIED WITH no_password DEFAULT ROLE bind_admin_role",
         "TRUNCATE TABLE bind.logs SYNC",
         "TRUNCATE TABLE bind.template_counts_1m SYNC",
         "TRUNCATE TABLE bind.events SYNC",
@@ -93,7 +94,8 @@ def main() -> int:
                count() AS event_count, uniqHLL12State(actor) AS actors_hll
         FROM bind.events
         GROUP BY project_id, event_id, env, minute
-        """
+        """,
+        user="bind_admin_test",
     )
 
     # 1. Per-tenant isolation across all 4 tables for bind_chat_test and bind_dash_test
@@ -114,6 +116,19 @@ def main() -> int:
         "tenant_scoping_all_4_tables",
         True,
         "bind_chat & bind_dash see only their own project across logs, events, template_counts_1m, event_counts_1m (including UInt32 max=4294967295)",
+    )
+
+    # 1a. Admin role sees all projects; unmatched bootstrap user fails closed under throw_on_unmatched_row_policies
+    admin_cnt = int(ch.execute("SELECT count() FROM bind.events", user="bind_admin_test"))
+    assert admin_cnt == 4, f"Expected bind_admin_test to see 4 rows, got {admin_cnt}"
+    code, err = ch.expect_error(
+        "SELECT count() FROM bind.events",
+        contains=("row polic", "ACCESS_DENIED"),
+    )
+    record(
+        "system_role_scoping_and_fail_closed_unmatched_user",
+        True,
+        f"bind_admin_role sees all {admin_cnt} rows; unmatched bootstrap user ({ch.user}) denied with HTTP {code}: {err.splitlines()[0]}",
     )
 
     p_a_params = {"SQL_bind_project": str(p_a), "readonly": "1", "quota_key": str(p_a)}
@@ -327,7 +342,7 @@ def main() -> int:
 
     # Cleanup ephemeral test users and fixture rows
     for sql in [
-        "DROP USER IF EXISTS bind_chat_test, bind_dash_test, bind_load_test, bind_backfill_test",
+        "DROP USER IF EXISTS bind_chat_test, bind_dash_test, bind_load_test, bind_backfill_test, bind_admin_test",
         "TRUNCATE TABLE bind.logs SYNC",
         "TRUNCATE TABLE bind.template_counts_1m SYNC",
         "TRUNCATE TABLE bind.events SYNC",
