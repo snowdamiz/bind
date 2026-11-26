@@ -8,7 +8,7 @@ from ParserRuntime.Cursor import (
   scan_input
 )
 from ParserRuntime.Scan import (
-  Capture,
+  ParserCapture,
   token_category
 )
 from ParserRuntime.Timestamp import calendar_time
@@ -571,7 +571,7 @@ fn parse_text_field(text :: String,
   end
 end
 
-pub fn parse_field(capture :: Capture,
+pub fn parse_field(capture :: ParserCapture,
   target :: FieldType,
   pipeline :: List<Transform>,
   context :: ParserContext) -> FieldResult do
