@@ -63,13 +63,16 @@ jobs:
           path: .build/toolchain
           key: mesh-ubuntu-24.04-${{ runner.arch }}-${{ steps.mesh.outputs.pin }}-rust-${{ env.RUSTUP_TOOLCHAIN }}-llvm-${{ env.LLVM_VERSION }}-${{ hashFiles('scripts/build-mesh', '.github/workflows/mesh-toolchain.yml') }}
 
+      - name: Install the pinned Rust toolchain
+        if: steps.toolchain-cache.outputs.cache-hit != 'true' || inputs.smoke_services
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+
       - name: Build the pinned compiler
         if: steps.toolchain-cache.outputs.cache-hit != 'true'
         env:
           LLVM_SHA256: b3b7f2801d15d50736acea3c73982994d025b01c2f035b91ae3b49d1b575732b
           MESH_PIN: ${{ steps.mesh.outputs.pin }}
         run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           rust=$(rustc -vV)
           test "$(sed -n 's/^release: //p' <<< "$rust")" = "$RUSTUP_TOOLCHAIN"
           host=$(sed -n 's/^host: //p' <<< "$rust")
