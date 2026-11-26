@@ -1,0 +1,7 @@
+[package]
+name = "bind-github-app"
+version = "0.1.0"
+
+[dependencies]
+bind-record = { path = "../record" }
+mesh-rs256 = { path = "../../native/mesh-rs256" }
