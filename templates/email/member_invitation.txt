@@ -1,0 +1,11 @@
+Subject: Invitation to join {{organization_name}} on Bind
+
+{{inviter_name}} invited you to join {{organization_name}} on Bind with the {{role}} role.
+
+Accept the invitation using the link below:
+
+{{invite_url}}
+
+This invitation was sent to {{recipient_email}} and expires in {{expires_in_days}} days.
+
+If you were not expecting this invitation, you can safely ignore this email. Questions? Contact {{support_email}}.
