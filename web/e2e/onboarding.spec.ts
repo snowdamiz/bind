@@ -113,6 +113,20 @@ test("a record that lands while the page is closed shows when it opens", async (
   await expect(received.getByText("Not set")).toBeVisible();
 });
 
+test("a record sent while the live socket is down shows once it reconnects", async ({ page, request }) => {
+  await createProject(page, request, "reconnect");
+  await expect(page.getByRole("region", { name: "Waiting for the first log" })).toBeVisible();
+  const serverKey = await keyFrom(page, "environment variable", /bsk_[0-9A-Za-z]{8}_[0-9A-Za-z]+/);
+  const auth = { Authorization: `Bearer ${serverKey}` };
+
+  expect((await request.post("/__fixture/drop-live", { headers: auth })).status()).toBe(200);
+  await expect(page.getByRole("status").filter({ hasText: "Reconnecting to Bind" })).toBeVisible();
+  expect((await request.post("/__fixture/ingest", { headers: auth, data: { body: "sent while offline" } })).status()).toBe(202);
+
+  const received = page.getByRole("region", { name: "First log received" });
+  await expect(received.getByText("sent while offline")).toBeVisible({ timeout: FIRST_LOG_BUDGET_MS });
+});
+
 test("a taken organization URL name is refused with the API's fix, and a new name goes through", async ({ page, request }) => {
   const account = freshAccount("taken");
   await signInWithEmail(page, request, account.email);

@@ -323,6 +323,15 @@ export function createFixtureApi(): FixtureApi {
 
     if (key === "POST /__fixture/ingest") return ingest(req, res);
 
+    if (key === "POST /__fixture/drop-live") {
+      const ingestKey = keys.get(req.headers.authorization?.replace(/^Bearer /, "") ?? "");
+      if (!ingestKey) return fail(res, 401, "ingest_key_invalid", "This ingest key is unknown to the fixture.", "Use a key from POST /v1/onboarding.");
+      const sockets = watchers.get(ingestKey.projectId) ?? new Set<Duplex>();
+      for (const socket of sockets) socket.destroy();
+      sockets.clear();
+      return send(res, 200, { dropped: true });
+    }
+
     if (key === "GET /__fixture/outbox") {
       const to = url.searchParams.get("to")?.toLowerCase();
       return send(res, 200, outbox.filter((mail) => mail.to === to));

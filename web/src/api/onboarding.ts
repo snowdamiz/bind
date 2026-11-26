@@ -29,7 +29,7 @@ export type OnboardingResult =
 export async function createOnboarding(input: OnboardingInput, csrfToken: string): Promise<OnboardingResult> {
   const path = "/v1/onboarding";
   const response = await send(path, { method: "POST", json: input, csrfToken });
-  if (response.status === 201) {
+  if (response.ok) {
     const body = await readBody(path, response, Created);
     return { kind: "created", org: body.org, project: body.project, env: body.env, keys: body.keys };
   }

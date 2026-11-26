@@ -29,7 +29,7 @@ curl -X POST http://localhost:5173/__fixture/ingest \
   -d '{"service":"storefront","env":"production","release":"1.0.0","severity":9,"body":"Bind is connected"}'
 ```
 
-The first record a project receives is pushed to every open install page. A public key only sends for the service and environment it was created with. `acme/storefront` and `night-shift/ios-app` start with a first record, one matched to a call site and one unmatched, and `acme/payments` starts empty.
+The first record a project receives is pushed to every open install page. `POST /__fixture/drop-live` with the same `Authorization` header closes that project's live sockets, so you can watch the page reconnect. A public key only sends for the service and environment it was created with. `acme/storefront` and `night-shift/ios-app` start with a first record, one matched to a call site and one unmatched, and `acme/payments` starts empty.
 
 ## The app never chooses the fixture
 
