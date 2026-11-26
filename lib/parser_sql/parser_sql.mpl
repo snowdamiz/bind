@@ -25,7 +25,7 @@ struct MatchSql do
   kind :: String
   bindings :: List<String>
   predicate :: String
-  holes :: Map<String, Int>
+  holes :: Map<String, (Int, String)>
   arg_count :: Int
 end
 
@@ -193,8 +193,8 @@ end
 fn segments_sql(segments :: List<JsonValue>,
   prefix :: String,
   position :: Int,
-  holes :: Map<String, Int>,
-  terms :: List<String>) -> (Map<String, Int>, List<String>)!String do
+  holes :: Map<String, (Int, String)>,
+  terms :: List<String>) -> (Map<String, (Int, String)>, List<String>)!String do
   if List.length(segments) == 0 do
     return Ok((holes, List.reverse(terms)))
   end
@@ -228,7 +228,7 @@ fn segments_sql(segments :: List<JsonValue>,
         "''"
       end
       let sql = "('#{kind}','',#{delimiter})"
-      let next_holes = Map.put(holes, name, Map.size(holes) + 1)
+      let next_holes = Map.put(holes, name, (Map.size(holes) + 1, kind))
       segments_sql(rest, prefix, position + 1, next_holes, [sql] ++ terms)
   end
 end
@@ -242,7 +242,7 @@ fn text_match(container :: JsonValue, prefix :: String, body :: String) -> Match
   let scan = "bps_scan(#{body}, [" <> String.join(terms, ",") <> "]) AS bps_capture_result"
   Ok(MatchSql {
     kind: "text",
-    bindings: [scan],
+    bindings: [scan, "bps_inner_bytes(#{body}) AS bps_inner_marks"],
     predicate: "bps_capture_result.2 != 0 AND bps_capture_result.1 = length(#{body}) + 1",
     holes: holes,
     arg_count: 0
@@ -326,21 +326,29 @@ fn compile_match(pattern :: JsonValue) -> MatchSql!String do
   end
 end
 
-fn field_source(compiled :: MatchSql, source :: JsonValue, path :: String) -> String!String do
+fn field_source(compiled :: MatchSql,
+  source :: JsonValue,
+  path :: String) -> (String, String)!String do
   if Option.is_some(property(source, "hole")) do
     let name = read_string(source, "hole")?
     if !Map.has_key(compiled.holes, name) do
       return Err("unknown hole: " <> name)
     end
-    let index = Map.get(compiled.holes, name)
-    return Ok("bps_value('text', bps_capture_result.3[#{index}])")
+    let (index, kind) = Map.get(compiled.holes, name)
+    let quoted = if kind == "quoted" do
+      "true"
+    else
+      "false"
+    end
+    return Ok(("bps_hole_value(bps_capture_result.3[#{index}],bps_inner_marks,#{quoted})", kind))
   end
   if compiled.kind == "object" do
     let key = read_string(source, "path")?
     check_path(key)?
-    return Ok("bps_raw_value(bps_path(bps_body_tokens,"
-      <> spec_string(path <> ",'from','path'")
-      <> "))")
+    return Ok(("bps_raw_value(bps_path(bps_body_tokens,"
+        <> spec_string(path <> ",'from','path'")
+        <> "))",
+      ""))
   end
   if compiled.kind != "args" do
     return Err("expected hole binding")
@@ -350,7 +358,7 @@ fn field_source(compiled :: MatchSql, source :: JsonValue, path :: String) -> St
   if index < 0 || index >= compiled.arg_count do
     Err("arg outside template")
   else
-    Ok("bps_raw_value(bps_args[#{index + 1}])")
+    Ok(("bps_raw_value(bps_args[#{index + 1}])", ""))
   end
 end
 
@@ -520,7 +528,8 @@ fn compile_transform(op :: JsonValue,
       let label = "multiIf(NOT empty(#{kind}),#{kind},NOT empty(#{pii}) AND #{pii} != 'none',#{pii},'hash')"
       let digest = "lower(hex(HMAC('sha256',HMAC('sha256',#{value}.2,unhex({bind_parser_edge:String})),unhex({bind_parser_server:String}))))"
       Ok("multiIf(#{value}.1 = 'hashed',#{value},"
-        <> "parser_has_hash_keys AND bps_is_text(#{value}),bps_value('hashed',concat('<',#{label},':',left(#{digest},16),'>')),"
+        <> "parser_has_hash_keys AND (bps_is_text(#{value}) OR #{value}.1 = 'int'),"
+        <> "bps_value('hashed',concat('<',#{label},':',left(#{digest},16),'>')),"
         <> "bps_error('type_mismatch'))")
     "mask" -> compile_mask(op, value, path)
     "drop" -> Ok("bps_value('dropped','')")
@@ -562,14 +571,16 @@ fn compile_field(value :: JsonValue,
   let name = read_string(value, "name")?
   let kind = read_string(value, "type")?
   let source = required(value, "from")?
-  let raw = field_source(compiled, source, path)?
+  let (raw, hole_kind) = field_source(compiled, source, path)?
   let ops = case property(value, "transforms") do
     None -> []
     Some(entry) -> array(entry)?
   end
   let start = "bps_field_#{index}"
   let (last, definitions, uses_hash) = pipeline(ops, path, 1, start, [], false)?
-  let is_hole = Option.is_some(property(source, "hole"))
+  let is_hole = hole_kind != ""
+  # Direct unix_s consumes the original decimal text before any Float64 conversion.
+  let direct_float_to_int = hole_kind == "float" && kind == "int" && List.length(ops) == 0
   let text_source = if is_hole do
     "true"
   else
@@ -577,6 +588,7 @@ fn compile_field(value :: JsonValue,
   end
   let conversion = convert(kind, last, "false", text_source)?
   let converted = if is_hole
+    && !direct_float_to_int
     && List.length(ops) == 0
     && List.contains(["int", "float", "bool"], kind) do
     "bps_cast_error(#{conversion})"
@@ -584,7 +596,15 @@ fn compile_field(value :: JsonValue,
     conversion
   end
   let finished = "#{start}_result"
-  let initial = "bps_redact(#{raw},'#{kind}') AS #{start}"
+  let redacted = "bps_redact(#{raw},'#{kind}')"
+  let prepared = if hole_kind == "int" do
+    "bps_check_int_hole(#{redacted})"
+  else if direct_float_to_int do
+    "bps_read_float_hole(#{redacted})"
+  else
+    redacted
+  end
+  let initial = "#{prepared} AS #{start}"
   let final = "if(#{last}.1 IN ('pseudonym','hashed'),bps_finish_token(#{last},'#{kind}'),"
     <> "bps_then(#{last},#{converted})) AS #{finished}"
   let typed_expr = typed_value(kind, finished)

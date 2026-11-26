@@ -37,17 +37,20 @@ or parse error code.
 
 ## Hash labels and replay
 
-Incoming scrub tokens use the catalog in [section 14](../../docs/plan/14-privacy-security-compliance.md).
-The SQL parser masks an unfinalized inner-edge tag with `<redacted>`.
+Incoming final pseudonyms and mask tokens use the catalog in [section 14](../../docs/plan/14-privacy-security-compliance.md).
+The SQL parser masks any capture that overlaps an unfinalized inner-edge tag
+with `<redacted>` and preserves the original match boundaries. The inner-edge
+check covers every schema-valid hash label. It also checks decoded quoted
+captures, JSON casts, and selected structured values.
+
 Within a transform pipeline, each generated hash carries its identity through
 an unchanged string cast, `lower`, or another `hash`. Text produced by other
 transforms goes through the normal HMAC step when it reaches `hash`.
+`hash` uses canonical base-10 text for integers produced by `cast`.
 
-The public schema allows custom `hash.kind` and `mask.kind` labels, while the
-incoming scrub-token catalog is closed. On replay, SQL treats labels outside
-the catalog as ordinary text. The contract leaves open which custom labels
-qualify as incoming scrub tokens and how replay could identify generated tags
-if it receives only their text.
+The public schema allows custom `hash.kind` and `mask.kind` labels. On replay,
+SQL treats final pseudonyms and mask tokens with custom labels as ordinary
+text.
 
 ## Check conformance on local ClickHouse
 
