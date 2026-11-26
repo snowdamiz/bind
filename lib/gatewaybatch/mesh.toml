@@ -1,0 +1,9 @@
+[package]
+name = "bind-gatewaybatch"
+version = "0.1.0"
+
+[dependencies]
+bind-ingest = { path = "../ingest" }
+bind-record = { path = "../record" }
+bind-segment = { path = "../segment" }
+bind-objectstore = { path = "../objectstore" }

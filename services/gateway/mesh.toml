@@ -4,3 +4,7 @@ version = "0.1.0"
 
 [dependencies]
 bind-health = { path = "../../lib/health" }
+bind-ingest = { path = "../../lib/ingest" }
+bind-gatewaybatch = { path = "../../lib/gatewaybatch" }
+bind-objectstore = { path = "../../lib/objectstore" }
+mesh-codec = { path = "../../native/mesh-codec" }
