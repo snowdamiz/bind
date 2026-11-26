@@ -1,0 +1,7 @@
+[package]
+name = "bind-ingest"
+version = "0.1.0"
+
+[dependencies]
+bind-record = { path = "../record" }
+bind-redact = { path = "../redact" }
