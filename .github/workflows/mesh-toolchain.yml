@@ -87,7 +87,7 @@ jobs:
           printf '%s\n' "$MESH_PIN" > mesh-pin.txt
           bin/meshc --version > meshc-version.txt
           {
-            printf 'LLVM version: %s\n' "$llvm_version"
+            printf 'Mesh LLVM version: %s\n' "$llvm_version"
             rustc -vV
           } > build-toolchain.txt
           sha256sum bin/meshc lib/libmesh_rt.a lib/libmesh_test_rt.a \
