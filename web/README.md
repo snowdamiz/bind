@@ -21,7 +21,7 @@ Run `npx playwright install chromium webkit` once before the first `npm run test
 
 For concurrent runs, give each checkout two free consecutive ports. For example, `BIND_E2E_BASE_PORT=18773 npm run test:e2e` uses ports 18773 and 18774.
 
-To sign in against the fixture, open `/login` and click **Continue with GitHub**. You are signed in as Ada Lovelace at once. The email path also works. The fixture keeps each sign-in link it "sends" at `GET /__fixture/outbox?to=<address>`. An address whose local part contains `+ratelimited` gets the 429 answer.
+To sign in against the fixture, open `/login` and click **Continue with GitHub**. The fixture's stand-in for GitHub at `/__fixture/github/authorize` approves at once, and you are signed in as Ada Lovelace. The email path also works. The fixture keeps each sign-in link it "sends" at `GET /__fixture/outbox?to=<address>`. An address whose local part contains `+ratelimited` gets the 429 answer.
 
 To walk through onboarding, sign in by email with an address whose local part contains `+fresh`, such as `you+fresh@acme.dev`. That account starts with no organization, so the app sends it to `/new`. The fixture creates the organization and project in memory, issues a server key and a public key, and refuses an organization URL name that already exists with a 409 and no keys. To play the app's part, send a record with a key from the snippet:
 
@@ -55,7 +55,9 @@ Every ID on the wire is a JSON string, including the numeric project ID that mat
 | Request | Answers the app handles |
 | --- | --- |
 | `GET /v1/session` | 200 with `{ user: { id, name \| null, email }, orgs: [{ id, slug, name, projects: [{ id, slug, name }] }], csrf_token }`. 401 when signed out. Extra fields, such as `role`, `actions` and `flags`, are ignored for now. |
-| `GET /v1/auth/github/start?return_to=<path>` | A full-page navigation. The `api` runs the OAuth flow and redirects to `return_to`. |
+| `POST /v1/auth/github/start` with `{ return_to }` | 200 with `{ authorization_url }` and the pre-login `state` cookie set. The app navigates there only when it is `https://github.com/login/oauth/authorize` or a page on the app's own origin. Any other value is a contract failure. A 4xx error envelope is shown with its `message` and `fix`. |
+| `GET /v1/auth/github/callback?code=&state=` | Called by GitHub, never by the app. It changes nothing and redirects to `/login/github/confirm#code=<code>&state=<state>` on the app. |
+| `POST /v1/auth/github/confirm` with `{ code, state }` | 200 with `{ return_to }` and the session cookie set. A 4xx error envelope is shown with its `message` and `fix`. |
 | `POST /v1/auth/email` with `{ email, return_to }` | 2xx when a link was sent. A 4xx error envelope is shown to the user with its `message` and `fix`. |
 | `POST /v1/auth/email/confirm` with `{ token }` | 200 with `{ return_to }` and the session cookie set. 4xx with code `login_link_other_browser` or `login_link_expired`. Any other 4xx envelope is shown with its `message` and `fix`. |
 | `POST /v1/auth/logout` with `{}` and `X-CSRF-Token` | 2xx, with the session cookie cleared. |
@@ -71,13 +73,15 @@ The app checks that `keys.server.key` is a `bsk_` key and `keys.public.key` a `b
 
 The magic link in the email must point at the app, as `https://app.<domain>/login/confirm?token=<token>`. That page sends the POST, because no GET may change state. The `api` stores `return_to` with the token and returns it on confirm.
 
+GitHub sign-in follows the same rule. The callback puts the code in the fragment, which the browser never sends to a server or in a `Referer`. `/login/github/confirm` reads the fragment once and removes it from the address bar and the history entry before it sends the confirm. The code is never stored or logged. If the fragment has no `code` and `state`, as when the user cancels on GitHub, the page says sign-in did not finish and sends nothing. The `api` stores `return_to` with the `state` and returns it on confirm.
+
 Org slugs must not be `login`, `new` or `account`, and project slugs must not be `settings`. Section 13 gives those paths to the app: `/login`, `/new`, `/account` and the organization settings at `/:org/settings`.
 
 ## Layout
 
 - `src/api/` is the only code that calls `fetch`. It parses each response into the app's types with valibot.
 - `src/session/` owns the session memo. Pages read it through `SessionContext`.
-- `src/pages/` holds the screens outside a project: sign-in, link confirmation, `/new`, not found and failure.
+- `src/pages/` holds sign-in, email and GitHub confirmation, `/new`, not found, and failure screens.
 - `src/onboarding/` holds the install screen, the stack table that writes each snippet, the `/new` form rules, and the in-memory store for new keys.
 - `src/shell/` holds the project frame, the switcher, the area placeholder pages and the redirects.
 - `src/ui/` holds the base components on native elements: button, text field, notice, spinner, icon and logo.

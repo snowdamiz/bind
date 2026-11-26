@@ -18,7 +18,8 @@ export async function latestLink(request: APIRequestContext, email: string): Pro
 
 export async function signInWithGitHub(page: Page, path: string): Promise<void> {
   await page.goto(path);
-  await page.getByRole("link", { name: "Continue with GitHub" }).click();
+  await page.getByRole("button", { name: "Continue with GitHub" }).click();
+  await expect(page).not.toHaveURL(/\/login(\/|\?|$)/);
   await expect(page.getByRole("main")).toBeVisible();
 }
 

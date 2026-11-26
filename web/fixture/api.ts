@@ -18,6 +18,8 @@ const FIXTURE_HEADER = "x-bind-fixture";
 
 const SESSION_COOKIE = "bind_fixture_session";
 const NONCE_COOKIE = "bind_fixture_login_nonce";
+const GITHUB_STATE_COOKIE = "bind_fixture_github_state";
+const GITHUB_STATE_TTL_S = 10 * 60;
 const LINK_TTL_MS = 15 * 60 * 1000;
 const MAX_BODY_BYTES = 16 * 1024;
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -29,6 +31,7 @@ const INSTALL_LIVE_ROUTE = /^\/v1\/projects\/([^/]+)\/onboarding\/install\/live$
 
 type Session = { user: FixtureUser; csrf: string };
 type Link = { email: string; nonce: string; returnTo: string; expiresAt: number; used: boolean };
+type GitHubLogin = { returnTo: string; code: string | null };
 type Mail = { to: string; url: string };
 type IngestKey = { projectId: string; type: "server" | "public"; service: string; env: string };
 type Next = (error?: unknown) => void;
@@ -117,6 +120,7 @@ function textFrame(payload: string): Buffer {
 export function createFixtureApi(): FixtureApi {
   const sessions = new Map<string, Session>();
   const links = new Map<string, Link>();
+  const githubLogins = new Map<string, GitHubLogin>();
   const outbox: Mail[] = [];
   const createdOrgs = new Map<string, FixtureOrg[]>();
   const keys = new Map<string, IngestKey>();
@@ -264,9 +268,59 @@ export function createFixtureApi(): FixtureApi {
       return send(res, 200, { user: session.user, orgs: orgsFor(session.user), flags: {}, csrf_token: session.csrf });
     }
 
-    if (key === "GET /v1/auth/github/start") {
-      const location = sameAppPath(url.searchParams.get("return_to"));
-      return send(res, 302, undefined, { Location: location, "Set-Cookie": startSession(GITHUB_USER) });
+    if (key === "POST /v1/auth/github/start") {
+      if (!checkStateChange(req, res)) return;
+      const body = await readJson(req);
+      const state = token();
+      githubLogins.set(state, { returnTo: sameAppPath(body?.return_to), code: null });
+      const origin = `http://${req.headers.host}`;
+      const authorize = new URL("/__fixture/github/authorize", origin);
+      authorize.search = new URLSearchParams({
+        client_id: "bind-fixture",
+        redirect_uri: `${origin}/v1/auth/github/callback`,
+        scope: "user:email",
+        state,
+      }).toString();
+      return send(res, 200, { authorization_url: authorize.href }, { "Set-Cookie": cookie(GITHUB_STATE_COOKIE, state, GITHUB_STATE_TTL_S) });
+    }
+
+    if (key === "GET /__fixture/github/authorize") {
+      const state = url.searchParams.get("state") ?? "";
+      const login = githubLogins.get(state);
+      const redirectUri = url.searchParams.get("redirect_uri");
+      if (!login || !redirectUri) {
+        return fail(res, 400, "github_authorize_invalid", "The stand-in for GitHub got no known state or redirect_uri.", "Start from POST /v1/auth/github/start.");
+      }
+      login.code = token();
+      const back = new URL(redirectUri);
+      back.search = new URLSearchParams({ code: login.code, state }).toString();
+      return send(res, 302, undefined, { Location: back.href });
+    }
+
+    if (key === "GET /v1/auth/github/callback") {
+      const fragment = new URLSearchParams();
+      for (const name of ["code", "state"]) {
+        const value = url.searchParams.get(name);
+        if (value) fragment.set(name, value);
+      }
+      return send(res, 302, undefined, { Location: `/login/github/confirm#${fragment}` });
+    }
+
+    if (key === "POST /v1/auth/github/confirm") {
+      if (!checkStateChange(req, res)) return;
+      const body = await readJson(req);
+      const state = typeof body?.state === "string" ? body.state : "";
+      const login = githubLogins.get(state);
+      if (!login?.code || login.code !== body?.code) {
+        return fail(res, 410, "github_code_invalid", "This GitHub sign-in has expired or was already used.", "Start again from the sign-in page.");
+      }
+      if (jar.get(GITHUB_STATE_COOKIE) !== state) {
+        return fail(res, 403, "github_state_mismatch", "This GitHub sign-in was started in another browser.", "Start again from the sign-in page in this browser.");
+      }
+      githubLogins.delete(state);
+      return send(res, 200, { return_to: login.returnTo }, {
+        "Set-Cookie": [startSession(GITHUB_USER), cookie(GITHUB_STATE_COOKIE, "", 0)],
+      });
     }
 
     if (key === "POST /v1/auth/email") {

@@ -1,15 +1,16 @@
-import { createEffect, createMemo, createSignal, Match, onSettled, Switch, useContext } from "solid-js";
+import { createEffect, createMemo, createSignal, Match, onSettled, Show, Switch, useContext } from "solid-js";
 import { useSearchParams } from "@solidjs/router";
 import githubIcon from "../icons/github.svg?raw";
 import mailIcon from "lucide-static/icons/mail.svg?raw";
-import { githubSignInUrl, requestMagicLink } from "../api/auth.ts";
+import { requestMagicLink, startGitHubSignIn } from "../api/auth.ts";
 import { safeReturnTo } from "../lib/return-to.ts";
 import { useDocumentTitle } from "../lib/title.ts";
 import { SessionContext } from "../session/session.tsx";
 import { useRedirect } from "../session/redirect.ts";
-import { Button, buttonClass } from "../ui/button.tsx";
+import { Button } from "../ui/button.tsx";
 import { CenteredCard } from "../ui/centered-card.tsx";
 import { Icon } from "../ui/icon.tsx";
+import { Notice } from "../ui/notice.tsx";
 import { Spinner } from "../ui/spinner.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import styles from "./login.module.css";
@@ -21,11 +22,14 @@ type EmailStep =
   | { kind: "sending"; email: string }
   | { kind: "sent"; email: string };
 
+type GitHubStep = { kind: "idle" } | { kind: "opening" } | { kind: "failed"; message: string; fix: string | null };
+
 export function Login() {
   const { state, reload } = useContext(SessionContext);
   const [search] = useSearchParams();
   const returnTo = createMemo(() => safeReturnTo(typeof search.return_to === "string" ? search.return_to : null));
   const [step, setStep] = createSignal<EmailStep>({ kind: "editing", email: "", error: null });
+  const [github, setGitHub] = createSignal<GitHubStep>({ kind: "idle" });
 
   useRedirect(() => (state().kind === "signed_in" ? returnTo() : null));
 
@@ -49,6 +53,35 @@ export function Login() {
       window.removeEventListener("focus", reload);
     };
   });
+
+  const opening = createMemo(() => github().kind === "opening");
+  createEffect(opening, (isOpening) => {
+    if (!isOpening) return;
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) setGitHub({ kind: "idle" });
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  });
+
+  const githubFailure = createMemo(() => {
+    const g = github();
+    return g.kind === "failed" ? g : null;
+  });
+
+  async function continueWithGitHub() {
+    setGitHub({ kind: "opening" });
+    try {
+      const result = await startGitHubSignIn(returnTo());
+      if (result.kind === "redirect") {
+        window.location.assign(result.authorizationUrl);
+      } else {
+        setGitHub({ kind: "failed", message: result.message, fix: result.fix });
+      }
+    } catch {
+      setGitHub({ kind: "failed", message: "Bind could not open GitHub sign-in.", fix: "Check your connection and try again." });
+    }
+  }
 
   async function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault();
@@ -79,10 +112,17 @@ export function Login() {
             <h1>Sign in to Bind</h1>
             <p>Continue with GitHub, or get a sign-in link by email.</p>
           </div>
-          <a class={buttonClass({ variant: "primary", size: "lg", block: true })} href={githubSignInUrl(returnTo())} target="_self">
+          <Button variant="primary" size="lg" block disabled={opening()} onClick={continueWithGitHub}>
             <Icon svg={githubIcon} />
-            Continue with GitHub
-          </a>
+            {opening() ? "Opening GitHub…" : "Continue with GitHub"}
+          </Button>
+          <Show when={githubFailure()}>
+            {(failure) => (
+              <Notice tone="danger" title={failure().message}>
+                {failure().fix}
+              </Notice>
+            )}
+          </Show>
           <div class={styles.divider} role="separator">
             <span>or</span>
           </div>

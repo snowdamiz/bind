@@ -1,6 +1,7 @@
 import { createRouter } from "@solidjs/router";
 import { AREA_SLUGS } from "./lib/areas.ts";
 import { ConfirmLink } from "./pages/confirm.tsx";
+import { GitHubConfirm } from "./pages/github-confirm.tsx";
 import { Home } from "./pages/home.tsx";
 import { Login } from "./pages/login.tsx";
 import { NewProject } from "./pages/new.tsx";
@@ -14,6 +15,7 @@ export const Router = createRouter({
   routes: [
     { path: "/", component: Home },
     { path: "/login", component: Login },
+    { path: "/login/github/confirm", component: GitHubConfirm },
     { path: "/login/confirm", component: ConfirmLink },
     { path: "/new", component: NewProject },
     { path: "/:org", component: OrgIndex },
