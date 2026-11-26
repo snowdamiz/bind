@@ -395,6 +395,30 @@ def backfill_deletion(r):
     r.call("purge", 1, "alice")
 
 
+def backfill_ttl(r):
+    r.call("register", "a")
+    now = r.m.now
+    r.put("a", r.batch("history", Record(now - DAY), Record(now - 1), Record(now)))
+    r.load()
+    r.call("expire_logs", now - 1)
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+
+    generation = r.call("begin_generation", 1, 0, version, 0)
+    assert generation is not None
+    r.call("expire_logs", now)
+    for day in r.m.generations[generation].chunks:
+        r.call("fill_generation", generation, day)
+        r.call("mark_generation", generation, day)
+    assert r.call("cutover", generation)
+    assert {row.index: row.version for row in r.m.visible("events")} == {
+        0: 1,
+        1: version,
+        2: version,
+    }
+
+
 def restore(r):
     r.call("register", "a")
     older = r.batch("older", Record(r.m.now), Record(r.m.now, "bob"))
@@ -525,6 +549,7 @@ CASES = {
     "late-record-invalidates-closed-rollup-bucket": (late_rollup, 8),
     "dirty-rollup-cannot-lose-newer-invalidation": (stale_rollup, 8),
     "backfill-live-late-strict-and-expired-source": (backfill, 8),
+    "logs-expire-during-pending-backfill": (backfill_ttl, 8),
     "reparse-1000-and-drain-rollups": (backfill_rollups, 50_000),
     "restore-older-clickhouse-with-deletion-and-cutover": (restore, 8),
     "restore-drains-old-writes-and-resets-pending-backfill": (restore_pending, 8),

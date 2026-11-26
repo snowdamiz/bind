@@ -24,6 +24,7 @@ class Oracle:
         self.ledger = {}
         self.watermarks = {}
         self.journal = set()
+        self.pending_corrections = {}
         self.corrections = {}
         self.frontiers = {}
         self.log_ttl_cut = 0
@@ -71,16 +72,23 @@ class Oracle:
             self.journal.add((project, actor[0] if actor else None))
         elif action == "expire_logs":
             self.log_ttl_cut = max(self.log_ttl_cut, args[0])
+        elif action == "begin_generation" and result is not None:
+            project, shard, version, start = args
+            frontier = self.frontiers[shard, version]
+            lower_bound = max(start, self.log_ttl_cut)
+            identities = {
+                seq
+                for rows in self.finished.values()
+                for seq, row_project, _, _, record, _ in rows
+                if (row_project == project and record.template == 1 and not record.edge
+                    and record.ts >= lower_bound and seq < frontier
+                    and not self.hidden(project, record))
+            }
+            self.pending_corrections[result] = version, identities
         elif action == "cutover" and result:
-            job = m.generations[args[0]]
-            shard = m.project_shards[job.project]
-            frontier = self.frontiers[shard, job.version]
-            for rows in self.finished.values():
-                for seq, project, _, _, record, _ in rows:
-                    if (project == job.project and record.template == 1 and not record.edge
-                            and max(job.start, self.log_ttl_cut) <= record.ts and seq < frontier
-                            and not self.hidden(project, record)):
-                        self.corrections[seq] = job.version
+            version, identities = self.pending_corrections.pop(args[0])
+            for seq in identities:
+                self.corrections[seq] = version
 
     def check(self, m, *, settled=False):
         self.observed += 1
