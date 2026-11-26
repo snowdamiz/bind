@@ -1,0 +1,16 @@
+# Managed by Ansible (Bind encrypted data volume mount unit, section 14)
+[Unit]
+Description=Bind LUKS2 encrypted data volume ({{ disk_encryption_mount_point }})
+After=network-online.target local-fs-pre.target cryptsetup.target
+Wants=network-online.target
+Requires=dev-mapper-{{ disk_encryption_mapper_name | replace('-', '\\x2d') }}.device
+After=dev-mapper-{{ disk_encryption_mapper_name | replace('-', '\\x2d') }}.device
+
+[Mount]
+What=/dev/mapper/{{ disk_encryption_mapper_name }}
+Where={{ disk_encryption_mount_point }}
+Type={{ disk_encryption_fs_type }}
+Options=defaults,noatime,_netdev,nofail
+
+[Install]
+WantedBy=multi-user.target

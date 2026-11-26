@@ -1,0 +1,10 @@
+---
+tls_dir: /etc/bind/tls
+tls_group: bind-tls
+tls_ca_cert: "{{ tls_dir }}/internal-ca.crt"
+tls_host_cert: "{{ tls_dir }}/host.crt"
+tls_host_key: "{{ tls_dir }}/host.key"
+tls_origin_cert: "{{ tls_dir }}/origin.crt"
+tls_origin_key: "{{ tls_dir }}/origin.key"
+tls_cloudflare_aop_ca: "{{ tls_dir }}/cloudflare-origin-pull-ca.pem"
+tls_generate_staging_placeholders: false

@@ -1,0 +1,92 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (Bind host firewall, sections 14 and 15)
+flush ruleset
+
+table inet bind_filter {
+    set cloudflare_v4 {
+        type ipv4_addr
+        flags interval
+{% if firewall_cloudflare_ipv4_cidrs | length > 0 %}
+        elements = { {{ firewall_cloudflare_ipv4_cidrs | join(', ') }} }
+{% endif %}
+    }
+
+    set cloudflare_v6 {
+        type ipv6_addr
+        flags interval
+{% if firewall_cloudflare_ipv6_cidrs | length > 0 %}
+        elements = { {{ firewall_cloudflare_ipv6_cidrs | join(', ') }} }
+{% endif %}
+    }
+
+    set wg_admin_v4 {
+        type ipv4_addr
+        flags interval
+{% if bind_wireguard_admin_cidrs | length > 0 %}
+        elements = { {{ bind_wireguard_admin_cidrs | join(', ') }} }
+{% endif %}
+    }
+
+    chain input {
+        type filter hook input priority 0; policy drop;
+
+        # Loopback and established traffic
+        iifname "lo" accept
+        ct state established,related accept
+        ct state invalid drop
+
+        # WireGuard admin VPN tunnel endpoint on public interface
+        iifname "{{ public_interface }}" udp dport {{ wireguard_listen_port }} accept
+
+{% if firewall_allow_public_ssh_bootstrap | bool %}
+        # Bootstrap-only public SSH (must be false after WireGuard admin access is verified)
+        iifname "{{ public_interface }}" tcp dport 22 accept
+{% endif %}
+
+        # SSH admin access strictly over WireGuard from admin peers
+        iifname "{{ wireguard_interface }}" ip saddr @wg_admin_v4 tcp dport 22 accept
+        iifname "{{ wireguard_interface }}" ip saddr @wg_admin_v4 icmp type echo-request accept
+
+{% if 'envoy_hosts' in group_names %}
+        # Public HTTPS/HTTP2/gRPC admitted ONLY from Cloudflare edge ranges (section 14)
+        iifname "{{ public_interface }}" ip saddr @cloudflare_v4 tcp dport 443 accept
+        iifname "{{ public_interface }}" ip6 saddr @cloudflare_v6 tcp dport 443 accept
+{% if firewall_allow_wireguard_https | bool %}
+        # Allow admin/smoke verification of Envoy over WireGuard
+        iifname "{{ wireguard_interface }}" ip saddr @wg_admin_v4 tcp dport 443 accept
+{% endif %}
+{% endif %}
+
+        # Private vRack interface: strictly scoped to vRack CIDR and role ports
+        iifname "{{ vrack_interface }}" ip saddr {{ bind_vrack_cidr }} icmp type echo-request accept
+        iifname "{{ vrack_interface }}" ip saddr {{ bind_vrack_cidr }} tcp dport {{ bind_node_exporter_port }} accept
+
+{% if 'tang_hosts' in group_names %}
+        # Tang NBDE server (vRack-only, unlocks peer LUKS volumes at boot)
+        iifname "{{ vrack_interface }}" ip saddr {{ bind_vrack_cidr }} tcp dport {{ disk_encryption_tang_port }} accept
+{% endif %}
+
+{% if 'clickhouse_hosts' in group_names %}
+        # ClickHouse TLS, interserver TLS, Keeper TLS/Raft, and Prometheus metrics on vRack
+        iifname "{{ vrack_interface }}" ip saddr {{ bind_vrack_cidr }} tcp dport { {{ bind_clickhouse_https_port }}, {{ bind_clickhouse_tcp_tls_port }}, {{ bind_clickhouse_interserver_https_port }}, {{ bind_clickhouse_keeper_tls_port }}, {{ bind_clickhouse_keeper_raft_port }}, {{ bind_clickhouse_metrics_port }} } accept
+{% endif %}
+
+{% if 'postgres_hosts' in group_names %}
+        # PostgreSQL TLS and Patroni REST API on vRack
+        iifname "{{ vrack_interface }}" ip saddr {{ bind_vrack_cidr }} tcp dport { {{ bind_postgres_port }}, {{ bind_patroni_port }} } accept
+{% endif %}
+
+{% if 'envoy_hosts' in group_names %}
+        # Envoy read-only Prometheus scrape listener on vRack
+        iifname "{{ vrack_interface }}" ip saddr {{ bind_vrack_cidr }} tcp dport {{ bind_envoy_metrics_port }} accept
+{% endif %}
+    }
+
+    chain forward {
+        type filter hook forward priority 0; policy drop;
+    }
+
+    chain output {
+        type filter hook output priority 0; policy accept;
+    }
+}

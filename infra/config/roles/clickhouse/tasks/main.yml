@@ -1,0 +1,124 @@
+---
+- name: Download ClickHouse APT repository signing key
+  ansible.builtin.get_url:
+    url: "{{ clickhouse_apt_key_url }}"
+    dest: /tmp/clickhouse-repomd.key
+    mode: "0644"
+
+- name: Dearmor ClickHouse APT signing key into keyring
+  ansible.builtin.command:
+    cmd: "gpg --dearmor --yes -o {{ clickhouse_apt_keyring_path }} /tmp/clickhouse-repomd.key"
+    creates: "{{ clickhouse_apt_keyring_path }}"
+
+- name: Configure ClickHouse LTS deb822 APT repository
+  ansible.builtin.deb822_repository:
+    name: clickhouse-lts
+    types:
+      - deb
+    uris:
+      - "{{ clickhouse_apt_repo_url }}"
+    suites:
+      - lts
+    components:
+      - main
+    signed_by: "{{ clickhouse_apt_keyring_path }}"
+    state: present
+
+- name: Install ClickHouse 26.3 LTS packages
+  ansible.builtin.apt:
+    name:
+      - "clickhouse-common-static={{ clickhouse_version_pin }}"
+      - "clickhouse-server={{ clickhouse_version_pin }}"
+      - "clickhouse-client={{ clickhouse_version_pin }}"
+    state: present
+    update_cache: true
+
+- name: Add clickhouse user to shared TLS certificate reader group
+  ansible.builtin.user:
+    name: clickhouse
+    groups: "{{ tls_group | default('bind-tls') }}"
+    append: true
+  notify: Restart clickhouse-server
+
+- name: Create ClickHouse encrypted data directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: clickhouse
+    group: clickhouse
+    mode: "0750"
+  loop:
+    - "{{ clickhouse_data_dir }}"
+    - "{{ clickhouse_data_dir }}/data"
+    - "{{ clickhouse_data_dir }}/tmp"
+    - "{{ clickhouse_data_dir }}/user_files"
+    - "{{ clickhouse_data_dir }}/format_schemas"
+    - "{{ clickhouse_data_dir }}/access"
+    - "{{ clickhouse_data_dir }}/coordination"
+    - "{{ clickhouse_data_dir }}/coordination/log"
+    - "{{ clickhouse_data_dir }}/coordination/snapshots"
+    - "{{ clickhouse_data_dir }}/r2_cache"
+
+- name: Ensure ClickHouse config drop-in directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: clickhouse
+    group: clickhouse
+    mode: "0750"
+  loop:
+    - /etc/clickhouse-server/config.d
+    - /etc/clickhouse-server/users.d
+    - "{{ clickhouse_role_credentials_dir }}"
+
+- name: Render ClickHouse server configuration drop-ins
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/etc/clickhouse-server/config.d/{{ item.dest }}"
+    owner: clickhouse
+    group: clickhouse
+    mode: "0640"
+  loop:
+    - { src: "10-network-tls.xml.j2", dest: "10-network-tls.xml" }
+    - { src: "20-storage-policy.xml.j2", dest: "20-storage-policy.xml" }
+    - { src: "30-keeper.xml.j2", dest: "30-keeper.xml" }
+    - { src: "40-metrics.xml.j2", dest: "40-metrics.xml" }
+  notify: Restart clickhouse-server
+
+- name: Render ClickHouse tenant isolation settings profiles
+  ansible.builtin.template:
+    src: 50-access-profiles.xml.j2
+    dest: /etc/clickhouse-server/users.d/50-access-profiles.xml
+    owner: clickhouse
+    group: clickhouse
+    mode: "0640"
+  notify: Restart clickhouse-server
+
+- name: Render ClickHouse SQL role and quota bootstrap script
+  ansible.builtin.template:
+    src: init-roles.sql.j2
+    dest: "{{ clickhouse_role_credentials_dir }}/init-roles.sql"
+    owner: clickhouse
+    group: clickhouse
+    mode: "0640"
+
+- name: Enable and start clickhouse-server
+  ansible.builtin.systemd_service:
+    name: clickhouse-server
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Flush ClickHouse restart before optional role bootstrap
+  ansible.builtin.meta: flush_handlers
+
+- name: Apply ClickHouse SQL role and quota bootstrap when enabled
+  ansible.builtin.command:
+    cmd: >-
+      clickhouse-client
+      --secure
+      --host 127.0.0.1
+      --port {{ bind_clickhouse_tcp_tls_port }}
+      --queries-file {{ clickhouse_role_credentials_dir }}/init-roles.sql
+  when: clickhouse_apply_role_bootstrap | bool
+  changed_when: true

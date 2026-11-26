@@ -1,0 +1,10 @@
+# Managed by Ansible (Bind PostgreSQL host-based access control, section 14)
+# Plaintext TCP ('host') is forbidden; all network connections require TLS ('hostssl') + scram-sha-256.
+
+# Local maintenance socket
+local   all             postgres                                peer
+
+# TLS-only connections from vRack private network and loopback
+hostssl all             all             127.0.0.1/32            scram-sha-256
+hostssl all             all             {{ bind_vrack_cidr }}   scram-sha-256
+hostssl replication     replicator      {{ bind_vrack_cidr }}   scram-sha-256

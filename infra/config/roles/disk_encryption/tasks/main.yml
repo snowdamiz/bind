@@ -1,0 +1,193 @@
+---
+- name: Install LUKS, Clevis, and Tang packages
+  ansible.builtin.apt:
+    name: "{{ disk_encryption_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Configure Tang socket override strictly on vRack private address
+  when: "'tang_hosts' in group_names"
+  block:
+    - name: Ensure tangd.socket drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/system/tangd.socket.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Bind tangd.socket exclusively to vRack IP
+      ansible.builtin.template:
+        src: tangd-override.conf.j2
+        dest: /etc/systemd/system/tangd.socket.d/10-vrack.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart tangd socket
+
+    - name: Enable and start tangd.socket on vRack
+      ansible.builtin.systemd_service:
+        name: tangd.socket
+        enabled: true
+        state: started
+        daemon_reload: true
+
+- name: Check whether data block device exists
+  ansible.builtin.stat:
+    path: "{{ disk_encryption_data_device }}"
+  register: disk_encryption_device_stat
+
+- name: Inspect LUKS header on data block device
+  ansible.builtin.command:
+    cmd: "cryptsetup isLuks {{ disk_encryption_data_device }}"
+  register: disk_encryption_isluks
+  failed_when: disk_encryption_isluks.rc not in [0, 1]
+  changed_when: false
+  when: disk_encryption_device_stat.stat.exists
+
+- name: Format data block device with LUKS2 when explicitly allowed
+  ansible.builtin.command:
+    cmd: >-
+      cryptsetup luksFormat
+      --type luks2
+      --cipher aes-xts-plain64
+      --key-size 512
+      --hash sha512
+      --pbkdf argon2id
+      --batch-mode
+      --key-file {{ disk_encryption_bootstrap_keyfile }}
+      {{ disk_encryption_data_device }}
+  when:
+    - disk_encryption_device_stat.stat.exists
+    - disk_encryption_isluks.rc == 1
+    - disk_encryption_format_allow | bool
+  changed_when: true
+  no_log: true
+
+- name: Read LUKS UUID for crypttab configuration
+  ansible.builtin.command:
+    cmd: "cryptsetup luksUUID {{ disk_encryption_data_device }}"
+  register: disk_encryption_luks_uuid
+  changed_when: false
+  when:
+    - disk_encryption_device_stat.stat.exists
+    - (disk_encryption_isluks.rc == 0) or (disk_encryption_format_allow | bool)
+
+- name: Open LUKS data volume if not already mapped
+  ansible.builtin.command:
+    cmd: >-
+      cryptsetup open
+      --key-file {{ disk_encryption_bootstrap_keyfile }}
+      {{ disk_encryption_data_device }}
+      {{ disk_encryption_mapper_name }}
+    creates: "/dev/mapper/{{ disk_encryption_mapper_name }}"
+  when:
+    - disk_encryption_device_stat.stat.exists
+    - (disk_encryption_isluks.rc == 0) or (disk_encryption_format_allow | bool)
+  no_log: true
+
+- name: Check existing Clevis Tang bindings on LUKS volume
+  ansible.builtin.command:
+    cmd: "clevis luks list -d {{ disk_encryption_data_device }}"
+  register: disk_encryption_clevis_slots
+  changed_when: false
+  when:
+    - disk_encryption_clevis_bind_enabled | bool
+    - disk_encryption_tang_peer_url | length > 0
+    - disk_encryption_device_stat.stat.exists
+    - (disk_encryption_isluks.rc == 0) or (disk_encryption_format_allow | bool)
+
+- name: Bind LUKS data volume to peer Tang server over vRack
+  ansible.builtin.command:
+    cmd: >-
+      clevis luks bind -y
+      -d {{ disk_encryption_data_device }}
+      -k {{ disk_encryption_bootstrap_keyfile }}
+      tang '{"url":"{{ disk_encryption_tang_peer_url }}"}'
+  when:
+    - disk_encryption_clevis_bind_enabled | bool
+    - disk_encryption_tang_peer_url | length > 0
+    - disk_encryption_device_stat.stat.exists
+    - (disk_encryption_isluks.rc == 0) or (disk_encryption_format_allow | bool)
+    - disk_encryption_tang_peer_url not in (disk_encryption_clevis_slots.stdout | default(''))
+  changed_when: true
+  no_log: true
+  notify: Update initramfs for Clevis LUKS unlock
+
+- name: Register LUKS data volume in /etc/crypttab
+  ansible.builtin.lineinfile:
+    path: /etc/crypttab
+    create: true
+    owner: root
+    group: root
+    mode: "0600"
+    regexp: "^{{ disk_encryption_mapper_name }}\\s+"
+    line: "{{ disk_encryption_mapper_name }} UUID={{ disk_encryption_luks_uuid.stdout | trim }} none luks,_netdev,nofail"
+  when:
+    - disk_encryption_luks_uuid is defined
+    - disk_encryption_luks_uuid.stdout is defined
+    - disk_encryption_luks_uuid.stdout | trim | length > 0
+  notify: Update initramfs for Clevis LUKS unlock
+
+- name: Enable Clevis LUKS askpass path unit for network-bound boot unlock
+  ansible.builtin.systemd_service:
+    name: clevis-luks-askpass.path
+    enabled: true
+    state: started
+
+- name: Check filesystem on mapped LUKS volume
+  ansible.builtin.command:
+    cmd: "blkid -o value -s TYPE /dev/mapper/{{ disk_encryption_mapper_name }}"
+  register: disk_encryption_fs_check
+  failed_when: disk_encryption_fs_check.rc not in [0, 2]
+  changed_when: false
+  when:
+    - disk_encryption_device_stat.stat.exists
+    - (disk_encryption_isluks.rc == 0) or (disk_encryption_format_allow | bool)
+
+- name: Create ext4 filesystem on encrypted LUKS data volume
+  ansible.builtin.command:
+    cmd: "mkfs.{{ disk_encryption_fs_type }} -F -L bind-data /dev/mapper/{{ disk_encryption_mapper_name }}"
+  when:
+    - disk_encryption_device_stat.stat.exists
+    - (disk_encryption_isluks.rc == 0) or (disk_encryption_format_allow | bool)
+    - disk_encryption_fs_check.stdout | default('') | trim == ''
+  changed_when: true
+
+- name: Ensure encrypted data mount point exists
+  ansible.builtin.file:
+    path: "{{ disk_encryption_mount_point }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install systemd mount unit for encrypted data volume
+  ansible.builtin.template:
+    src: srv-bind.mount.j2
+    dest: "/etc/systemd/system/{{ disk_encryption_mount_point.lstrip('/').replace('/', '-') }}.mount"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable and start systemd mount unit for encrypted data volume
+  ansible.builtin.systemd_service:
+    name: "{{ disk_encryption_mount_point.lstrip('/').replace('/', '-') }}.mount"
+    enabled: true
+    state: started
+    daemon_reload: true
+  when:
+    - disk_encryption_device_stat.stat.exists
+    - (disk_encryption_isluks.rc == 0) or (disk_encryption_format_allow | bool)
+
+- name: Create standard encrypted data subdirectories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ disk_encryption_mount_point }}/coredumps", mode: "0750" }
+    - { path: "{{ disk_encryption_mount_point }}/worker-sandbox", mode: "0750" }

@@ -1,0 +1,19 @@
+# Managed by Ansible (Bind WireGuard admin VPN, T0.4.3 / section 15)
+# Private key is loaded from {{ wireguard_private_key_file }} via PostUp so no secret lives in this file.
+[Interface]
+Address = {{ wireguard_address }}
+ListenPort = {{ wireguard_listen_port }}
+SaveConfig = false
+PostUp = /usr/bin/wg set %i private-key {{ wireguard_private_key_file }}
+
+{% for peer in wireguard_peers %}
+# {{ peer.name }}
+[Peer]
+PublicKey = {{ peer.public_key }}
+AllowedIPs = {{ peer.allowed_ips }}
+{% if peer.endpoint is defined and peer.endpoint | length > 0 %}
+Endpoint = {{ peer.endpoint }}
+{% endif %}
+PersistentKeepalive = {{ peer.keepalive | default(25) }}
+
+{% endfor %}

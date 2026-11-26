@@ -1,0 +1,155 @@
+---
+- name: Download PostgreSQL PGDG APT signing key
+  ansible.builtin.get_url:
+    url: "{{ postgres_apt_key_url }}"
+    dest: /tmp/postgresql-pgdg.asc
+    mode: "0644"
+
+- name: Dearmor PostgreSQL PGDG signing key into keyring
+  ansible.builtin.command:
+    cmd: "gpg --dearmor --yes -o {{ postgres_apt_keyring_path }} /tmp/postgresql-pgdg.asc"
+    creates: "{{ postgres_apt_keyring_path }}"
+
+- name: Configure PostgreSQL PGDG deb822 APT repository
+  ansible.builtin.deb822_repository:
+    name: postgresql-pgdg
+    types:
+      - deb
+    uris:
+      - "{{ postgres_apt_repo_url }}"
+    suites:
+      - "noble-pgdg"
+    components:
+      - main
+    signed_by: "{{ postgres_apt_keyring_path }}"
+    state: present
+
+- name: Install PostgreSQL 18 and pgBackRest packages
+  ansible.builtin.apt:
+    name:
+      - "postgresql-{{ postgres_version }}"
+      - "postgresql-client-{{ postgres_version }}"
+      - pgbackrest
+    state: present
+    update_cache: true
+
+- name: Install Patroni when HA mode is enabled
+  ansible.builtin.apt:
+    name:
+      - patroni
+      - python3-psycopg2
+    state: present
+  when: postgres_ha_enabled | bool
+
+- name: Add postgres user to shared TLS certificate reader group
+  ansible.builtin.user:
+    name: postgres
+    groups: "{{ tls_group | default('bind-tls') }}"
+    append: true
+  notify: Restart PostgreSQL
+
+- name: Create encrypted PostgreSQL data and config directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ disk_encryption_mount_point }}/postgresql", owner: postgres, group: postgres, mode: "0750" }
+    - { path: "{{ disk_encryption_mount_point }}/postgresql/{{ postgres_version }}", owner: postgres, group: postgres, mode: "0750" }
+    - { path: "/etc/postgresql/{{ postgres_version }}/{{ postgres_cluster_name }}/conf.d", owner: postgres, group: postgres, mode: "0750" }
+    - { path: "/etc/pgbackrest", owner: postgres, group: postgres, mode: "0750" }
+    - { path: "/etc/pgbackrest/conf.d", owner: postgres, group: postgres, mode: "0750" }
+    - { path: "{{ postgres_bootstrap_dir }}", owner: postgres, group: postgres, mode: "0750" }
+
+- name: Check whether encrypted PostgreSQL data directory is initialized
+  ansible.builtin.stat:
+    path: "{{ postgres_data_dir }}/PG_VERSION"
+  register: postgres_pg_version_stat
+
+- name: Initialize PostgreSQL 18 cluster on encrypted volume when absent
+  ansible.builtin.command:
+    cmd: >-
+      pg_createcluster
+      --datadir={{ postgres_data_dir }}
+      --encoding=UTF8
+      --locale=C.UTF-8
+      {{ postgres_version }}
+      {{ postgres_cluster_name }}
+      -- --data-checksums
+    creates: "{{ postgres_data_dir }}/PG_VERSION"
+  when:
+    - not (postgres_ha_enabled | bool)
+    - not postgres_pg_version_stat.stat.exists
+
+- name: Render PostgreSQL Bind configuration drop-in
+  ansible.builtin.template:
+    src: 99-bind.conf.j2
+    dest: "/etc/postgresql/{{ postgres_version }}/{{ postgres_cluster_name }}/conf.d/99-bind.conf"
+    owner: postgres
+    group: postgres
+    mode: "0640"
+  notify: Restart PostgreSQL
+
+- name: Render PostgreSQL strict TLS pg_hba.conf
+  ansible.builtin.template:
+    src: pg_hba.conf.j2
+    dest: "/etc/postgresql/{{ postgres_version }}/{{ postgres_cluster_name }}/pg_hba.conf"
+    owner: postgres
+    group: postgres
+    mode: "0640"
+  notify: Reload PostgreSQL
+
+- name: Render pgBackRest client-side encrypted backup configuration
+  ansible.builtin.template:
+    src: pgbackrest.conf.j2
+    dest: /etc/pgbackrest/pgbackrest.conf
+    owner: postgres
+    group: postgres
+    mode: "0640"
+
+- name: Render Patroni configuration when HA mode is enabled
+  ansible.builtin.template:
+    src: patroni.yml.j2
+    dest: /etc/patroni/patroni.yml
+    owner: postgres
+    group: postgres
+    mode: "0640"
+  when: postgres_ha_enabled | bool
+  notify: Restart Patroni
+
+- name: Render PostgreSQL role and timeout bootstrap SQL
+  ansible.builtin.template:
+    src: init-roles.sql.j2
+    dest: "{{ postgres_bootstrap_dir }}/init-roles.sql"
+    owner: postgres
+    group: postgres
+    mode: "0640"
+
+- name: Enable and start standalone PostgreSQL 18 service
+  ansible.builtin.systemd_service:
+    name: "postgresql@{{ postgres_version }}-{{ postgres_cluster_name }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not (postgres_ha_enabled | bool)
+
+- name: Enable and start Patroni service when HA mode is enabled
+  ansible.builtin.systemd_service:
+    name: patroni
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: postgres_ha_enabled | bool
+
+- name: Flush PostgreSQL handlers before optional role bootstrap
+  ansible.builtin.meta: flush_handlers
+
+- name: Apply PostgreSQL role and timeout bootstrap SQL when enabled
+  ansible.builtin.command:
+    cmd: "psql -v ON_ERROR_STOP=1 -f {{ postgres_bootstrap_dir }}/init-roles.sql"
+  become: true
+  become_user: postgres
+  when: postgres_apply_role_bootstrap | bool
+  changed_when: true

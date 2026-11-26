@@ -1,0 +1,12 @@
+---
+# Placeholder addressing for staging-data-01 (Rise-5/Rise-1: ClickHouse 26.3 LTS + Postgres 18 + Tang peer)
+public_ip: "198.51.100.12"
+public_interface: "eno1"
+vrack_ip: "10.20.0.12"
+vrack_interface: "eno2"
+wireguard_ip: "10.99.0.12"
+wireguard_address: "10.99.0.12/24"
+
+# Cross-host Tang binding over vRack (staging-data-01 unlocks via Tang on staging-app-01)
+disk_encryption_data_device: "/dev/nvme1n1"
+disk_encryption_tang_peer_url: "http://10.20.0.11:{{ disk_encryption_tang_port }}"

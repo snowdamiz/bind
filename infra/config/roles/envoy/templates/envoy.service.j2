@@ -1,0 +1,28 @@
+[Unit]
+Description=Bind Envoy Front Proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ envoy_user }}
+Group={{ envoy_group }}
+ExecStartPre=/usr/bin/envoy --mode validate -c /etc/envoy/envoy.yaml
+ExecStart=/usr/bin/envoy -c /etc/envoy/envoy.yaml --concurrency 2
+Restart=always
+RestartSec=2
+StartLimitIntervalSec=300
+StartLimitBurst=10
+TimeoutStopSec=30
+LimitNOFILE=65536
+MemoryMax=2G
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadOnlyPaths=/etc/envoy {{ tls_dir }}
+
+[Install]
+WantedBy=multi-user.target

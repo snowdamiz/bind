@@ -1,0 +1,47 @@
+---
+# App + Envoy host variables for staging-app-01
+envoy_cloudflare_aop_enabled: true
+envoy_gateway_max_requests: 400
+envoy_gateway_max_pending_requests: 100
+envoy_gateway_max_connections: 450
+envoy_max_request_bytes: 1048576
+
+envoy_gateway_instances:
+  - name: a
+    port: 8081
+  - name: b
+    port: 8082
+
+envoy_api_instances:
+  - name: a
+    http_port: 8091
+    ws_port: 8191
+  - name: b
+    http_port: 8092
+    ws_port: 8192
+
+# Bind systemd units are installed and configured here; T0.4.5 deploys release binaries and activates slots.
+bind_services_enable_units: false
+bind_services_shard_count: 1
+bind_services_gateway_slots:
+  - a
+  - b
+bind_services_api_slots:
+  - a
+  - b
+bind_services_gateway_ports:
+  a: 8081
+  b: 8082
+bind_services_api_http_ports:
+  a: 8091
+  b: 8092
+bind_services_api_ws_ports:
+  a: 8191
+  b: 8192
+bind_services_clickhouse_url: "https://{{ hostvars['staging-data-01'].vrack_ip }}:{{ bind_clickhouse_https_port }}"
+bind_services_postgres_loopback_host: "127.0.0.1"
+bind_services_postgres_loopback_port: "{{ bind_postgres_port }}"
+bind_services_r2_endpoint: "https://placeholder-account-id.us.r2.cloudflarestorage.com"
+bind_services_r2_segments_bucket: "bind-staging-segments"
+bind_services_r2_backups_bucket: "bind-staging-backups"
+bind_services_r2_exports_bucket: "bind-staging-exports"

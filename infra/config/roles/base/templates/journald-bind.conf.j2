@@ -1,0 +1,6 @@
+# Managed by Ansible (section 15: journald keeps 7 days on host)
+[Journal]
+Storage=persistent
+MaxRetentionSec={{ base_journald_max_retention }}
+SystemMaxUse={{ base_journald_system_max_use }}
+Compress=yes

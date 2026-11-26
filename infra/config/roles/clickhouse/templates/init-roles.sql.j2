@@ -1,0 +1,32 @@
+-- Managed by Ansible (Bind ClickHouse database, roles, and quotas; sections 6, 9, and 15).
+-- Passwords are NEVER embedded here; T0.4.4 sets per-role SHA-256 credentials separately.
+
+CREATE DATABASE IF NOT EXISTS {{ clickhouse_database_name }};
+
+CREATE ROLE IF NOT EXISTS bind_load_role;
+CREATE ROLE IF NOT EXISTS bind_backfill_role;
+CREATE ROLE IF NOT EXISTS bind_chat_role;
+CREATE ROLE IF NOT EXISTS bind_dash_role;
+CREATE ROLE IF NOT EXISTS bind_admin_role;
+CREATE ROLE IF NOT EXISTS ops_agent_role;
+
+-- Per-project read quota keyed by client_key = project_id (section 9 Layer 3)
+CREATE QUOTA IF NOT EXISTS bind_project_read_quota
+    KEYED BY client_key
+    FOR INTERVAL 1 hour
+        MAX queries = 2000,
+        read_rows = 100000000000,
+        execution_time = 1800
+    TO bind_chat_role, bind_dash_role;
+
+-- Operations agent reaches system tables only (section 15)
+GRANT SELECT ON system.parts TO ops_agent_role;
+GRANT SELECT ON system.merges TO ops_agent_role;
+GRANT SELECT ON system.replicas TO ops_agent_role;
+GRANT SELECT ON system.replication_queue TO ops_agent_role;
+GRANT SELECT ON system.disks TO ops_agent_role;
+GRANT SELECT ON system.metrics TO ops_agent_role;
+GRANT SELECT ON system.asynchronous_metrics TO ops_agent_role;
+
+-- Admin role for DDL migrations and disaster recovery runbooks
+GRANT ALL ON {{ clickhouse_database_name }}.* TO bind_admin_role;

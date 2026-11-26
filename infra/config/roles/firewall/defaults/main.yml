@@ -1,0 +1,5 @@
+---
+firewall_cloudflare_ipv4_cidrs: []
+firewall_cloudflare_ipv6_cidrs: []
+firewall_allow_public_ssh_bootstrap: "{{ base_ssh_allow_public_bootstrap | default(false) }}"
+firewall_allow_wireguard_https: true

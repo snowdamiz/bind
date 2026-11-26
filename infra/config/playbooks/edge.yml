@@ -1,0 +1,14 @@
+---
+- name: Configure Envoy front proxy
+  hosts: envoy_hosts
+  become: true
+  roles:
+    - role: envoy
+      tags: [envoy, edge]
+
+- name: Configure Bind Mesh service users and systemd units
+  hosts: app_hosts
+  become: true
+  roles:
+    - role: bind_services
+      tags: [bind_services, edge]
