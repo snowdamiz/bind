@@ -1,0 +1,22 @@
+name: Mesh service health
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/service-health.yml
+      - .github/workflows/mesh-toolchain.yml
+      - .gitmodules
+      - scripts/build-mesh
+      - scripts/build-services
+      - services/**
+      - lib/**
+      - vendor/mesh
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-services:
+    uses: ./.github/workflows/mesh-toolchain.yml
+    with:
+      smoke_services: true

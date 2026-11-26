@@ -3,4 +3,4 @@ name = "bind-loader"
 version = "0.1.0"
 
 [dependencies]
-bind-health = { path = "../health" }
+bind-health = { path = "../../lib/health" }

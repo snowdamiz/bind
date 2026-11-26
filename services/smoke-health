@@ -18,7 +18,23 @@ trap 'exit 1' HUP INT TERM
 check_health() {
     service=$1
     port=$2
-    "$root/.build/bin/$service" >"$log" 2>&1 &
+    executable="$root/.build/bin/$service"
+    if [ ! -x "$executable" ]; then
+        printf 'Missing %s. Run scripts/build-services first.\n' "$executable" >&2
+        return 1
+    fi
+
+    for address in 127.0.0.1 '[::1]'; do
+        connected_port=$(curl --disable --noproxy '*' --silent --max-time 1 \
+            --output /dev/null --write-out '%{remote_port}' \
+            "http://$address:$port/healthz" || true)
+        if [ "$connected_port" = "$port" ]; then
+            printf 'Port %s on %s is already in use.\n' "$port" "$address" >&2
+            return 1
+        fi
+    done
+
+    "$executable" >"$log" 2>&1 &
     pid=$!
 
     expected=$(printf '{"status":"ok","name":"%s"}\n200' "$service")
@@ -32,8 +48,10 @@ check_health() {
         return 1
     fi
 
-    kill -TERM "$pid"
-    wait "$pid"
+    if ! kill -TERM "$pid" || ! wait "$pid"; then
+        cat "$log" >&2
+        return 1
+    fi
     pid=
     printf '%s port %s GET /healthz returned 200\n' "$service" "$port"
 }
