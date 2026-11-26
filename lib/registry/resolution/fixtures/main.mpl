@@ -57,10 +57,11 @@ fn bundle() -> RouteBundle!String do
     release_commits: Map.from_list([("r1", "old"), ("r3", "not-indexed")]),
     default_commit: Some("head"),
     paths_by_commit: Map.from_list([
-      ("old", index_paths(Map.from_list([
-        ("src/orders.ts", [release_site, object_site]),
-        ("Checkout/Orders.swift", [release_site])
-      ]))),
+      ("old",
+        index_paths(Map.from_list([
+          ("src/orders.ts", [release_site, object_site]),
+          ("Checkout/Orders.swift", [release_site])
+        ]))),
       ("head", index_paths(Map.from_list([("src/orders.ts", [head_site])])))
     ])
   }
@@ -88,7 +89,7 @@ end
 fn resolved(bundle :: RouteBundle, release :: String, payload :: String) -> RoutePlan!String do
   let record = decoded(42, "checkout", release, payload)?
   case plan_route(bundle, 7, record, default_context()) do
-    Ok(plan) -> Ok(plan)
+    Ok(plan)
     Err(WrongBundle) -> Err("unexpected bundle rejection")
     Err(InvalidEdge(reason)) -> Err(reason)
     Err(InvalidSdkCapture) -> Err("unexpected SDK arity rejection")
@@ -105,7 +106,9 @@ fn check(condition :: Bool, reason :: String) -> Unit!String do
 end
 
 fn check_edge(bundle :: RouteBundle) -> RoutePlan!String do
-  let edge = resolved(bundle, "r1", """
+  let edge = resolved(bundle,
+    "r1",
+    """
     "edge":{"template":"tpl_Edge","parser_version":2,"fields":{"cents":7,"password":"private"}},
     "tpl":{"strings":["order "," paid"],"args":[7]}
     """)?
@@ -117,7 +120,8 @@ fn check_edge(bundle :: RouteBundle) -> RoutePlan!String do
       end
     _ -> return Err("edge did not take precedence over SDK capture")
   end
-  let strict = resolved(bundle, "r1",
+  let strict = resolved(bundle,
+    "r1",
     """"edge":{"template":"tpl_Edge","parser_version":4,"fields":{"cents":8}}""")?
   case strict do
     EdgeParsed(10, 4, _) -> ()
@@ -151,11 +155,15 @@ fn check_edge(bundle :: RouteBundle) -> RoutePlan!String do
 end
 
 fn check_sdk(bundle :: RouteBundle) -> (RoutePlan, RoutePlan)!String do
-  let sdk = resolved(bundle, "r1", """
+  let sdk = resolved(bundle,
+    "r1",
+    """
     "body":"order 42 paid","tpl":{"strings":["order "," paid"],"args":[42]},
     "callsite":{"file":"src/orders.ts","line":12}
     """)?
-  let registration = resolved(bundle, "r1", """
+  let registration = resolved(bundle,
+    "r1",
+    """
     "body":"order 42 paid","tpl":{"strings":["new ",""],"args":[42]},
     "callsite":{"file":"src/orders.ts","line":12}
     """)?
@@ -164,7 +172,9 @@ fn check_sdk(bundle :: RouteBundle) -> (RoutePlan, RoutePlan)!String do
     _ -> return Err("SDK hash hit or immediate registration selected the wrong route")
   end
   let unicode = Json.encode_string("☃/\n\0\"")
-  let captured = decoded(42, "checkout", "r1",
+  let captured = decoded(42,
+    "checkout",
+    "r1",
     "\"tpl\":{\"strings\":[#{unicode},\"\",\"🧾\"],\"args\":[7,true]}")?
   case plan_route(bundle, 7, captured, default_context()) do
     Ok(RegisterSdkTemplate("0ee35d508964edba", _)) -> ()
@@ -172,7 +182,9 @@ fn check_sdk(bundle :: RouteBundle) -> (RoutePlan, RoutePlan)!String do
   end
   check(sdk_literal_hash(["a", "bc"]) != sdk_literal_hash(["ab", "c"]),
     "literal boundaries must contribute to the hash")?
-  let invalid = decoded(42, "checkout", "r1",
+  let invalid = decoded(42,
+    "checkout",
+    "r1",
     """"body":"order 42 paid","tpl":{"strings":["order "," paid"],"args":[]}""")?
   case plan_route(bundle, 7, invalid, default_context()) do
     Err(InvalidSdkCapture) -> ()
@@ -191,38 +203,50 @@ fn check_callsite(bundle :: RouteBundle) -> RoutePlan!String do
   end
   let head = resolved(bundle, "unknown", body)?
   let unavailable = resolved(bundle, "r3", body)?
-  let mismatch = resolved(bundle, "r1", """
+  let mismatch = resolved(bundle,
+    "r1",
+    """
     "body":"order 42 paid","callsite":{"file":"src/orders.ts","line":12,"column":9}
     """)?
-  let wrong_body = resolved(bundle, "r1", """
+  let wrong_body = resolved(bundle,
+    "r1",
+    """
     "body":{"order":{"id":42},"tags":[]},"callsite":{"file":"src/orders.ts","line":12}
     """)?
-  let symbol = resolved(bundle, "r1", """
+  let symbol = resolved(bundle,
+    "r1",
+    """
     "body":"order 42 paid","callsite":{"file":"Checkout/Orders.swift","line":100,"function":"checkout"}
     """)?
-  let no_path = resolved(bundle, "r1", """
+  let no_path = resolved(bundle,
+    "r1",
+    """
     "body":"order 42 paid","callsite":{"file":"not-src/orders.ts","line":12}
     """)?
   case (head, unavailable, mismatch, wrong_body, symbol, no_path) do
-    (CallsiteHit(31, Some("31"), _), PrefixHit(50, _), MineUnknown, MineUnknown,
-      CallsiteHit(30, _, _), PrefixHit(50, _)) -> Ok(old)
+    (CallsiteHit(31, Some("31"), _), PrefixHit(50, _), MineUnknown, MineUnknown, CallsiteHit(30, _, _), PrefixHit(50, _)) -> Ok(old)
     _ -> Err("release fallback, path, column, body, or symbol widened the callsite candidates")
   end
 end
 
 fn check_object(bundle :: RouteBundle) -> RoutePlan!String do
-  let object = resolved(bundle, "r1", """"body":{"tags":[{"not_a_path":true}],"order":{"id":"x"}}""")?
+  let object = resolved(bundle,
+    "r1",
+    """"body":{"tags":[{"not_a_path":true}],"order":{"id":"x"}}""")?
   let permuted = resolved(bundle, "r1", """"body":{"order":{"id":4},"tags":null}""")?
-  let duplicate = resolved(bundle, "r1", """
+  let duplicate = resolved(bundle,
+    "r1",
+    """
     "body":{"order":{"other":0},"tags":null,"order":{"id":4}}
     """)?
   let flat = resolved(bundle, "r1", """"body":{"order.id":4,"tags":null}""")?
-  let located = resolved(bundle, "r1", """
+  let located = resolved(bundle,
+    "r1",
+    """
     "body":{"order":{"id":4},"tags":null},"callsite":{"file":"src/orders.ts","line":20}
     """)?
   case (object, permuted, duplicate, flat, located) do
-    (ObjectShapeHit(40), ObjectShapeHit(40), ObjectShapeHit(40), MineUnknown,
-      CallsiteHit(32, Some("32"), [])) -> Ok(object)
+    (ObjectShapeHit(40), ObjectShapeHit(40), ObjectShapeHit(40), MineUnknown, CallsiteHit(32, Some("32"), [])) -> Ok(object)
     _ -> Err("object key paths were unstable or bypassed the reported site")
   end
 end

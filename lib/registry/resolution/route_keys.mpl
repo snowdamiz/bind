@@ -23,11 +23,13 @@ end
 ## The section 4 skeleton hash: FNV-1a 64 over the UTF-8 JSON literal array.
 pub fn sdk_literal_hash(strings :: List<String>) -> String do
   let bytes = Bytes.to_list(Bytes.from_utf8(string_array(strings)))
-  let hash = List.reduce(bytes, -3750763034362895579, fn(state, byte) do
-    let low = (state % 256 + 256) % 256
-    let mixed = state - low + xor_byte(low, byte, 1)
-    mixed * 1099511628211
-  end)
+  let hash = List.reduce(bytes,
+    -3750763034362895579,
+    fn(state, byte) do
+      let low = (state % 256 + 256) % 256
+      let mixed = state - low + xor_byte(low, byte, 1)
+      mixed * 1099511628211
+    end)
   let base = 4294967296
   let low = (hash % base + base) % base
   let high = ((hash - low) / base + base) % base

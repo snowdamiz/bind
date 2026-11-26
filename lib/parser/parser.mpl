@@ -373,7 +373,8 @@ fn match_object(object :: JsonValue,
   end
 end
 
-fn match_args(tpl :: TemplateCapture, strings :: List<String>) -> Map<String, ParserCapture>!String do
+fn match_args(tpl :: TemplateCapture,
+  strings :: List<String>) -> Map<String, ParserCapture>!String do
   let n = List.length(strings)
   if List.length(tpl.strings) != n || List.length(tpl.args) != n - 1 do
     return Err("args count differs")

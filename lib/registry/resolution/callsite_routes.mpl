@@ -36,10 +36,16 @@ pub type CallsiteDecision do
 end
 
 pub fn index_paths(suffixes :: Map<String, List<SiteCandidate>>) -> CallsitePaths do
-  let max_components = List.reduce(Map.keys(suffixes), 0, fn(maximum, suffix) do
-    let count = List.length(String.split(suffix, "/"))
-    if count > maximum do count else maximum end
-  end)
+  let max_components = List.reduce(Map.keys(suffixes),
+    0,
+    fn(maximum, suffix) do
+      let count = List.length(String.split(suffix, "/"))
+      if count > maximum do
+        count
+      else
+        maximum
+      end
+    end)
   CallsitePaths { suffixes: suffixes, max_components: max_components }
 end
 
@@ -96,20 +102,20 @@ fn unique_site(candidates :: List<SiteCandidate>, template_id :: Int) -> Option<
 end
 
 fn match_text(text :: String, candidates :: List<SiteCandidate>) -> CallsiteDecision!String do
-  let text_candidates = List.filter(candidates, fn candidate ->
-    case candidate.pattern do
+  let text_candidates = List.filter(candidates,
+    fn candidate -> case candidate.pattern do
       TextSkeleton(_) -> true
       _ -> false
-    end
-  end)
-  let trie = List.reduce(text_candidates, Ok(empty_trie()), fn current, candidate ->
-    case candidate.pattern do
+    end end)
+  let trie = List.reduce(text_candidates,
+    Ok(empty_trie()),
+    fn current, candidate -> case candidate.pattern do
       TextSkeleton(steps) -> add_template(current?, candidate.template_id, steps)
       _ -> current
-    end
-  end)?
+    end end)?
   case match_body(trie, text)? do
-    Some(hit) -> Ok(SiteMatch(hit.template_id, unique_site(text_candidates, hit.template_id),
+    Some(hit) -> Ok(SiteMatch(hit.template_id,
+      unique_site(text_candidates, hit.template_id),
       hit.captures))
     None -> Ok(RestrictedMiss)
   end
@@ -118,17 +124,21 @@ end
 fn match_object(members :: List<(String, JsonValue)>,
   candidates :: List<SiteCandidate>) -> CallsiteDecision do
   let signature = object_shape_signature(members)
-  let matching = List.filter(candidates, fn candidate ->
-    case candidate.pattern do
+  let matching = List.filter(candidates,
+    fn candidate -> case candidate.pattern do
       ObjectSkeleton(expected) -> expected == signature
       _ -> false
-    end
-  end)
+    end end)
   if List.length(matching) == 0 do
     return RestrictedMiss
   end
-  let id = List.reduce(matching, List.head(matching).template_id, fn selected, item ->
-    if item.template_id < selected do item.template_id else selected end end)
+  let id = List.reduce(matching,
+    List.head(matching).template_id,
+    fn selected, item -> if item.template_id < selected do
+      item.template_id
+    else
+      selected
+    end end)
   SiteMatch(id, unique_site(matching, id), [])
 end
 
@@ -142,7 +152,8 @@ pub fn resolve_callsite(index :: ServiceCallsites,
     return Ok(NoCallsite)
   end
   let paths = located_candidates(index, release, site)
-  let spans = List.filter(paths, fn item -> item.line <= site.line && site.line <= item.end_line end)
+  let spans = List.filter(paths,
+    fn item -> item.line <= site.line && site.line <= item.end_line end)
   let candidates = if List.length(spans) > 0 do
     List.filter(spans, fn item -> matches_column(item, site) end)
   else

@@ -106,7 +106,9 @@ fn edge_route(bundle :: RouteBundle,
   end
   let entry = Map.get(templates, edge.template)
   let version = edge.parser_version
-  if version < 1 || version > 4294967295 || version < entry.minimum_version
+  if version < 1
+    || version > 4294967295
+    || version < entry.minimum_version
     || !Map.has_key(entry.versions, version) do
     return Err(InvalidEdge("parser version is absent or below the bundle minimum"))
   end
@@ -148,8 +150,10 @@ pub fn plan_route(bundle :: RouteBundle,
   pinned_snapshot :: Int,
   record :: RawRecord,
   context :: ParserContext) -> RoutePlan!RouteError do
-  if bundle.project_id <= 0 || bundle.project_id > 4294967295
-    || record.project_id != bundle.project_id || pinned_snapshot <= 0
+  if bundle.project_id <= 0
+    || bundle.project_id > 4294967295
+    || record.project_id != bundle.project_id
+    || pinned_snapshot <= 0
     || pinned_snapshot != bundle.as_of_snapshot do
     return Err(WrongBundle)
   end
