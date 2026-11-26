@@ -30,6 +30,7 @@ fn serve() -> Unit!String do
     app_origin: github.app_origin,
     callback_url: github.callback_url,
     client_id: github.client_id,
+    client_secret_file: github.client_secret_file,
     authorize_url: origin <> "/login/oauth/authorize",
     token_url: origin <> "/login/oauth/access_token",
     api_url: origin

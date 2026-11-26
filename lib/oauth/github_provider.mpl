@@ -4,6 +4,7 @@ pub struct GithubOAuth do
   app_origin :: String
   callback_url :: String
   client_id :: String
+  client_secret_file :: String
   authorize_url :: String
   token_url :: String
   api_url :: String
@@ -26,23 +27,24 @@ pub fn github_oauth_from_environment(app_origin :: String, api_origin :: String)
     || !Regex.is_match(~r/^[A-Za-z0-9_-]{1,128}$/, client_id) do
     return Err("invalid GitHub OAuth configuration")
   end
+  let directory = Env.get("CREDENTIALS_DIRECTORY", "")
+  let default_secret_file = if directory == "" do "" else "#{directory}/github_oauth_client_secret" end
+  let client_secret_file = Env.get("BIND_GITHUB_OAUTH_CLIENT_SECRET_FILE", default_secret_file)
+  let _ = read_client_secret(client_secret_file)?
 
   Ok(GithubOAuth {
     app_origin: app_origin,
     callback_url: api_origin <> callback_path(),
     client_id: client_id,
+    client_secret_file: client_secret_file,
     authorize_url: "https://github.com/login/oauth/authorize",
     token_url: "https://github.com/login/oauth/access_token",
     api_url: "https://api.github.com"
   })
 end
 
-fn read_client_secret() -> String!String do
-  let directory = Env.get("CREDENTIALS_DIRECTORY", "")
-  if directory == "" do
-    return Err("GitHub OAuth credential directory is unavailable")
-  end
-  case File.read(directory <> "/github_oauth_client_secret") do
+fn read_client_secret(path :: String) -> String!String do
+  case File.read(path) do
     Ok(contents) ->
       let secret = String.trim(contents)
       if secret == "" || String.length(secret) > 1024 do
@@ -79,7 +81,7 @@ fn string_field(object :: Json, field :: String) -> String!String do
 end
 
 fn exchange_code(config :: GithubOAuth, code :: String, verifier :: String) -> String!String do
-  let secret = read_client_secret()?
+  let secret = read_client_secret(config.client_secret_file)?
   let body = "client_id=#{encode_component(config.client_id)}&client_secret=#{encode_component(secret)}"
     <> "&code=#{encode_component(code)}&redirect_uri=#{encode_component(config.callback_url)}"
     <> "&code_verifier=#{encode_component(verifier)}"

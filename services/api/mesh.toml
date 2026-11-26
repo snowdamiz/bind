@@ -7,3 +7,4 @@ bind-health = { path = "../../lib/health" }
 bind-magiclink = { path = "../../lib/magiclink" }
 bind-session = { path = "../../lib/session" }
 bind-projects = { path = "../../lib/projects" }
+bind-oauth = { path = "../../lib/oauth" }

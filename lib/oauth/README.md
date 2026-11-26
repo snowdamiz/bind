@@ -1,19 +1,24 @@
 # GitHub OAuth sign-in
 
-Apply the `20261126201745_github_oauth` Postgres migration after the accounts migration. Set the sign-in OAuth App's client ID in `BIND_GITHUB_OAUTH_CLIENT_ID` and supply its secret as the systemd credential `github_oauth_client_secret`. Register `<api origin>/v1/auth/github/callback` on that OAuth App.
+## Enable GitHub sign-in
 
-The API database role needs access to `github_oauth_states`, `identities`, `users`, and the session tables.
+Provision the `bind_api` role before applying the Postgres migrations. The `github_oauth` migration creates the OAuth tables. The `github_oauth_api_grants` migration adds the OAuth write grants to the role. Keep the existing auth grants for reading `users` and `identities` and writing sessions and sign-in attempts.
 
-Call `GithubProvider.github_oauth_from_environment(app_origin, api_origin)` with the configured HTTPS origins. Mount the routes on the public router with `GithubOauth.register_github_oauth_routes(router, pool, config, allow_confirmation, issue_session)`.
+Set `BIND_GITHUB_OAUTH_CLIENT_ID` to the sign-in OAuth App's client ID in the API environment. The API mounts these routes when the client ID is set and database-backed auth is enabled. Health-only and email-only setups can omit the client ID.
 
-- In `allow_confirmation(request)`, charge the sign-in limit using the trusted ingress client address. Return `Ok(true)` to admit, `Ok(false)` to reject, or `Err` if the check failed.
-- In `issue_session(identity, cookie)`, resolve the `VerifiedGithubIdentity` with `GithubIdentity.resolve_github_user` and issue the session in the same transaction. The callback receives the request's optional `Cookie` header for session rotation. Return the session's `Set-Cookie` value after commit.
+Use the API's `BIND_APP_ORIGIN` for the app. The callback origin defaults to HTTPS on `BIND_API_HOST`. To override it, set `BIND_API_ORIGIN` to a bare HTTPS origin. Register `<api origin>/v1/auth/github/callback` on the OAuth App.
 
-Configure the API edge for credentialed CORS and JSON POST preflights from the app origin. Use `credentials: "include"` for both POSTs.
+Supply the client secret as the systemd credential `github_oauth_client_secret`. For a local setup, set `BIND_GITHUB_OAUTH_CLIENT_SECRET_FILE` to the path of a readable secret file.
+
+Set `BIND_AUTH_CLIENT_IP_HEADER` to the ingress header that carries the client IP. Use this setting only when trusted ingress replaces the header and controls access to the API listener. Email and GitHub confirmations share the limit of 10 attempts per client address in 10 minutes. With the header unset, both use the existing shared loopback bucket.
+
+## Browser contract
+
+Use `credentials: "include"` for both POSTs. The API handles preflights and includes credentialed CORS headers for the configured app origin. Both POSTs return `Cache-Control: no-store`.
 
 1. POST `{"return_to": "/org/project/logs"}` to `/v1/auth/github/start` as JSON. Use the `authorization_url` from the 200 response to navigate to GitHub. Each start replaces the browser's pre-login cookie and creates state valid for 10 minutes. Unsafe return paths fall back to `/`.
-2. GitHub calls `GET /v1/auth/github/callback`. The handler validates the code and state formats and redirects to the configured app's `/login/github/confirm#code=…&state=…`. It sends `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. The redirect leaves state untouched.
-3. Read `code` and `state` on the confirmation page and remove the fragment from the browser's URL with `history.replaceState`. POST both values as JSON to `/v1/auth/github/confirm`. The handler consumes the matching unexpired state, verifies the GitHub identity, and issues the session cookie. Navigate to the `return_to` value from the 200 response.
+2. GitHub calls `GET /v1/auth/github/callback`. A valid code and state redirect to the configured app's `/login/github/confirm#code=…&state=…`. A provider error or malformed callback returns 400. The handler leaves state untouched and sends `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+3. Read `code` and `state` on the confirmation page and remove the fragment from the browser's URL with `history.replaceState`. POST both values as JSON to `/v1/auth/github/confirm`. The handler consumes the matching unexpired state before exchanging the code. It commits the verified identity and the new or rotated session together, then sends `Set-Cookie`. Navigate to the `return_to` value from the 200 response.
 
 Periodically call `GithubOauth.prune_github_oauth_states` to remove expired rows from abandoned flows. Identity writers that can claim a verified address must share the resolver's transaction lock on the case-insensitive email.
 
@@ -23,6 +28,7 @@ Run from the repository root with the pinned `meshc`, PostgreSQL's `initdb`, `pg
 
 ```sh
 node lib/oauth/tests/browser/verify.mjs
+python3 services/api/tests/verify_auth.py --browser
 ```
 
-Set `MESHC` or `PG_BINDIR` to select local tools. The fixture builds the Mesh handlers, creates a disposable loopback Postgres cluster, starts a mock provider, and navigates Chromium over HTTPS. It checks that callback GETs leave PostgreSQL and the provider untouched, that both POSTs enforce the origin and JSON content type, and that the browser reaches the stored return path with a session for the intended user.
+Set `MESHC` or `PG_BINDIR` to select local tools. The library fixture exercises the OAuth handlers on their own. The API fixture applies the real migrations, uses the assembled routes against a mock GitHub provider, and checks session rotation, rollback, replay, and the shared rate limit. With `--browser`, it also verifies cross-origin sign-in in Chromium over HTTPS.
