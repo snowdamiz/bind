@@ -1,0 +1,6 @@
+[package]
+name = "mesh-treesitter-smoke"
+version = "0.1.0"
+
+[dependencies]
+mesh-treesitter = { path = "../.." }
