@@ -8,7 +8,8 @@ from ParserRuntime.Cursor import (
   scan_input
 )
 from ParserRuntime.Scan import (
-  Capture,
+  ParserCapture,
+  RedactionToken,
   token_category
 )
 from ParserRuntime.Timestamp import calendar_time
@@ -18,6 +19,7 @@ from ParserRuntime.Value import (
   optional_string,
   property,
   required,
+  seconds_milliseconds,
   strict_int,
   string,
   string_property
@@ -64,7 +66,7 @@ pub type Transform do
   Cast(FieldType)
   Multiply(Float)
   Divide(Float)
-  ConvertUnit(Float)
+  ConvertUnit(Int, Int)
   ParseTime(String)
   Lower
   EnumMap(JsonValue, Option<String>)
@@ -87,25 +89,33 @@ pub fn field_type(name :: String) -> FieldType!String do
   end
 end
 
-fn factor(name :: String) -> (String, Float)!String do
+fn factor(name :: String) -> (String, Int)!String do
   case name do
-    "ns" -> Ok(("time", 1.0))
-    "us" -> Ok(("time", 1000.0))
-    "ms" -> Ok(("time", 1000000.0))
-    "s" -> Ok(("time", 1000000000.0))
-    "m" -> Ok(("time", 60000000000.0))
-    "h" -> Ok(("time", 3600000000000.0))
-    "d" -> Ok(("time", 86400000000000.0))
-    "B" -> Ok(("bytes", 1.0))
-    "KB" -> Ok(("bytes", 1000.0))
-    "MB" -> Ok(("bytes", 1000000.0))
-    "GB" -> Ok(("bytes", 1000000000.0))
-    "TB" -> Ok(("bytes", 1000000000000.0))
-    "KiB" -> Ok(("bytes", 1024.0))
-    "MiB" -> Ok(("bytes", 1048576.0))
-    "GiB" -> Ok(("bytes", 1073741824.0))
-    "TiB" -> Ok(("bytes", 1099511627776.0))
+    "ns" -> Ok(("time", 1))
+    "us" -> Ok(("time", 1000))
+    "ms" -> Ok(("time", 1000000))
+    "s" -> Ok(("time", 1000000000))
+    "m" -> Ok(("time", 60000000000))
+    "h" -> Ok(("time", 3600000000000))
+    "d" -> Ok(("time", 86400000000000))
+    "B" -> Ok(("bytes", 1))
+    "KB" -> Ok(("bytes", 1000))
+    "MB" -> Ok(("bytes", 1000000))
+    "GB" -> Ok(("bytes", 1000000000))
+    "TB" -> Ok(("bytes", 1000000000000))
+    "KiB" -> Ok(("bytes", 1024))
+    "MiB" -> Ok(("bytes", 1048576))
+    "GiB" -> Ok(("bytes", 1073741824))
+    "TiB" -> Ok(("bytes", 1099511627776))
     _ -> Err("unknown unit")
+  end
+end
+
+fn gcd(a :: Int, b :: Int) -> Int do
+  if b == 0 do
+    a
+  else
+    gcd(b, a % b)
   end
 end
 
@@ -137,7 +147,8 @@ fn unit(value :: JsonValue) -> Transform!String do
   if source != target do
     return Err("mixed unit dimensions")
   end
-  Ok(ConvertUnit(mul / div))
+  let common = gcd(mul, div)
+  Ok(ConvertUnit(mul / common, div / common))
 end
 
 fn enum_map(value :: JsonValue) -> Transform!String do
@@ -330,22 +341,16 @@ fn json_value(value :: FieldValue, explicit :: Bool) -> JsonValue!String do
 end
 
 fn unix_seconds(value :: FieldValue) -> Int!String do
-  case int_value(value) do
-    Ok(n) ->
-      if n > 9223372036854775 || n < -9223372036854775 do
-        return Err("invalid_time")
-      end
-      Ok(n * 1000)
-    Err(_) ->
-      case float_value(value) do
-        Err(_) -> Err("invalid_time")
-        Ok(seconds) ->
-          let ms = seconds * 1000.0
-          if ms >= 9223372036854775808.0 || ms < -9223372036854775808.0 do
-            return Err("invalid_time")
-          end
-          Ok(Float.to_int(ms))
-      end
+  let decimal = case value do
+    IntValue(n) -> Int.to_string(n)
+    FloatValue(n) -> String.from(n)
+    StringValue(text) -> text
+    JsonField(JsonNumber(text)) -> text
+    _ -> return Err("invalid_time")
+  end
+  case seconds_milliseconds(decimal) do
+    Ok(ms) -> Ok(ms)
+    Err(_) -> Err("invalid_time")
   end
 end
 
@@ -468,9 +473,19 @@ fn apply_transform(value :: FieldValue,
       let n = float_value(value)?
       let result = finite(n / factor)?
       Ok(FloatValue(result))
-    ConvertUnit(factor) ->
+    ConvertUnit(mul, div) ->
       let n = float_value(value)?
-      let result = finite(n * factor)?
+      let scaled = if mul == 1 do
+        n
+      else
+        n * Float.from(mul)
+      end
+      let converted = if div == 1 do
+        scaled
+      else
+        scaled / Float.from(div)
+      end
+      let result = finite(converted)?
       Ok(FloatValue(result))
     ParseTime(format) ->
       let n = timestamp(value, format, context)?
@@ -505,26 +520,55 @@ fn finish(converted :: FieldValue!String) -> FieldResult do
   end
 end
 
-fn transform_fields(value :: FieldValue,
+type TransformValue do
+  OrdinaryValue(FieldValue)
+  GeneratedTag(String)
+end
+
+fn next_value(current :: TransformValue, next :: FieldValue) -> TransformValue do
+  case (current, next) do
+    (GeneratedTag(tag), StringValue(text)) ->
+      if tag == text do
+        current
+      else
+        OrdinaryValue(next)
+      end
+    _ -> OrdinaryValue(next)
+  end
+end
+
+fn transform_fields(current :: TransformValue,
   target :: FieldType,
   pipeline :: List<Transform>,
   context :: ParserContext) -> FieldResult do
   if List.length(pipeline) == 0 do
-    return finish(convert(value, target, context, false))
+    return case current do
+      GeneratedTag(token) -> token_field(token, target)
+      OrdinaryValue(value) -> finish(convert(value, target, context, false))
+    end
   end
   let op = List.head(pipeline)
+  let tail = List.tail(pipeline)
   case op do
     Drop -> Dropped
     MaskToken(token) -> Redacted(token)
     Hash(kind) ->
-      case hashed(value, kind, context) do
-        Err(reason) -> ParseFailure(reason)
-        Ok(token) -> token_field(token, target)
+      case current do
+        GeneratedTag(_) -> transform_fields(current, target, tail, context)
+        OrdinaryValue(value) ->
+          case hashed(value, kind, context) do
+            Err(reason) -> ParseFailure(reason)
+            Ok(token) -> transform_fields(GeneratedTag(token), target, tail, context)
+          end
       end
     _ ->
+      let value = case current do
+        OrdinaryValue(raw) -> raw
+        GeneratedTag(token) -> StringValue(token)
+      end
       case apply_transform(value, op, context) do
         Err(reason) -> ParseFailure(reason)
-        Ok(next) -> transform_fields(next, target, List.tail(pipeline), context)
+        Ok(next) -> transform_fields(next_value(current, next), target, tail, context)
       end
   end
 end
@@ -550,7 +594,7 @@ fn structured_field(value :: FieldValue,
       _ -> ()
     end
   end
-  transform_fields(value, target, pipeline, context)
+  transform_fields(OrdinaryValue(value), target, pipeline, context)
 end
 
 fn parse_text_field(text :: String,
@@ -559,19 +603,20 @@ fn parse_text_field(text :: String,
   context :: ParserContext,
   structured :: Bool) -> FieldResult do
   case token_category(text) do
-    1 -> Redacted(text)
-    2 -> token_field(text, target)
-    _ ->
+    MaskMarker -> Redacted(text)
+    InnerEdgeTag -> Redacted(text)
+    PseudonymTag -> token_field(text, target)
+    NoToken ->
       let value = StringValue(text)
       if structured do
         structured_field(value, target, pipeline, context)
       else
-        transform_fields(value, target, pipeline, context)
+        transform_fields(OrdinaryValue(value), target, pipeline, context)
       end
   end
 end
 
-pub fn parse_field(capture :: Capture,
+pub fn parse_field(capture :: ParserCapture,
   target :: FieldType,
   pipeline :: List<Transform>,
   context :: ParserContext) -> FieldResult do
@@ -584,8 +629,8 @@ pub fn parse_field(capture :: Capture,
       end
     CapturedJson(text, raw) ->
       case target do
-        StringType -> transform_fields(StringValue(text), target, pipeline, context)
-        _ -> transform_fields(JsonField(raw), target, pipeline, context)
+        StringType -> transform_fields(OrdinaryValue(StringValue(text)), target, pipeline, context)
+        _ -> transform_fields(OrdinaryValue(JsonField(raw)), target, pipeline, context)
       end
     CapturedValue(JsonNull) -> Missing
     CapturedValue(JsonString(text)) -> parse_text_field(text, target, pipeline, context, true)

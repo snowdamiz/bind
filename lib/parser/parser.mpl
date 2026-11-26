@@ -13,8 +13,8 @@ from ParserRuntime.Cursor import (
   scan_input
 )
 from ParserRuntime.Scan import (
-  Capture,
-  HoleClass,
+  ParserCapture,
+  ParserHoleClass,
   scan_hole
 )
 from ParserRuntime.Transform import (
@@ -50,8 +50,8 @@ pub type MatchResult do
 end
 
 type Segment do
-  Literal(ScanInput)
-  Hole(String, HoleClass, Option<String>)
+  Literal(String, ScanInput)
+  Hole(String, ParserHoleClass)
 end
 
 type FieldSource do
@@ -78,7 +78,7 @@ pub struct ParserSpec do
   fields :: List<Field>
 end
 
-fn hole_class(name :: String) -> HoleClass!String do
+fn hole_class(name :: String) -> ParserHoleClass!String do
   case name do
     "word" -> Ok(Word)
     "int" -> Ok(IntegerHole)
@@ -109,7 +109,7 @@ fn add_segments(values :: List<JsonValue>,
       if lit == "" do
         return Err("empty literal")
       end
-      add_segments(tail, [Literal(scan_input(lit))] ++ segments, seen)
+      add_segments(tail, [Literal(lit, scan_input(lit))] ++ segments, seen)
     None ->
       let name = string_property(value, "hole")?
       if Set.contains(seen, name) do
@@ -133,7 +133,7 @@ fn add_segments(values :: List<JsonValue>,
       if label == "until" && Option.is_none(next) do
         return Err("until hole needs a following literal")
       end
-      add_segments(tail, [Hole(name, class, next)] ++ segments, Set.add(seen, name))
+      add_segments(tail, [Hole(name, class)] ++ segments, Set.add(seen, name))
   end
 end
 
@@ -204,7 +204,7 @@ fn has_hole(segments :: List<Segment>, name :: String) -> Bool do
     return false
   end
   case List.head(segments) do
-    Hole(candidate, _, _) ->
+    Hole(candidate, _) ->
       if candidate == name do
         return true
       end
@@ -309,7 +309,7 @@ end
 fn scan_segments(src :: ScanInput,
   at :: Int,
   segments :: List<Segment>,
-  bindings :: Map<String, Capture>) -> Map<String, Capture>!String do
+  bindings :: Map<String, ParserCapture>) -> Map<String, ParserCapture>!String do
   if List.length(segments) == 0 do
     if at == src.size do
       return Ok(bindings)
@@ -318,18 +318,26 @@ fn scan_segments(src :: ScanInput,
   end
   let tail = List.tail(segments)
   case List.head(segments) do
-    Literal(lit) ->
+    Literal(_, lit) ->
       if !literal_at(src, at, lit) do
         return Err("literal did not match")
       end
       scan_segments(src, at + lit.size, tail, bindings)
-    Hole(name, class, next) ->
-      let (stop, value) = scan_hole(src, at, class, next)?
+    Hole(name, class) ->
+      let following = if List.length(tail) == 0 do
+        None
+      else
+        case List.head(tail) do
+          Literal(text, lit) -> Some((text, lit))
+          _ -> None
+        end
+      end
+      let (stop, value) = scan_hole(src, at, class, following, List.length(tail))?
       scan_segments(src, stop, tail, Map.put(bindings, name, value))
   end
 end
 
-fn match_text(line :: String, segments :: List<Segment>) -> Map<String, Capture>!String do
+fn match_text(line :: String, segments :: List<Segment>) -> Map<String, ParserCapture>!String do
   if Bytes.length(Bytes.from_utf8(line)) > 65536 do
     return Err("text exceeds 64 KiB")
   end
@@ -355,7 +363,7 @@ end
 
 fn match_object(object :: JsonValue,
   shape :: List<List<String>>,
-  message :: Option<(List<String>, List<Segment>)>) -> Map<String, Capture>!String do
+  message :: Option<(List<String>, List<Segment>)>) -> Map<String, ParserCapture>!String do
   if !bounded(object) do
     return Err("object exceeds 64 KiB")
   end
@@ -373,7 +381,8 @@ fn match_object(object :: JsonValue,
   end
 end
 
-fn match_args(tpl :: TemplateCapture, strings :: List<String>) -> Map<String, Capture>!String do
+fn match_args(tpl :: TemplateCapture,
+  strings :: List<String>) -> Map<String, ParserCapture>!String do
   let n = List.length(strings)
   if List.length(tpl.strings) != n || List.length(tpl.args) != n - 1 do
     return Err("args count differs")
@@ -393,7 +402,7 @@ fn match_args(tpl :: TemplateCapture, strings :: List<String>) -> Map<String, Ca
   Ok(Map.new())
 end
 
-fn match_input(input :: ParserInput, pattern :: Pattern) -> Map<String, Capture>!String do
+fn match_input(input :: ParserInput, pattern :: Pattern) -> Map<String, ParserCapture>!String do
   case (input, pattern) do
     (TextInput(line), TextPattern(segments)) -> match_text(line, segments)
     (ObjectInput(object), ObjectPattern(shape, message)) -> match_object(object, shape, message)
@@ -404,7 +413,7 @@ end
 
 fn field_input(source :: FieldSource,
   input :: ParserInput,
-  holes :: Map<String, Capture>) -> Option<Capture> do
+  holes :: Map<String, ParserCapture>) -> Option<ParserCapture> do
   case (source, input) do
     (HoleSource(name), _) ->
       if Map.has_key(holes, name) do

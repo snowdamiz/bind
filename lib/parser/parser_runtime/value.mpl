@@ -7,24 +7,21 @@ from ParserRuntime.Cursor import (
 
 pub fn property(value :: JsonValue, key :: String) -> Option<JsonValue> do
   case value do
-    JsonObject(members) -> member(members, key, None)
+    JsonObject(members) -> member(members, key, List.length(members) - 1)
     _ -> None
   end
 end
 
-fn member(members :: List<(String, JsonValue)>,
-  key :: String,
-  current :: Option<JsonValue>) -> Option<JsonValue> do
-  if List.length(members) == 0 do
-    return current
+fn member(members :: List<(String, JsonValue)>, key :: String, index :: Int) -> Option<JsonValue> do
+  if index < 0 do
+    return None
   end
-  let (name, value) = List.head(members)
-  let next = if name == key do
+  let (name, value) = List.get(members, index)
+  if name == key do
     Some(value)
   else
-    current
+    member(members, key, index - 1)
   end
-  member(List.tail(members), key, next)
 end
 
 pub fn required(value :: JsonValue, key :: String) -> JsonValue!String do
@@ -82,10 +79,26 @@ end
 # JSON numbers can spell an exact integer with a decimal point or exponent.
 # Normalize the token before conversion so an int64 never passes through Float.
 pub fn json_integer(text :: String) -> Int!String do
+  decimal_integer(text, 0, false)
+end
+
+pub fn seconds_milliseconds(text :: String) -> Int!String do
+  decimal_integer(text, 3, true)
+end
+
+fn fraction_below_one(truncate :: Bool) -> Int!String do
+  if truncate do
+    Ok(0)
+  else
+    Err("type_mismatch")
+  end
+end
+
+fn decimal_integer(text :: String, places :: Int, truncate :: Bool) -> Int!String do
   let parts = String.split(String.to_lower(text), "e")
   let coefficient = List.get(parts, 0)
   let mantissa = String.split(coefficient, ".")
-  if List.length(parts) == 1 && List.length(mantissa) == 1 do
+  if places == 0 && List.length(parts) == 1 && List.length(mantissa) == 1 do
     return strict_int(text)
   end
   let src = scan_input(text)
@@ -104,6 +117,9 @@ pub fn json_integer(text :: String) -> Int!String do
   else
     ""
   end
+  if truncate && (unsigned == "" || (List.length(mantissa) == 2 && fraction == "")) do
+    return Err("type_mismatch")
+  end
   let digits = unsigned <> fraction
   let digits_source = scan_input(digits)
   let first = scan_while(digits_source, 0, digits_source.size, fn ch -> ch == 48 end)
@@ -118,7 +134,7 @@ pub fn json_integer(text :: String) -> Int!String do
       Some(n) -> n
       None ->
         if String.starts_with(encoded, "-") do
-          return Err("type_mismatch")
+          return fraction_below_one(truncate)
         end
         return Err("int_overflow")
     end
@@ -126,15 +142,16 @@ pub fn json_integer(text :: String) -> Int!String do
   if exponent > src.size + 19 do
     return Err("int_overflow")
   end
-  if exponent < 0 - src.size do
-    return Err("type_mismatch")
+  if exponent < 0 - src.size - places do
+    return fraction_below_one(truncate)
   end
-  let shift = exponent - String.length(fraction)
+  let shift = exponent + places - String.length(fraction)
   let stop = digits_source.size + shift
   if stop <= first do
-    return Err("type_mismatch")
+    return fraction_below_one(truncate)
   end
-  if shift < 0
+  if !truncate
+    && shift < 0
     && scan_while(digits_source,
       stop,
       digits_source.size,
