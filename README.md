@@ -4,7 +4,7 @@ Bind is an agent-run logging and analytics service. Developers send logs and con
 
 ## Build the Mesh services
 
-Install Rust, LLVM 21.1, and `curl`. Build the pinned toolchain and the four services.
+Install Rust 1.99.0, LLVM 21.1, and `curl`. Build the pinned toolchain and the four services. `make build` builds the native codec for the host before linking the Mesh services.
 
 ```sh
 make toolchain
