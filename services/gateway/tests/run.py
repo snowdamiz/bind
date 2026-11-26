@@ -394,6 +394,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("gateway", type=Path, help="path to a built services/gateway executable")
     parser.add_argument("--loader", type=Path, help="also check the real loader registration binary")
+    parser.add_argument("--minio", type=Path, help="local MinIO executable instead of the pinned Docker image")
     args = parser.parse_args()
     binary = args.gateway.resolve()
     with tempfile.TemporaryDirectory(prefix="bind-gateway-") as tmp:
@@ -412,7 +413,7 @@ def main():
                 "-f", migrations / "20261126193943_projects_and_ingest.up.sql",
                 "-f", ROOT / "tests/ingest/seed.sql")
             token = secrets.token_hex(24)
-            with fence.minio(directory) as (target, access_key, secret, aws):
+            with fence.minio(directory, args.minio) as (target, access_key, secret, aws):
                 with registrar(token) as (loader_port, seen, allow, registered):
                     with storage_proxy(target, registered) as (s3_port, actions, attempted, stored):
                         env.update({

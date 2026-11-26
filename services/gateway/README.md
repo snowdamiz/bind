@@ -60,4 +60,5 @@ registration fixture uses the loader's HTTP contract and its forwarding
 proxy can hold writes, lose responses or drop requests before committing.
 
 Pass `--loader /path/to/loader` to also check registration against the real
-loader service and its PostgreSQL metadata.
+loader service and its PostgreSQL metadata. Pass `--minio /path/to/minio`
+to use a local MinIO binary in place of the pinned Docker image.
