@@ -1,6 +1,6 @@
-from HoleClasses import HoleClass, redaction_stop, typed_ends, wildcard_order
+from HoleClasses import HoleClass, redaction_stop, scalar_bound, typed_ends, wildcard_order
 from MatchTokens import TextBody, Token, char_start, slice_text, token_at, tokenize
-from ParserRuntime.Cursor import ScanInput, byte, literal_at, scan_input
+from ParserRuntime.Cursor import ScanInput, byte, find_literal, literal_at, min_int, scan_input
 
 pub type Step do
   Literal(String)
@@ -268,6 +268,24 @@ fn literal_fits(part :: LiteralPart,
     && literal_at(body.source, at, part.source)
 end
 
+fn walk_literal(part :: LiteralPart,
+  child :: Node,
+  body :: TextBody,
+  index :: Int,
+  at :: Int,
+  limit :: Int,
+  path :: Path,
+  search :: Search) -> Search do
+  let stop = at + part.source.size
+  let next = if stop == limit do
+    index + 1
+  else
+    index
+  end
+  let path = %{path | order: List.append(path.order, (0, -part.source.size))}
+  walk(child, body, next, stop, true, path, search)
+end
+
 fn is_inline_anchor(child :: Node, body :: TextBody, at :: Int, limit :: Int) -> Bool do
   let first = byte(body.source, at)
   if !char_start(body.source, at) || !Map.has_key(child.literals, first) do
@@ -372,8 +390,91 @@ fn walk_word(child :: Node,
   rank :: Int,
   path :: Path,
   search :: Search) -> Search do
-  let search = walk_inline_anchors(child, body, index, at + 1, limit, at, rank, path, search)
+  let search = if child.has_joined_literal do
+    let marker = redaction_stop(body.source, at, limit)
+    let first_anchor = if marker > at do
+      marker
+    else
+      at + 1
+    end
+    walk_inline_anchors(child, body, index, first_anchor, limit, at, rank, path, search)
+  else
+    search
+  end
   walk_hole_end(child, body, index, at, limit, rank, path, false, search)
+end
+
+fn first_inline_anchor(part :: LiteralPart,
+  text :: String,
+  body :: TextBody,
+  at :: Int,
+  limit :: Int,
+  bound :: Int) -> Int do
+  let last = limit - part.source.size
+  if !part.join_before || last <= at do
+    return at
+  end
+  if part.join_after do
+    let window = min_int(limit, bound + part.source.size)
+    case find_literal(body.source, at, text, 32, window) do
+      Ok(stop) when stop <= bound -> stop
+      _ -> at
+    end
+  else if last <= bound && literal_fits(part, body, last, limit, true) do
+    last
+  else
+    at
+  end
+end
+
+fn walk_scalar(class :: HoleClass,
+  child :: Node,
+  body :: TextBody,
+  index :: Int,
+  at :: Int,
+  limit :: Int,
+  rank :: Int,
+  path :: Path,
+  search :: Search) -> Search do
+  let search = if child.has_joined_literal do
+    let bound = scalar_bound(class, body.source, at, limit)
+    if bound == at do
+      return search
+    end
+    let edges = List.flatten(for group in Map.values(child.literals) do
+      Map.to_list(group)
+    end)
+    List.reduce(edges,
+      search,
+      fn(current, entry) do
+        let ((text, _, _), (part, next)) = entry
+        if !can_win(current.best, next.max_literals) do
+          return current
+        end
+        # Each literal gets one scan and one prefix check. An invalid prefix
+        # at the first occurrence rules out that edge.
+        let stop = first_inline_anchor(part, text, body, at, limit, bound)
+        if stop > at && List.contains(typed_ends(class, body.source, at, stop), stop) do
+          walk_literal(part,
+            next,
+            body,
+            index,
+            stop,
+            limit,
+            capture(path, rank, at, stop, false),
+            current)
+        else
+          current
+        end
+      end)
+  else
+    search
+  end
+  if List.contains(typed_ends(class, body.source, at, limit), limit) do
+    walk_hole_end(child, body, index, at, limit, rank, path, false, search)
+  else
+    search
+  end
 end
 
 fn walk_wildcard(class :: HoleClass,
@@ -388,9 +489,12 @@ fn walk_wildcard(class :: HoleClass,
   if !can_win(search.best, child.max_literals) do
     return search
   end
-  if class != HoleClass.Rest && class != HoleClass.Until && index < body.count do
+  if class != HoleClass.Rest
+    && class != HoleClass.Until
+    && class != HoleClass.Word
+    && index < body.count do
     let stop = redaction_stop(body.source, at, token.stop)
-    if stop > at do
+    if stop > at && (stop == token.stop || is_inline_anchor(child, body, stop, token.stop)) do
       return walk_hole_end(child, body, index, at, stop, rank, path, false, search)
     end
   end
@@ -401,6 +505,15 @@ fn walk_wildcard(class :: HoleClass,
     HoleClass.Until -> walk_until(child, body, index, at, rank, path, search)
     _ when index == body.count -> search
     HoleClass.Word -> walk_word(child, body, index, at, token.stop, rank, path, search)
+    HoleClass.Integer | HoleClass.Decimal | HoleClass.Hex | HoleClass.Ip -> walk_scalar(class,
+      child,
+      body,
+      index,
+      at,
+      token.stop,
+      rank,
+      path,
+      search)
     _ ->
       List.reduce(typed_ends(class, body.source, at, token.stop),
         search,
@@ -453,16 +566,9 @@ fn walk(node :: Node,
       search,
       fn(current, entry) do
         let (part, child) = entry
-        let stop = at + part.source.size
         if can_win(current.best, child.max_literals)
           && literal_fits(part, body, at, token.stop, inside) do
-          let next = if stop == token.stop do
-            index + 1
-          else
-            index
-          end
-          let path = %{path | order: List.append(path.order, (0, -part.source.size))}
-          walk(child, body, next, stop, true, path, current)
+          walk_literal(part, child, body, index, at, token.stop, path, current)
         else
           current
         end

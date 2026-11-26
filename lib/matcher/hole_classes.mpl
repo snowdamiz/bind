@@ -5,6 +5,7 @@ from ParserRuntime.Cursor import (
   ScanInput,
   byte,
   hex_digit,
+  min_int,
   number_end,
   scan_while
 )
@@ -136,6 +137,23 @@ pub fn redaction_stop(source :: ScanInput, at :: Int, limit :: Int) -> Int do
     stop
   else
     at
+  end
+end
+
+pub fn scalar_bound(class :: HoleClass, source :: ScanInput, at :: Int, limit :: Int) -> Int do
+  case class do
+    Integer -> number_end(source, at, limit, false)
+    Decimal -> number_end(source, at, limit, true)
+    Hex ->
+      let stop = hex_stop(source, at, limit)
+      # A literal starting at x can still follow a bare zero.
+      if stop == at && byte(source, at) == 48 do
+        at + 1
+      else
+        stop
+      end
+    Ip -> min_int(limit, at + 45)
+    _ -> at
   end
 end
 
