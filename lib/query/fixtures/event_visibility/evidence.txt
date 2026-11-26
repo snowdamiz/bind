@@ -1,0 +1,27 @@
+PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5)
+ClickHouse 26.3.72.6, bind.events ReplicatedMergeTree
+Before cutover: pending=1, published=0, total=5; visible=edge,live-v1,live-v2,old,other-template
+Concurrent cutover snapshot: pending=1, published=0, total=5; visible=edge,live-v1,live-v2,old,other-template
+After first cutover: pending=, published=2, total=6; visible=edge,first,first-parse,live-v1,live-v2,other-template
+  bucket 9007199254740995|first-parse|1795737060000|9007199254740995|1
+  bucket 9007199254740995|first|1795737060000|9007199254740994|1
+  bucket 9007199254740995|old|1795737000000|9007199254740996|0
+Pending follow-up: pending=3, published=2, total=6; visible=edge,first,first-parse,live-v1,live-v2,other-template
+  bucket 9007199254740995|first-parse|1795737060000|9007199254740995|1
+  bucket 9007199254740995|first|1795737060000|9007199254740994|1
+  bucket 9007199254740995|old|1795737000000|9007199254740996|0
+Worker after follow-up: pending=, published=3, total=6; visible=edge,first-parse,live-v1,live-v2,other-template,second
+  bucket 9007199254740995|first-parse|1795737060000|9007199254740995|1
+  bucket 9007199254740995|first|1795737060000|9007199254740997|0
+  bucket 9007199254740995|old|1795737000000|9007199254740996|0
+  bucket 9007199254740995|second|1795737120000|9007199254740998|1
+Journal excludes UInt64 max: pending=, published=3, total=2; visible=first-parse,live-v1
+Journal deletes project: pending=, published=3, total=0; visible=none
+Second tenant at same event ID: pending=, published=1, total=1; visible=tenant-control
+Second tenant's published row: pending=, published=1, total=1; visible=tenant-published
+Rejected: event visibility requires matching project and organization scopes
+Rejected: event visibility requires matching project and organization scopes
+Rejected: event deletion journal must match the authorized project
+Rejected: event deletion journal exceeds 1024 record identities
+At transport limit: 1024 published members, 1024 journal identities; 1024 visible, 0 prior capacity rows
+Rejected: published event membership exceeds 1024 rows
