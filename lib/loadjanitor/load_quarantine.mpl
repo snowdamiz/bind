@@ -1,5 +1,5 @@
 from LoadMeta import LoaderLease, SegmentClaim
-from LoadSlot import SourceSlot, read_source, store_identity
+from JanitorSlot import SourceSlot, read_source, store_identity
 from ObjectStore import (
   ConditionalPut,
   ObjectStore,

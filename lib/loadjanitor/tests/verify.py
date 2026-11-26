@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 from threading import Event, Thread
+from time import sleep
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -122,11 +123,12 @@ class Gate:
     def loader(self, sql, error=None):
         return self.db.query(sql, "bind_loader", error=error)
 
-    def args(self, op, shard, *args):
-        return [self.binary, op, str(shard), str(self.ordinals[shard]), "source", "1", *map(str, args)]
+    def args(self, op, shard, *args, segment_no=1):
+        return [self.binary, op, str(shard), str(self.ordinals[shard]), "source", str(segment_no), *map(str, args)]
 
-    def run(self, op, shard, *args, endpoint=None, holder="owner", epoch="1", expect=None):
-        result = subprocess.run(self.args(op, shard, *args), text=True, capture_output=True, timeout=40,
+    def run(self, op, shard, *args, endpoint=None, holder="owner", epoch="1", expect=None, segment_no=1):
+        result = subprocess.run(self.args(op, shard, *args, segment_no=segment_no),
+                                text=True, capture_output=True, timeout=40,
                                 env={**self.env, "BIND_JANITOR_HOST": endpoint or self.host,
                                      "BIND_JANITOR_HOLDER": holder, "BIND_JANITOR_EPOCH": epoch})
         if expect is not None:
@@ -151,10 +153,10 @@ class Gate:
     def key(shard):
         return slot(f"segments/{shard}/source/boot/", 1)
 
-    def put_wire(self, shard, wire, endpoint=None, expect="APPENDED"):
+    def put_wire(self, shard, wire, endpoint=None, expect="APPENDED", segment_no=1):
         path = self.work / f"{shard}.wire"
         path.write_bytes(wire)
-        self.run("append", shard, path, len(wire), endpoint=endpoint, expect=expect)
+        self.run("append", shard, path, len(wire), endpoint=endpoint, expect=expect, segment_no=segment_no)
 
     def source(self, shard, size=0, bad=None, wire=None, held_creation=False):
         flush = int(FINISH["register"](self.db, shard, "source"))
@@ -286,6 +288,9 @@ def policy_and_restore_first(gate):
     gate.qualify(recovery=False)
     gate.run("retire", 1, expect="RETAINED")
     gate.qualify()
+    gate.db.query("UPDATE loader_retirement_control SET store_qualification = NULL", "bind_migrator")
+    gate.run("retire", 1, expect="RETAINED")
+    gate.qualify()
     gate.age(1, hours=167)
     gate.run("retire", 1, expect="RETAINED")
     gate.age(1)
@@ -404,6 +409,118 @@ def lost_outcome(gate):
     print("PASS late retirement commits after caller exit; pause remains blocked through explicit drain resolution", flush=True)
 
 
+def service_sweep(gate, loader):
+    service = runpy.run_path(str(ROOT / "services/loader/tests/verify.py"))
+    launch, wait_for = service["loader_server"], service["wait_for"]
+    shard = 10
+    quarantined, young, unloaded = 21, 22, 23
+    ordinals, wires = {}, {}
+    flush = FINISH["register"](gate.db, shard, "source")
+    assert gate.loader(f"SELECT loader_acquire_lease({shard}, 'owner', 300000)") == "1"
+    for index in range(1, unloaded + 1):
+        ordinal = int(gate.loader(f"SELECT loader_claim_segment({shard}, 1, 'source', 'boot', {index})"))
+        gate.ordinals[shard] = ordinals[index] = ordinal
+        bad_rows = int(index == quarantined)
+        wires[index] = segment(flush + index, f"service-{index}", size=bad_rows, bad=0 if bad_rows else None)
+        gate.put_wire(shard, wires[index], segment_no=index)
+        if index == unloaded:
+            break
+        if index == quarantined:
+            gate.run("inspect", shard, segment_no=index, expect="READABLE 1 1")
+        gate.run("prepare", shard, segment_no=index, expect=f"PREPARED 0 {bad_rows}")
+        gate.run("finish", shard, segment_no=index, expect="FINISHED 0 0")
+    gate.db.query(f"""
+        UPDATE loader_units SET first_finished_at = clock_timestamp() - interval '169 hours'
+        WHERE shard_id = {shard} AND first_ordinal < {ordinals[young]};
+    """)
+    # Leave an eligible ordinal with a mismatched object so it cannot block the scan.
+    def key(index):
+        return slot(f"segments/{shard}/source/boot/", index)
+
+    changed = gate.work / "changed-service"
+    changed.write_bytes(wires[2])
+    gate.aws("put-object", "--key", key(1), "--body", str(changed), "--metadata",
+             f"bind-slot=data,write-id=changed,bind-sha256={sha256(wires[2]).hexdigest()}")
+
+    def expire():
+        gate.db.query(f"UPDATE loader_shards SET lease_until = clock_timestamp() WHERE shard_id = {shard}")
+
+    def receipts():
+        return gate.db.query(f"""
+            SELECT r.ordinal, r.retired FROM loader_slot_retirements AS r
+            JOIN loader_segments USING (ordinal) WHERE shard_id = {shard} ORDER BY r.ordinal
+        """).splitlines()
+
+    def scans(requests):
+        pages = []
+        for method, path, *_ in requests:
+            if method == "GET" and "list-type=2" in path:
+                pages.append([])
+            elif method == "GET" and path.endswith(".slot"):
+                pages[-1].append(path)
+        return pages
+
+    with intercept(gate.host, "PUT") as (endpoint, held, release, requests, _, _):
+        env = {
+            "PATH": os.environ["PATH"],
+            "BIND_SHARD_ID": str(shard),
+            "BIND_LOADER_DATABASE_URL": gate.env["BIND_JANITOR_DB"],
+            "BIND_OBJECT_STORE_HOST": endpoint,
+            "BIND_OBJECT_STORE_BUCKET": BUCKET,
+            "BIND_OBJECT_STORE_REGION": "us-east-1",
+            "BIND_OBJECT_STORE_ACCESS_KEY": gate.env["BIND_JANITOR_KEY"],
+            "BIND_OBJECT_STORE_SECRET_KEY": gate.env["BIND_JANITOR_SECRET"],
+            "BIND_OBJECT_STORE_TLS": "false",
+        }
+        gate.qualify(endpoint)
+        expire()
+        with launch(loader, gate.work, env):
+            wait_for(lambda: len(scans(requests)) >= 2)
+            assert not any(scans(requests)) and receipts() == []
+            assert gate.read(key(2)) == wires[2]
+        print("PASS compiled loader leaves qualified, aged payloads alone by default", flush=True)
+
+        gate.qualify(endpoint, recovery=False)
+        expire()
+        requests.clear()
+        with launch(loader, gate.work, {**env, "BIND_LOADER_RETIRE_PAYLOADS": "true"}):
+            wait_for(lambda: len(scans(requests)) >= 2)
+            assert not any(scans(requests)) and receipts() == []
+            gate.pause("service", ordinals[2], "ready")
+            gate.qualify(endpoint)
+            seen = len(scans(requests))
+            wait_for(lambda: len(scans(requests)) >= seen + 2)
+            assert not any(scans(requests)) and receipts() == []
+            gate.resume("service")
+
+            assert held.wait(15)
+            assert receipts() == [f"{ordinals[2]}|"]
+            gate.pause("service", ordinals[2], "pending")
+            gate.resume("service", error="55000")
+            assert gate.read(key(2)) == wires[2]
+            # The completed attempt may overrun the sweep budget. The next scan
+            # must return to stream discovery before examining any other object.
+            sleep(2.1)
+            seen = len(scans(requests))
+            release.set()
+            wait_for(lambda: receipts() == [f"{ordinals[2]}|t"] and len(scans(requests)) > seen)
+            assert scans(requests)[seen - 1] == [f"/{BUCKET}/{key(i)}" for i in (1, 2)]
+            gate.pause("service", ordinals[2], "replay_payload_retired")
+            assert gate.read(key(2)) == b""
+            assert gate.read(key(3)) == wires[3]
+            gate.resume("service")
+
+            expected = [f"{ordinals[i]}|t" for i in range(2, quarantined)]
+            wait_for(lambda: receipts() == expected)
+            later = [page for page in scans(requests)[seen:] if page]
+            assert len(later) >= 2 and all(len(page) <= 16 for page in later), later
+            assert gate.read(key(1)) == wires[2]
+            for i in (quarantined, young, unloaded):
+                assert gate.read(key(i)) == wires[i]
+    print("PASS compiled loader needs both qualifications, drains under restore pause, and retires a bounded page "
+          "while preserving changed, quarantined, recent and unloaded payloads", flush=True)
+
+
 def setup(db):
     db.query("CREATE ROLE bind_migrator LOGIN; CREATE ROLE bind_gateway LOGIN; "
              "CREATE ROLE bind_loader LOGIN; CREATE ROLE bind_load_dispatcher LOGIN",
@@ -434,7 +551,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="bind-load-janitor-") as scratch:
         work = Path(scratch)
         binary = work / "janitor"
+        loader = work / "loader"
         subprocess.run([args.meshc, "build", HERE / "driver", "-o", binary], check=True, timeout=120)
+        subprocess.run([args.meshc, "build", ROOT / "services/loader", "-o", loader], check=True, timeout=120)
         with PG(work) as db, minio(work, args.minio) as (host, access, secret, aws):
             print(db.run("postgres", "--version").strip(), flush=True)
             setup(db)
@@ -445,6 +564,7 @@ def main():
             changed_version(gate)
             janitor_first(gate)
             lost_outcome(gate)
+            service_sweep(gate, loader)
             db.query((MIGRATIONS / f"{MIGRATION}.down.sql").read_text(), "bind_migrator", error="55000")
     print("PASS T1.4.3 disposable PostgreSQL, MinIO, and ClickHouse gate", flush=True)
 

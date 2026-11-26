@@ -4,7 +4,7 @@ from LoadMeta import LoaderLease, SegmentClaim, StreamKey
 from LoadPlan import Projection, WriteTarget, bind_inputs, plan_unit, read_segment
 from LoadPlanStore import active_unit, pin_unit, prepare_unit, select_batches
 from LoadQuarantine import QuarantineInspection, inspect_claim, record_insert_rejection
-from LoadSlot import read_source
+from JanitorSlot import read_source
 from ObjectStore import ObjectStore, close_store, open_store
 from Record import RawRecord
 from Segment import stream_prefix

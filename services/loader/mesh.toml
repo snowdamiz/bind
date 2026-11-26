@@ -4,6 +4,7 @@ version = "0.1.0"
 
 [dependencies]
 bind-health = { path = "../../lib/health" }
+bind-loadjanitor = { path = "../../lib/loadjanitor" }
 bind-loadmeta = { path = "../../lib/loadmeta" }
 bind-objectstore = { path = "../../lib/objectstore" }
 bind-streamdiscovery = { path = "../../lib/streamdiscovery" }

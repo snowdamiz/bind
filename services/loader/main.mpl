@@ -44,11 +44,19 @@ fn run(database_url :: String,
     "false" -> false
     _ -> return Err("invalid BIND_LOADER_REQUEST_WRITES")
   end
+  let retire_payloads = case Env.get("BIND_LOADER_RETIRE_PAYLOADS", "false") do
+    "true" -> true
+    "false" -> false
+    _ -> return Err("invalid BIND_LOADER_RETIRE_PAYLOADS")
+  end
   if (registration_url == "") != (token == "") do
     return Err("stream registration requires both database URL and token")
   end
   if request_writes && database_url == "" do
     return Err("load processing requires a loader database credential")
+  end
+  if retire_payloads && database_url == "" do
+    return Err("payload retirement requires a loader database credential")
   end
   Process.install_shutdown_signals()
   if database_url != "" do
@@ -78,7 +86,8 @@ fn run(database_url :: String,
       region: Env.get("BIND_OBJECT_STORE_REGION", "auto"),
       access_key: access,
       secret_key: secret,
-      use_tls: tls
+      use_tls: tls,
+      retire_payloads: retire_payloads
     }
     let _ = spawn(claim_shard, config, request_writes)
   end
@@ -112,7 +121,8 @@ fn main() do
   if database_url == ""
     && registration_url == ""
     && token == ""
-    && Env.get("BIND_LOADER_REQUEST_WRITES", "false") == "false" do
+    && Env.get("BIND_LOADER_REQUEST_WRITES", "false") == "false"
+    && Env.get("BIND_LOADER_RETIRE_PAYLOADS", "false") == "false" do
     serve_health("loader", 8083)
   else
     case run(database_url, registration_url, token, credential_dir) do

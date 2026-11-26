@@ -1,3 +1,4 @@
+from LoadJanitor import sweep_retirements
 from LoadMeta import LoaderLease, acquire_lease, renew_lease
 from LoadRun import process_claimed_load
 from ObjectStore import ObjectStore, close_store, open_store
@@ -13,27 +14,30 @@ pub struct ShardConfig do
   access_key :: String
   secret_key :: String
   use_tls :: Bool
+  retire_payloads :: Bool
 end
 
 fn run_connection(conn :: borrow PgConn,
-  shard :: Int,
+  config :: ShardConfig,
   store :: ObjectStore,
   secret :: borrow SecretBytes,
   holder :: String,
   request_writes :: Bool,
   held :: Option<LoaderLease>,
-  idle_since :: Map<String, Int>) -> Unit!String do
+  idle_since :: Map<String, Int>,
+  retirement_cursor :: Int) -> Unit!String do
   if Process.shutdown_requested() do
     return Ok(())
   end
   let ttl_ms = 30000
+  let shard = config.shard_id
   let held = case held do
     Some(lease) ->
       renew_lease(conn, lease, ttl_ms)?
       Some(lease)
     None -> acquire_lease(conn, shard, holder, ttl_ms)?
   end
-  let idle_since = case held do
+  let (idle_since, retirement_cursor) = case held do
     Some(lease) ->
       let observed = poll_streams(conn, store, secret, lease, ttl_ms, idle_since)?
       if request_writes && !Process.shutdown_requested() do
@@ -43,11 +47,30 @@ fn run_connection(conn :: borrow PgConn,
           Err(reason) -> io_eprintln("loader: shard #{shard}: #{reason}")
         end
       end
-      observed
-    None -> Map.new()
+      let cursor = if config.retire_payloads && !Process.shutdown_requested() do
+        renew_lease(conn, lease, ttl_ms)?
+        case sweep_retirements(config.database_url, store, secret, lease, retirement_cursor) do
+          Ok(next_cursor) -> next_cursor
+          Err(reason) ->
+            io_eprintln("loader: shard #{shard}: retirement sweep: #{reason}")
+            retirement_cursor
+        end
+      else
+        retirement_cursor
+      end
+      (observed, cursor)
+    None -> (Map.new(), 0)
   end
   Timer.sleep(1000)
-  run_connection(conn, shard, store, secret, holder, request_writes, held, idle_since)
+  run_connection(conn,
+    config,
+    store,
+    secret,
+    holder,
+    request_writes,
+    held,
+    idle_since,
+    retirement_cursor)
 end
 
 fn run_store(config :: ShardConfig,
@@ -59,13 +82,14 @@ fn run_store(config :: ShardConfig,
     case Pg.connect(config.database_url) do
       Ok(conn) ->
         let outcome = run_connection(conn,
-          config.shard_id,
+          config,
           store,
           secret,
           holder,
           request_writes,
           None,
-          Map.new())
+          Map.new(),
+          0)
         Pg.close(conn)
         case outcome do
           Err(reason) -> io_eprintln("loader: shard #{config.shard_id}: #{reason}")
