@@ -3,16 +3,22 @@
 // Zero runtime dependencies; runs on Node 20+.
 //
 // Enforces:
-//   1. Every JS/TS package.json with dependencies has a committed, up-to-date package-lock.json.
-//   2. Every resolved dependency in every package-lock.json satisfies the SPDX allowlist.
+//   1. Every JS/TS package.json with dependencies (including peerDependencies) has a
+//      committed, up-to-date package-lock.json validated via script-disabled, offline
+//      no-side-effect `npm ci --dry-run`.
+//   2. Every resolved external dependency in every package-lock.json satisfies the SPDX
+//      allowlist (or explicit own-property packageOverrides), with a distinct policy for
+//      verified private internal npm workspace packages and validated `link: true` entries.
 //   3. Every Bind-owned file with an SPDX-License-Identifier header uses an allowed license.
 //   4. No prohibited non-commercial or non-permissive dataset/corpus/source is stored in evals/
 //      (while permitting score-only evidence from in-place-measured copyleft repos per section 17).
 //
-// Also supports `--list-rust-roots` to safely enumerate independent Cargo workspace/crate
-// manifests under `native/` for `gate-licenses.sh`.
+// Also supports `--list-rust-roots` by delegating to the shared authoritative Cargo
+// workspace resolver (`scripts/ci/cargo-workspaces.sh`).
 
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -29,14 +35,12 @@ const EXCLUDED_DIRS = new Set([
   'dist',
   'build',
 ]);
-const RUST_EXCLUDED_DIRS = new Set(['target', 'vendor', '.git', 'node_modules']);
 const NPM_DEP_SECTIONS = [
   'dependencies',
   'devDependencies',
   'optionalDependencies',
   'peerDependencies',
 ];
-const EXACT_SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const MAX_SCORE_EVIDENCE_BYTES = 64 * 1024;
 const MAX_SCORE_STRING_LENGTH = 4096;
 const DISALLOWED_IN_PLACE_SEGMENTS = new Set([
@@ -94,6 +98,17 @@ function asciiCompare(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function normalizeRelPosix(relPath) {
+  let normalized = relPath.split(path.sep).join('/');
+  while (normalized.startsWith('./')) {
+    normalized = normalized.slice(2);
+  }
+  while (normalized.endsWith('/') && normalized.length > 1) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized === '.' ? '' : normalized;
+}
+
 function parseArgs(argv) {
   let root = '.';
   let policyPath = path.join(SCRIPT_DIR, 'license-policy.json');
@@ -131,381 +146,28 @@ function parseArgs(argv) {
 }
 
 // ---------------------------------------------------------------------------
-// Cargo workspace root enumeration (safe against excluded/nested workspaces)
+// Authoritative Cargo workspace root delegation
 // ---------------------------------------------------------------------------
 
-function stripTomlComment(line) {
-  let inSingle = false;
-  let inDouble = false;
-  let escaped = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (inDouble) {
-      if (escaped) {
-        escaped = false;
-      } else if (ch === '\\') {
-        escaped = true;
-      } else if (ch === '"') {
-        inDouble = false;
-      }
-    } else if (inSingle) {
-      if (ch === "'") {
-        inSingle = false;
-      }
-    } else if (ch === '"') {
-      inDouble = true;
-    } else if (ch === "'") {
-      inSingle = true;
-    } else if (ch === '#') {
-      return line.slice(0, i);
-    }
+function listRustWorkspaceRootsViaCargo(rootDir) {
+  const helperPath = path.join(SCRIPT_DIR, 'cargo-workspaces.sh');
+  const res = spawnSync('bash', [helperPath, '--root', rootDir, '--roots'], {
+    encoding: 'utf8',
+    env: process.env,
+  });
+  if (res.error) {
+    console.error(`FAIL [license-check/rust]: failed to invoke ${helperPath}: ${res.error.message}`);
+    process.exit(1);
   }
-  return line;
-}
-
-function parseTomlStringArray(rawExpr) {
-  const s = rawExpr.trim();
-  if (!s.startsWith('[') || !s.endsWith(']')) {
-    return { ok: false, values: [] };
+  if (res.stderr) {
+    process.stderr.write(res.stderr);
   }
-  const inner = s.slice(1, -1);
-  const values = [];
-  let i = 0;
-  let expectValueOrEnd = true;
-
-  while (i < inner.length) {
-    while (i < inner.length && /[\s,]/.test(inner[i])) {
-      if (inner[i] === ',') {
-        if (expectValueOrEnd) {
-          return { ok: false, values: [] };
-        }
-        expectValueOrEnd = true;
-      }
-      i += 1;
-    }
-    if (i >= inner.length) {
-      break;
-    }
-    if (!expectValueOrEnd) {
-      return { ok: false, values: [] };
-    }
-    const quote = inner[i];
-    if (quote !== '"' && quote !== "'") {
-      return { ok: false, values: [] };
-    }
-    i += 1;
-    let value = '';
-    let closed = false;
-    while (i < inner.length) {
-      const ch = inner[i];
-      if (quote === '"') {
-        if (ch === '\\') {
-          i += 1;
-          if (i >= inner.length) {
-            return { ok: false, values: [] };
-          }
-          value += inner[i];
-          i += 1;
-          continue;
-        }
-        if (ch === '"') {
-          closed = true;
-          i += 1;
-          break;
-        }
-      } else if (ch === "'") {
-        closed = true;
-        i += 1;
-        break;
-      }
-      value += ch;
-      i += 1;
-    }
-    if (!closed) {
-      return { ok: false, values: [] };
-    }
-    values.push(value);
-    expectValueOrEnd = false;
+  if (res.status !== 0) {
+    process.exit(res.status || 1);
   }
-
-  return { ok: true, values };
-}
-
-function hasBalancedArrayBrackets(rawExpr) {
-  let depth = 0;
-  let inSingle = false;
-  let inDouble = false;
-  let escaped = false;
-  let sawOpen = false;
-
-  for (let i = 0; i < rawExpr.length; i += 1) {
-    const ch = rawExpr[i];
-    if (inDouble) {
-      if (escaped) {
-        escaped = false;
-      } else if (ch === '\\') {
-        escaped = true;
-      } else if (ch === '"') {
-        inDouble = false;
-      }
-    } else if (inSingle) {
-      if (ch === "'") {
-        inSingle = false;
-      }
-    } else if (ch === '"') {
-      inDouble = true;
-    } else if (ch === "'") {
-      inSingle = true;
-    } else if (ch === '[') {
-      depth += 1;
-      sawOpen = true;
-    } else if (ch === ']') {
-      depth -= 1;
-      if (depth < 0) {
-        return { balanced: false, invalid: true };
-      }
-    }
+  if (res.stdout) {
+    process.stdout.write(res.stdout);
   }
-  return { balanced: sawOpen && depth === 0 && !inSingle && !inDouble, invalid: false };
-}
-
-function parseCargoWorkspace(content) {
-  const lines = content.split(/\r?\n/);
-  let currentTable = '';
-  let isWorkspace = false;
-  let members = [];
-  let exclude = [];
-  let parseError = false;
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const cleaned = stripTomlComment(lines[i]).trim();
-    if (!cleaned) {
-      continue;
-    }
-
-    const tableMatch = cleaned.match(/^\[\[?\s*([^\]]+?)\s*\]\]?$/);
-    if (tableMatch) {
-      currentTable = tableMatch[1].trim();
-      if (currentTable === 'workspace' || currentTable.startsWith('workspace.')) {
-        isWorkspace = true;
-      }
-      continue;
-    }
-
-    const assignMatch = cleaned.match(/^([A-Za-z0-9_.-]+)\s*=\s*(.*)$/);
-    if (!assignMatch) {
-      continue;
-    }
-    const key = assignMatch[1];
-    let targetField = null;
-    if (currentTable === 'workspace' && (key === 'members' || key === 'exclude')) {
-      targetField = key;
-    } else if (currentTable === '' && (key === 'workspace.members' || key === 'workspace.exclude')) {
-      isWorkspace = true;
-      targetField = key.slice('workspace.'.length);
-    }
-    if (!targetField) {
-      continue;
-    }
-
-    let expr = assignMatch[2].trim();
-    if (!expr.startsWith('[')) {
-      parseError = true;
-      continue;
-    }
-
-    let bracketState = hasBalancedArrayBrackets(expr);
-    while (!bracketState.balanced && !bracketState.invalid && i + 1 < lines.length) {
-      i += 1;
-      const nextPart = stripTomlComment(lines[i]).trim();
-      if (nextPart) {
-        expr += ` ${nextPart}`;
-      }
-      bracketState = hasBalancedArrayBrackets(expr);
-    }
-
-    if (!bracketState.balanced || bracketState.invalid) {
-      parseError = true;
-      continue;
-    }
-
-    const parsed = parseTomlStringArray(expr);
-    if (!parsed.ok) {
-      parseError = true;
-      continue;
-    }
-    if (targetField === 'members') {
-      members = parsed.values;
-    } else {
-      exclude = parsed.values;
-    }
-  }
-
-  return { isWorkspace, members, exclude, parseError };
-}
-
-function normalizeRelPosix(relPath) {
-  let normalized = relPath.split(path.sep).join('/');
-  while (normalized.startsWith('./')) {
-    normalized = normalized.slice(2);
-  }
-  while (normalized.endsWith('/') && normalized.length > 1) {
-    normalized = normalized.slice(0, -1);
-  }
-  return normalized === '.' ? '' : normalized;
-}
-
-function cargoGlobToRegExp(rawPattern) {
-  const pattern = normalizeRelPosix(rawPattern);
-  let regex = '^';
-  for (let i = 0; i < pattern.length; i += 1) {
-    const ch = pattern[i];
-    if (ch === '*' && pattern[i + 1] === '*') {
-      if (pattern[i + 2] === '/') {
-        regex += '(?:.*/)?';
-        i += 2;
-      } else {
-        regex += '.*';
-        i += 1;
-      }
-    } else if (ch === '*') {
-      regex += '[^/]*';
-    } else if (ch === '?') {
-      regex += '[^/]';
-    } else if (ch === '[') {
-      const closeIdx = pattern.indexOf(']', i + 1);
-      if (closeIdx !== -1) {
-        let cls = pattern.slice(i + 1, closeIdx);
-        if (cls.startsWith('!')) {
-          cls = `^${cls.slice(1)}`;
-        }
-        regex += `[${cls}]`;
-        i = closeIdx;
-      } else {
-        regex += '\\[';
-      }
-    } else if (/[.+^${}()|\\]/.test(ch)) {
-      regex += `\\${ch}`;
-    } else {
-      regex += ch;
-    }
-  }
-  regex += '$';
-  return new RegExp(regex);
-}
-
-function matchesCargoGlob(relDir, pattern) {
-  const normDir = normalizeRelPosix(relDir);
-  const normPat = normalizeRelPosix(pattern);
-  if (!normPat) {
-    return normDir === '';
-  }
-  return cargoGlobToRegExp(normPat).test(normDir);
-}
-
-function isExcludedByWorkspace(relDir, excludePatterns) {
-  if (!excludePatterns || excludePatterns.length === 0) {
-    return false;
-  }
-  const normDir = normalizeRelPosix(relDir);
-  const segments = normDir ? normDir.split('/') : [];
-  for (let len = 1; len <= segments.length; len += 1) {
-    const prefix = segments.slice(0, len).join('/');
-    if (excludePatterns.some((pat) => matchesCargoGlob(prefix, pat))) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function discoverRustWorkspaceRoots(rootDir) {
-  const nativeDir = path.join(rootDir, 'native');
-  if (!fs.existsSync(nativeDir) || !fs.statSync(nativeDir).isDirectory()) {
-    return [];
-  }
-
-  const manifests = [];
-  function walk(currentDir) {
-    const entries = fs.readdirSync(currentDir, { withFileTypes: true });
-    entries.sort((a, b) => asciiCompare(a.name, b.name));
-    for (const entry of entries) {
-      if (RUST_EXCLUDED_DIRS.has(entry.name)) {
-        continue;
-      }
-      const fullPath = path.join(currentDir, entry.name);
-      if (entry.isDirectory()) {
-        walk(fullPath);
-      } else if (entry.isFile() && entry.name === 'Cargo.toml') {
-        let meta;
-        try {
-          meta = parseCargoWorkspace(fs.readFileSync(fullPath, 'utf8'));
-        } catch {
-          meta = { isWorkspace: false, members: [], exclude: [], parseError: true };
-        }
-        manifests.push({
-          fullPath,
-          dir: currentDir,
-          meta,
-        });
-      }
-    }
-  }
-  walk(nativeDir);
-
-  const workspaceByDir = new Map();
-  for (const manifest of manifests) {
-    if (manifest.meta.isWorkspace) {
-      workspaceByDir.set(manifest.dir, manifest);
-    }
-  }
-
-  const roots = [];
-  for (const manifest of manifests) {
-    if (manifest.meta.isWorkspace) {
-      roots.push(manifest.fullPath);
-      continue;
-    }
-
-    if (fs.existsSync(path.join(manifest.dir, 'Cargo.lock'))) {
-      roots.push(manifest.fullPath);
-      continue;
-    }
-
-    let ancestorWorkspace = null;
-    let cursor = path.dirname(manifest.dir);
-    while (cursor.length >= nativeDir.length) {
-      if (workspaceByDir.has(cursor)) {
-        ancestorWorkspace = workspaceByDir.get(cursor);
-        break;
-      }
-      if (cursor === nativeDir) {
-        break;
-      }
-      const parent = path.dirname(cursor);
-      if (parent === cursor) {
-        break;
-      }
-      cursor = parent;
-    }
-
-    if (!ancestorWorkspace || ancestorWorkspace.meta.parseError) {
-      roots.push(manifest.fullPath);
-      continue;
-    }
-
-    const relFromWs = normalizeRelPosix(path.relative(ancestorWorkspace.dir, manifest.dir));
-    const excluded = isExcludedByWorkspace(relFromWs, ancestorWorkspace.meta.exclude);
-    const matchedMember = ancestorWorkspace.meta.members.some((pat) =>
-      matchesCargoGlob(relFromWs, pat)
-    );
-
-    if (excluded || !matchedMember) {
-      roots.push(manifest.fullPath);
-    }
-  }
-
-  roots.sort(asciiCompare);
-  return roots;
 }
 
 // ---------------------------------------------------------------------------
@@ -679,6 +341,15 @@ function hasObjectEntries(obj) {
   return isPlainObject(obj) && Object.keys(obj).length > 0;
 }
 
+function manifestNeedsLockfile(manifest) {
+  return (
+    hasObjectEntries(manifest.dependencies) ||
+    hasObjectEntries(manifest.devDependencies) ||
+    hasObjectEntries(manifest.optionalDependencies) ||
+    hasObjectEntries(manifest.peerDependencies)
+  );
+}
+
 function findAncestorLockfile(pkgDir, rootDir) {
   let current = pkgDir;
   while (true) {
@@ -697,90 +368,193 @@ function findAncestorLockfile(pkgDir, rootDir) {
   }
 }
 
-function findResolvedLockPackage(lockPackages, pkgRelDir, depName) {
-  let prefix = pkgRelDir;
-  while (true) {
-    const candidate = prefix ? `${prefix}/node_modules/${depName}` : `node_modules/${depName}`;
-    if (Object.hasOwn(lockPackages, candidate) && isPlainObject(lockPackages[candidate])) {
-      const entry = lockPackages[candidate];
-      if (entry.link === true) {
-        if (
-          typeof entry.resolved === 'string' &&
-          Object.hasOwn(lockPackages, entry.resolved) &&
-          isPlainObject(lockPackages[entry.resolved])
-        ) {
-          return { key: entry.resolved, entry: lockPackages[entry.resolved] };
-        }
-        return null;
+function resolveNpmBin() {
+  const configured = process.env.NPM_BIN;
+  if (configured) {
+    try {
+      fs.accessSync(configured, fs.constants.X_OK);
+      return { ok: true, bin: configured };
+    } catch {
+      return { ok: false, error: `NPM_BIN is not executable: ${configured}` };
+    }
+  }
+  const probe = spawnSync('npm', ['--version'], {
+    encoding: 'utf8',
+    stdio: 'ignore',
+  });
+  if (probe.error || probe.status !== 0) {
+    return { ok: false, error: "'npm' binary not found in PATH (or set NPM_BIN)" };
+  }
+  return { ok: true, bin: 'npm' };
+}
+
+function isInsideDir(parentDir, targetPath) {
+  const rel = path.relative(parentDir, targetPath);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function isSafeRelativeLockPath(lockDir, relKey) {
+  if (typeof relKey !== 'string' || relKey.length === 0) {
+    return false;
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(relKey) || path.isAbsolute(relKey)) {
+    return false;
+  }
+  const segments = relKey.split('/');
+  if (segments.some((seg) => seg === '' || seg === '.' || seg === '..')) {
+    return false;
+  }
+  const resolved = path.resolve(lockDir, relKey);
+  return isInsideDir(lockDir, resolved);
+}
+
+function workspaceGlobToRegExp(rawPattern) {
+  const pattern = normalizeRelPosix(rawPattern);
+  let regex = '^';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '*' && pattern[i + 1] === '*') {
+      if (pattern[i + 2] === '/') {
+        regex += '(?:.*/)?';
+        i += 2;
+      } else {
+        regex += '.*';
+        i += 1;
       }
-      return { key: candidate, entry };
+    } else if (ch === '*') {
+      regex += '[^/]*';
+    } else if (ch === '?') {
+      regex += '[^/]';
+    } else if (ch === '[') {
+      const closeIdx = pattern.indexOf(']', i + 1);
+      if (closeIdx !== -1) {
+        let cls = pattern.slice(i + 1, closeIdx);
+        if (cls.startsWith('!')) {
+          cls = `^${cls.slice(1)}`;
+        }
+        regex += `[${cls}]`;
+        i = closeIdx;
+      } else {
+        regex += '\\[';
+      }
+    } else if (/[.+^${}()|\\]/.test(ch)) {
+      regex += `\\${ch}`;
+    } else {
+      regex += ch;
     }
-    if (prefix === '') {
-      return null;
+  }
+  regex += '$';
+  return new RegExp(regex);
+}
+
+function extractWorkspacePatterns(rootManifest) {
+  if (!isPlainObject(rootManifest)) {
+    return [];
+  }
+  if (Array.isArray(rootManifest.workspaces)) {
+    return rootManifest.workspaces.filter((p) => typeof p === 'string' && p.trim().length > 0);
+  }
+  if (isPlainObject(rootManifest.workspaces) && Array.isArray(rootManifest.workspaces.packages)) {
+    return rootManifest.workspaces.packages.filter((p) => typeof p === 'string' && p.trim().length > 0);
+  }
+  return [];
+}
+
+function isDeclaredWorkspaceMember(pkgKey, workspacePatterns) {
+  if (!workspacePatterns || workspacePatterns.length === 0) {
+    return false;
+  }
+  const normDir = normalizeRelPosix(pkgKey);
+  if (!normDir) {
+    return false;
+  }
+  let matched = false;
+  for (const rawPattern of workspacePatterns) {
+    const trimmed = rawPattern.trim();
+    if (!trimmed) {
+      continue;
     }
-    const slash = prefix.lastIndexOf('/');
-    prefix = slash === -1 ? '' : prefix.slice(0, slash);
+    const negated = trimmed.startsWith('!');
+    const pattern = negated ? trimmed.slice(1) : trimmed;
+    if (!pattern) {
+      continue;
+    }
+    if (workspaceGlobToRegExp(pattern).test(normDir)) {
+      matched = !negated;
+    }
+  }
+  return matched;
+}
+
+function validateLockfileWithNpm(lockRecord, npmBin, failures) {
+  const npmCacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bind-npm-cache-'));
+  try {
+    const childEnv = { ...process.env };
+    delete childEnv.NODE_ENV;
+    childEnv.npm_config_omit = '';
+    childEnv.npm_config_ignore_scripts = 'true';
+    childEnv.npm_config_offline = 'true';
+    childEnv.npm_config_audit = 'false';
+    childEnv.npm_config_fund = 'false';
+    childEnv.npm_config_update_notifier = 'false';
+
+    const res = spawnSync(
+      npmBin,
+      [
+        'ci',
+        '--dry-run',
+        '--include=dev',
+        '--ignore-scripts',
+        '--offline',
+        '--no-audit',
+        '--no-fund',
+        '--cache',
+        npmCacheDir,
+      ],
+      {
+        cwd: lockRecord.lockDir,
+        encoding: 'utf8',
+        env: childEnv,
+      }
+    );
+
+    if (res.error) {
+      failures.push(
+        `[npm] failed to invoke npm lockfile validation for ${lockRecord.relPath}: ${res.error.message}`
+      );
+      return;
+    }
+
+    if (res.status !== 0) {
+      const detail = (res.stderr || res.stdout || '')
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0 && !line.startsWith('npm error A complete log'))
+        .slice(0, 6)
+        .join(' | ');
+      failures.push(
+        `[npm] ${lockRecord.relPath} failed npm ci --dry-run lockfile validation${detail ? `: ${detail}` : ''}`
+      );
+    }
+  } finally {
+    fs.rmSync(npmCacheDir, { recursive: true, force: true });
   }
 }
 
-function validateManifestLockCoverage(manifest, relPath, pkgDir, lockRecord, failures) {
+function validateRemovedLockDeps(manifest, relPath, pkgRelDir, lockRecord, failures) {
   const lockPackages = lockRecord.lock.packages;
-  const pkgRelDir = normalizeRelPosix(path.relative(lockRecord.lockDir, pkgDir));
-  const needsLockfile =
-    hasObjectEntries(manifest.dependencies) ||
-    hasObjectEntries(manifest.devDependencies) ||
-    hasObjectEntries(manifest.optionalDependencies);
-
-  if (pkgRelDir !== '' && !needsLockfile && !Object.hasOwn(lockPackages, pkgRelDir)) {
-    return;
-  }
-
   const lockPkg = Object.hasOwn(lockPackages, pkgRelDir) ? lockPackages[pkgRelDir] : null;
   if (!isPlainObject(lockPkg)) {
-    failures.push(
-      `[npm] ${relPath} is not covered by ${lockRecord.relPath} (missing packages["${pkgRelDir}"] entry)`
-    );
     return;
   }
 
+  // `npm ci --dry-run` validates that idealTree is satisfied by the lockfile, but allows
+  // stale entries removed from package.json to linger in packages[pkgRelDir]. Reject those
+  // without breaking valid duplicate dependencies/optionalDependencies (where npm omits the
+  // optional entry from lockPkg.dependencies and keeps it in lockPkg.optionalDependencies).
   for (const section of NPM_DEP_SECTIONS) {
     const manifestDeps = isPlainObject(manifest[section]) ? manifest[section] : {};
     const lockDeps = isPlainObject(lockPkg[section]) ? lockPkg[section] : {};
-
-    for (const [depName, depSpec] of Object.entries(manifestDeps)) {
-      if (!Object.hasOwn(lockDeps, depName)) {
-        failures.push(
-          `[npm] ${relPath} ${section}.${depName} (${depSpec}) is missing from ${lockRecord.relPath} (stale lockfile)`
-        );
-        continue;
-      }
-      if (lockDeps[depName] !== depSpec) {
-        failures.push(
-          `[npm] ${relPath} ${section}.${depName} (${depSpec}) does not match ${lockRecord.relPath} (${lockDeps[depName]}) (stale lockfile)`
-        );
-        continue;
-      }
-      if (section !== 'peerDependencies') {
-        const resolved = findResolvedLockPackage(lockPackages, pkgRelDir, depName);
-        if (!resolved) {
-          failures.push(
-            `[npm] ${relPath} ${section}.${depName} (${depSpec}) has no resolved package entry in ${lockRecord.relPath} (stale lockfile)`
-          );
-          continue;
-        }
-        if (
-          typeof depSpec === 'string' &&
-          EXACT_SEMVER_RE.test(depSpec) &&
-          typeof resolved.entry.version === 'string' &&
-          resolved.entry.version !== depSpec
-        ) {
-          failures.push(
-            `[npm] ${relPath} ${section}.${depName} pins ${depSpec}, but ${lockRecord.relPath} resolves ${resolved.entry.version} (stale lockfile)`
-          );
-        }
-      }
-    }
-
     for (const depName of Object.keys(lockDeps)) {
       if (!Object.hasOwn(manifestDeps, depName)) {
         failures.push(
@@ -791,7 +565,39 @@ function validateManifestLockCoverage(manifest, relPath, pkgDir, lockRecord, fai
   }
 }
 
-function checkNpmWorkspaces(rootDir, allowedSet, packageOverrides, failures) {
+function resolvePrivateWorkspaceManifest(lockDir, lockDirReal, pkgKey, pkgInfo, workspacePatterns) {
+  if (pkgKey.startsWith('node_modules/') || pkgKey.includes('/node_modules/')) {
+    return null;
+  }
+  if (!isSafeRelativeLockPath(lockDir, pkgKey)) {
+    return null;
+  }
+  if (typeof pkgInfo.resolved === 'string' || typeof pkgInfo.integrity === 'string') {
+    return null;
+  }
+  if (!isDeclaredWorkspaceMember(pkgKey, workspacePatterns)) {
+    return null;
+  }
+  const wsManifestPath = path.join(lockDir, pkgKey, 'package.json');
+  if (!fs.existsSync(wsManifestPath)) {
+    return null;
+  }
+  try {
+    const wsManifestReal = fs.realpathSync(wsManifestPath);
+    if (!isInsideDir(lockDirReal, wsManifestReal)) {
+      return null;
+    }
+    const wsManifest = JSON.parse(fs.readFileSync(wsManifestReal, 'utf8'));
+    if (isPlainObject(wsManifest) && wsManifest.private === true) {
+      return wsManifest;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function checkNpmWorkspaces(rootDir, allowedSet, packageOverrides, privateWorkspacesPolicy, failures) {
   const packageJsons = [];
   const lockfiles = [];
 
@@ -832,7 +638,7 @@ function checkNpmWorkspaces(rootDir, allowedSet, packageOverrides, failures) {
     });
   }
 
-  // Validate manifest-lock coverage before applying license policy.
+  const manifestByDir = new Map();
   for (const { fullPath, relPath } of packageJsons) {
     let manifest;
     try {
@@ -846,11 +652,10 @@ function checkNpmWorkspaces(rootDir, allowedSet, packageOverrides, failures) {
       continue;
     }
 
-    const needsLockfile =
-      hasObjectEntries(manifest.dependencies) ||
-      hasObjectEntries(manifest.devDependencies) ||
-      hasObjectEntries(manifest.optionalDependencies);
     const pkgDir = path.dirname(fullPath);
+    manifestByDir.set(pkgDir, { fullPath, relPath, pkgDir, manifest });
+
+    const needsLockfile = manifestNeedsLockfile(manifest);
     const lockPath = findAncestorLockfile(pkgDir, rootDir);
 
     if (needsLockfile && !lockPath) {
@@ -863,22 +668,101 @@ function checkNpmWorkspaces(rootDir, allowedSet, packageOverrides, failures) {
     if (lockPath) {
       const lockRecord = lockByPath.get(lockPath);
       if (lockRecord && lockRecord.valid) {
-        validateManifestLockCoverage(manifest, relPath, pkgDir, lockRecord, failures);
+        const pkgRelDir = normalizeRelPosix(path.relative(lockRecord.lockDir, pkgDir));
+        if (pkgRelDir !== '' && needsLockfile && !Object.hasOwn(lockRecord.lock.packages, pkgRelDir)) {
+          failures.push(
+            `[npm] ${relPath} is not covered by ${lockRecord.relPath} (missing packages["${pkgRelDir}"] entry)`
+          );
+          continue;
+        }
+        validateRemovedLockDeps(manifest, relPath, pkgRelDir, lockRecord, failures);
       }
     }
   }
 
+  // Validate lockfiles with sibling package.json using npm's own lockfile validator
+  // via script-disabled, offline, no-side-effect `npm ci --dry-run`.
+  const locksToValidateWithNpm = [];
+  for (const lockRecord of lockByPath.values()) {
+    if (lockRecord.valid && manifestByDir.has(lockRecord.lockDir)) {
+      locksToValidateWithNpm.push(lockRecord);
+    }
+  }
+
+  if (locksToValidateWithNpm.length > 0) {
+    const npmResolution = resolveNpmBin();
+    if (!npmResolution.ok) {
+      failures.push(`[npm] unable to validate package-lock.json: ${npmResolution.error}`);
+    } else {
+      for (const lockRecord of locksToValidateWithNpm) {
+        validateLockfileWithNpm(lockRecord, npmResolution.bin, failures);
+      }
+    }
+  }
+
+  const allowUnlicensedPrivateWorkspaces = privateWorkspacesPolicy.allowUnlicensed !== false;
   let checkedPackages = 0;
+  let privateWorkspacePackages = 0;
+
   for (const lockRecord of lockByPath.values()) {
     if (!lockRecord.valid) {
       continue;
     }
     const { relPath, lockDir, lock } = lockRecord;
+    const lockDirReal = fs.realpathSync(lockDir);
+    const rootManifestRecord = manifestByDir.get(lockDir);
+    const workspacePatterns = extractWorkspacePatterns(rootManifestRecord?.manifest);
+
     for (const [pkgKey, pkgInfo] of Object.entries(lock.packages)) {
       if (pkgKey === '' || !isPlainObject(pkgInfo)) {
         continue;
       }
+
       if (pkgInfo.link === true) {
+        const target = pkgInfo.resolved;
+        if (
+          !isSafeRelativeLockPath(lockDir, target) ||
+          !Object.hasOwn(lock.packages, target) ||
+          !isPlainObject(lock.packages[target]) ||
+          lock.packages[target].link === true
+        ) {
+          failures.push(
+            `[npm] ${relPath}: linked package entry "${pkgKey}" has invalid or unresolved target "${typeof target === 'string' ? target : ''}"`
+          );
+        }
+        continue;
+      }
+
+      // Distinct policy for verified private internal workspace packages vs external third-party packages.
+      const privateWsManifest = resolvePrivateWorkspaceManifest(
+        lockDir,
+        lockDirReal,
+        pkgKey,
+        pkgInfo,
+        workspacePatterns
+      );
+      if (privateWsManifest) {
+        const declaredLicenses = [
+          extractLicenseField(privateWsManifest),
+          extractLicenseField(pkgInfo),
+        ].filter((expr) => typeof expr === 'string' && expr.trim().length > 0);
+        const nonUnlicensed = declaredLicenses.filter(
+          (expr) => expr.trim().toUpperCase() !== 'UNLICENSED'
+        );
+        if (allowUnlicensedPrivateWorkspaces && nonUnlicensed.length === 0) {
+          privateWorkspacePackages += 1;
+          continue;
+        }
+        const exprsToCheck = nonUnlicensed.length > 0 ? nonUnlicensed : [null];
+        checkedPackages += 1;
+        for (const expr of exprsToCheck) {
+          const verdict = evaluateSpdxExpression(expr, allowedSet);
+          if (!verdict.ok) {
+            failures.push(
+              `[npm] ${relPath}: private workspace package "${pkgKey}" failed license policy: ${verdict.reason}`
+            );
+          }
+        }
         continue;
       }
 
@@ -896,7 +780,7 @@ function checkNpmWorkspaces(rootDir, allowedSet, packageOverrides, failures) {
       }
 
       let licenseExpr = extractLicenseField(pkgInfo);
-      if (!licenseExpr) {
+      if (!licenseExpr && isSafeRelativeLockPath(lockDir, pkgKey)) {
         const installedManifest = path.join(lockDir, pkgKey, 'package.json');
         if (fs.existsSync(installedManifest)) {
           try {
@@ -918,7 +802,7 @@ function checkNpmWorkspaces(rootDir, allowedSet, packageOverrides, failures) {
     }
   }
 
-  return { lockfileCount: lockfiles.length, checkedPackages };
+  return { lockfileCount: lockfiles.length, checkedPackages, privateWorkspacePackages };
 }
 
 function isLikelyBinary(buf) {
@@ -1098,10 +982,7 @@ function main() {
   }
 
   if (listRustRoots) {
-    const roots = discoverRustWorkspaceRoots(root);
-    for (const manifestPath of roots) {
-      console.log(manifestPath);
-    }
+    listRustWorkspaceRootsViaCargo(root);
     return;
   }
 
@@ -1112,6 +993,9 @@ function main() {
 
   const policy = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
   const allowedSet = new Set(policy.allowedSpdx || []);
+  const privateWorkspacesPolicy = isPlainObject(policy.privateWorkspaces)
+    ? policy.privateWorkspaces
+    : { allowUnlicensed: true };
   const packageOverrides = Object.create(null);
   if (isPlainObject(policy.packageOverrides)) {
     for (const [key, value] of Object.entries(policy.packageOverrides)) {
@@ -1124,7 +1008,13 @@ function main() {
   const inPlaceTokens = (policy.inPlaceMeasuredEvalTokens || []).map((t) => t.toLowerCase());
 
   const failures = [];
-  const npmStats = checkNpmWorkspaces(root, allowedSet, packageOverrides, failures);
+  const npmStats = checkNpmWorkspaces(
+    root,
+    allowedSet,
+    packageOverrides,
+    privateWorkspacesPolicy,
+    failures
+  );
   const spdxStats = checkSpdxHeaders(root, allowedSet, failures);
   const evalStats = checkEvalCorpusHygiene(root, forbiddenTokens, inPlaceTokens, failures);
 
@@ -1137,7 +1027,7 @@ function main() {
   }
 
   console.log(
-    `PASS [license-check]: npm_lockfiles=${npmStats.lockfileCount} npm_packages=${npmStats.checkedPackages} spdx_headers=${spdxStats.headersChecked} eval_files=${evalStats.evalFilesChecked}`
+    `PASS [license-check]: npm_lockfiles=${npmStats.lockfileCount} npm_packages=${npmStats.checkedPackages} private_workspaces=${npmStats.privateWorkspacePackages} spdx_headers=${spdxStats.headersChecked} eval_files=${evalStats.evalFilesChecked}`
   );
 }
 

@@ -22,6 +22,9 @@
     "WTFPL",
     "Zlib"
   ],
+  "privateWorkspaces": {
+    "allowUnlicensed": true
+  },
   "packageOverrides": {},
   "forbiddenEvalPathTokens": [
     "loghub",

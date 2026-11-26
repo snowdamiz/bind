@@ -18,8 +18,10 @@ usage() {
 Usage: scripts/ci/gate-licenses.sh [--root DIR] [--deny-config FILE] [--policy FILE] [--has-rust-crates] [--require-rust-crates]
 
 Environment:
+  CARGO_BIN        Explicit path to cargo binary (overrides PATH/rustup lookup)
   CARGO_DENY_BIN   Explicit path to cargo-deny binary (overrides PATH lookup)
   NODE_BIN         Explicit path to node binary (overrides PATH lookup)
+  NPM_BIN          Explicit path to npm binary (overrides PATH lookup)
 EOF
 }
 
@@ -87,23 +89,7 @@ fi
 NATIVE_DIR="$ROOT/native"
 
 if [ "$HAS_RUST_CRATES_ONLY" = "1" ]; then
-  if [ ! -d "$NATIVE_DIR" ]; then
-    echo "false"
-    exit 0
-  fi
-  if ! found_manifests="$(
-    find "$NATIVE_DIR" -mindepth 1 \
-      \( -name target -o -name vendor -o -name .git -o -name node_modules \) -prune \
-      -o -type f -name 'Cargo.toml' -print
-  )"; then
-    echo "FAIL [license-check/rust]: failed to scan '$NATIVE_DIR' for Cargo.toml" >&2
-    exit 1
-  fi
-  if [ -n "$found_manifests" ]; then
-    echo "true"
-  else
-    echo "false"
-  fi
+  bash "$SCRIPT_DIR/cargo-workspaces.sh" --root "$ROOT" --has-crates
   exit 0
 fi
 
@@ -120,8 +106,8 @@ else
   fi
 fi
 
-if ! discovered_rust_roots="$("$NODE" "$SCRIPT_DIR/check-licenses.mjs" --list-rust-roots --root "$ROOT")"; then
-  echo "FAIL [license-check/rust]: failed to enumerate Cargo workspaces under '$NATIVE_DIR'" >&2
+if ! discovered_rust_roots="$(bash "$SCRIPT_DIR/cargo-workspaces.sh" --root "$ROOT" --roots)"; then
+  echo "FAIL [license-check/rust]: failed to resolve Cargo workspaces under '$NATIVE_DIR'" >&2
   exit 1
 fi
 
@@ -156,7 +142,7 @@ else
       command -v cargo-deny
       return 0
     fi
-    if [ -x "$HOME/.cargo/bin/cargo-deny" ]; then
+    if [ -n "${HOME:-}" ] && [ -x "$HOME/.cargo/bin/cargo-deny" ]; then
       printf '%s\n' "$HOME/.cargo/bin/cargo-deny"
       return 0
     fi
@@ -171,7 +157,7 @@ else
     "$CARGO_DENY" --version || true
     for manifest in "${RUST_MANIFESTS[@]}"; do
       echo "INFO [license-check/rust]: checking licenses for $manifest"
-      if ! "$CARGO_DENY" --manifest-path "$manifest" --config "$DENY_CONFIG" --locked check licenses; then
+      if ! "$CARGO_DENY" --manifest-path "$manifest" --workspace --config "$DENY_CONFIG" --locked check licenses; then
         echo "FAIL [license-check/rust]: cargo-deny failed for $manifest" >&2
         failures=$((failures + 1))
       fi

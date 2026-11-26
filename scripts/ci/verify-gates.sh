@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Pass/fail verification harness for Bind CI gates (T0.1.7).
 # Exercises every gate in an isolated temp workspace with BOTH passing and
-# deliberately failing cases — including seeded secrets (T0.1.7 explicit check).
+# deliberately failing cases — including seeded secrets (T0.1.7 explicit check),
+# real gitleaks, real npm lockfile validation, and real Cargo workspace resolution.
 # All synthetic secrets are assembled dynamically at runtime so this script
 # itself never contains a literal secret pattern.
 
@@ -72,6 +73,45 @@ run_expect_secret_fail_redacted() {
   fi
 }
 
+resolve_real_cargo() {
+  if [ -n "${CARGO_BIN:-}" ] && [ -x "$CARGO_BIN" ]; then
+    printf '%s\n' "$CARGO_BIN"
+    return 0
+  fi
+  if command -v cargo >/dev/null 2>&1; then
+    command -v cargo
+    return 0
+  fi
+  if [ -n "${HOME:-}" ] && [ -x "$HOME/.cargo/bin/cargo" ]; then
+    printf '%s\n' "$HOME/.cargo/bin/cargo"
+    return 0
+  fi
+  if command -v rustup >/dev/null 2>&1; then
+    rustup which cargo
+    return 0
+  fi
+  return 1
+}
+
+REAL_CARGO="$(resolve_real_cargo)"
+REAL_GITLEAKS="$(command -v gitleaks)"
+REAL_NODE="$(command -v node)"
+REAL_NPM="$(command -v npm)"
+
+create_minimal_crate() {
+  local crate_dir="$1"
+  local crate_name="$2"
+  local license_line="${3:-}"
+  mkdir -p "$crate_dir/src"
+  {
+    printf '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n' "$crate_name"
+    if [ -n "$license_line" ]; then
+      printf 'license = "%s"\n' "$license_line"
+    fi
+  } > "$crate_dir/Cargo.toml"
+  printf 'pub fn stub() {}\n' > "$crate_dir/src/lib.rs"
+}
+
 # ---------------------------------------------------------------------------
 # 1. Secret scanning gate (real gitleaks binary)
 # ---------------------------------------------------------------------------
@@ -131,6 +171,18 @@ for bind_prefix in bpk_ bsk_ bpat_ bprj_; do
     "$SCRIPT_DIR/gate-secrets.sh" --root "$bind_key_fixture" --config "$REPO_ROOT/.gitleaks.toml"
 done
 
+# 1c2. Zero-padded 43-char base62 bpk_/bsk_ tokens matching lib/projects/ingest_key_material.mpl
+for padded_prefix in bpk_ bsk_; do
+  padded_fixture="$TMP_DIR/secret-padded-$padded_prefix"
+  mkdir -p "$padded_fixture"
+  padded_token="${padded_prefix}00AbCd12_00000000000000000000000000000000000000aBc12"
+  printf '%s\n' "$padded_token" > "$padded_fixture/leaked.txt"
+  run_expect_secret_fail_redacted \
+    "secrets: zero-padded 43-char ${padded_prefix} token matches ingest_key_material contract" \
+    "$padded_token" "bind-current-ingest-key" \
+    "$SCRIPT_DIR/gate-secrets.sh" --root "$padded_fixture" --config "$REPO_ROOT/.gitleaks.toml"
+done
+
 # 1d. Seeded secret committed in git history (removed in HEAD, still caught by --git and base..head)
 SECRET_GIT="$TMP_DIR/secret-git"
 mkdir -p "$SECRET_GIT"
@@ -160,11 +212,64 @@ run_expect_fail "secrets: seeded secret in base..head range fails scan" \
 run_expect_pass "secrets: clean base..head range passes scan" \
   "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_GIT" --config "$REPO_ROOT/.gitleaks.toml" --log-opts "${LEAK_COMMIT}..${HEAD_COMMIT}"
 
-# 1e. Malformed git revision ranges and invalid --log-opts must fail closed (gitleaks 8.30.1 regression)
-for bad_range in "deadbeef..HEAD" "HEAD..deadbeef" "..HEAD" "HEAD.." "HEAD..HEAD..HEAD" "${BLOB_OID}..HEAD" "nonexistent-ref" "--bogus-flag" "   "; do
+# 1d2. Real multiple-space --log-opts invocations must normalize identically to preflight
+run_expect_fail "secrets: multiple-space --log-opts with seeded secret still catches leak" \
+  "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_GIT" --config "$REPO_ROOT/.gitleaks.toml" \
+  --log-opts "  ${BASE_COMMIT}..${HEAD_COMMIT}  "
+run_expect_fail "secrets: multiple-space '-n  2   HEAD' catches secret in recent history" \
+  "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_GIT" --config "$REPO_ROOT/.gitleaks.toml" \
+  --log-opts "-n  2   ${HEAD_COMMIT}"
+run_expect_pass "secrets: multiple-space clean range passes scan" \
+  "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_GIT" --config "$REPO_ROOT/.gitleaks.toml" \
+  --log-opts "  ${LEAK_COMMIT}..${HEAD_COMMIT}  "
+run_expect_pass "secrets: multiple-space '-n  1   HEAD' on clean tip passes scan" \
+  "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_GIT" --config "$REPO_ROOT/.gitleaks.toml" \
+  --log-opts "-n  1   ${HEAD_COMMIT}"
+
+# 1e. Malformed git revision ranges and invalid/unsafe --log-opts must fail closed (gitleaks 8.30.1 regression)
+for bad_range in \
+  "deadbeef..HEAD" \
+  "HEAD..deadbeef" \
+  "..HEAD" \
+  "HEAD.." \
+  "HEAD..HEAD..HEAD" \
+  "${BLOB_OID}..HEAD" \
+  "nonexistent-ref" \
+  "--bogus-flag" \
+  "   " \
+  "--pretty=oneline HEAD" \
+  "-s HEAD" \
+  "-n 0 HEAD"; do
   run_expect_fail "secrets: malformed --log-opts '$bad_range' fails closed" \
     "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_GIT" --config "$REPO_ROOT/.gitleaks.toml" --log-opts "$bad_range"
 done
+
+# 1e2. Prove real Gitleaks 8.30.1 ERR [git] output (exit 0) is caught fail-closed under NO_COLOR=1
+MOCK_BIN="$TMP_DIR/mock-bin"
+mkdir -p "$MOCK_BIN"
+cat > "$MOCK_BIN/gitleaks-force-git-err" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "\${1:-}" = "git" ]; then
+  shift
+  rewritten=()
+  while [ \$# -gt 0 ]; do
+    if [ "\$1" = "--log-opts" ]; then
+      rewritten+=(--log-opts "deadbeef..HEAD")
+      shift 2
+    else
+      rewritten+=("\$1")
+      shift
+    fi
+  done
+  exec "$REAL_GITLEAKS" git "\${rewritten[@]}"
+fi
+exec "$REAL_GITLEAKS" "\$@"
+EOF
+chmod +x "$MOCK_BIN/gitleaks-force-git-err"
+run_expect_fail "secrets: real gitleaks 8.30.1 ERR [git] exit-0 output fails closed with NO_COLOR=1" \
+  env GITLEAKS_BIN="$MOCK_BIN/gitleaks-force-git-err" \
+  "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_GIT" --config "$REPO_ROOT/.gitleaks.toml" --log-opts "${LEAK_COMMIT}..${HEAD_COMMIT}"
 
 # 1f. Upstream vendor/mesh/ allowlist prevents false positives on submodule fixtures
 SECRET_VENDOR="$TMP_DIR/secret-vendor"
@@ -198,8 +303,6 @@ fi
 #   - `meshc --version`
 #   - `meshc fmt --check <file>` fails with X0201 if file contains UNFORMATTED
 #   - `meshc lint <file>` fails with L0004 if file contains `== true`
-MOCK_BIN="$TMP_DIR/mock-bin"
-mkdir -p "$MOCK_BIN"
 cat > "$MOCK_BIN/meshc" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -297,7 +400,7 @@ run_expect_fail "mesh: lint-failing Bind .mpl file fails gate" \
   env MESHC_BIN="$MOCK_BIN/meshc" "$SCRIPT_DIR/gate-mesh.sh" --root "$MESH_BAD_LINT"
 
 # ---------------------------------------------------------------------------
-# 3. Rust native/ cargo audit gate
+# 3. Rust native/ cargo audit gate (real Cargo workspace resolution)
 # ---------------------------------------------------------------------------
 echo "=== Verifying rust-cargo-audit gate ==="
 
@@ -346,62 +449,127 @@ chmod +x "$MOCK_BIN/cargo-audit"
 
 # 3a. Crate without Cargo.lock -> fail closed
 RUST_NO_LOCK="$TMP_DIR/rust-no-lock"
-mkdir -p "$RUST_NO_LOCK/native/mesh-codec"
-printf '[package]\nname = "mesh-codec"\nversion = "0.1.0"\n' > "$RUST_NO_LOCK/native/mesh-codec/Cargo.toml"
+create_minimal_crate "$RUST_NO_LOCK/native/mesh-codec" "mesh-codec"
 run_expect_fail "rust-audit: native/ crate without Cargo.lock fails closed" \
-  env CARGO_AUDIT_BIN="$MOCK_BIN/cargo-audit" "$SCRIPT_DIR/gate-rust-audit.sh" --root "$RUST_NO_LOCK"
+  env CARGO_BIN="$REAL_CARGO" CARGO_AUDIT_BIN="$MOCK_BIN/cargo-audit" \
+  "$SCRIPT_DIR/gate-rust-audit.sh" --root "$RUST_NO_LOCK"
 
 # 3b. Crate with Cargo.lock but missing cargo-audit binary -> fail closed
 RUST_CLEAN="$TMP_DIR/rust-clean"
-mkdir -p "$RUST_CLEAN/native/mesh-codec"
-printf '[package]\nname = "mesh-codec"\nversion = "0.1.0"\n' > "$RUST_CLEAN/native/mesh-codec/Cargo.toml"
+create_minimal_crate "$RUST_CLEAN/native/mesh-codec" "mesh-codec"
 printf 'version = 4\n\n[[package]]\nname = "mesh-codec"\nversion = "0.1.0"\n' > "$RUST_CLEAN/native/mesh-codec/Cargo.lock"
 run_expect_fail "rust-audit: native/ crate with missing cargo-audit fails closed" \
-  env PATH="/usr/bin:/bin" CARGO_AUDIT_BIN="" HOME="$TMP_DIR/empty-home" "$SCRIPT_DIR/gate-rust-audit.sh" --root "$RUST_CLEAN"
+  env PATH="/usr/bin:/bin" CARGO_BIN="$REAL_CARGO" CARGO_AUDIT_BIN="" HOME="$TMP_DIR/empty-home" \
+  "$SCRIPT_DIR/gate-rust-audit.sh" --root "$RUST_CLEAN"
+
+# 3b2. Crate with missing cargo binary -> fail closed
+run_expect_fail "rust-audit: native/ crate with missing cargo fails closed" \
+  env PATH="/usr/bin:/bin" CARGO_BIN="" CARGO_AUDIT_BIN="$MOCK_BIN/cargo-audit" HOME="$TMP_DIR/empty-home" \
+  "$SCRIPT_DIR/gate-rust-audit.sh" --root "$RUST_CLEAN"
 
 # 3c. Clean crate with Cargo.lock -> pass
 run_expect_pass "rust-audit: clean native/ crate passes" \
-  env CARGO_AUDIT_BIN="$MOCK_BIN/cargo-audit" "$SCRIPT_DIR/gate-rust-audit.sh" --root "$RUST_CLEAN"
+  env CARGO_BIN="$REAL_CARGO" CARGO_AUDIT_BIN="$MOCK_BIN/cargo-audit" \
+  "$SCRIPT_DIR/gate-rust-audit.sh" --root "$RUST_CLEAN"
 
 # 3d. Vulnerable dependency in Cargo.lock -> fail
 RUST_VULN="$TMP_DIR/rust-vuln"
-mkdir -p "$RUST_VULN/native/mesh-codec"
-printf '[package]\nname = "mesh-codec"\nversion = "0.1.0"\n' > "$RUST_VULN/native/mesh-codec/Cargo.toml"
+create_minimal_crate "$RUST_VULN/native/mesh-codec" "mesh-codec"
 printf 'version = 4\n\n[[package]]\nname = "vulnerable-crate"\nversion = "0.0.1"\n' > "$RUST_VULN/native/mesh-codec/Cargo.lock"
 run_expect_fail "rust-audit: vulnerable crate in Cargo.lock fails gate" \
-  env CARGO_AUDIT_BIN="$MOCK_BIN/cargo-audit" "$SCRIPT_DIR/gate-rust-audit.sh" --root "$RUST_VULN"
+  env CARGO_BIN="$REAL_CARGO" CARGO_AUDIT_BIN="$MOCK_BIN/cargo-audit" \
+  "$SCRIPT_DIR/gate-rust-audit.sh" --root "$RUST_VULN"
 
 # 3e. Workspace under native/ with root Cargo.lock covers member crates -> pass
 RUST_WS="$TMP_DIR/rust-ws"
-mkdir -p "$RUST_WS/native/mesh-codec"
-printf '[workspace]\nmembers = ["mesh-codec"]\n' > "$RUST_WS/native/Cargo.toml"
+create_minimal_crate "$RUST_WS/native/mesh-codec" "mesh-codec"
+printf '[workspace]\nresolver = "2"\nmembers = ["mesh-codec"]\n' > "$RUST_WS/native/Cargo.toml"
 printf 'version = 4\n\n[[package]]\nname = "mesh-codec"\nversion = "0.1.0"\n' > "$RUST_WS/native/Cargo.lock"
-printf '[package]\nname = "mesh-codec"\nversion = "0.1.0"\n' > "$RUST_WS/native/mesh-codec/Cargo.toml"
 run_expect_pass "rust-audit: native/ workspace root Cargo.lock covers members" \
-  env CARGO_AUDIT_BIN="$MOCK_BIN/cargo-audit" "$SCRIPT_DIR/gate-rust-audit.sh" --root "$RUST_WS"
+  env CARGO_BIN="$REAL_CARGO" CARGO_AUDIT_BIN="$MOCK_BIN/cargo-audit" \
+  "$SCRIPT_DIR/gate-rust-audit.sh" --root "$RUST_WS"
+
+# 3f. Excluded standalone crate missing its own Cargo.lock MUST fail with real Cargo even if parent workspace has Cargo.lock
+RUST_WS_EXCLUDED_NOLOCK="$TMP_DIR/rust-ws-excluded-nolock"
+create_minimal_crate "$RUST_WS_EXCLUDED_NOLOCK/native/mesh-codec" "mesh-codec"
+create_minimal_crate "$RUST_WS_EXCLUDED_NOLOCK/native/mesh-excluded" "mesh-excluded"
+cat > "$RUST_WS_EXCLUDED_NOLOCK/native/Cargo.toml" <<'EOF'
+[workspace]
+resolver = "2"
+members = ["mesh-codec"]
+exclude = ["mesh-excluded"]
+EOF
+printf 'version = 4\n\n[[package]]\nname = "mesh-codec"\nversion = "0.1.0"\n' > "$RUST_WS_EXCLUDED_NOLOCK/native/Cargo.lock"
+run_expect_fail "rust-audit: excluded standalone crate missing its own Cargo.lock fails with real Cargo" \
+  env CARGO_BIN="$REAL_CARGO" CARGO_AUDIT_BIN="$MOCK_BIN/cargo-audit" \
+  "$SCRIPT_DIR/gate-rust-audit.sh" --root "$RUST_WS_EXCLUDED_NOLOCK"
+
+# Adding its own committed Cargo.lock satisfies the gate
+printf 'version = 4\n\n[[package]]\nname = "mesh-excluded"\nversion = "0.1.0"\n' > "$RUST_WS_EXCLUDED_NOLOCK/native/mesh-excluded/Cargo.lock"
+run_expect_pass "rust-audit: excluded standalone crate with its own Cargo.lock passes" \
+  env CARGO_BIN="$REAL_CARGO" CARGO_AUDIT_BIN="$MOCK_BIN/cargo-audit" \
+  "$SCRIPT_DIR/gate-rust-audit.sh" --root "$RUST_WS_EXCLUDED_NOLOCK"
+
+# 3g. Orphan crate inside workspace (neither member nor excluded) fails closed with real Cargo
+RUST_WS_ORPHAN="$TMP_DIR/rust-ws-orphan"
+create_minimal_crate "$RUST_WS_ORPHAN/native/mesh-codec" "mesh-codec"
+create_minimal_crate "$RUST_WS_ORPHAN/native/mesh-orphan" "mesh-orphan"
+cat > "$RUST_WS_ORPHAN/native/Cargo.toml" <<'EOF'
+[workspace]
+resolver = "2"
+members = ["mesh-codec"]
+EOF
+printf 'version = 4\n\n[[package]]\nname = "mesh-codec"\nversion = "0.1.0"\n' > "$RUST_WS_ORPHAN/native/Cargo.lock"
+run_expect_fail "rust-audit: orphan crate inside native/ workspace fails closed with real Cargo" \
+  env CARGO_BIN="$REAL_CARGO" CARGO_AUDIT_BIN="$MOCK_BIN/cargo-audit" \
+  "$SCRIPT_DIR/gate-rust-audit.sh" --root "$RUST_WS_ORPHAN"
+
+# 3h. Implicit path-dependency workspace member is covered by workspace root Cargo.lock via real Cargo
+RUST_WS_PATHDEP="$TMP_DIR/rust-ws-pathdep"
+create_minimal_crate "$RUST_WS_PATHDEP/native/app" "app"
+create_minimal_crate "$RUST_WS_PATHDEP/native/helper" "helper"
+cat >> "$RUST_WS_PATHDEP/native/app/Cargo.toml" <<'EOF'
+
+[dependencies]
+helper = { path = "../helper" }
+EOF
+cat > "$RUST_WS_PATHDEP/native/Cargo.toml" <<'EOF'
+[workspace]
+resolver = "2"
+members = ["app"]
+EOF
+printf 'version = 4\n\n[[package]]\nname = "app"\nversion = "0.1.0"\n\n[[package]]\nname = "helper"\nversion = "0.1.0"\n' > "$RUST_WS_PATHDEP/native/Cargo.lock"
+run_expect_pass "rust-audit: implicit path-dep workspace member covered by root Cargo.lock via real Cargo" \
+  env CARGO_BIN="$REAL_CARGO" CARGO_AUDIT_BIN="$MOCK_BIN/cargo-audit" \
+  "$SCRIPT_DIR/gate-rust-audit.sh" --root "$RUST_WS_PATHDEP"
 
 # ---------------------------------------------------------------------------
-# 4. License check gate (cargo-deny + npm lockfiles + SPDX + eval B9 hygiene)
+# 4. License check gate (cargo-deny --workspace + real npm + SPDX + eval B9 hygiene)
 # ---------------------------------------------------------------------------
 echo "=== Verifying license-check gate ==="
 
-cat > "$MOCK_BIN/cargo-deny" <<'EOF'
+cat > "$MOCK_BIN/cargo-deny" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
-if [ "${1:-}" = "--version" ]; then
+if [ "\${1:-}" = "--version" ]; then
   echo "cargo-deny 0.22.1-mock"
   exit 0
 fi
 manifest=""
 config=""
-while [ $# -gt 0 ]; do
-  case "$1" in
+has_workspace=0
+while [ \$# -gt 0 ]; do
+  case "\$1" in
     --manifest-path)
-      manifest="$2"
+      manifest="\$2"
       shift 2
       ;;
+    --workspace)
+      has_workspace=1
+      shift
+      ;;
     --config)
-      config="$2"
+      config="\$2"
       shift 2
       ;;
     --locked)
@@ -412,19 +580,37 @@ while [ $# -gt 0 ]; do
       break
       ;;
     *)
-      echo "unexpected cargo-deny arg: $1" >&2
+      echo "unexpected cargo-deny arg: \$1" >&2
       exit 2
       ;;
   esac
 done
-if [ "${1:-}" != "licenses" ] || [ -z "$manifest" ] || [ ! -f "$config" ]; then
-  echo "invalid cargo-deny invocation: manifest=$manifest config=$config check=${1:-}" >&2
+if [ "\${1:-}" != "licenses" ] || [ -z "\$manifest" ] || [ ! -f "\$config" ]; then
+  echo "invalid cargo-deny invocation: manifest=\$manifest config=\$config check=\${1:-}" >&2
   exit 2
 fi
-if grep -q 'GPL-3.0' "$manifest"; then
-  echo "error[rejected]: failed to satisfy license requirements (GPL-3.0)" >&2
+if [ "\$has_workspace" != "1" ]; then
+  echo "missing required --workspace flag for cargo-deny 0.22.1" >&2
+  exit 2
+fi
+if grep -q 'GPL-3.0' "\$manifest"; then
+  echo "error[rejected]: failed to satisfy license requirements (GPL-3.0) in \$manifest" >&2
   exit 1
 fi
+# Because --workspace was passed, also audit all workspace member manifests belonging to this root.
+ws_dir="\$(cd -- "\$(dirname "\$manifest")" && pwd -P)"
+ws_canon="\$ws_dir/\$(basename "\$manifest")"
+while IFS= read -r sub_manifest; do
+  [ -z "\$sub_manifest" ] && continue
+  if sub_root="\$("$REAL_CARGO" locate-project --workspace --message-format plain --manifest-path "\$sub_manifest" 2>/dev/null)"; then
+    sub_root_dir="\$(cd -- "\$(dirname "\$sub_root")" && pwd -P)"
+    sub_root_canon="\$sub_root_dir/\$(basename "\$sub_root")"
+    if [ "\$sub_root_canon" = "\$ws_canon" ] && grep -q 'GPL-3.0' "\$sub_manifest"; then
+      echo "error[rejected]: workspace member failed license requirements (GPL-3.0) in \$sub_manifest" >&2
+      exit 1
+    fi
+  fi
+done < <(find "\$ws_dir" \\( -name target -o -name vendor -o -name .git \\) -prune -o -type f -name 'Cargo.toml' -print)
 exit 0
 EOF
 chmod +x "$MOCK_BIN/cargo-deny"
@@ -456,6 +642,322 @@ cat > "$LIC_OK/web/package-lock.json" <<'EOF'
 EOF
 run_expect_pass "licenses: compliant npm lockfile + Apache-2.0 SPDX header passes" \
   "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_OK"
+run_expect_fail "licenses: missing npm binary fails closed when validating package-lock.json" \
+  env NPM_BIN="$TMP_DIR/nonexistent-npm" NODE_BIN="$REAL_NODE" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_OK"
+
+# 4a2. Proof that npm lockfile validation disables scripts and has zero side effects
+LIC_NOSIDE="$TMP_DIR/lic-noside"
+mkdir -p "$LIC_NOSIDE/web"
+cat > "$LIC_NOSIDE/web/package.json" <<'EOF'
+{
+  "name": "bind-web",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "preinstall": "echo PWNED > script-ran.txt && exit 1",
+    "install": "echo PWNED > script-ran.txt && exit 1",
+    "postinstall": "echo PWNED > script-ran.txt && exit 1"
+  },
+  "dependencies": {
+    "solid-js": "2.0.0"
+  }
+}
+EOF
+cat > "$LIC_NOSIDE/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web",
+  "version": "0.0.1",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "bind-web",
+      "version": "0.0.1",
+      "dependencies": {
+        "solid-js": "2.0.0"
+      }
+    },
+    "node_modules/solid-js": {"version": "2.0.0", "license": "MIT"}
+  }
+}
+EOF
+lock_before="$(cksum "$LIC_NOSIDE/web/package-lock.json")"
+run_expect_pass "licenses: npm lockfile validation succeeds with lifecycle scripts disabled" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_NOSIDE"
+lock_after="$(cksum "$LIC_NOSIDE/web/package-lock.json")"
+if [ ! -e "$LIC_NOSIDE/web/script-ran.txt" ] && [ ! -e "$LIC_NOSIDE/web/node_modules" ] && [ "$lock_before" = "$lock_after" ]; then
+  echo "PASS: licenses: npm lockfile validation produced no scripts, no node_modules, and no lockfile mutation"
+  PASS_COUNT=$((PASS_COUNT + 1))
+else
+  echo "FAIL: licenses: npm lockfile validation had unexpected side effects" >&2
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+
+# 4a3. Correct duplicate dependencies + optionalDependencies lockfile (real npm) -> pass
+LIC_DUP_OPT="$TMP_DIR/lic-dup-opt"
+mkdir -p "$LIC_DUP_OPT/web/vendor-opt"
+cat > "$LIC_DUP_OPT/web/vendor-opt/package.json" <<'EOF'
+{"name": "opt-local", "version": "1.0.0", "license": "MIT"}
+EOF
+cat > "$LIC_DUP_OPT/web/package.json" <<'EOF'
+{
+  "name": "bind-web",
+  "version": "0.0.1",
+  "private": true,
+  "dependencies": {
+    "opt-local": "file:./vendor-opt"
+  },
+  "optionalDependencies": {
+    "opt-local": "file:./vendor-opt"
+  }
+}
+EOF
+(cd "$LIC_DUP_OPT/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+run_expect_pass "licenses: valid duplicate dependencies + optionalDependencies lockfile passes" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_DUP_OPT"
+
+# 4a4. Stale transitive npm override fails closed; matching override passes
+LIC_OVERRIDE_STALE="$TMP_DIR/lic-override-stale"
+mkdir -p "$LIC_OVERRIDE_STALE/web"
+cat > "$LIC_OVERRIDE_STALE/web/package.json" <<'EOF'
+{
+  "name": "bind-web",
+  "version": "0.0.1",
+  "private": true,
+  "dependencies": {"parent-pkg": "1.0.0"},
+  "overrides": {"child-pkg": "2.0.0"}
+}
+EOF
+cat > "$LIC_OVERRIDE_STALE/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web",
+  "version": "0.0.1",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {"name": "bind-web", "version": "0.0.1", "dependencies": {"parent-pkg": "1.0.0"}},
+    "node_modules/parent-pkg": {"version": "1.0.0", "license": "MIT", "dependencies": {"child-pkg": "^1.0.0"}},
+    "node_modules/child-pkg": {"version": "1.5.0", "license": "MIT"}
+  }
+}
+EOF
+run_expect_fail "licenses: stale transitive npm override fails closed via real npm" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_OVERRIDE_STALE"
+
+LIC_OVERRIDE_OK="$TMP_DIR/lic-override-ok"
+mkdir -p "$LIC_OVERRIDE_OK/web"
+cat > "$LIC_OVERRIDE_OK/web/package.json" <<'EOF'
+{
+  "name": "bind-web",
+  "version": "0.0.1",
+  "private": true,
+  "dependencies": {"parent-pkg": "1.0.0"},
+  "overrides": {"child-pkg": "2.0.0"}
+}
+EOF
+cat > "$LIC_OVERRIDE_OK/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web",
+  "version": "0.0.1",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {"name": "bind-web", "version": "0.0.1", "dependencies": {"parent-pkg": "1.0.0"}},
+    "node_modules/parent-pkg": {"version": "1.0.0", "license": "MIT", "dependencies": {"child-pkg": "^1.0.0"}},
+    "node_modules/child-pkg": {"version": "2.0.0", "license": "MIT"}
+  }
+}
+EOF
+run_expect_pass "licenses: matching transitive npm override passes via real npm" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_OVERRIDE_OK"
+
+# 4a5. Peer-only package without lockfile fails closed; valid peer lockfile passes; stale peer lockfile fails
+LIC_PEER_NOLOCK="$TMP_DIR/lic-peer-nolock"
+mkdir -p "$LIC_PEER_NOLOCK/web"
+cat > "$LIC_PEER_NOLOCK/web/package.json" <<'EOF'
+{"name": "bind-plugin", "version": "0.0.1", "private": true, "peerDependencies": {"react": "19.0.0"}}
+EOF
+run_expect_fail "licenses: peer-only package.json without package-lock.json fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_PEER_NOLOCK"
+
+LIC_PEER_OK="$TMP_DIR/lic-peer-ok"
+mkdir -p "$LIC_PEER_OK/web"
+cat > "$LIC_PEER_OK/web/package.json" <<'EOF'
+{"name": "bind-plugin", "version": "0.0.1", "private": true, "peerDependencies": {"react": "19.0.0"}}
+EOF
+cat > "$LIC_PEER_OK/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-plugin",
+  "version": "0.0.1",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {"name": "bind-plugin", "version": "0.0.1", "peerDependencies": {"react": "19.0.0"}},
+    "node_modules/react": {"version": "19.0.0", "peer": true, "license": "MIT"}
+  }
+}
+EOF
+run_expect_pass "licenses: peer-only package.json with valid lockfile passes" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_PEER_OK"
+
+LIC_PEER_STALE="$TMP_DIR/lic-peer-stale"
+mkdir -p "$LIC_PEER_STALE/web"
+cat > "$LIC_PEER_STALE/web/package.json" <<'EOF'
+{"name": "bind-plugin", "version": "0.0.1", "private": true, "peerDependencies": {"react": "19.0.0"}}
+EOF
+cat > "$LIC_PEER_STALE/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-plugin",
+  "version": "0.0.1",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {"name": "bind-plugin", "version": "0.0.1", "peerDependencies": {"react": "19.0.0"}}
+  }
+}
+EOF
+run_expect_fail "licenses: peer-only package.json with stale lockfile fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_PEER_STALE"
+
+# 4a6. npm private workspace linkage policy (distinct from external third-party packages)
+LIC_NPM_WS_PRIV_OK="$TMP_DIR/lic-npm-ws-priv-ok"
+mkdir -p "$LIC_NPM_WS_PRIV_OK/web/packages/ui" "$LIC_NPM_WS_PRIV_OK/web/packages/core"
+cat > "$LIC_NPM_WS_PRIV_OK/web/package.json" <<'EOF'
+{
+  "name": "bind-web-root",
+  "version": "0.0.1",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "dependencies": {
+    "@bind/ui": "*",
+    "@bind/core": "*"
+  }
+}
+EOF
+cat > "$LIC_NPM_WS_PRIV_OK/web/packages/ui/package.json" <<'EOF'
+{"name": "@bind/ui", "version": "0.0.1", "private": true}
+EOF
+cat > "$LIC_NPM_WS_PRIV_OK/web/packages/core/package.json" <<'EOF'
+{"name": "@bind/core", "version": "0.0.1", "private": true, "license": "UNLICENSED"}
+EOF
+(cd "$LIC_NPM_WS_PRIV_OK/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+run_expect_pass "licenses: private internal npm workspace packages (unlicensed and UNLICENSED) pass under workspace policy" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_NPM_WS_PRIV_OK"
+
+LIC_NPM_WS_PRIV_GPL="$TMP_DIR/lic-npm-ws-priv-gpl"
+mkdir -p "$LIC_NPM_WS_PRIV_GPL/web/packages/ui"
+cat > "$LIC_NPM_WS_PRIV_GPL/web/package.json" <<'EOF'
+{
+  "name": "bind-web-root",
+  "version": "0.0.1",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "dependencies": {"@bind/ui": "*"}
+}
+EOF
+cat > "$LIC_NPM_WS_PRIV_GPL/web/packages/ui/package.json" <<'EOF'
+{"name": "@bind/ui", "version": "0.0.1", "private": true, "license": "GPL-3.0-only"}
+EOF
+(cd "$LIC_NPM_WS_PRIV_GPL/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+run_expect_fail "licenses: private npm workspace package declaring GPL-3.0-only fails gate" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_NPM_WS_PRIV_GPL"
+
+LIC_NPM_WS_PRIV_TRANS_GPL="$TMP_DIR/lic-npm-ws-priv-trans-gpl"
+mkdir -p "$LIC_NPM_WS_PRIV_TRANS_GPL/web/packages/ui"
+cat > "$LIC_NPM_WS_PRIV_TRANS_GPL/web/package.json" <<'EOF'
+{
+  "name": "bind-web-root",
+  "version": "0.0.1",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "dependencies": {"@bind/ui": "*"}
+}
+EOF
+cat > "$LIC_NPM_WS_PRIV_TRANS_GPL/web/packages/ui/package.json" <<'EOF'
+{"name": "@bind/ui", "version": "0.0.1", "private": true, "dependencies": {"copyleft-dep": "1.0.0"}}
+EOF
+cat > "$LIC_NPM_WS_PRIV_TRANS_GPL/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web-root",
+  "version": "0.0.1",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {"name": "bind-web-root", "version": "0.0.1", "workspaces": ["packages/*"], "dependencies": {"@bind/ui": "*"}},
+    "node_modules/@bind/ui": {"resolved": "packages/ui", "link": true},
+    "node_modules/copyleft-dep": {"version": "1.0.0", "license": "GPL-3.0-only"},
+    "packages/ui": {"name": "@bind/ui", "version": "0.0.1", "dependencies": {"copyleft-dep": "1.0.0"}}
+  }
+}
+EOF
+run_expect_fail "licenses: private npm workspace package with GPL-3.0 third-party dependency still fails gate" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_NPM_WS_PRIV_TRANS_GPL"
+
+LIC_NPM_WS_NONPRIV="$TMP_DIR/lic-npm-ws-nonpriv"
+mkdir -p "$LIC_NPM_WS_NONPRIV/web/packages/sdk"
+cat > "$LIC_NPM_WS_NONPRIV/web/package.json" <<'EOF'
+{
+  "name": "bind-web-root",
+  "version": "0.0.1",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "dependencies": {"@bind/sdk": "*"}
+}
+EOF
+cat > "$LIC_NPM_WS_NONPRIV/web/packages/sdk/package.json" <<'EOF'
+{"name": "@bind/sdk", "version": "0.0.1"}
+EOF
+(cd "$LIC_NPM_WS_NONPRIV/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+run_expect_fail "licenses: non-private npm workspace package without SPDX license fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_NPM_WS_NONPRIV"
+
+LIC_NPM_FILE_LINK_UNLIC="$TMP_DIR/lic-npm-file-link-unlic"
+mkdir -p "$LIC_NPM_FILE_LINK_UNLIC/web/vendor-local"
+cat > "$LIC_NPM_FILE_LINK_UNLIC/web/vendor-local/package.json" <<'EOF'
+{"name": "vendor-local", "version": "1.0.0", "private": true}
+EOF
+cat > "$LIC_NPM_FILE_LINK_UNLIC/web/package.json" <<'EOF'
+{
+  "name": "bind-web",
+  "version": "0.0.1",
+  "private": true,
+  "dependencies": {"vendor-local": "file:./vendor-local"}
+}
+EOF
+(cd "$LIC_NPM_FILE_LINK_UNLIC/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+run_expect_fail "licenses: non-workspace file: linked package claiming private:true without SPDX license fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_NPM_FILE_LINK_UNLIC"
+
+LIC_NPM_EXT_FORGED_PRIV="$TMP_DIR/lic-npm-ext-forged-priv"
+mkdir -p "$LIC_NPM_EXT_FORGED_PRIV/web"
+cat > "$LIC_NPM_EXT_FORGED_PRIV/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "bind-web"},
+    "node_modules/evil-pkg": {"version": "1.0.0", "private": true}
+  }
+}
+EOF
+run_expect_fail "licenses: external node_modules package forging private:true without SPDX license fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_NPM_EXT_FORGED_PRIV"
+
+LIC_NPM_DANGLING_LINK="$TMP_DIR/lic-npm-dangling-link"
+mkdir -p "$LIC_NPM_DANGLING_LINK/web"
+cat > "$LIC_NPM_DANGLING_LINK/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "bind-web"},
+    "node_modules/sneaky-link": {"resolved": "../outside-repo", "link": true}
+  }
+}
+EOF
+run_expect_fail "licenses: path-escaping link:true entry in package-lock.json fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_NPM_DANGLING_LINK"
 
 # 4b. package.json with deps and no package-lock.json -> fail closed
 LIC_NOLOCK="$TMP_DIR/lic-nolock"
@@ -554,7 +1056,8 @@ EOF
 run_expect_fail "licenses: GPL-3.0-only npm dependency fails gate" \
   "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_GPL"
 
-# 4c2. Inherited Object.prototype property name must not bypass packageOverrides
+# 4c2. Inherited Object.prototype property name must not bypass packageOverrides,
+# while explicit own-property packageOverrides still work
 LIC_PROTO="$TMP_DIR/lic-proto"
 mkdir -p "$LIC_PROTO/web"
 cat > "$LIC_PROTO/web/package-lock.json" <<'EOF'
@@ -570,6 +1073,31 @@ cat > "$LIC_PROTO/web/package-lock.json" <<'EOF'
 EOF
 run_expect_fail "licenses: inherited object properties do not match npm packageOverrides" \
   "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_PROTO"
+
+LIC_OWN_OVERRIDE="$TMP_DIR/lic-own-override"
+mkdir -p "$LIC_OWN_OVERRIDE/web"
+cat > "$LIC_OWN_OVERRIDE/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "bind-web"},
+    "node_modules/reviewed-pkg": {"version": "1.2.3", "license": "MPL-2.0"}
+  }
+}
+EOF
+cat > "$TMP_DIR/override-policy.json" <<'EOF'
+{
+  "allowedSpdx": ["MIT"],
+  "packageOverrides": {
+    "reviewed-pkg@1.2.3": "Reviewed legal exception"
+  },
+  "forbiddenEvalPathTokens": [],
+  "inPlaceMeasuredEvalTokens": []
+}
+EOF
+run_expect_pass "licenses: explicit own-property packageOverrides allows reviewed package" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_OWN_OVERRIDE" --policy "$TMP_DIR/override-policy.json"
 
 # 4d. Compound AND with AGPL -> fail
 LIC_AND_AGPL="$TMP_DIR/lic-and-agpl"
@@ -648,60 +1176,92 @@ run_expect_fail "licenses: disguised copyleft corpus payload in score-named JSON
 
 # 4h. Rust native/ license check via cargo-deny (missing binary -> fail closed, pass -> pass, GPL -> fail)
 LIC_RUST_OK="$TMP_DIR/lic-rust-ok"
-mkdir -p "$LIC_RUST_OK/native/mesh-codec"
-printf '[package]\nname = "mesh-codec"\nversion = "0.1.0"\nlicense = "MIT OR Apache-2.0"\n' > "$LIC_RUST_OK/native/mesh-codec/Cargo.toml"
+create_minimal_crate "$LIC_RUST_OK/native/mesh-codec" "mesh-codec" "MIT OR Apache-2.0"
 run_expect_fail "licenses: native/ Rust crate with missing cargo-deny fails closed" \
-  env PATH="/usr/bin:/bin" CARGO_DENY_BIN="" NODE_BIN="$(command -v node)" HOME="$TMP_DIR/empty-home" \
+  env PATH="/usr/bin:/bin" CARGO_BIN="$REAL_CARGO" CARGO_DENY_BIN="" NODE_BIN="$REAL_NODE" HOME="$TMP_DIR/empty-home" \
   "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_RUST_OK"
 run_expect_pass "licenses: compliant native/ Rust crate passes cargo-deny" \
-  env CARGO_DENY_BIN="$MOCK_BIN/cargo-deny" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_RUST_OK"
+  env CARGO_BIN="$REAL_CARGO" CARGO_DENY_BIN="$MOCK_BIN/cargo-deny" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_RUST_OK"
 
 LIC_RUST_BAD="$TMP_DIR/lic-rust-bad"
-mkdir -p "$LIC_RUST_BAD/native/mesh-bad"
-printf '[package]\nname = "mesh-bad"\nversion = "0.1.0"\nlicense = "GPL-3.0-only"\n' > "$LIC_RUST_BAD/native/mesh-bad/Cargo.toml"
+create_minimal_crate "$LIC_RUST_BAD/native/mesh-bad" "mesh-bad" "GPL-3.0-only"
 run_expect_fail "licenses: GPL-3.0 native/ Rust crate fails cargo-deny" \
-  env CARGO_DENY_BIN="$MOCK_BIN/cargo-deny" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_RUST_BAD"
+  env CARGO_BIN="$REAL_CARGO" CARGO_DENY_BIN="$MOCK_BIN/cargo-deny" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_RUST_BAD"
 
 # 4i. Root native/ Cargo workspace must NOT skip independent excluded or nested workspace crates
 LIC_RUST_WS_EXCLUDED_BAD="$TMP_DIR/lic-rust-ws-excluded-bad"
-mkdir -p "$LIC_RUST_WS_EXCLUDED_BAD/native/mesh-codec" "$LIC_RUST_WS_EXCLUDED_BAD/native/mesh-excluded"
+create_minimal_crate "$LIC_RUST_WS_EXCLUDED_BAD/native/mesh-codec" "mesh-codec" "MIT"
+create_minimal_crate "$LIC_RUST_WS_EXCLUDED_BAD/native/mesh-excluded" "mesh-excluded" "GPL-3.0-only"
 cat > "$LIC_RUST_WS_EXCLUDED_BAD/native/Cargo.toml" <<'EOF'
 [workspace]
+resolver = "2"
 members = ["mesh-codec"]
 exclude = ["mesh-excluded"]
 EOF
-printf '[package]\nname = "mesh-codec"\nversion = "0.1.0"\nlicense = "MIT"\n' > "$LIC_RUST_WS_EXCLUDED_BAD/native/mesh-codec/Cargo.toml"
-printf '[package]\nname = "mesh-excluded"\nversion = "0.1.0"\nlicense = "GPL-3.0-only"\n' > "$LIC_RUST_WS_EXCLUDED_BAD/native/mesh-excluded/Cargo.toml"
 run_expect_fail "licenses: excluded independent crate under native/ workspace is audited and fails on GPL-3.0" \
-  env CARGO_DENY_BIN="$MOCK_BIN/cargo-deny" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_RUST_WS_EXCLUDED_BAD"
+  env CARGO_BIN="$REAL_CARGO" CARGO_DENY_BIN="$MOCK_BIN/cargo-deny" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_RUST_WS_EXCLUDED_BAD"
 
 LIC_RUST_WS_EXCLUDED_OK="$TMP_DIR/lic-rust-ws-excluded-ok"
-mkdir -p "$LIC_RUST_WS_EXCLUDED_OK/native/mesh-codec" "$LIC_RUST_WS_EXCLUDED_OK/native/mesh-excluded"
+create_minimal_crate "$LIC_RUST_WS_EXCLUDED_OK/native/mesh-codec" "mesh-codec" "MIT"
+create_minimal_crate "$LIC_RUST_WS_EXCLUDED_OK/native/mesh-excluded" "mesh-excluded" "Apache-2.0"
 cat > "$LIC_RUST_WS_EXCLUDED_OK/native/Cargo.toml" <<'EOF'
 [workspace]
+resolver = "2"
 members = ["mesh-codec"]
 exclude = ["mesh-excluded"]
 EOF
-printf '[package]\nname = "mesh-codec"\nversion = "0.1.0"\nlicense = "MIT"\n' > "$LIC_RUST_WS_EXCLUDED_OK/native/mesh-codec/Cargo.toml"
-printf '[package]\nname = "mesh-excluded"\nversion = "0.1.0"\nlicense = "Apache-2.0"\n' > "$LIC_RUST_WS_EXCLUDED_OK/native/mesh-excluded/Cargo.toml"
 run_expect_pass "licenses: compliant excluded independent crate under native/ workspace passes" \
-  env CARGO_DENY_BIN="$MOCK_BIN/cargo-deny" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_RUST_WS_EXCLUDED_OK"
+  env CARGO_BIN="$REAL_CARGO" CARGO_DENY_BIN="$MOCK_BIN/cargo-deny" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_RUST_WS_EXCLUDED_OK"
 
 LIC_RUST_WS_NESTED_BAD="$TMP_DIR/lic-rust-ws-nested-bad"
-mkdir -p "$LIC_RUST_WS_NESTED_BAD/native/crates/mesh-nested"
+create_minimal_crate "$LIC_RUST_WS_NESTED_BAD/native/mesh-codec" "mesh-codec" "MIT"
+mkdir -p "$LIC_RUST_WS_NESTED_BAD/native/crates/mesh-nested/src"
+printf 'pub fn stub() {}\n' > "$LIC_RUST_WS_NESTED_BAD/native/crates/mesh-nested/src/lib.rs"
 cat > "$LIC_RUST_WS_NESTED_BAD/native/Cargo.toml" <<'EOF'
 [workspace]
-members = ["crates/*"]
+resolver = "2"
+members = ["mesh-codec", "crates/*"]
 EOF
 cat > "$LIC_RUST_WS_NESTED_BAD/native/crates/mesh-nested/Cargo.toml" <<'EOF'
 [workspace]
+
 [package]
 name = "mesh-nested"
 version = "0.1.0"
+edition = "2021"
 license = "GPL-3.0-only"
 EOF
 run_expect_fail "licenses: independent nested [workspace] under native/ is audited and fails on GPL-3.0" \
-  env CARGO_DENY_BIN="$MOCK_BIN/cargo-deny" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_RUST_WS_NESTED_BAD"
+  env CARGO_BIN="$REAL_CARGO" CARGO_DENY_BIN="$MOCK_BIN/cargo-deny" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_RUST_WS_NESTED_BAD"
+
+# 4j. Root package declaring [workspace] requires --workspace in cargo-deny 0.22.1 to audit member crates
+LIC_RUST_ROOT_PKG_WS_BAD="$TMP_DIR/lic-rust-root-pkg-ws-bad"
+mkdir -p "$LIC_RUST_ROOT_PKG_WS_BAD/native/root-pkg/src"
+printf 'pub fn root_stub() {}\n' > "$LIC_RUST_ROOT_PKG_WS_BAD/native/root-pkg/src/lib.rs"
+cat > "$LIC_RUST_ROOT_PKG_WS_BAD/native/root-pkg/Cargo.toml" <<'EOF'
+[package]
+name = "root-pkg"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace]
+members = ["member-bad"]
+EOF
+create_minimal_crate "$LIC_RUST_ROOT_PKG_WS_BAD/native/root-pkg/member-bad" "member-bad" "GPL-3.0-only"
+run_expect_fail "licenses: root package declaring [workspace] checks all members via cargo-deny --workspace" \
+  env CARGO_BIN="$REAL_CARGO" CARGO_DENY_BIN="$MOCK_BIN/cargo-deny" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_RUST_ROOT_PKG_WS_BAD"
+
+# 4k. Orphan crate inside native/ workspace fails closed via real Cargo in license gate too
+run_expect_fail "licenses: orphan crate inside native/ workspace fails closed with real Cargo" \
+  env CARGO_BIN="$REAL_CARGO" CARGO_DENY_BIN="$MOCK_BIN/cargo-deny" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$RUST_WS_ORPHAN"
 
 echo "=== Summary: passed=$PASS_COUNT failed=$FAIL_COUNT ==="
 if [ "$FAIL_COUNT" -gt 0 ]; then

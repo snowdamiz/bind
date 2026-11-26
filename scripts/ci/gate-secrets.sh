@@ -9,6 +9,7 @@ ROOT="."
 CONFIG=""
 SCAN_GIT=0
 LOG_OPTS=""
+NORMALIZED_LOG_OPTS=""
 REPORT_PATH=""
 
 usage() {
@@ -94,6 +95,7 @@ fi
 validate_git_history_input() {
   local repo="$1"
   local raw_opts="$2"
+  NORMALIZED_LOG_OPTS=""
 
   if [ -z "$raw_opts" ]; then
     if ! git -C "$repo" rev-list --all --max-count=1 >/dev/null 2>&1; then
@@ -111,19 +113,59 @@ validate_git_history_input() {
   esac
 
   local -a opt_args=()
-  read -r -a opt_args <<< "$raw_opts"
+  IFS=$' \t' read -r -a opt_args <<< "$raw_opts"
   if [ "${#opt_args[@]}" -eq 0 ]; then
     echo "FAIL [secret-scan]: --log-opts must not be empty or whitespace-only" >&2
     return 1
   fi
 
   local has_dashdash=0
-  local arg left right
-  for arg in "${opt_args[@]}"; do
+  local idx=0
+  local arg next_arg left right ref
+  while [ "$idx" -lt "${#opt_args[@]}" ]; do
+    arg="${opt_args[$idx]}"
     if [ "$arg" = "--" ]; then
       has_dashdash=1
       break
     fi
+
+    if [[ "$arg" == -* ]]; then
+      case "$arg" in
+        --all|--first-parent|--no-merges|--merges)
+          ;;
+        -n|--max-count)
+          idx=$((idx + 1))
+          if [ "$idx" -ge "${#opt_args[@]}" ]; then
+            echo "FAIL [secret-scan]: --log-opts option '$arg' requires a positive integer argument" >&2
+            return 1
+          fi
+          next_arg="${opt_args[$idx]}"
+          if [[ ! "$next_arg" =~ ^[1-9][0-9]*$ ]]; then
+            echo "FAIL [secret-scan]: --log-opts option '$arg' requires a positive integer, got '$next_arg'" >&2
+            return 1
+          fi
+          ;;
+        --max-count=*|-n*)
+          if [[ ! "$arg" =~ ^(--max-count=|-n)[1-9][0-9]*$ ]]; then
+            echo "FAIL [secret-scan]: --log-opts option '$arg' requires a positive integer" >&2
+            return 1
+          fi
+          ;;
+        --since=*|--after=*|--until=*|--before=*)
+          if [ -z "${arg#*=}" ]; then
+            echo "FAIL [secret-scan]: --log-opts option '$arg' requires a value" >&2
+            return 1
+          fi
+          ;;
+        *)
+          echo "FAIL [secret-scan]: disallowed or unsafe git option in --log-opts: '$arg'" >&2
+          return 1
+          ;;
+      esac
+      idx=$((idx + 1))
+      continue
+    fi
+
     if [[ "$arg" == *..* ]]; then
       if [[ "$arg" == *...* ]]; then
         left="${arg%%...*}"
@@ -141,7 +183,15 @@ validate_git_history_input() {
         echo "FAIL [secret-scan]: unknown or non-commit revision in --log-opts range" >&2
         return 1
       fi
+    else
+      ref="${arg#^}"
+      if [ -z "$ref" ] || ! git -C "$repo" rev-parse --verify --quiet "${ref}^{commit}" >/dev/null 2>&1; then
+        echo "FAIL [secret-scan]: unknown or non-commit revision in --log-opts: '$arg'" >&2
+        return 1
+      fi
     fi
+
+    idx=$((idx + 1))
   done
 
   if [ "$has_dashdash" = "1" ]; then
@@ -155,9 +205,13 @@ validate_git_history_input() {
       return 1
     fi
   fi
+
+  # Normalize to single ASCII space delimiters so gitleaks's strings.Split(logOpts, " ")
+  # produces the exact token array validated by git rev-list above.
+  NORMALIZED_LOG_OPTS="$(IFS=' '; printf '%s' "${opt_args[*]}")"
 }
 
-echo "INFO [secret-scan]: using gitleaks $("$GITLEAKS" version) with config $CONFIG"
+echo "INFO [secret-scan]: using gitleaks $(NO_COLOR=1 "$GITLEAKS" version) with config $CONFIG"
 
 common_args=(
   --config "$CONFIG"
@@ -171,7 +225,7 @@ if [ -n "$REPORT_PATH" ]; then
 fi
 
 echo "INFO [secret-scan]: scanning working tree '$ROOT'"
-"$GITLEAKS" dir "${common_args[@]}" "$ROOT"
+NO_COLOR=1 "$GITLEAKS" dir "${common_args[@]}" "$ROOT"
 
 if [ "$SCAN_GIT" = "1" ]; then
   if ! git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -184,21 +238,22 @@ if [ "$SCAN_GIT" = "1" ]; then
   fi
 
   git_args=("${common_args[@]}")
-  if [ -n "$LOG_OPTS" ]; then
-    echo "INFO [secret-scan]: scanning git history ($LOG_OPTS)"
-    git_args+=(--log-opts "$LOG_OPTS")
+  if [ -n "$NORMALIZED_LOG_OPTS" ]; then
+    echo "INFO [secret-scan]: scanning git history ($NORMALIZED_LOG_OPTS)"
+    git_args+=(--log-opts "$NORMALIZED_LOG_OPTS")
   else
     echo "INFO [secret-scan]: scanning full git history"
   fi
 
   gitleaks_err="$(mktemp)"
   trap 'rm -f "${gitleaks_err:-}"' EXIT
-  if ! "$GITLEAKS" git "${git_args[@]}" "$ROOT" 2>"$gitleaks_err"; then
+  if ! NO_COLOR=1 "$GITLEAKS" git "${git_args[@]}" "$ROOT" 2>"$gitleaks_err"; then
     cat "$gitleaks_err" >&2
     exit 1
   fi
   cat "$gitleaks_err" >&2
-  if grep -qE 'ERR[[:space:]]+(\[git\]|error=)' "$gitleaks_err"; then
+  # Defensively strip ANSI CSI sequences in addition to NO_COLOR=1 before checking for git errors.
+  if LC_ALL=C sed $'s/\033\\[[0-9;]*[[:alpha:]]//g' "$gitleaks_err" | grep -qE '(^|[[:space:]])ERR[[:space:]]+(\[git\]|error=)'; then
     echo "FAIL [secret-scan]: gitleaks reported git errors while scanning history" >&2
     exit 1
   fi
