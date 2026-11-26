@@ -1,0 +1,115 @@
+{
+  "Mode": "controls",
+  "StartedUTC": "2026-11-26T20:27:43.78476Z",
+  "Host": "darwin/arm64",
+  "Go": "go1.26.4",
+  "CorpusSizes": [
+    87045,
+    87049,
+    87049,
+    87041,
+    87053,
+    87045,
+    87053,
+    87049,
+    87049,
+    87053,
+    87049,
+    87049,
+    87045,
+    87049,
+    87049,
+    87045
+  ],
+  "Controls": [
+    {
+      "Name": "missing gzip encoding",
+      "Requests": 1,
+      "ExpectedStatus": 415,
+      "Statuses": {
+        "415": 1
+      }
+    },
+    {
+      "Name": "wire body too short",
+      "Requests": 1,
+      "ExpectedStatus": 400,
+      "Statuses": {
+        "400": 1
+      }
+    },
+    {
+      "Name": "wire body too long",
+      "Requests": 1,
+      "ExpectedStatus": 413,
+      "Statuses": {
+        "413": 1
+      }
+    },
+    {
+      "Name": "invalid gzip CRC",
+      "Requests": 1,
+      "ExpectedStatus": 400,
+      "Statuses": {
+        "400": 1
+      }
+    },
+    {
+      "Name": "invalid JSON",
+      "Requests": 1,
+      "ExpectedStatus": 400,
+      "Statuses": {
+        "400": 1
+      }
+    },
+    {
+      "Name": "decoded size limit",
+      "Requests": 1,
+      "ExpectedStatus": 413,
+      "Statuses": {
+        "413": 1
+      }
+    },
+    {
+      "Name": "timer",
+      "Requests": 1,
+      "ExpectedStatus": 200,
+      "Statuses": {
+        "200": 1
+      },
+      "Flushes": {
+        "timer": 1
+      },
+      "PeakHeld": 1
+    },
+    {
+      "Name": "bytes",
+      "Requests": 92,
+      "ExpectedStatus": 200,
+      "Statuses": {
+        "200": 92
+      },
+      "Error": "expected only bytes flushes, got map[timer:6]",
+      "Flushes": {
+        "timer": 6
+      },
+      "PeakHeld": 27
+    },
+    {
+      "Name": "held",
+      "Requests": 350,
+      "ExpectedStatus": 200,
+      "Statuses": {
+        "0": 129,
+        "200": 221
+      },
+      "Error": "transport: Post \"http://127.0.0.1:53571/grouped/4\": dial tcp 127.0.0.1:53571: connect: connection reset by peer",
+      "Flushes": {
+        "timer": 37
+      },
+      "PeakHeld": 82
+    }
+  ],
+  "HighestGroupedRateWithoutRefusal": 0,
+  "Pass": false
+}
