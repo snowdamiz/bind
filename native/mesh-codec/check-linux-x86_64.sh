@@ -10,4 +10,4 @@ package_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 meshc=${MESHC:-meshc}
 "$meshc" --version
 "$package_dir/build-native.sh" x86_64-unknown-linux-gnu
-exec "$meshc" test "$package_dir/tests/codec.test.mpl"
+exec "$meshc" test "$package_dir/tests"
