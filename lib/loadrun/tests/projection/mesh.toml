@@ -9,4 +9,7 @@ bind-loadrun = { path = "../.." }
 bind-loadwrite = { path = "../../../loadwrite" }
 bind-parser = { path = "../../../parser" }
 bind-record = { path = "../../../record" }
+bind-registry-matcher-actor = { path = "../../../registry/matcher_actor" }
+bind-registry-snapshot = { path = "../../../registry/snapshot" }
+bind-resolution = { path = "../../../registry/resolution" }
 bind-segment = { path = "../../../segment" }

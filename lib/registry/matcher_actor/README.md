@@ -1,8 +1,9 @@
 # Per-project registry matcher actors
 
-Create one `ProjectMatcher.start_registry()` per shard process. For each
-authenticated project, pass the loader pool, project ID, and
-`PublishedMatcher.compile_routes` to `ProjectMatcher.start` with that registry.
+Create one `ProjectMatcher.start_registry()` per shard process. For hosted
+projection, pass the loader pool, project ID, and `PublishedMatcher.compile_bundle`
+to `ProjectMatcher.start_published` with that registry. Route-only callers can
+pass `PublishedMatcher.compile_routes` to `ProjectMatcher.start`.
 Each worker polls the global clock one second after its previous attempt
 completes. SQL and compilation run in the project workers. Readers acquire
 ready bundles from the registry's view service during a refresh. Stop the
@@ -16,8 +17,10 @@ bundle at the saved pin, including after a restart. It leaves the current view
 alone. `PinnedMatcher.key` identifies the selected project publication when one
 exists. `routes.as_of_snapshot` is the global pin used by `Resolve.plan_route`.
 When only the global pin advances, the worker passes its project key to
-`RegistrySnapshot.read_at` and reuses the compiled indexes if PostgreSQL reports
-`Unchanged`.
+`RegistrySnapshot.read_at` and reuses the compiled publication if PostgreSQL
+reports `Unchanged`. `PinnedMatcher.published` retains the compiled publication
+for projection. Its route indexes identify the publication version in
+`PinnedMatcher.key`.
 
 ## Published bundle compiler
 
@@ -34,8 +37,8 @@ compiled Mesh parser, status, `valid_from_commit`, and ordered storage fields.
 The source and compiled parser preserve the parser's PII declaration. The
 storage fields carry the registry's PII classification at publication, which can
 differ. An event name can change between specs for the same stable event ID.
-The actor callback publishes the routing indexes. The full artifact is available
-for a future loader integration.
+The actor makes the indexes and parser metadata available together when the
+publication is ready. [Hosted projection](../../loadrun/README.md)
 
 The compiler reads the Publisher's Storage v1 envelope. It requires one
 storage entry for each spec in the same position, with matching template,

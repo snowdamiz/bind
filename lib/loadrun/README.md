@@ -1,19 +1,20 @@
 # Hosted event projection
 
-Call `EventProjection.bind_projection_bundle(project_id, as_of_snapshot, body)
--> ProjectionBundle!String` with the project and global load-unit pin used
-for `RegistrySnapshot.read_at`, and the body returned by `Published`.
-`as_of_snapshot` is the global read pin, which can be later than the
-publication's `BundleKey.version`. The binder compiles the exact stored spec
-sources and checks their Storage v1 entries at the same array indices. A
-legacy specs-only bundle requires a separate integration decision.
+Start the project matcher with `ProjectMatcher.start_published` and
+`PublishedMatcher.compile_bundle`. Acquire each project's matcher with
+`ProjectMatcher.pin` at the load unit's durable global registry pin. Hold the
+result for the life of the unit, including retries. The actor validates Storage
+v1 from `RegistrySnapshot.read_at` and keeps the compiled parsers alongside the
+routing indexes. `bundle.key` identifies the project publication and
+`bundle.routes.as_of_snapshot` identifies the global unit pin.
 
-After routing selects an exact hosted parser, call
+Pass `bundle.routes` to `Resolve.plan_route`. For a hosted template, use the
+pinned publication to select the parser version from the caller's release
+authority. Then call
 `project_hosted_defaults(bundle, pinned_snapshot, template_storage_id, version,
-record, context) -> HostedProjection!String`. The template ID is the positive
-PostgreSQL storage ID and the version is the selected published parser version.
-The caller supplies the route, the stage-2-scrubbed record and a parser
-context that stays fixed for replay of the unit.
+record, context) -> HostedProjection!String` with the same `PinnedMatcher`.
+Supply the stage-2-scrubbed record and a parser context that stays fixed for
+replay of the unit.
 
 | Result | Load-unit callback |
 | --- | --- |
@@ -25,9 +26,9 @@ context that stays fixed for replay of the unit.
 Call this component only for projects whose field policy uses the defaults.
 Storage v1 `fields[].pii` supplies the effective class. A non-`none` class,
 including `pseudonymous_id`, requires a separate stage-3-aware path.
-The parser compiles the immutable spec as published and uses its original
-explicit transforms, including the historical class as the default label
-of an explicit `hash`. Supply the authorized project's two hash keys in
+Projection runs the compiled spec from the same publication. The spec retains
+its original explicit transforms, including the historical class as the
+default label of an explicit `hash`. Supply the authorized project's two hash keys in
 `ParserContext.hash_keys` for a spec with that transform. Missing keys fail
 preparation before serialization.
 `RequiresStage3` contains no log or event payload. To admit protected routes,
@@ -49,17 +50,18 @@ and event generation when producing the final JSONEachRow stream.
 ## Verify
 
 Build the native codec for the pinned Mesh toolchain, then run the fixture
-against disposable ClickHouse 26.3.72.6.
+with disposable PostgreSQL 17 and ClickHouse 26.3.72.6.
 
 ```sh
 native/mesh-codec/build-native.sh
-MESHC_BIN=/path/to/meshc python3 -B lib/loadrun/tests/verify_projection.py
+PG_BINDIR=/path/to/postgresql@17/bin MESHC_BIN=/path/to/meshc \
+  python3 -B lib/loadrun/tests/verify_projection.py
 ```
 
-The fixture compiles the real parser at optimization level 0, projects a
-segment against Storage v1 fixture data, and passes the planned rows to the
-existing writer formatter. It applies the repository's canonical DDL and
-checks the typed SELECT against the expectations embedded in the spec. The
-elapsed times cover compilation, local projection controls and disposable
-ClickHouse startup and SQL. Production parser qualification still depends on
-the compiler and replay gates documented in the [parser README](../parser/README.md).
+The fixture builds at optimization level 0. It checks projection and replay
+against Storage v1 controls, including malformed metadata and explicit hashes.
+It also publishes a byte-exact SDK spec, reads it at a later global pin, and
+selects its route with the live project matcher. Both cases send the planned
+rows through the existing writer formatter and check typed values in the
+canonical ClickHouse tables. A later publication changes the SDK field's PII
+class and blocks projection. Replay at the saved pin produces identical rows.

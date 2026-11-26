@@ -1,25 +1,70 @@
-from EventProjection import HostedProjection, bind_projection_bundle, project_hosted_defaults
+from EventProjection import HostedProjection, project_hosted_defaults
 from LoadMeta import StreamKey
 from LoadPlan import (
   LoadTable, PartRow, PinnedSegment, Projection, UnitPin,
   bind_inputs, bind_selection, plan_unit, read_segment, rec_seq
 )
 from ParserRuntime.Transform import ParserContext, default_context
+from ProjectMatcher import PinnedMatcher, ProjectMatcher, pin, read_status, start_published, start_registry, stop
+from PublishedMatcher import compile_bundle
 from RawLog import project_raw_log
 from Record import decode_segment_record
 from RecordJson import JsonValue
+from RegistrySnapshot import BundleKey
+from Resolve import RoutePlan, plan_route
 from Segment import SegmentBatch, encode_segment
 from WriteReplica import insert_body
 
+fn await_ready(matcher :: ProjectMatcher, global_pin :: Int, deadline :: Int) -> PinnedMatcher!String do
+  let status = read_status(matcher)?
+  case status.failure do
+    Some(failure) -> return Err(failure.reason)
+    None -> ()
+  end
+  case status.ready do
+    Some(ready) when ready.routes.as_of_snapshot >= global_pin -> pin(matcher, global_pin)
+    _ ->
+      if Monotonic.now_nanos() >= deadline do
+        return Err("fixture matcher did not reach the global pin")
+      end
+      Timer.sleep(10)
+      await_ready(matcher, global_pin, deadline)
+  end
+end
+
+fn pin_publication(url :: String, project :: Int, global_pin :: Int) -> PinnedMatcher!String do
+  let pool = Pool.open(url, 1, 2, 1000)?
+  let result = case start_published(start_registry(), pool, project, compile_bundle) do
+    Ok(matcher) ->
+      let ready = await_ready(matcher, global_pin, Monotonic.now_nanos() + 5_000_000_000)
+      let stopped = stop(matcher)
+      case ready do
+        Ok(bundle) -> Result.map(stopped, fn _ -> bundle end)
+        Err(reason) -> Err(reason)
+      end
+    Err(reason) -> Err(reason)
+  end
+  Pool.close(pool)
+  result
+end
+
 fn exercise(args :: List<String>) -> Unit!String do
-  let bundle_text = File.read(List.get(args, 1))?
   let record = decode_segment_record(File.read(List.get(args, 2))?)?
   let output = List.get(args, 3)
   let version = Option.ok_or(String.to_int(List.get(args, 4)), "fixture version")?
-  let project = 4294967295
-  let pin_version = 713
   let bundle_pin = Option.ok_or(String.to_int(List.get(args, 5)), "fixture pin")?
-  let bundle = bind_projection_bundle(project, bundle_pin, bundle_text)?
+  let url = Env.get("BIND_REGISTRY_TEST_LOADER_PG", "")
+  let pin_version = if url == "" do 713 else bundle_pin end
+  let bundle = if url == "" do
+    let key = BundleKey { project_id: 4294967295, version: 701 }
+    let published = compile_bundle(key, File.read(List.get(args, 1))?)?
+    Ok(PinnedMatcher {
+      key: Some(key), routes: %{published.routes | as_of_snapshot: bundle_pin}, published: Some(published)
+    })
+  else
+    pin_publication(url, record.project_id, bundle_pin)
+  end
+  let bundle = bundle?
   let ordinal = 1099511627775
   let batch = SegmentBatch { project_id: record.project_id, batch_id: "fixture", records: [record] }
   let wire = encode_segment(record.ts, false, [batch], [])?
@@ -48,7 +93,15 @@ fn exercise(args :: List<String>) -> Unit!String do
     default_context()
   end
   let plan = plan_unit(selected, fn(snapshot, _ordinal, _index, row) do
-    case project_hosted_defaults(bundle, snapshot, 9007199254740993, version, row, context)? do
+    let template = if url == "" do
+      9007199254740993
+    else
+      case plan_route(bundle.routes, snapshot, row, context) do
+        Ok(SdkTemplateHit(id)) -> id
+        _ -> return Err("fixture did not select the published SDK route")
+      end
+    end
+    case project_hosted_defaults(bundle, snapshot, template, version, row, context)? do
       HostedMatch(projection) -> Ok(projection)
       HostedMiss -> project_raw_log(row)
       RequiresStage3 -> Err("requires stage 3")
