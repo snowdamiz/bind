@@ -36,3 +36,4 @@ The hosted Linux x86-64 build uploaded the pinned compiler and runtime archives.
 ## P2 conformance checks
 
 - The Mesh SQL compiler ran against ClickHouse 26.3.72.6 with 422 shared vectors and six focused cases. It matched all 400 supported cases and returned `unsupported_json_hole` for the 28 specified refusals. [SQL compiler gate](../../lib/parser_sql/README.md) · [Shared vectors](https://github.com/snowdamiz/bind-oss/pull/5)
+- The Mesh parser's default build passed all 422 shared vectors, 15 focused tests, and a separate package consumer. The `--opt-level 2` build differed on three suites. Optimized execution remains open. [Mesh parser checks](../../lib/parser/README.md)
