@@ -38,6 +38,7 @@ fn serve() -> Unit!String do
     Repo.transaction(pool, fn(conn :: borrow PgConn) do fixture_session(conn, identity, cookie) end)
   end
   let allow_confirmation = fn(request :: Request) do
+    let _ = Pool.execute(pool, "INSERT INTO public.fixture_confirmation_checks DEFAULT VALUES", [])?
     Ok(Request.header(request, "X-Fixture-Rate-Limit") != Some("deny"))
   end
   let prune = fn(_request :: Request) do
@@ -47,7 +48,7 @@ fn serve() -> Unit!String do
     end
   end
   let router = register_github_oauth_routes(HTTP.router(), pool, config, allow_confirmation, issue_session)
-    |> HTTP.on_get("/__fixture/prune", prune)
+    |> HTTP.on_post("/__fixture/prune", prune)
   Process.install_shutdown_signals()
   HTTP.serve_tls(router, Env.get_int("BIND_OAUTH_TEST_API_PORT", 8443),
     Env.get("BIND_OAUTH_TEST_CERT", ""),

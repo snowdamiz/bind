@@ -1,5 +1,6 @@
 from GithubProvider import GithubOAuth, VerifiedGithubIdentity, authorization_url, fetch_github_identity
-from OauthForm import decode_query, local_return_path
+from OauthForm import decode_query, encode_component, local_return_path
+from Session import allow_browser_mutation
 
 # Resolve the verified identity with GithubIdentity.resolve_github_user and
 # issue or rotate the session in one transaction. Return the cookie after commit.
@@ -13,8 +14,16 @@ fn cookie_prefix() -> String do
   "__Host-bind_github_oauth="
 end
 
+fn valid_credential(value :: String) -> Bool do
+  Regex.is_match(~r/^[a-f0-9]{64}$/, value)
+end
+
+fn valid_code(value :: String) -> Bool do
+  Regex.is_match(~r/^[!-~]{1,1024}$/, value)
+end
+
 fn token_hash(token :: String) -> String!String do
-  if !Regex.is_match(~r/^[a-f0-9]{64}$/, token) do
+  if !valid_credential(token) do
     return Err("invalid OAuth credential")
   end
   Ok(Crypto.sha256_hex(Bytes.from_hex(token)?))
@@ -39,11 +48,18 @@ fn query_field(request :: Request, key :: String) -> String!String do
   end
 end
 
-fn return_path(request :: Request) -> String do
-  case query_field(request, "return_to") do
-    Ok(path) -> local_return_path(path)
-    Err(_) -> "/"
-  end
+fn json_string(body :: Json, key :: String) -> String!String do
+  Json.as_string(Json.object_get(body, key)?)
+end
+
+fn start_return_path(request :: Request) -> String!String do
+  let body = Json.parse(Request.body(request))?
+  Ok(local_return_path(json_string(body, "return_to")?))
+end
+
+fn allowed_post(request :: Request, app_origin :: String) -> Bool do
+  allow_browser_mutation(app_origin, Request.header(request, "Origin"),
+    Request.header(request, "Content-Type"))
 end
 
 fn random_credential() -> Bytes!String do
@@ -88,11 +104,13 @@ fn headers() -> Map<String, String> do
   %{"Cache-Control" => "no-store", "Referrer-Policy" => "no-referrer"}
 end
 
-fn redirect(location :: String, cookie :: String) -> Response do
-  let response_headers = headers()
-    |> Map.put("Location", location)
-    |> Map.put("Set-Cookie", cookie)
+fn redirect(location :: String) -> Response do
+  let response_headers = Map.put(headers(), "Location", location)
   HTTP.response_with_headers(303, "", response_headers)
+end
+
+fn success(body :: String, cookie :: String) -> Response do
+  HTTP.response_with_headers(200, body, Map.put(headers(), "Set-Cookie", cookie))
 end
 
 fn error_response(status :: Int, code :: String, message :: String, fix :: String) -> Response do
@@ -103,16 +121,29 @@ fn unavailable() -> Response do
   error_response(503, "sign_in_unavailable", "GitHub sign-in is unavailable.", "Try again in a moment.")
 end
 
-fn invalid_callback() -> Response do
+fn invalid_sign_in() -> Response do
   error_response(400, "github_oauth_invalid", "This GitHub sign-in request is invalid or expired.",
     "Start again in the same browser.")
 end
 
+fn rejected_request() -> Response do
+  error_response(403, "request_rejected", "This GitHub sign-in request was rejected.",
+    "Start again from the Bind app.")
+end
+
 fn start(pool :: PoolHandle, config :: GithubOAuth, request :: Request) -> Response do
-  case create_state(pool, return_path(request)) do
+  if !allowed_post(request, config.app_origin) do
+    return rejected_request()
+  end
+  let path = case start_return_path(request) do
+    Ok(path) -> path
+    Err(_) -> return error_response(400, "invalid_request", "A return path is required.",
+      "Send return_to as a JSON string.")
+  end
+  case create_state(pool, path) do
     Ok((state, browser)) ->
       let cookie = "#{cookie_prefix()}#{browser}; Max-Age=600; Path=/; Secure; HttpOnly; SameSite=Lax"
-      redirect(authorization_url(config, state, browser), cookie)
+      success(json { authorization_url: authorization_url(config, state, browser) }, cookie)
     Err(_) -> unavailable()
   end
 end
@@ -126,33 +157,41 @@ fn complete_sign_in(config :: GithubOAuth, issue_session :: IssueGithubSession,
         "Verify your primary email in GitHub and try again.")
     Ok(Some(identity)) ->
       case issue_session(identity, cookie) do
-        Ok(session_cookie) -> redirect(config.app_origin <> path, session_cookie)
+        Ok(session_cookie) -> success(json { return_to: local_return_path(path) }, session_cookie)
         Err(_) -> unavailable()
       end
   end
 end
 
-fn callback_credentials(request :: Request, cookie :: Option<String>) -> (String, String, String)!String do
-  let state_hash = token_hash(query_field(request, "state")?)?
-  let verifier = browser_credential(cookie)?
-  Ok((state_hash, token_hash(verifier)?, verifier))
+fn callback(app_origin :: String, request :: Request) -> Response do
+  case (Request.query(request, "error"), query_field(request, "code"), query_field(request, "state")) do
+    (None, Ok(code), Ok(state)) when valid_code(code) && valid_credential(state) ->
+      redirect(app_origin <> "/login/github/confirm#code=#{encode_component(code)}&state=#{state}")
+    _ -> invalid_sign_in()
+  end
 end
 
-fn callback(pool :: PoolHandle, config :: GithubOAuth, issue_session :: IssueGithubSession,
+fn confirmation_credentials(request :: Request, cookie :: Option<String>) -> (String, String, String, String)!String do
+  let body = Json.parse(Request.body(request))?
+  let code = json_string(body, "code")?
+  if !valid_code(code) do
+    return Err("invalid OAuth code")
+  end
+  let state_hash = token_hash(json_string(body, "state")?)?
+  let verifier = browser_credential(cookie)?
+  Ok((state_hash, token_hash(verifier)?, code, verifier))
+end
+
+fn confirm(pool :: PoolHandle, config :: GithubOAuth, issue_session :: IssueGithubSession,
   request :: Request) -> Response do
   let cookie = Request.header(request, "Cookie")
-  case callback_credentials(request, cookie) do
-    Err(_) -> invalid_callback()
-    Ok((state_hash, browser_hash, verifier)) ->
+  case confirmation_credentials(request, cookie) do
+    Err(_) -> invalid_sign_in()
+    Ok((state_hash, browser_hash, code, verifier)) ->
       case consume_state(pool, state_hash, browser_hash) do
         Err(_) -> unavailable()
-        Ok(None) -> invalid_callback()
-        Ok(Some(path)) ->
-          case (Request.query(request, "error"), query_field(request, "code")) do
-            (None, Ok(code)) when Regex.is_match(~r/^[!-~]{1,1024}$/, code) ->
-              complete_sign_in(config, issue_session, cookie, path, code, verifier)
-            _ -> invalid_callback()
-          end
+        Ok(None) -> invalid_sign_in()
+        Ok(Some(path)) -> complete_sign_in(config, issue_session, cookie, path, code, verifier)
       end
   end
 end
@@ -160,14 +199,20 @@ end
 pub fn register_github_oauth_routes(router :: Router, pool :: PoolHandle, config :: GithubOAuth,
   allow_confirmation :: AllowGithubConfirmation, issue_session :: IssueGithubSession) -> Router do
   let start_handler = fn(request :: Request) -> start(pool, config, request) end
-  let callback_handler = fn(request :: Request) do
+  let app_origin = config.app_origin
+  let callback_handler = fn(request :: Request) -> callback(app_origin, request) end
+  let confirm_handler = fn(request :: Request) do
+    if !allowed_post(request, app_origin) do
+      return rejected_request()
+    end
     case allow_confirmation(request) do
-      Ok(true) -> callback(pool, config, issue_session, request)
+      Ok(true) -> confirm(pool, config, issue_session, request)
       Ok(false) -> error_response(429, "sign_in_rate_limited", "Too many sign-in attempts.", "Try again later.")
       Err(_) -> unavailable()
     end
   end
   router
-    |> HTTP.on_get("/v1/auth/github/start", start_handler)
+    |> HTTP.on_post("/v1/auth/github/start", start_handler)
     |> HTTP.on_get("/v1/auth/github/callback", callback_handler)
+    |> HTTP.on_post("/v1/auth/github/confirm", confirm_handler)
 end
