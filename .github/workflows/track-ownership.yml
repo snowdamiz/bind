@@ -1,0 +1,43 @@
+name: Track Ownership
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - labeled
+      - unlabeled
+      - ready_for_review
+  workflow_dispatch:
+
+concurrency:
+  group: track-ownership-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  track-ownership:
+    name: Track ownership gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify AGENTS.md exists
+        run: test -s AGENTS.md
+
+      - name: Run track ownership gate self-tests
+        run: node --test scripts/check-track-ownership.test.mjs
+
+      - name: Check pull request track ownership
+        if: github.event_name == 'pull_request'
+        run: |
+          node scripts/check-track-ownership.mjs \
+            --event-path "$GITHUB_EVENT_PATH" \
+            --event-name "$GITHUB_EVENT_NAME"
