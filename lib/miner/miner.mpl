@@ -33,6 +33,32 @@ pub fn cluster_count(miner :: Miner) -> Int do
   Map.size(miner.entries)
 end
 
+## Restore a persisted pattern in creation order. Drain breaks tied scores by cluster ID.
+pub fn restore_cluster(miner :: Miner,
+  scope :: String,
+  branch :: String,
+  tokens :: List<Token>) -> Miner do
+  let id = miner.observation + 1
+  let root = "#{List.length(tokens)}:#{scope}"
+  let branches = branches_at(miner, root)
+  let ids = if Map.has_key(branches, branch) do
+    Map.get(branches, branch)
+  else
+    []
+  end
+  let cluster = Cluster { id: id, count: 1, first_seen_ns: 0, tokens: tokens, samples: [] }
+  let entry = Entry { cluster: cluster, root: root, branch: branch, last_observation: id }
+  Miner {
+    branches: Map.put(miner.branches, root, Map.put(branches, branch, List.append(ids, id))),
+    entries: Map.put(miner.entries, id, entry),
+    observation: id
+  }
+end
+
+pub fn cluster_branch(miner :: Miner, cluster :: Cluster) -> String do
+  Map.get(miner.entries, cluster.id).branch
+end
+
 fn branches_at(miner :: Miner, root :: String) -> Map<String, List<Int>> do
   if Map.has_key(miner.branches, root) do
     Map.get(miner.branches, root)
@@ -159,7 +185,6 @@ fn create_cluster(miner :: Miner,
   tokens :: List<Token>,
   body :: String,
   seen_ns :: Int) -> (Miner, Cluster) do
-  let miner = evict_oldest(miner)
   let branches = branches_at(miner, root)
   # Reserve one of the 32 children for Drain's fallback route.
   let branch = if Map.has_key(branches, preferred) || Map.size(Map.delete(branches, "*")) < 31 do
@@ -189,7 +214,8 @@ fn observe_tokens(miner :: Miner,
   scope :: String,
   body :: String,
   seen_ns :: Int,
-  tokens :: List<Token>) -> (Miner, Cluster) do
+  tokens :: List<Token>,
+  retain_all :: Bool) -> (Miner, Cluster) do
   let root = "#{List.length(tokens)}:#{scope}"
   let branches = branches_at(miner, root)
   let preferred = first_branch(tokens)
@@ -204,7 +230,13 @@ fn observe_tokens(miner :: Miner,
     []
   end
   case best_match(miner, ids, tokens) do
-    None -> create_cluster(miner, root, preferred, tokens, body, seen_ns)
+    None ->
+      let retained = if retain_all do
+        miner
+      else
+        evict_oldest(miner)
+      end
+      create_cluster(retained, root, preferred, tokens, body, seen_ns)
     Some(entry) ->
       let previous = entry.cluster
       let cluster = Cluster {
@@ -229,6 +261,18 @@ fn observe_tokens(miner :: Miner,
   end
 end
 
+## The registry owns restored patterns and their lifetime. Keep them eligible for matching.
+pub fn observe_restored(miner :: Miner,
+  scope :: String,
+  tokens :: List<Token>) -> (Miner, Cluster) do
+  let next = Miner {
+    branches: miner.branches,
+    entries: miner.entries,
+    observation: miner.observation + 1
+  }
+  observe_tokens(next, scope, "", 0, tokens, true)
+end
+
 # Scope lets a caller keep formatter envelopes separate within the same capacity.
 # Pass scrubbed text and its arrival time. Oversized inputs are singletons with no retained state.
 pub fn observe(miner :: Miner,
@@ -246,7 +290,7 @@ pub fn observe(miner :: Miner,
     None
   end
   case masked do
-    Some(tokens) -> observe_tokens(next, scope, body, seen_ns, tokens)
+    Some(tokens) -> observe_tokens(next, scope, body, seen_ns, tokens, false)
     None -> (next,
       Cluster {
         id: next.observation,

@@ -1,0 +1,6 @@
+[package]
+name = "bind-shape-cluster-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-registry-cluster = { path = "../.." }
