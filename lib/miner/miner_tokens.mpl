@@ -1,0 +1,200 @@
+from Redact.Lexer import Input, alpha, byte, digit, input, quote_end, run, text
+from Redact.Personal import ip
+
+pub type TokenKind do
+  Literal
+  Number
+  Uuid
+  Hex
+  Ip
+  Time
+  Quoted
+  JsonValue
+  Wildcard
+end deriving(Eq)
+
+pub struct Token do
+  kind :: TokenKind
+  text :: String
+  space_before :: Bool
+end
+
+pub fn max_body_bytes() -> Int do
+  4096
+end
+
+fn fragment(source :: Input, start :: Int, stop :: Int) -> String do
+  case text(source, start, stop) do
+    Ok(value) -> value
+    Err(_) -> ""
+  end
+end
+
+fn space(c :: Int) -> Bool do
+  c == 32 || (c >= 9 && c <= 13)
+end
+
+fn separator(c :: Int) -> Bool do
+  c == 61 || c == 44
+end
+
+fn word_end(source :: Input, at :: Int) -> Int do
+  let c = byte(source, at)
+  if at == source.size || space(c) || separator(c) do
+    return at
+  end
+  if c == 58 && (at + 1 == source.size || space(byte(source, at + 1))) do
+    return at
+  end
+  word_end(source, at + 1)
+end
+
+fn token(kind :: TokenKind, value :: String, gap :: Bool) -> Token do
+  Token { kind: kind, text: value, space_before: gap }
+end
+
+fn closing(c :: Int) -> Int do
+  case c do
+    91 -> 93
+    123 -> 125
+    _ -> -1
+  end
+end
+
+fn container_end(source :: Input, at :: Int, expected :: Int, outer :: List<Int>) -> Int do
+  if at == source.size do
+    return -1
+  end
+  let c = byte(source, at)
+  if c == expected do
+    if List.length(outer) == 0 do
+      return at + 1
+    end
+    return container_end(source, at + 1, List.head(outer), List.tail(outer))
+  end
+  if c == 93 || c == 125 do
+    return -1
+  end
+  if closing(c) >= 0 do
+    if List.length(outer) == 32 do
+      return -1
+    end
+    return container_end(source, at + 1, closing(c), [expected] ++ outer)
+  end
+  if c == 34 do
+    let stop = quote_end(source, at + 1, c)
+    if stop == source.size do
+      return -1
+    end
+    return container_end(source, stop + 1, expected, outer)
+  end
+  container_end(source, at + 1, expected, outer)
+end
+
+fn json_end(source :: Input, at :: Int) -> Int do
+  let stop = container_end(source, at + 1, closing(byte(source, at)), [])
+  if stop > at do
+    case Json.parse(fragment(source, at, stop)) do
+      Ok(_) -> stop
+      Err(_) -> at
+    end
+  else
+    at
+  end
+end
+
+# Longer forms precede numeric and IP recognition so one value occupies one token.
+fn timestamp_end(source :: Input, at :: Int) -> Int do
+  let c = byte(source, at)
+  let second = byte(source, at + 1)
+  let third = byte(source, at + 2)
+  if !(digit(c) && digit(second) || alpha(c) && alpha(second) && alpha(third)) do
+    return at
+  end
+  let stop = if at + 64 < source.size do at + 64 else source.size end
+  let sample = fragment(source, at, run(source, stop, fn b -> b >= 128 && b <= 191 end))
+  let pattern = ~r/\A(\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) {1,2}\d{1,2} \d{2}:\d{2}:\d{2}|\d{1,2}\/[A-Z][a-z]{2}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})(?:\z|[\s,;:\]\)}])/
+  case Regex.captures(pattern, sample) do
+    Some(parts) -> at + String.length(List.get(parts, 1))
+    None -> at
+  end
+end
+
+fn ordinary(source :: Input, at :: Int, gap :: Bool) -> (Token, Int) do
+  let end_of_word = word_end(source, at)
+  let stop = if end_of_word == at do at + 1 else end_of_word end
+  let value = fragment(source, at, stop)
+  if Regex.is_match(~r/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i, value) do
+    return (token(Uuid, "", gap), stop)
+  end
+  if Regex.is_match(~r/\A(?:0x[0-9a-f]+|[0-9a-f]{8,})\z/i, value)
+     && !Regex.is_match(~r/\A\d+\z/, value) do
+    return (token(Hex, "", gap), stop)
+  end
+  if Regex.is_match(~r/\A[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\z/, value) do
+    return (token(Number, "", gap), stop)
+  end
+  case Regex.captures(~r/\A([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?:ns|us|µs|ms|s|m|h|B|KB|MB|GB|KiB|MiB|GiB|%)\z/,
+    value) do
+    Some(parts) -> (token(Number, "", gap), at + String.length(List.get(parts, 1)))
+    None -> (token(Literal, value, gap), stop)
+  end
+end
+
+fn next_token(source :: Input, at :: Int, gap :: Bool) -> (Token, Int) do
+  let c = byte(source, at)
+  if c == 34 || c == 39 do
+    let stop = quote_end(source, at + 1, c)
+    if stop < source.size do
+      return (token(Quoted, "", gap), stop + 1)
+    end
+  end
+  if closing(c) >= 0 do
+    let stop = json_end(source, at)
+    if stop > at do
+      return (token(JsonValue, "", gap), stop)
+    end
+  end
+  let timestamp = timestamp_end(source, at)
+  if timestamp > at do
+    return (token(Time, "", gap), timestamp)
+  end
+  if digit(c) || c == 58 || alpha(c) do
+    let address = ip(source, at)
+    if address > at do
+      return (token(Ip, "", gap), address)
+    end
+  end
+  ordinary(source, at, gap)
+end
+
+fn scan(source :: Input, at :: Int, reversed :: List<Token>) -> Option<List<Token>> do
+  let start = run(source, at, space)
+  if start == source.size do
+    return Some(List.reverse(reversed))
+  end
+  if List.length(reversed) == 128 do
+    return None
+  end
+  let (item, stop) = next_token(source, start, at > 0 && start > at)
+  scan(source, stop, [item] ++ reversed)
+end
+
+pub fn tokenize(body :: String) -> Option<List<Token>> do
+  if Bytes.length(Bytes.from_utf8(body)) > max_body_bytes() do
+    None
+  else
+    scan(input(body), 0, [])
+  end
+end
+
+pub fn render(tokens :: List<Token>) -> String do
+  let parts = for item in tokens do
+    let prefix = if item.space_before do " " else "" end
+    case item.kind do
+      Literal -> prefix <> item.text
+      _ -> prefix <> "<*>"
+    end
+  end
+  String.join(parts, "")
+end

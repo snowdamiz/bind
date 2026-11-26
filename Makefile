@@ -51,4 +51,10 @@ migrate:
 	scripts/migrate
 
 eval-grouping:
+ifeq ($(strip $(MINER_CMD)),)
+	mkdir -p .build
+	"$(MESHC)" build evals/grouping/drain --output .build/bind-drain
+	$(MAKE) -C evals/grouping eval-grouping MINER_CMD=../../.build/bind-drain
+else
 	$(MAKE) -C evals/grouping eval-grouping
+endif
