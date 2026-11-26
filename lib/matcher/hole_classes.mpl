@@ -4,13 +4,11 @@ from ParserRuntime.Address import ip_hole_end
 from ParserRuntime.Cursor import (
   ScanInput,
   byte,
-  digit,
   hex_digit,
-  lower_alpha,
   number_end,
   scan_while
 )
-from ParserRuntime.Scan import token_end
+from ParserRuntime.Scan import token_prefix
 
 pub type HoleClass do
   Uuid
@@ -132,47 +130,9 @@ fn structured_stop(class :: HoleClass, source :: ScanInput, at :: Int) -> Int do
   end
 end
 
-fn lower_hex(c :: Int) -> Bool do
-  digit(c) || (c >= 97 && c <= 102)
-end
-
 pub fn redaction_stop(source :: ScanInput, at :: Int, limit :: Int) -> Int do
-  let stop = token_end(source, at)
-  if stop <= at || stop > limit do
-    return at
-  end
-  let kind_end = scan_while(source, at + 1, stop - 1, fn c -> c != 58 end)
-  let kind = slice_text(source, at + 1, kind_end)
-  let bare = kind_end == stop - 1
-  let valid = case kind do
-    "email" | "phone" ->
-      let start = kind_end + 1
-      let extended = byte(source, start) == 126
-      let tag_start = if extended do
-        start + 1
-      else
-        start
-      end
-      let size = if extended do
-        64
-      else
-        16
-      end
-      bare
-        || (stop - 1 - tag_start == size
-          && scan_while(source, tag_start, stop - 1, lower_hex) == stop - 1)
-    "secret" ->
-      let start = kind_end + 1
-      !bare
-        && lower_alpha(byte(source, start))
-        && scan_while(source,
-          start + 1,
-          stop - 1,
-          fn c -> lower_alpha(c) || digit(c) || c == 95 end) == stop - 1
-    "card" | "us_ssn" | "ip" | "long_digits" | "name" | "address" | "free_text" -> bare
-    _ -> false
-  end
-  if valid do
+  let (stop, _) = token_prefix(source, at)
+  if stop <= limit do
     stop
   else
     at

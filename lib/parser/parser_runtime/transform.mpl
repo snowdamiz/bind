@@ -349,7 +349,7 @@ fn unix_seconds(value :: FieldValue) -> Int!String do
     _ -> return Err("invalid_time")
   end
   case seconds_milliseconds(decimal) do
-    Ok(ms) -> Ok(ms)
+    Ok(ms)
     Err(_) -> Err("invalid_time")
   end
 end
