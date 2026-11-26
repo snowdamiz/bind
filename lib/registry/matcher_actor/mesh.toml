@@ -4,5 +4,8 @@ version = "0.1.0"
 
 [dependencies]
 bind-matcher = { path = "../../matcher" }
+bind-parser = { path = "../../parser" }
+bind-record = { path = "../../record" }
+bind-registry = { path = ".." }
 bind-registry-snapshot = { path = "../snapshot" }
 bind-resolution = { path = "../resolution" }

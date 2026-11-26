@@ -1,15 +1,8 @@
-from HoleClasses import HoleClass
-from Matcher import Step, add_template, empty_trie
-from Parser import compile_spec
 from ParserRuntime.Transform import default_context
 from ParserRuntime.Value import (
   array_property,
-  integer_token,
-  property,
   required,
-  string,
-  string_property,
-  strings
+  string_property
 )
 from ProjectMatcher import (
   PinnedMatcher,
@@ -20,11 +13,11 @@ from ProjectMatcher import (
   read_status,
   stop
 )
+from PublishedMatcher import ReleaseSelection, compile_bundle, compile_routes, select_parser
 from Record import RawRecord, decode_segment_record
-from RecordJson import JsonValue, parse_json_value
-from RegistrySnapshot import BundleKey
-from Resolve import RouteBundle, RoutePlan, SdkTemplate, plan_route
-from RouteKeys import object_shape_signature, sdk_literal_hash
+from RecordJson import parse_json_value
+from RegistrySnapshot import BundleKey, read_at
+from Resolve import RouteBundle, RoutePlan, plan_route
 
 fn mark(name :: String) -> Unit!String do
   File.write(Env.get("BIND_MATCHER_SIGNALS", "") <> "/" <> name, "ready")
@@ -59,71 +52,33 @@ fn wait_signal(name :: String) -> Unit!String do
     "missing signal " <> name)
 end
 
-fn fixture_step(segment :: JsonValue) -> Step!String do
-  case property(segment, "lit") do
-    Some(value) -> Ok(Literal(string(value)?))
-    None ->
-      check(string_property(segment, "class")? == "int", "unsupported fixture hole")?
-      Ok(Wildcard(HoleClass.Integer))
-  end
-end
-
-# This deliberately supports only the three patterns exercised by this fixture.
-fn index_spec(routes :: RouteBundle,
-  raw :: JsonValue,
-  authority :: JsonValue) -> RouteBundle!String do
-  let spec = parse_json_value(string(raw)?)?
-  let _ = compile_spec(spec)?
-  let template_id = string_property(spec, "template")?
-  let id = case property(authority, template_id) do
-    Some(value) -> integer_token(value)?
-    None -> return Err("fixture has no pinned storage ID for " <> template_id)
-  end
-  let pattern = required(spec, "match")?
-  case string_property(pattern, "kind")? do
-    "text" ->
-      let steps = for segment in array_property(pattern, "segments")? do
-        fixture_step(segment)?
-      end
-      Ok(%{routes | prefix: add_template(routes.prefix, id, steps)?})
-    "object" ->
-      let members = for path in strings(array_property(pattern, "shape")?)? do
-        check(!String.contains(path, "."), "unsupported fixture object path")?
-        (path, JsonNull)
-      end
-      let signature = object_shape_signature(members)
-      Ok(%{routes | object_by_signature: Map.put(routes.object_by_signature, signature, id)})
-    "args" ->
-      let literals = strings(array_property(pattern, "strings")?)?
-      let hash = sdk_literal_hash(literals)
-      let candidate = SdkTemplate { template_id: id, strings: literals }
-      Ok(%{routes | sdk_by_hash: Map.put(routes.sdk_by_hash, hash, [candidate])})
-    _ -> Err("unsupported fixture pattern")
-  end
-end
-
-fn compile_fixture(authorities :: JsonValue,
-  key :: BundleKey,
-  body :: String) -> RouteBundle!String do
-  let authority = required(authorities, "#{key.project_id}/#{key.version}")?
-  let specs = array_property(parse_json_value(body)?, "specs")?
-  let routes = RouteBundle {
-    project_id: key.project_id,
-    as_of_snapshot: key.version,
-    edge_by_service: Map.new(),
-    sdk_by_hash: Map.new(),
-    callsites_by_service: Map.new(),
-    object_by_signature: Map.new(),
-    prefix: empty_trie()
-  }
-  let compiled = List.reduce(specs,
-    Ok(routes),
-    fn(result, spec) -> index_spec(result?, spec, authority) end)?
+fn compile_paused(key :: BundleKey, body :: String) -> RouteBundle!String do
+  let routes = compile_routes(key, body)?
   if key.project_id == 1 && key.version == 5 do
     mark("compiling")?
     wait_signal("allow_compile")?
   end
-  Ok(compiled)
+  Ok(routes)
+end
+
+fn body_at(loader :: PoolHandle, project :: Int, pin :: Int) -> (BundleKey, String)!String do
+  let snapshot = read_at(loader, project, pin, None)?
+  case snapshot.bundle do
+    Published(key, body) -> Ok((key, body))
+    _ -> Err("expected persisted publisher bundle")
+  end
+end
+
+fn persisted_id(loader :: PoolHandle, project :: Int, pin :: Int, template :: String) -> Int!String do
+  let (_, body) = body_at(loader, project, pin)?
+  let parsers = array_property(required(parse_json_value(body)?, "storage")?, "parsers")?
+  for parser in parsers do
+    if string_property(parser, "template_id")? == template do
+      return Option.ok_or(String.to_int(string_property(parser, "template_storage_id")?),
+        "invalid persisted template storage ID")
+    end
+  end
+  Err("persisted template is absent")
 end
 
 fn record(project :: Int, payload :: String) -> RawRecord!String do
@@ -135,18 +90,22 @@ end
 
 fn verify_routes(bundle :: PinnedMatcher,
   inputs :: List<RawRecord>,
-  ids :: List<Int>) -> Int!String do
-  let plans = for input in inputs do
-    case plan_route(bundle.routes, bundle.routes.as_of_snapshot, input, default_context()) do
-      Ok(SdkTemplateHit(id)) -> id
-      Ok(ObjectShapeHit(id)) -> id
-      Ok(PrefixHit(id, _)) -> id
-      Ok(MineUnknown) -> 0
+  ids :: List<Option<Int>>) -> Int!String do
+  for (i, input) in List.enumerate(inputs) do
+    let id = case (i, plan_route(bundle.routes, bundle.routes.as_of_snapshot, input, default_context())) do
+      (0, Ok(SdkTemplateHit(id))) -> id
+      (1, Ok(ObjectShapeHit(id))) -> id
+      (_, Ok(PrefixHit(id, _))) when i >= 2 -> id
+      (_, Ok(MineUnknown)) -> 0
       _ -> return Err("record failed routing at #{bundle.routes.as_of_snapshot}")
     end
+    let correct = case List.get(ids, i) do
+      Some(expected) -> id == expected
+      None -> id > 0
+    end
+    check(correct, "unexpected route ID at #{bundle.routes.as_of_snapshot}: #{id}")?
   end
-  check(plans == ids, "unexpected route IDs at #{bundle.routes.as_of_snapshot}: #{plans}")?
-  Ok(List.length(plans))
+  Ok(List.length(inputs))
 end
 
 fn ready(matcher :: ProjectMatcher,
@@ -176,9 +135,9 @@ struct Reader do
   matcher :: ProjectMatcher
   held :: PinnedMatcher
   records :: List<RawRecord>
-  old_ids :: List<Int>
-  new_ids :: List<Int>
-  final_ids :: List<Int>
+  old_ids :: List<Option<Int>>
+  new_ids :: List<Option<Int>>
+  final_ids :: List<Option<Int>>
 end
 
 fn read_batches(reader :: Reader,
@@ -226,8 +185,8 @@ fn read_saved_pin(loader :: PoolHandle) -> Int!String do
   end
 end
 
-fn exercise(loader :: PoolHandle, authority :: JsonValue) -> Unit!String do
-  let compiler = fn(key, body) -> compile_fixture(authority, key, body) end
+fn exercise(loader :: PoolHandle) -> Unit!String do
+  let compiler = compile_paused
   let registry = start_registry()
   let matcher = start(registry, loader, 1, compiler)?
   let other = start(registry, loader, 2, compiler)?
@@ -236,14 +195,14 @@ fn exercise(loader :: PoolHandle, authority :: JsonValue) -> Unit!String do
   check(saved == 4, "unit did not save the observed global pin")?
   let held = ready(matcher, saved, 3)?
   let other_bundle = ready(other, saved, 4)?
-  let storage = required(authority, "1/8")?
-  let sdk_id = integer_token(required(storage, "tpl_Args")?)?
-  let object_id = integer_token(required(storage, "tpl_Object")?)?
-  let prefix_id = integer_token(required(storage, "tpl_Prefix")?)?
-  let recovery_id = integer_token(required(storage, "tpl_Recover")?)?
-  let other_id = integer_token(required(required(authority, "2/4")?, "tpl_Prefix")?)?
+  let sdk_id = persisted_id(loader, 1, saved, "tpl_Args")?
+  let object_id = persisted_id(loader, 1, saved, "tpl_Object")?
+  let other_id = persisted_id(loader, 2, saved, "tpl_Prefix")?
   let other_line = record(2, "\"body\":\"payment 17 done\"")?
-  let _ = verify_routes(other_bundle, [other_line], [other_id])?
+  case plan_route(other_bundle.routes, saved, other_line, default_context()) do
+    Ok(PrefixHit(id, _)) -> check(id == other_id, "project two prefix ID differed from storage")?
+    _ -> return Err("project two failed to resolve its published prefix")
+  end
   check(Result.is_err(plan_route(held.routes, saved, other_line, default_context())),
     "project one accepted a record from project two")?
   let empty = pin(matcher, 1)?
@@ -251,12 +210,12 @@ fn exercise(loader :: PoolHandle, authority :: JsonValue) -> Unit!String do
     "empty pin lost its identity")?
   let records = [
     record(1, "\"tpl\":{\"strings\":[\"order \",\" paid\"],\"args\":[17]}")?,
-    record(1, "\"body\":{\"order_id\":17}")?,
+    record(1, "\"body\":{\"order\":{\"id\":17}}")?,
     record(1, "\"body\":\"payment 17 done\"")?,
     record(1, "\"body\":\"recovery complete\"")?
   ]
-  let old_ids = [sdk_id, object_id, 0, 0]
-  let new_ids = [sdk_id, object_id, prefix_id, 0]
+  let old_ids = [Some(sdk_id), Some(object_id), Some(0), Some(0)]
+  let new_ids = [Some(sdk_id), Some(object_id), None, Some(0)]
   let _ = verify_routes(held, records, old_ids)?
   let jobs = for index in 0..4 do
     let reader = Reader {
@@ -266,7 +225,7 @@ fn exercise(loader :: PoolHandle, authority :: JsonValue) -> Unit!String do
       records: records,
       old_ids: old_ids,
       new_ids: new_ids,
-      final_ids: [sdk_id, object_id, prefix_id, recovery_id]
+      final_ids: [Some(sdk_id), Some(object_id), None, None]
     }
     Job.async(fn do
       let result = read_batches(reader, 0, 0, Monotonic.now_nanos() + 35_000_000_000)
@@ -291,6 +250,9 @@ fn exercise(loader :: PoolHandle, authority :: JsonValue) -> Unit!String do
     wait_signal("reader_#{index}_new")?
   end
   let fresh = ready(matcher, 5, 5)?
+  let prefix_id = persisted_id(loader, 1, 5, "tpl_Prefix")?
+  check(prefix_id != other_id, "project-local prefix used the other project's identity")?
+  let new_ids = [Some(sdk_id), Some(object_id), Some(prefix_id), Some(0)]
   let _ = verify_routes(fresh, records, new_ids)?
   mark("new")?
   let unchanged = ready(matcher, 6, 5)?
@@ -301,7 +263,7 @@ fn exercise(loader :: PoolHandle, authority :: JsonValue) -> Unit!String do
         Ok(view) ->
           case view.failure do
             Some(failure) -> failure.as_of_snapshot == Some(7)
-              && String.contains(failure.reason, "fixture has no pinned storage ID for tpl_Recover")
+              && String.contains(failure.reason, "unsupported registry storage version")
             None -> false
           end
         Err(_) -> false
@@ -314,7 +276,19 @@ fn exercise(loader :: PoolHandle, authority :: JsonValue) -> Unit!String do
   check(Result.is_err(pin(matcher, 7)), "failed global pin unexpectedly became selectable")?
   mark("failed")?
   let recovered = ready(matcher, 8, 8)?
-  let _ = verify_routes(recovered, records, [sdk_id, object_id, prefix_id, recovery_id])?
+  let recovery_id = persisted_id(loader, 1, 8, "tpl_Recover")?
+  let _ = verify_routes(recovered, records, [Some(sdk_id), Some(object_id), Some(prefix_id), Some(recovery_id)])?
+  let (current_key, current_body) = body_at(loader, 1, 8)?
+  let current = compile_bundle(current_key, current_body)?
+  let latest = select_parser(current, recovery_id, UnknownRelease)?
+  let earlier = select_parser(current, recovery_id, KnownReleaseVersion(1))?
+  check(latest.version == 2 && earlier.version == 1
+    && latest.valid_from_commit == Some("f3a2c1b"),
+    "publication lost a live parser version or its release declaration")?
+  let sdk_parser = select_parser(current, sdk_id, UnknownRelease)?
+  check(List.head(sdk_parser.fields).pii == "secret"
+    && !String.contains(sdk_parser.spec_source, "secret"),
+    "publication PII overwrote the immutable SDK declaration")?
   check(Option.is_none((read_status(matcher)?).failure), "recovery preserved a stale failure")?
   let counts = for job in jobs do
     let outcome = Job.await(job)?
@@ -333,6 +307,11 @@ fn exercise(loader :: PoolHandle, authority :: JsonValue) -> Unit!String do
   check(replay.routes.as_of_snapshot == saved && key.version == 3,
     "replay changed the unit pin or key")?
   let _ = verify_routes(replay, records, old_ids)?
+  let (old_key, old_body) = body_at(loader, 1, saved)?
+  let historical = compile_bundle(old_key, old_body)?
+  let old_parser = select_parser(historical, sdk_id, UnknownRelease)?
+  check(old_parser.spec_source == sdk_parser.spec_source && List.head(old_parser.fields).pii == "none",
+    "historical replay read a later field classification")?
   let _ = ready(restarted, 8, 8)?
   stop(restarted)?
   stop(other)?
@@ -342,9 +321,8 @@ fn exercise(loader :: PoolHandle, authority :: JsonValue) -> Unit!String do
 end
 
 fn run() -> Unit!String do
-  let authority = parse_json_value(Env.get("BIND_MATCHER_AUTHORITY", ""))?
   let loader = Pool.open(Env.get("BIND_MATCHER_LOADER_URL", ""), 1, 4, 1000)?
-  let result = exercise(loader, authority)
+  let result = exercise(loader)
   Pool.close(loader)
   result
 end
