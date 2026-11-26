@@ -1,8 +1,6 @@
-// Mesh already links the Rust standard library in its runtime archive.
-#![no_std]
+mod gzip;
 
 use core::ffi::c_void;
-use core::panic::PanicInfo;
 use core::slice;
 
 use zstd_safe::{DCtx, DParameter, FrameHeaderStatus, InBuffer, OutBuffer};
@@ -30,12 +28,6 @@ unsafe extern "C" {
     fn mesh_string_new(data: *const u8, len: u64) -> *mut c_void;
     fn calloc(count: usize, size: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
-    fn abort() -> !;
-}
-
-#[panic_handler]
-fn panic(_: &PanicInfo<'_>) -> ! {
-    unsafe { abort() }
 }
 
 fn mesh_error(message: &str) -> MeshResult {
@@ -47,14 +39,15 @@ fn mesh_error(message: &str) -> MeshResult {
 
 unsafe fn run_codec(
     input: *const MeshBytes,
+    invalid_input: &str,
     codec: impl FnOnce(&[u8]) -> MeshResult,
 ) -> MeshResult {
     if input.is_null() {
-        return mesh_error("ZSTD_INVALID_INPUT");
+        return mesh_error(invalid_input);
     }
     let len = unsafe { (*input).len };
     if len > (isize::MAX as usize - core::mem::size_of::<MeshBytes>()) as u64 {
-        return mesh_error("ZSTD_INVALID_INPUT");
+        return mesh_error(invalid_input);
     }
     // The caller lends the entire allocation for this call.
     let bytes = unsafe { slice::from_raw_parts(input.add(1).cast(), len as usize) };
@@ -82,6 +75,12 @@ fn with_output(
     result
 }
 
+fn decode_limit(max_output_bytes: i64) -> Option<usize> {
+    usize::try_from(max_output_bytes)
+        .ok()
+        .filter(|&limit| limit <= MAX_DECODED_BYTES)
+}
+
 fn encode(input: &[u8]) -> MeshResult {
     if input.len() > MAX_DECODED_BYTES {
         return mesh_error("ZSTD_INPUT_TOO_LARGE");
@@ -94,10 +93,7 @@ fn encode(input: &[u8]) -> MeshResult {
 }
 
 fn decode(input: &[u8], max_output_bytes: i64) -> MeshResult {
-    let Some(limit) = usize::try_from(max_output_bytes)
-        .ok()
-        .filter(|&limit| limit <= MAX_DECODED_BYTES)
-    else {
+    let Some(limit) = decode_limit(max_output_bytes) else {
         return mesh_error("ZSTD_INVALID_LIMIT");
     };
     if input.is_empty() {
@@ -148,7 +144,7 @@ fn decode(input: &[u8], max_output_bytes: i64) -> MeshResult {
 /// `input` must be null or a live Mesh ABI 1 Bytes allocation for this call.
 #[no_mangle]
 pub unsafe extern "C" fn bind_mesh_codec_zstd_encode(input: *const MeshBytes) -> MeshResult {
-    unsafe { run_codec(input, encode) }
+    unsafe { run_codec(input, "ZSTD_INVALID_INPUT", encode) }
 }
 
 /// # Safety
@@ -158,5 +154,30 @@ pub unsafe extern "C" fn bind_mesh_codec_zstd_decode(
     input: *const MeshBytes,
     max_output_bytes: i64,
 ) -> MeshResult {
-    unsafe { run_codec(input, |input| decode(input, max_output_bytes)) }
+    unsafe {
+        run_codec(input, "ZSTD_INVALID_INPUT", |input| {
+            decode(input, max_output_bytes)
+        })
+    }
+}
+
+/// # Safety
+/// `input` must be null or a live Mesh ABI 1 Bytes allocation for this call.
+#[no_mangle]
+pub unsafe extern "C" fn bind_mesh_codec_gzip_encode(input: *const MeshBytes) -> MeshResult {
+    unsafe { run_codec(input, "GZIP_INVALID_INPUT", gzip::encode) }
+}
+
+/// # Safety
+/// `input` must be null or a live Mesh ABI 1 Bytes allocation for this call.
+#[no_mangle]
+pub unsafe extern "C" fn bind_mesh_codec_gzip_decode(
+    input: *const MeshBytes,
+    max_output_bytes: i64,
+) -> MeshResult {
+    unsafe {
+        run_codec(input, "GZIP_INVALID_INPUT", |input| {
+            gzip::decode(input, max_output_bytes)
+        })
+    }
 }
