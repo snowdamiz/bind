@@ -284,7 +284,10 @@ test("structured subtrees and object message holes mask inner-edge tags") do
       {"name":"data","from":{"path":"extras"},"type":"json"},
       {"name":"safe","from":{"path":"extras.keep"},"type":"string"}]}
     """
-  let nested = JsonObject([("keep", JsonString("safe")), ("mask", JsonArray([JsonString("prefix " <> tag)]))])
+  let nested = JsonObject([
+    ("keep", JsonString("safe")),
+    ("mask", JsonArray([JsonString("prefix " <> tag)]))
+  ])
   let body = JsonObject([("extras", nested), ("msg", JsonString(tag))])
   verify(check(object_spec,
     ObjectInput(body),
