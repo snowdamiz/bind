@@ -29,6 +29,30 @@ struct MatchSql do
   arg_count :: Int
 end
 
+fn check_members(entries :: List<(String, JsonValue)>, seen :: Set<String>) -> Unit!String do
+  if List.length(entries) == 0 do
+    return Ok(())
+  end
+  let (key, child) = List.head(entries)
+  if Set.contains(seen, key) do
+    return Err("duplicate_spec_key: " <> key)
+  end
+  check_unique_keys(child)?
+  check_members(List.tail(entries), Set.add(seen, key))
+end
+
+fn check_unique_keys(value :: JsonValue) -> Unit!String do
+  case value do
+    JsonObject(entries) -> check_members(entries, Set.new())
+    JsonArray(items) ->
+      for item in items do
+        check_unique_keys(item)?
+      end
+      Ok(())
+    _ -> Ok(())
+  end
+end
+
 fn property(value :: JsonValue, key :: String) -> Option<JsonValue> do
   case value do
     JsonObject(entries) ->
@@ -286,7 +310,7 @@ fn args_match(pattern :: JsonValue) -> MatchSql!String do
       <> args_strings()
       <> " AND bps_args_tokens[1] = '[' AND bps_valid_tokens(bps_args_tokens)"
       <> " AND length(bps_args) = #{count}"
-      <> " AND length(arrayStringConcat(bps_args_tokens)) + length(toJSONString(parser_strings)) + 3 <= 65536",
+      <> " AND length(arrayStringConcat(bps_args_tokens)) + bps_args_strings_size(parser_strings) + 3 <= 65536",
     holes: Map.new(),
     arg_count: count
   })
@@ -393,6 +417,14 @@ fn compile_scale(op :: JsonValue, value :: String, path :: String) -> String!Str
   end
 end
 
+fn gcd(left :: Int, right :: Int) -> Int do
+  if right == 0 do
+    left
+  else
+    gcd(right, left % right)
+  end
+end
+
 fn compile_unit(op :: JsonValue, value :: String) -> String!String do
   let from = read_string(op, "from")?
   let to = read_string(op, "to")?
@@ -401,7 +433,20 @@ fn compile_unit(op :: JsonValue, value :: String) -> String!String do
   if source != target do
     return Err("mixed unit dimensions")
   end
-  Ok("bps_scale(bps_to_float(#{value},true),divide(toFloat64(#{numerator}),toFloat64(#{denominator})),false)")
+  let common = gcd(numerator, denominator)
+  let multiplier = numerator / common
+  let divisor = denominator / common
+  let number = "bps_to_float(#{value},true)"
+  let product = if multiplier == 1 do
+    number
+  else
+    "bps_scale(#{number},toFloat64(#{multiplier}),false)"
+  end
+  if divisor == 1 do
+    Ok(product)
+  else
+    Ok("bps_scale(#{product},toFloat64(#{divisor}),true)")
+  end
 end
 
 fn compile_time(op :: JsonValue, value :: String, path :: String) -> String!String do
@@ -421,8 +466,15 @@ fn compile_time(op :: JsonValue, value :: String, path :: String) -> String!Stri
     format) do
     return Err("unknown timestamp format")
   end
-  let format_sql = spec_string(path <> ",'format'")
-  Ok("bps_parse_time(#{value},#{format_sql},parser_year)")
+  case format do
+    "unix_s" -> Ok("bps_unix_timestamp(bps_unix_seconds(#{value}))")
+    "unix_ms" -> Ok("bps_unix_timestamp(bps_unix_integral(#{value},0,1))")
+    "unix_us" -> Ok("bps_unix_timestamp(bps_unix_integral(#{value},-3,1000))")
+    "unix_ns" -> Ok("bps_unix_timestamp(bps_unix_integral(#{value},-6,1000000))")
+    _ ->
+      let format_sql = spec_string(path <> ",'format'")
+      Ok("bps_parse_time(#{value},#{format_sql},parser_year)")
+  end
 end
 
 fn compile_mask(op :: JsonValue, value :: String, path :: String) -> String!String do
@@ -462,7 +514,10 @@ fn compile_transform(op :: JsonValue,
       let pii = spec_string(field <> ",'pii'")
       let label = "multiIf(NOT empty(#{kind}),#{kind},NOT empty(#{pii}) AND #{pii} != 'none',#{pii},'hash')"
       let digest = "lower(hex(HMAC('sha256',HMAC('sha256',#{value}.2,unhex({bind_parser_edge:String})),unhex({bind_parser_server:String}))))"
-      Ok("if(parser_has_hash_keys AND bps_is_text(#{value}),bps_value('pseudonym',concat('<',#{label},':',left(#{digest},16),'>')),bps_error('type_mismatch'))")
+      Ok("multiIf(#{value}.1 = 'hashed',#{value},"
+        <> "bps_is_text(#{value}) AND bps_is_pseudonym(#{value}.2),bps_value('hashed',#{value}.2),"
+        <> "parser_has_hash_keys AND bps_is_text(#{value}),bps_value('hashed',concat('<',#{label},':',left(#{digest},16),'>')),"
+        <> "bps_error('type_mismatch'))")
     "mask" -> compile_mask(op, value, path)
     "drop" -> Ok("bps_value('dropped','')")
     _ -> Err("unknown transform")
@@ -482,7 +537,12 @@ fn pipeline(ops :: List<JsonValue>,
   let name = read_string(op, "op")?
   let expr = compile_transform(op, name, value, path, index)?
   let alias = "#{value}_next"
-  let term = "bps_then(#{value},#{expr}) AS #{alias}"
+  let allow_pseudonym = if List.contains(["drop", "mask", "lower"], name) do
+    "true"
+  else
+    "false"
+  end
+  let term = "bps_then(#{value},#{expr},#{allow_pseudonym}) AS #{alias}"
   pipeline(List.tail(ops), path, index + 1, alias, [term] ++ steps, uses_hash || name == "hash")
 end
 
@@ -525,8 +585,9 @@ fn compile_field(value :: JsonValue,
     conversion
   end
   let finished = "#{start}_result"
-  let initial = "bps_redact(#{raw}) AS #{start}"
-  let final = "bps_finish(bps_then(#{last},#{converted}),'#{kind}') AS #{finished}"
+  let initial = "bps_redact(#{raw},'#{kind}') AS #{start}"
+  let final = "if(#{last}.1 IN ('pseudonym','hashed'),bps_finish_token(#{last},'#{kind}'),"
+    <> "bps_then(#{last},#{converted},false)) AS #{finished}"
   let typed_expr = typed_value(kind, finished)
   let field = SqlField {
     name: name,
@@ -609,6 +670,7 @@ end
 # interpolated SQL grammar is compiler-owned, including aliases and operators.
 pub fn compile_parser_sql(spec :: String) -> CompiledParser!String do
   let value = parse_json_value(spec)?
+  check_unique_keys(value)?
   let version = required(value, "spec_version")?
   let format_version = integer(version)?
   if format_version != 1 do

@@ -58,6 +58,12 @@ def plans_for(binary, specs):
     return dict(zip(specs, plans))
 
 
+def spec_source(vector):
+    if "spec_json" in vector:
+        return vector["spec_json"]
+    return encode(vector["spec"])
+
+
 def fixture_vectors():
     def vector(name, match, fields, data, expected, *, context=None, supported=True):
         spec = {"spec_version": 1, "match": match, "fields": fields}
@@ -119,12 +125,142 @@ def fixture_vectors():
                  {"matched": True, "fields": {"hash": ok("string", f"<user:{tag}>")}},
                  context={"hmac_keys": keys})
 
+    token = "<email:9F2C41D07A3B55E1>"
+    hash_user = {"op": "hash", "kind": "user"}
+    hash_again = {"op": "hash", "kind": "other"}
+    drop = {"op": "drop"}
+    mask = {"op": "mask", "kind": "hidden"}
+    lower = {"op": "lower"}
+    redacted = {"status": "redacted", "token": "<hidden>"}
+    dropped = {"status": "dropped"}
+    args_match = {"kind": "args", "strings": ["", ""]}
+    source = {"arg": 0}
+    yield vector("incoming_pseudonym_policy_without_hash_keys", args_match, [
+        field("keep", "string", source, hash_user, lower),
+        field("hide", "string", source, hash_user, mask),
+        field("drop", "string", source, hash_user, drop),
+        field("numeric", "int", source, hash_user),
+    ], {"kind": "args", "strings": ["", ""], "args": [token]}, {"matched": True, "fields": {
+        "keep": ok("string", token.lower()), "hide": redacted, "drop": dropped,
+        "numeric": {"status": "redacted", "token": token},
+    }})
+    yield vector("explicit_transforms_after_hash", args_match, [
+        field("keep", "string", source, hash_user, hash_again),
+        field("hide", "string", source, hash_user, mask),
+        field("drop", "string", source, hash_user, drop),
+        field("mapped", "enum", source, hash_user, {"op": "enum_map", "map": {f"<user:{tag}>": "known"}}),
+    ], {"kind": "args", "strings": ["", ""], "args": ["hello"]}, {"matched": True, "fields": {
+        "keep": ok("string", f"<user:{tag}>"), "hide": redacted, "drop": dropped,
+        "mapped": ok("enum", "known"),
+    }}, context={"hmac_keys": keys})
+
+    def error(code):
+        return {"status": "parse_error", "code": code}
+
+    cast_bool = {"op": "cast", "to": "bool"}
+    cast_float = {"op": "cast", "to": "float"}
+    bool_fields = [
+        field("implicit", "bool", source),
+        field("explicit", "bool", source, cast_bool),
+        field("float", "bool", source, cast_float, cast_bool),
+    ]
+    for name, number, expected in (
+        ("one", Decimal("1.0"), ok("bool", True)),
+        ("negative_zero", Decimal("-0.0"), ok("bool", False)),
+        ("fraction", Decimal("0.75"), error("cast_failed")),
+    ):
+        yield vector(f"structured_bool_{name}", args_match, bool_fields,
+                     {"kind": "args", "strings": ["", ""], "args": [number]},
+                     {"matched": True, "fields": {
+                         "implicit": error("type_mismatch"), "explicit": expected, "float": expected,
+                     }})
+
+    def text_match(kind):
+        return {"kind": "text", "segments": [{"hole": "x", "class": kind}]}
+
+    hole = {"hole": "x"}
+    yield vector("reduced_unit_factors_binary64", text_match("float"), [
+        field("byte_ratio", "float", hole, {"op": "unit", "from": "KiB", "to": "KB"}),
+        field("time_ratio", "float", hole, {"op": "unit", "from": "ms", "to": "s"}),
+    ], {"kind": "text", "line": "9"}, {"matched": True, "fields": {
+        "byte_ratio": ok("float", "40226e978d4fdf3b"), "time_ratio": ok("float", "3f826e978d4fdf3b"),
+    }})
+
+    def parse_time(fmt):
+        return {"op": "parse_time", "format": fmt}
+
+    yield vector("fractional_seconds_multiply_then_truncate", text_match("rest"), [
+        field("raw", "timestamp", hole, parse_time("unix_s")),
+        field("float", "timestamp", hole, cast_float, parse_time("unix_s")),
+    ], {"kind": "text", "line": "-1.005"}, {"matched": True, "fields": {
+        "raw": ok("timestamp", -1004), "float": ok("timestamp", -1004),
+    }})
+    for name, number, expected in (
+        ("integral", Decimal("-1500000.0"), [-1500000, -1500, -1]),
+        ("fractional", Decimal("-1500000.5"), [None, None, None]),
+    ):
+        formats = ("unix_ms", "unix_us", "unix_ns")
+        yield vector(f"unix_subsecond_{name}", args_match, [
+            field(fmt + suffix, "timestamp", source, *ops, parse_time(fmt))
+            for fmt in formats for suffix, ops in (("", []), ("_float", [cast_float]))
+        ], {"kind": "args", "strings": ["", ""], "args": [number]}, {"matched": True, "fields": {
+            fmt + suffix: ok("timestamp", value) if value is not None else error("invalid_time")
+            for fmt, value in zip(formats, expected) for suffix in ("", "_float")
+        }})
+    yield vector("unix_subsecond_fractional_text", text_match("rest"), [
+        field(fmt, "timestamp", hole, parse_time(fmt)) for fmt in ("unix_ms", "unix_us", "unix_ns")
+    ], {"kind": "text", "line": "-1500000.5"}, {"matched": True, "fields": {
+        fmt: error("invalid_time") for fmt in ("unix_ms", "unix_us", "unix_ns")
+    }})
+
+    yield vector("compact_iso_offset", text_match("time"), [
+        field("iso", "timestamp", hole, parse_time("iso8601")),
+        field("rfc", "timestamp", hole, parse_time("rfc3339")),
+    ], {"kind": "text", "line": "1970-01-01T05:30:00.125+0530"}, {"matched": True, "fields": {
+        "iso": ok("timestamp", 125), "rfc": ok("timestamp", 125),
+    }})
+    yield vector("apostrophe_escape_inside_double_quotes", text_match("quoted"),
+                 [field("x", "string", hole)], {"kind": "text", "line": "\"it\\'s\""},
+                 {"matched": True, "fields": {"x": ok("string", "it's")}})
+
+    for name, delimiter, line, left, right in (
+        ("whole", ";", "<card>;<card>", {"status": "redacted", "token": "<card>"},
+         {"status": "redacted", "token": "<card>"}),
+        ("leading", ";", "<card> note;<card> note", ok("string", "<card> note"), ok("string", "<card> note")),
+        ("internal_delimiter", ":", "<secret:jwt> tail", ok("string", "<secret"), ok("string", "jwt> tail")),
+    ):
+        yield vector(f"until_rest_token_{name}", {"kind": "text", "segments": [
+            {"hole": "x", "class": "until"}, {"lit": delimiter}, {"hole": "tail", "class": "rest"},
+        ]}, [field("x", "string", hole), field("tail", "string", {"hole": "tail"})],
+            {"kind": "text", "line": line}, {"matched": True, "fields": {"x": left, "tail": right}})
+
+    for line, valid in (
+        ("1::2:3:4:5:6:7", True), ("1::2:3:4:5:6:7:8", False),
+        ("1::2:3:4:5:192.0.2.1", True), ("1::2:3:4:5:6:192.0.2.1", False),
+    ):
+        yield vector("ipv6_compression_" + line, text_match("ip"),
+                     [field("x", "string", hole)], {"kind": "text", "line": line},
+                     {"matched": valid, "fields": {"x": ok("string", line)}})
+
+    strings = ["\\" + "/" * 32768, "", ""]
+    payload = "a" * (65536 - len(encode([strings, [1, ""]]).encode()))
+    for number in (1, 10):
+        yield vector(f"args_slashes_at_size_boundary_{number}", {"kind": "args", "strings": strings},
+                     [field("x", "int", source)], {"kind": "args", "strings": strings, "args": [number, payload]},
+                     {"matched": number == 1, "fields": {"x": ok("int", str(number))}})
+
+    yield {
+        "id": "duplicate_spec_literal",
+        "spec_json": r'{"spec_version":1,"match":{"kind":"text","segments":[{"lit":"first","l\u0069t":"second"}]},"fields":[]}',
+        "sql": {"supported": False, "refusal_code": "duplicate_spec_key"},
+    }
+
 
 def evaluate(url, vector, plan):
     if not vector["sql"]["supported"]:
         error = plan.get("error", "")
         if not error.startswith(vector["sql"]["refusal_code"] + ":"):
-            raise AssertionError(f"expected JSON hole refusal, got {error or 'compiled SQL'}")
+            raise AssertionError(f"expected {vector['sql']['refusal_code']} refusal, got {error or 'compiled SQL'}")
         return "refused"
     if "error" in plan:
         raise AssertionError(f"unexpected compiler error: {plan['error']}")
@@ -224,12 +360,12 @@ def main():
         command = [options.meshc, "build", str(fixture), "--output", binary]
         print(shlex.join(command), flush=True)
         subprocess.run(command, check=True)
-        specs = list(dict.fromkeys(encode(vector["spec"]) for vector in vectors))
+        specs = list(dict.fromkeys(map(spec_source, vectors)))
         plans = plans_for(binary, specs)
 
     def run(vector):
         try:
-            return evaluate(options.url, vector, plans[encode(vector["spec"])]), None
+            return evaluate(options.url, vector, plans[spec_source(vector)]), None
         except (RuntimeError, AssertionError) as error:
             return "failed", f"{vector['id']}: {error}"
 
