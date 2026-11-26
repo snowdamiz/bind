@@ -1,0 +1,48 @@
+#!/bin/sh
+set -eu
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+log=$(mktemp)
+pid=
+
+cleanup() {
+    if [ -n "$pid" ]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    rm -f "$log"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+check_health() {
+    service=$1
+    port=$2
+    "$root/.build/bin/$service" >"$log" 2>&1 &
+    pid=$!
+
+    expected=$(printf '{"status":"ok","name":"%s"}\n200' "$service")
+    if ! response=$(curl --disable --noproxy '*' --silent \
+        --retry 10 --retry-connrefused --retry-delay 1 --max-time 2 \
+        --write-out '\n%{http_code}' "http://127.0.0.1:$port/healthz") ||
+        [ "$response" != "$expected" ]; then
+        printf '%s port %s expected HTTP 200 and its service name. Received %s\n' \
+            "$service" "$port" "${response:-no response}" >&2
+        cat "$log" >&2
+        return 1
+    fi
+
+    kill -TERM "$pid"
+    wait "$pid"
+    pid=
+    printf '%s port %s GET /healthz returned 200\n' "$service" "$port"
+}
+
+unset HTTP_PORT
+check_health gateway 8081
+check_health api 8082
+check_health loader 8083
+check_health worker 8084
+
+export HTTP_PORT="${BIND_HEALTH_TEST_PORT:-18081}"
+check_health gateway "$HTTP_PORT"
