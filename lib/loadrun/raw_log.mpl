@@ -44,7 +44,17 @@ fn raw_log_ingest_time(ns :: Int) -> String!String do
   Ok(seconds <> "." <> String.slice(fraction, length - 3, length))
 end
 
-pub fn project_raw_log(record :: RawRecord) -> Projection!String do
+pub fn log_dimensions(record :: RawRecord) -> List<(String, JsonValue)>!String do
+  Ok([
+    ("env", JsonString(record.env)),
+    ("service", JsonString(record.service_name)),
+    ("release", JsonString(record.release)),
+    ("ingest_ts", JsonString(raw_log_ingest_time(record.observed_ts)?)),
+    ("severity", JsonNumber(String.from(record.severity)))
+  ])
+end
+
+pub fn raw_log_content(record :: RawRecord) -> List<(String, JsonValue)>!String do
   if Option.is_some(record.edge) do
     return Err("edge record requires its published parser")
   end
@@ -55,18 +65,19 @@ pub fn project_raw_log(record :: RawRecord) -> Projection!String do
   let attrs = for (key, value) in Map.to_list(record.attrs) do
     (key, JsonString(value))
   end
-  let payload = encode_json_value(JsonObject([
-    ("env", JsonString(record.env)),
-    ("service", JsonString(record.service_name)),
-    ("release", JsonString(record.release)),
-    ("ingest_ts", JsonString(raw_log_ingest_time(record.observed_ts)?)),
-    ("severity", JsonNumber(String.from(record.severity))),
+  Ok([
     ("body", JsonString(raw_log_body(record)?)),
     ("args", JsonString(args)),
     ("src", JsonNumber(String.from(source))),
     ("attrs", JsonObject(attrs)),
     ("trace_id", JsonString(Option.unwrap_or(record.trace_id, ""))),
     ("span_id", JsonString(Option.unwrap_or(record.span_id, "")))
-  ]))?
+  ])
+end
+
+pub fn project_raw_log(record :: RawRecord) -> Projection!String do
+  let dimensions = log_dimensions(record)?
+  let content = raw_log_content(record)?
+  let payload = encode_json_value(JsonObject(dimensions ++ content))?
   Ok(Projected(payload, None))
 end

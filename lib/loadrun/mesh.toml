@@ -7,6 +7,7 @@ bind-loadfinish = { path = "../loadfinish" }
 bind-loadmeta = { path = "../loadmeta" }
 bind-loadplan = { path = "../loadplan" }
 bind-objectstore = { path = "../objectstore" }
+bind-parser = { path = "../parser" }
 bind-record = { path = "../record" }
 bind-segment = { path = "../segment" }
 bind-streamdiscovery = { path = "../streamdiscovery" }

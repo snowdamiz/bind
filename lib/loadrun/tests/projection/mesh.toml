@@ -1,0 +1,12 @@
+[package]
+name = "bind-loader-projection-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-loadmeta = { path = "../../../loadmeta" }
+bind-loadplan = { path = "../../../loadplan" }
+bind-loadrun = { path = "../.." }
+bind-loadwrite = { path = "../../../loadwrite" }
+bind-parser = { path = "../../../parser" }
+bind-record = { path = "../../../record" }
+bind-segment = { path = "../../../segment" }
