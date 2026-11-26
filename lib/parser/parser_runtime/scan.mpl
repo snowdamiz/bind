@@ -207,10 +207,7 @@ fn token_kind_end(src :: ScanInput, at :: Int) -> Int do
   if byte(src, at) != 60 || !lower_alpha(byte(src, at + 1)) do
     return at
   end
-  scan_while(src,
-    at + 2,
-    src.size,
-    fn c -> lower_alpha(c) || digit(c) || c == 95 end)
+  scan_while(src, at + 2, src.size, fn c -> lower_alpha(c) || digit(c) || c == 95 end)
 end
 
 pub fn token_prefix(src :: ScanInput, at :: Int) -> (Int, RedactionToken) do
@@ -246,7 +243,9 @@ fn inner_edge_end(src :: ScanInput, at :: Int) -> Int do
   let kind_end = token_kind_end(src, at)
   let digest = kind_end + 2
   let end_of_digest = digest + 64
-  if kind_end > at && byte(src, kind_end) == 58 && byte(src, kind_end + 1) == 126
+  if kind_end > at
+    && byte(src, kind_end) == 58
+    && byte(src, kind_end + 1) == 126
     && byte(src, end_of_digest) == 62
     && scan_while(src, digest, end_of_digest, lower_hex) == end_of_digest do
     end_of_digest + 1
