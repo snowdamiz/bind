@@ -226,6 +226,55 @@ run_expect_pass "secrets: multiple-space '-n  1   HEAD' on clean tip passes scan
   "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_GIT" --config "$REPO_ROOT/.gitleaks.toml" \
   --log-opts "-n  1   ${HEAD_COMMIT}"
 
+# 1d3. Secret introduced ONLY in a git merge-commit resolution (removed in HEAD) must be caught
+SECRET_MERGE="$TMP_DIR/secret-merge"
+mkdir -p "$SECRET_MERGE"
+git -C "$SECRET_MERGE" init -q -b main
+git -C "$SECRET_MERGE" config user.email "ci-verify@bind.local"
+git -C "$SECRET_MERGE" config user.name "Bind CI Verify"
+printf 'token = "base"\n' > "$SECRET_MERGE/app.env"
+git -C "$SECRET_MERGE" add app.env
+git -C "$SECRET_MERGE" commit -q -m "base"
+MERGE_BASE="$(git -C "$SECRET_MERGE" rev-parse HEAD)"
+git -C "$SECRET_MERGE" checkout -q -b feature
+printf 'token = "feature"\n' > "$SECRET_MERGE/app.env"
+git -C "$SECRET_MERGE" add app.env
+git -C "$SECRET_MERGE" commit -q -m "feature change"
+git -C "$SECRET_MERGE" checkout -q main
+printf 'token = "main"\n' > "$SECRET_MERGE/app.env"
+git -C "$SECRET_MERGE" add app.env
+git -C "$SECRET_MERGE" commit -q -m "main change"
+git -C "$SECRET_MERGE" merge --no-commit feature >/dev/null 2>&1 || true
+printf 'token = "%s"\n' "$GH_FULL" > "$SECRET_MERGE/app.env"
+git -C "$SECRET_MERGE" add app.env
+git -C "$SECRET_MERGE" commit -q -m "merge feature introducing secret in resolution"
+MERGE_COMMIT="$(git -C "$SECRET_MERGE" rev-parse HEAD)"
+printf 'token = "cleaned"\n' > "$SECRET_MERGE/app.env"
+git -C "$SECRET_MERGE" add app.env
+git -C "$SECRET_MERGE" commit -q -m "remove secret after merge"
+MERGE_HEAD="$(git -C "$SECRET_MERGE" rev-parse HEAD)"
+
+run_expect_pass "secrets: merge-history fixture working tree clean after removal" \
+  "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_MERGE" --config "$REPO_ROOT/.gitleaks.toml"
+run_expect_secret_fail_redacted \
+  "secrets: merge-commit secret caught by --git with redaction" "$GH_FULL" "github-pat" \
+  "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_MERGE" --config "$REPO_ROOT/.gitleaks.toml" --git
+run_expect_secret_fail_redacted \
+  "secrets: merge-commit secret caught by base..head range with redaction" "$GH_FULL" "github-pat" \
+  "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_MERGE" --config "$REPO_ROOT/.gitleaks.toml" \
+  --log-opts "${MERGE_BASE}..${MERGE_HEAD}"
+run_expect_secret_fail_redacted \
+  "secrets: merge-commit secret caught by multiple-space base..head with redaction" "$GH_FULL" "github-pat" \
+  "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_MERGE" --config "$REPO_ROOT/.gitleaks.toml" \
+  --log-opts "  ${MERGE_BASE}..${MERGE_HEAD}  "
+run_expect_secret_fail_redacted \
+  "secrets: merge-commit secret caught with explicit -m base..head and redaction" "$GH_FULL" "github-pat" \
+  "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_MERGE" --config "$REPO_ROOT/.gitleaks.toml" \
+  --log-opts "-m ${MERGE_BASE}..${MERGE_HEAD}"
+run_expect_pass "secrets: clean post-merge range passes scan" \
+  "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_MERGE" --config "$REPO_ROOT/.gitleaks.toml" \
+  --log-opts "${MERGE_COMMIT}..${MERGE_HEAD}"
+
 # 1e. Malformed git revision ranges and invalid/unsafe --log-opts must fail closed (gitleaks 8.30.1 regression)
 for bad_range in \
   "deadbeef..HEAD" \
@@ -239,7 +288,11 @@ for bad_range in \
   "   " \
   "--pretty=oneline HEAD" \
   "-s HEAD" \
-  "-n 0 HEAD"; do
+  "-n 0 HEAD" \
+  "--merges HEAD" \
+  "--merges" \
+  "--no-merges HEAD" \
+  "-m"; do
   run_expect_fail "secrets: malformed --log-opts '$bad_range' fails closed" \
     "$SCRIPT_DIR/gate-secrets.sh" --root "$SECRET_GIT" --config "$REPO_ROOT/.gitleaks.toml" --log-opts "$bad_range"
 done
@@ -931,12 +984,15 @@ run_expect_fail "licenses: non-workspace file: linked package claiming private:t
 
 LIC_NPM_EXT_FORGED_PRIV="$TMP_DIR/lic-npm-ext-forged-priv"
 mkdir -p "$LIC_NPM_EXT_FORGED_PRIV/web"
+cat > "$LIC_NPM_EXT_FORGED_PRIV/web/package.json" <<'EOF'
+{"name": "bind-web", "private": true, "dependencies": {"evil-pkg": "1.0.0"}}
+EOF
 cat > "$LIC_NPM_EXT_FORGED_PRIV/web/package-lock.json" <<'EOF'
 {
   "name": "bind-web",
   "lockfileVersion": 3,
   "packages": {
-    "": {"name": "bind-web"},
+    "": {"name": "bind-web", "dependencies": {"evil-pkg": "1.0.0"}},
     "node_modules/evil-pkg": {"version": "1.0.0", "private": true}
   }
 }
@@ -946,6 +1002,9 @@ run_expect_fail "licenses: external node_modules package forging private:true wi
 
 LIC_NPM_DANGLING_LINK="$TMP_DIR/lic-npm-dangling-link"
 mkdir -p "$LIC_NPM_DANGLING_LINK/web"
+cat > "$LIC_NPM_DANGLING_LINK/web/package.json" <<'EOF'
+{"name": "bind-web", "private": true}
+EOF
 cat > "$LIC_NPM_DANGLING_LINK/web/package-lock.json" <<'EOF'
 {
   "name": "bind-web",
@@ -1040,15 +1099,232 @@ EOF
 run_expect_fail "licenses: stale npm lockfile retaining removed dependency fails closed" \
   "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_STALE_REMOVED"
 
-# 4c. Disallowed GPL-3.0-only npm dependency -> fail
-LIC_GPL="$TMP_DIR/lic-gpl"
-mkdir -p "$LIC_GPL/web"
-cat > "$LIC_GPL/web/package-lock.json" <<'EOF'
+# 4b3. Orphan package-lock.json without corresponding package.json -> fail closed
+LIC_ORPHAN_LOCK="$TMP_DIR/lic-orphan-lock"
+mkdir -p "$LIC_ORPHAN_LOCK/web"
+cat > "$LIC_ORPHAN_LOCK/web/package-lock.json" <<'EOF'
 {
   "name": "bind-web",
   "lockfileVersion": 3,
   "packages": {
     "": {"name": "bind-web"},
+    "node_modules/solid-js": {"version": "2.0.0", "license": "MIT"}
+  }
+}
+EOF
+run_expect_fail "licenses: orphan package-lock.json without corresponding package.json fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_ORPHAN_LOCK"
+
+# 4b4. npm-shrinkwrap.json is rejected fail-closed (standalone and when shadowing package-lock.json)
+LIC_SHRINKWRAP_ONLY="$TMP_DIR/lic-shrinkwrap-only"
+mkdir -p "$LIC_SHRINKWRAP_ONLY/web"
+cat > "$LIC_SHRINKWRAP_ONLY/web/package.json" <<'EOF'
+{"name": "bind-web", "private": true, "dependencies": {"solid-js": "2.0.0"}}
+EOF
+cat > "$LIC_SHRINKWRAP_ONLY/web/npm-shrinkwrap.json" <<'EOF'
+{
+  "name": "bind-web",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "bind-web", "dependencies": {"solid-js": "2.0.0"}},
+    "node_modules/solid-js": {"version": "2.0.0", "license": "MIT"}
+  }
+}
+EOF
+run_expect_fail "licenses: standalone npm-shrinkwrap.json fails closed under supply-chain policy" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_SHRINKWRAP_ONLY"
+
+LIC_SHRINKWRAP_SHADOW="$TMP_DIR/lic-shrinkwrap-shadow"
+mkdir -p "$LIC_SHRINKWRAP_SHADOW/web"
+cp "$LIC_OK/web/package.json" "$LIC_SHRINKWRAP_SHADOW/web/package.json"
+cp "$LIC_OK/web/package-lock.json" "$LIC_SHRINKWRAP_SHADOW/web/package-lock.json"
+cat > "$LIC_SHRINKWRAP_SHADOW/web/npm-shrinkwrap.json" <<'EOF'
+{
+  "name": "bind-web",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "bind-web", "dependencies": {"solid-js": "2.0.0", "dual-pkg": "1.0.0"}},
+    "node_modules/solid-js": {"version": "2.0.0", "license": "GPL-3.0-only"},
+    "node_modules/dual-pkg": {"version": "1.0.0", "license": "MIT"}
+  }
+}
+EOF
+run_expect_fail "licenses: npm-shrinkwrap.json shadowing package-lock.json fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_SHRINKWRAP_SHADOW"
+
+# 4b5. Source-aware file: archive validation (swapped same-name/version archive, in-place mutation, tampered lock license, on-disk dir mutation)
+LIC_FILE_ARCHIVE_OK="$TMP_DIR/lic-file-archive-ok"
+mkdir -p "$LIC_FILE_ARCHIVE_OK/web/archives"
+ARCHIVE_SRC_MIT="$TMP_DIR/archive-src-mit/package"
+ARCHIVE_SRC_GPL="$TMP_DIR/archive-src-gpl/package"
+mkdir -p "$ARCHIVE_SRC_MIT" "$ARCHIVE_SRC_GPL"
+cat > "$ARCHIVE_SRC_MIT/package.json" <<'EOF'
+{"name": "local-pkg", "version": "1.0.0", "license": "MIT"}
+EOF
+cat > "$ARCHIVE_SRC_GPL/package.json" <<'EOF'
+{"name": "local-pkg", "version": "1.0.0", "license": "GPL-3.0-only"}
+EOF
+tar -czf "$LIC_FILE_ARCHIVE_OK/web/archives/local-pkg-mit.tgz" -C "$TMP_DIR/archive-src-mit" package
+tar -czf "$LIC_FILE_ARCHIVE_OK/web/archives/local-pkg-gpl.tgz" -C "$TMP_DIR/archive-src-gpl" package
+cat > "$LIC_FILE_ARCHIVE_OK/web/package.json" <<'EOF'
+{
+  "name": "bind-web",
+  "version": "0.0.1",
+  "private": true,
+  "dependencies": {
+    "local-pkg": "file:./archives/local-pkg-mit.tgz"
+  }
+}
+EOF
+(cd "$LIC_FILE_ARCHIVE_OK/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+run_expect_pass "licenses: compliant local file: tarball archive passes source + SRI + embedded manifest checks" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_FILE_ARCHIVE_OK"
+
+LIC_FILE_ARCHIVE_SWAP="$TMP_DIR/lic-file-archive-swap"
+cp -R "$LIC_FILE_ARCHIVE_OK" "$LIC_FILE_ARCHIVE_SWAP"
+cat > "$LIC_FILE_ARCHIVE_SWAP/web/package.json" <<'EOF'
+{
+  "name": "bind-web",
+  "version": "0.0.1",
+  "private": true,
+  "dependencies": {
+    "local-pkg": "file:./archives/local-pkg-gpl.tgz"
+  }
+}
+EOF
+run_expect_fail "licenses: swapped same-name/version file: archive fails closed despite stale lockfile" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_FILE_ARCHIVE_SWAP"
+
+LIC_FILE_ARCHIVE_SWAP_TAMPER="$TMP_DIR/lic-file-archive-swap-tamper"
+cp -R "$LIC_FILE_ARCHIVE_SWAP" "$LIC_FILE_ARCHIVE_SWAP_TAMPER"
+"$REAL_NODE" -e '
+const fs = require("fs");
+const p = process.argv[1];
+const lock = JSON.parse(fs.readFileSync(p, "utf8"));
+lock.packages[""].dependencies["local-pkg"] = "file:./archives/local-pkg-gpl.tgz";
+fs.writeFileSync(p, JSON.stringify(lock, null, 2));
+' "$LIC_FILE_ARCHIVE_SWAP_TAMPER/web/package-lock.json"
+run_expect_fail "licenses: swapped file: archive with tampered root lock spec still fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_FILE_ARCHIVE_SWAP_TAMPER"
+
+LIC_FILE_ARCHIVE_INPLACE="$TMP_DIR/lic-file-archive-inplace"
+cp -R "$LIC_FILE_ARCHIVE_OK" "$LIC_FILE_ARCHIVE_INPLACE"
+cp "$LIC_FILE_ARCHIVE_OK/web/archives/local-pkg-gpl.tgz" "$LIC_FILE_ARCHIVE_INPLACE/web/archives/local-pkg-mit.tgz"
+run_expect_fail "licenses: in-place modified file: archive fails SRI integrity check" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_FILE_ARCHIVE_INPLACE"
+
+LIC_FILE_ARCHIVE_EMBEDDED_GPL="$TMP_DIR/lic-file-archive-embedded-gpl"
+cp -R "$LIC_FILE_ARCHIVE_SWAP" "$LIC_FILE_ARCHIVE_EMBEDDED_GPL"
+(cd "$LIC_FILE_ARCHIVE_EMBEDDED_GPL/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+"$REAL_NODE" -e '
+const fs = require("fs");
+const p = process.argv[1];
+const lock = JSON.parse(fs.readFileSync(p, "utf8"));
+lock.packages["node_modules/local-pkg"].license = "MIT";
+fs.writeFileSync(p, JSON.stringify(lock, null, 2));
+' "$LIC_FILE_ARCHIVE_EMBEDDED_GPL/web/package-lock.json"
+run_expect_fail "licenses: file: archive with GPL embedded package.json fails even if lockfile license is forged as MIT" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_FILE_ARCHIVE_EMBEDDED_GPL"
+
+LIC_FILE_DIR_TAMPER_GPL="$TMP_DIR/lic-file-dir-tamper-gpl"
+cp -R "$LIC_DUP_OPT" "$LIC_FILE_DIR_TAMPER_GPL"
+cat > "$LIC_FILE_DIR_TAMPER_GPL/web/vendor-opt/package.json" <<'EOF'
+{"name": "opt-local", "version": "1.0.0", "license": "GPL-3.0-only"}
+EOF
+run_expect_fail "licenses: local file: directory edited on disk to GPL-3.0-only fails despite MIT lockfile" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_FILE_DIR_TAMPER_GPL"
+
+LIC_FILE_DIR_TAMPER_UNLIC="$TMP_DIR/lic-file-dir-tamper-unlic"
+cp -R "$LIC_DUP_OPT" "$LIC_FILE_DIR_TAMPER_UNLIC"
+cat > "$LIC_FILE_DIR_TAMPER_UNLIC/web/vendor-opt/package.json" <<'EOF'
+{"name": "opt-local", "version": "1.0.0"}
+EOF
+run_expect_fail "licenses: local file: directory removing license on disk fails despite MIT lockfile" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_FILE_DIR_TAMPER_UNLIC"
+
+# 4b6. Removing workspaces declaration with stale lockfile entry cannot let nested manifest dependencies escape
+LIC_REMOVED_WS="$TMP_DIR/lic-removed-ws"
+cp -R "$LIC_NPM_WS_PRIV_OK" "$LIC_REMOVED_WS"
+cat > "$LIC_REMOVED_WS/web/package.json" <<'EOF'
+{
+  "name": "bind-web-root",
+  "version": "0.0.1",
+  "private": true
+}
+EOF
+cat > "$LIC_REMOVED_WS/web/packages/ui/package.json" <<'EOF'
+{
+  "name": "@bind/ui",
+  "version": "0.0.1",
+  "private": true,
+  "dependencies": {
+    "untracked-gpl-pkg": "1.0.0"
+  }
+}
+EOF
+run_expect_fail "licenses: removed workspaces declaration with stale lockfile entry fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_REMOVED_WS"
+
+LIC_REMOVED_WS_STRIPPED="$TMP_DIR/lic-removed-ws-stripped"
+cp -R "$LIC_REMOVED_WS" "$LIC_REMOVED_WS_STRIPPED"
+"$REAL_NODE" -e '
+const fs = require("fs");
+const p = process.argv[1];
+const lock = JSON.parse(fs.readFileSync(p, "utf8"));
+delete lock.packages[""].workspaces;
+delete lock.packages[""].dependencies;
+fs.writeFileSync(p, JSON.stringify(lock, null, 2));
+' "$LIC_REMOVED_WS_STRIPPED/web/package-lock.json"
+run_expect_fail "licenses: removed workspaces with stripped root lock metadata still covers omitted nested package.json" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_REMOVED_WS_STRIPPED"
+
+# 4b7. Valid unused optional overrides and optional peerDependencies remain allowed
+LIC_OPT_OVERRIDE_PEER_OK="$TMP_DIR/lic-opt-override-peer-ok"
+mkdir -p "$LIC_OPT_OVERRIDE_PEER_OK/web"
+cat > "$LIC_OPT_OVERRIDE_PEER_OK/web/package.json" <<'EOF'
+{
+  "name": "bind-plugin",
+  "version": "0.0.1",
+  "private": true,
+  "dependencies": {"solid-js": "2.0.0"},
+  "peerDependencies": {"react": "19.0.0"},
+  "peerDependenciesMeta": {"react": {"optional": true}},
+  "overrides": {"optional-unused-pkg": "2.0.0"}
+}
+EOF
+cat > "$LIC_OPT_OVERRIDE_PEER_OK/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-plugin",
+  "version": "0.0.1",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "bind-plugin",
+      "version": "0.0.1",
+      "dependencies": {"solid-js": "2.0.0"},
+      "peerDependencies": {"react": "19.0.0"},
+      "peerDependenciesMeta": {"react": {"optional": true}}
+    },
+    "node_modules/solid-js": {"version": "2.0.0", "license": "MIT"}
+  }
+}
+EOF
+run_expect_pass "licenses: valid unused override + optional peerDependencies passes" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_OPT_OVERRIDE_PEER_OK"
+
+# 4c. Disallowed GPL-3.0-only npm dependency -> fail
+LIC_GPL="$TMP_DIR/lic-gpl"
+mkdir -p "$LIC_GPL/web"
+cat > "$LIC_GPL/web/package.json" <<'EOF'
+{"name": "bind-web", "private": true, "dependencies": {"copyleft-pkg": "1.0.0"}}
+EOF
+cat > "$LIC_GPL/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "bind-web", "dependencies": {"copyleft-pkg": "1.0.0"}},
     "node_modules/copyleft-pkg": {"version": "1.0.0", "license": "GPL-3.0-only"}
   }
 }
@@ -1060,12 +1336,15 @@ run_expect_fail "licenses: GPL-3.0-only npm dependency fails gate" \
 # while explicit own-property packageOverrides still work
 LIC_PROTO="$TMP_DIR/lic-proto"
 mkdir -p "$LIC_PROTO/web"
+cat > "$LIC_PROTO/web/package.json" <<'EOF'
+{"name": "bind-web", "private": true, "dependencies": {"constructor": "1.0.0", "toString": "1.0.0"}}
+EOF
 cat > "$LIC_PROTO/web/package-lock.json" <<'EOF'
 {
   "name": "bind-web",
   "lockfileVersion": 3,
   "packages": {
-    "": {"name": "bind-web"},
+    "": {"name": "bind-web", "dependencies": {"constructor": "1.0.0", "toString": "1.0.0"}},
     "node_modules/constructor": {"version": "1.0.0", "license": "GPL-3.0-only"},
     "node_modules/toString": {"version": "1.0.0", "license": "GPL-3.0-only"}
   }
@@ -1076,12 +1355,15 @@ run_expect_fail "licenses: inherited object properties do not match npm packageO
 
 LIC_OWN_OVERRIDE="$TMP_DIR/lic-own-override"
 mkdir -p "$LIC_OWN_OVERRIDE/web"
+cat > "$LIC_OWN_OVERRIDE/web/package.json" <<'EOF'
+{"name": "bind-web", "private": true, "dependencies": {"reviewed-pkg": "1.2.3"}}
+EOF
 cat > "$LIC_OWN_OVERRIDE/web/package-lock.json" <<'EOF'
 {
   "name": "bind-web",
   "lockfileVersion": 3,
   "packages": {
-    "": {"name": "bind-web"},
+    "": {"name": "bind-web", "dependencies": {"reviewed-pkg": "1.2.3"}},
     "node_modules/reviewed-pkg": {"version": "1.2.3", "license": "MPL-2.0"}
   }
 }
@@ -1102,12 +1384,15 @@ run_expect_pass "licenses: explicit own-property packageOverrides allows reviewe
 # 4d. Compound AND with AGPL -> fail
 LIC_AND_AGPL="$TMP_DIR/lic-and-agpl"
 mkdir -p "$LIC_AND_AGPL/web"
+cat > "$LIC_AND_AGPL/web/package.json" <<'EOF'
+{"name": "bind-web", "private": true, "dependencies": {"mixed-pkg": "1.0.0"}}
+EOF
 cat > "$LIC_AND_AGPL/web/package-lock.json" <<'EOF'
 {
   "name": "bind-web",
   "lockfileVersion": 3,
   "packages": {
-    "": {"name": "bind-web"},
+    "": {"name": "bind-web", "dependencies": {"mixed-pkg": "1.0.0"}},
     "node_modules/mixed-pkg": {"version": "1.0.0", "license": "(MIT AND AGPL-3.0-only)"}
   }
 }
@@ -1118,12 +1403,15 @@ run_expect_fail "licenses: (MIT AND AGPL-3.0-only) npm dependency fails gate" \
 # 4e. Missing license on npm dependency -> fail closed
 LIC_MISSING="$TMP_DIR/lic-missing"
 mkdir -p "$LIC_MISSING/web"
+cat > "$LIC_MISSING/web/package.json" <<'EOF'
+{"name": "bind-web", "private": true, "dependencies": {"unlicensed-pkg": "1.0.0"}}
+EOF
 cat > "$LIC_MISSING/web/package-lock.json" <<'EOF'
 {
   "name": "bind-web",
   "lockfileVersion": 3,
   "packages": {
-    "": {"name": "bind-web"},
+    "": {"name": "bind-web", "dependencies": {"unlicensed-pkg": "1.0.0"}},
     "node_modules/unlicensed-pkg": {"version": "1.0.0"}
   }
 }

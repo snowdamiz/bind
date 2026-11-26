@@ -5,23 +5,29 @@
 // Enforces:
 //   1. Every JS/TS package.json with dependencies (including peerDependencies) has a
 //      committed, up-to-date package-lock.json validated via script-disabled, offline
-//      no-side-effect `npm ci --dry-run`.
-//   2. Every resolved external dependency in every package-lock.json satisfies the SPDX
+//      no-side-effect `npm ci --dry-run` PLUS source-aware lockfile coverage (detecting
+//      changed same-name/version `file:` archives, in-place archive mutations via SRI
+//      integrity + embedded manifest checks, removed workspaces, and orphan lockfiles).
+//   2. `npm-shrinkwrap.json` is rejected fail-closed by default so it can never take
+//      precedence over and shadow `package-lock.json`.
+//   3. Every resolved external dependency in every package-lock.json satisfies the SPDX
 //      allowlist (or explicit own-property packageOverrides), with a distinct policy for
 //      verified private internal npm workspace packages and validated `link: true` entries.
-//   3. Every Bind-owned file with an SPDX-License-Identifier header uses an allowed license.
-//   4. No prohibited non-commercial or non-permissive dataset/corpus/source is stored in evals/
+//   4. Every Bind-owned file with an SPDX-License-Identifier header uses an allowed license.
+//   5. No prohibited non-commercial or non-permissive dataset/corpus/source is stored in evals/
 //      (while permitting score-only evidence from in-place-measured copyleft repos per section 17).
 //
 // Also supports `--list-rust-roots` by delegating to the shared authoritative Cargo
 // workspace resolver (`scripts/ci/cargo-workspaces.sh`).
 
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const EXCLUDED_DIRS = new Set([
@@ -41,6 +47,8 @@ const NPM_DEP_SECTIONS = [
   'optionalDependencies',
   'peerDependencies',
 ];
+const SUPPORTED_SRI_ALGOS = new Set(['sha512', 'sha384', 'sha256', 'sha1']);
+const MAX_TAR_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
 const MAX_SCORE_EVIDENCE_BYTES = 64 * 1024;
 const MAX_SCORE_STRING_LENGTH = 4096;
 const DISALLOWED_IN_PLACE_SEGMENTS = new Set([
@@ -486,6 +494,541 @@ function isDeclaredWorkspaceMember(pkgKey, workspacePatterns) {
   return matched;
 }
 
+// ---------------------------------------------------------------------------
+// Local file: tarball integrity + embedded package.json inspection
+// ---------------------------------------------------------------------------
+
+function verifySriIntegrity(bytes, integrityStr) {
+  if (typeof integrityStr !== 'string' || !integrityStr.trim()) {
+    return { ok: false, reason: 'missing SRI integrity digest' };
+  }
+  const tokens = integrityStr.trim().split(/\s+/);
+  let verifiedCount = 0;
+  for (const token of tokens) {
+    const dash = token.indexOf('-');
+    if (dash <= 0 || dash === token.length - 1) {
+      return { ok: false, reason: `malformed SRI integrity token "${token}"` };
+    }
+    const algo = token.slice(0, dash).toLowerCase();
+    const expected = token.slice(dash + 1);
+    if (!SUPPORTED_SRI_ALGOS.has(algo)) {
+      return { ok: false, reason: `unsupported SRI integrity algorithm "${algo}"` };
+    }
+    const actual = crypto.createHash(algo).update(bytes).digest('base64');
+    if (actual !== expected) {
+      return { ok: false, reason: `${algo} integrity mismatch (archive modified or stale lockfile)` };
+    }
+    verifiedCount += 1;
+  }
+  if (verifiedCount === 0) {
+    return { ok: false, reason: 'no SRI integrity digests present' };
+  }
+  return { ok: true };
+}
+
+function parseTarOctal(buf, start, length) {
+  const raw = buf
+    .subarray(start, start + length)
+    .toString('utf8')
+    .replace(/\0.*$/, '')
+    .trim();
+  if (!raw) {
+    return 0;
+  }
+  return Number.parseInt(raw, 8);
+}
+
+function parsePaxPath(paxContent) {
+  let offset = 0;
+  while (offset < paxContent.length) {
+    const space = paxContent.indexOf(' ', offset);
+    if (space === -1) {
+      break;
+    }
+    const recLen = Number.parseInt(paxContent.slice(offset, space), 10);
+    if (!Number.isFinite(recLen) || recLen <= 0 || offset + recLen > paxContent.length) {
+      break;
+    }
+    const record = paxContent.slice(space + 1, offset + recLen - 1);
+    if (record.startsWith('path=')) {
+      return record.slice('path='.length);
+    }
+    offset += recLen;
+  }
+  return null;
+}
+
+function extractPackageJsonFromTarball(archiveBytes) {
+  let tarBuf = archiveBytes;
+  if (archiveBytes.length >= 2 && archiveBytes[0] === 0x1f && archiveBytes[1] === 0x8b) {
+    try {
+      tarBuf = zlib.gunzipSync(archiveBytes, { maxOutputLength: MAX_TAR_UNCOMPRESSED_BYTES });
+    } catch (err) {
+      return { ok: false, reason: `failed to gunzip archive: ${err.message}` };
+    }
+  }
+
+  let offset = 0;
+  let pendingPaxPath = null;
+  let pendingLongName = null;
+
+  while (offset + 512 <= tarBuf.length) {
+    const header = tarBuf.subarray(offset, offset + 512);
+    let allZero = true;
+    for (let i = 0; i < 512; i += 1) {
+      if (header[i] !== 0) {
+        allZero = false;
+        break;
+      }
+    }
+    if (allZero) {
+      break;
+    }
+
+    const rawName = header.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
+    const rawPrefix = header.subarray(345, 500).toString('utf8').replace(/\0.*$/, '');
+    const typeFlag = String.fromCharCode(header[156]);
+    const fileSize = parseTarOctal(header, 124, 12);
+    if (!Number.isFinite(fileSize) || fileSize < 0) {
+      return { ok: false, reason: 'malformed tar entry size' };
+    }
+
+    const dataStart = offset + 512;
+    const dataEnd = dataStart + fileSize;
+    if (dataEnd > tarBuf.length) {
+      return { ok: false, reason: 'truncated tar archive' };
+    }
+
+    const entryData = tarBuf.subarray(dataStart, dataEnd);
+    const paddedSize = Math.ceil(fileSize / 512) * 512;
+    offset = dataStart + paddedSize;
+
+    if (typeFlag === 'x') {
+      pendingPaxPath = parsePaxPath(entryData.toString('utf8'));
+      continue;
+    }
+    if (typeFlag === 'L') {
+      pendingLongName = entryData.toString('utf8').replace(/\0.*$/, '');
+      continue;
+    }
+
+    let entryPath =
+      pendingPaxPath ||
+      pendingLongName ||
+      (rawPrefix ? `${rawPrefix}/${rawName}` : rawName);
+    pendingPaxPath = null;
+    pendingLongName = null;
+
+    entryPath = normalizeRelPosix(entryPath);
+    const isRegularFile = typeFlag === '0' || typeFlag === '\0';
+    if (isRegularFile && (entryPath === 'package.json' || /^[^/]+\/package\.json$/.test(entryPath))) {
+      try {
+        const parsed = JSON.parse(entryData.toString('utf8'));
+        if (!isPlainObject(parsed)) {
+          return { ok: false, reason: 'archive package.json is not a JSON object' };
+        }
+        return { ok: true, manifest: parsed };
+      } catch (err) {
+        return { ok: false, reason: `failed to parse archive package.json: ${err.message}` };
+      }
+    }
+  }
+
+  return { ok: false, reason: 'no package.json found inside local archive' };
+}
+
+function inspectLocalFileArchive(lockDir, lockDirReal, pkgInfo) {
+  const rawPath = pkgInfo.resolved.slice('file:'.length);
+  const relPath = normalizeRelPosix(rawPath);
+  if (!isSafeRelativeLockPath(lockDir, relPath)) {
+    return { ok: false, reason: `unsafe local file path "${pkgInfo.resolved}"` };
+  }
+  const absPath = path.resolve(lockDir, relPath);
+  if (!fs.existsSync(absPath)) {
+    return { ok: false, reason: `local archive "${pkgInfo.resolved}" does not exist on disk` };
+  }
+  let realPath;
+  try {
+    realPath = fs.realpathSync(absPath);
+  } catch (err) {
+    return { ok: false, reason: `unable to resolve local archive "${pkgInfo.resolved}": ${err.message}` };
+  }
+  if (!isInsideDir(lockDirReal, realPath)) {
+    return { ok: false, reason: `local archive "${pkgInfo.resolved}" escapes lockfile root` };
+  }
+  const stat = fs.statSync(realPath);
+  if (!stat.isFile()) {
+    return { ok: false, reason: `local archive "${pkgInfo.resolved}" is not a regular file` };
+  }
+
+  const archiveBytes = fs.readFileSync(realPath);
+  const sri = verifySriIntegrity(archiveBytes, pkgInfo.integrity);
+  if (!sri.ok) {
+    return { ok: false, reason: sri.reason };
+  }
+
+  const extracted = extractPackageJsonFromTarball(archiveBytes);
+  if (!extracted.ok) {
+    return { ok: false, reason: extracted.reason };
+  }
+
+  if (
+    typeof pkgInfo.version === 'string' &&
+    typeof extracted.manifest.version === 'string' &&
+    extracted.manifest.version !== pkgInfo.version
+  ) {
+    return {
+      ok: false,
+      reason: `archive version "${extracted.manifest.version}" does not match lockfile version "${pkgInfo.version}"`,
+    };
+  }
+
+  const archOptDeps = isPlainObject(extracted.manifest.optionalDependencies)
+    ? extracted.manifest.optionalDependencies
+    : {};
+  const lockOptDeps = isPlainObject(pkgInfo.optionalDependencies)
+    ? pkgInfo.optionalDependencies
+    : {};
+  for (const section of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+    const archDeps = isPlainObject(extracted.manifest[section]) ? extracted.manifest[section] : {};
+    const lockDeps = isPlainObject(pkgInfo[section]) ? pkgInfo[section] : {};
+    for (const [depName, depSpec] of Object.entries(archDeps)) {
+      if (section === 'dependencies' && Object.hasOwn(archOptDeps, depName)) {
+        if (!Object.hasOwn(lockOptDeps, depName)) {
+          return {
+            ok: false,
+            reason: `archive optionalDependencies.${depName} is missing from lockfile entry`,
+          };
+        }
+        continue;
+      }
+      if (!Object.hasOwn(lockDeps, depName) || lockDeps[depName] !== depSpec) {
+        return {
+          ok: false,
+          reason: `archive ${section}.${depName} (${depSpec}) does not match lockfile entry (${lockDeps[depName] ?? 'missing'})`,
+        };
+      }
+    }
+  }
+
+  return { ok: true, manifest: extracted.manifest };
+}
+
+// ---------------------------------------------------------------------------
+// Active npm workspace / link graph & source-aware lockfile validation
+// ---------------------------------------------------------------------------
+
+function extractOverridePkgName(rawKey) {
+  if (typeof rawKey !== 'string' || !rawKey.trim()) {
+    return null;
+  }
+  const trimmed = rawKey.trim();
+  if (trimmed === '.') {
+    return null;
+  }
+  if (trimmed.startsWith('@')) {
+    const slash = trimmed.indexOf('/');
+    if (slash === -1) {
+      return trimmed;
+    }
+    const at = trimmed.indexOf('@', slash + 1);
+    return at === -1 ? trimmed : trimmed.slice(0, at);
+  }
+  const at = trimmed.indexOf('@');
+  return at === -1 ? trimmed : trimmed.slice(0, at);
+}
+
+function collectFileOverrides(overridesObj, ancestorChain, results) {
+  if (!isPlainObject(overridesObj)) {
+    return;
+  }
+  for (const [key, value] of Object.entries(overridesObj)) {
+    const pkgName = extractOverridePkgName(key);
+    if (typeof value === 'string') {
+      if (pkgName && value.startsWith('file:')) {
+        results.push({ pkgName, spec: value, ancestorChain });
+      }
+    } else if (isPlainObject(value)) {
+      if (pkgName && typeof value['.'] === 'string' && value['.'].startsWith('file:')) {
+        results.push({ pkgName, spec: value['.'], ancestorChain });
+      }
+      const nextChain = pkgName ? [...ancestorChain, pkgName] : ancestorChain;
+      collectFileOverrides(value, nextChain, results);
+    }
+  }
+}
+
+function computeActiveGraphDirs(lockRecord, rootManifest, manifestByDir) {
+  const { lockDir } = lockRecord;
+  const activeDirs = new Set(['']);
+  const queue = [''];
+
+  const workspacePatterns = extractWorkspacePatterns(rootManifest);
+  if (workspacePatterns.length > 0) {
+    for (const manifestRec of manifestByDir.values()) {
+      if (!isInsideDir(lockDir, manifestRec.pkgDir)) {
+        continue;
+      }
+      const relDir = normalizeRelPosix(path.relative(lockDir, manifestRec.pkgDir));
+      if (relDir && isDeclaredWorkspaceMember(relDir, workspacePatterns) && !activeDirs.has(relDir)) {
+        activeDirs.add(relDir);
+        queue.push(relDir);
+      }
+    }
+  }
+
+  while (queue.length > 0) {
+    const curRelDir = queue.shift();
+    const curAbsDir = curRelDir ? path.resolve(lockDir, curRelDir) : lockDir;
+    const curRecord = manifestByDir.get(curAbsDir);
+    if (!curRecord) {
+      continue;
+    }
+    const curManifest = curRecord.manifest;
+    const fileSpecs = [];
+    for (const section of NPM_DEP_SECTIONS) {
+      if (isPlainObject(curManifest[section])) {
+        for (const spec of Object.values(curManifest[section])) {
+          if (typeof spec === 'string' && spec.startsWith('file:')) {
+            fileSpecs.push(spec);
+          }
+        }
+      }
+    }
+    if (curRelDir === '' && isPlainObject(curManifest.overrides)) {
+      const overrideFiles = [];
+      collectFileOverrides(curManifest.overrides, [], overrideFiles);
+      for (const item of overrideFiles) {
+        fileSpecs.push(item.spec);
+      }
+    }
+
+    for (const spec of fileSpecs) {
+      const targetAbs = path.resolve(curAbsDir, spec.slice('file:'.length));
+      if (isInsideDir(lockDir, targetAbs) && manifestByDir.has(targetAbs)) {
+        const targetRel = normalizeRelPosix(path.relative(lockDir, targetAbs));
+        if (targetRel && !activeDirs.has(targetRel)) {
+          activeDirs.add(targetRel);
+          queue.push(targetRel);
+        }
+      }
+    }
+  }
+
+  return activeDirs;
+}
+
+function normalizeWorkspacePattern(raw) {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('!')) {
+    return `!${normalizeRelPosix(trimmed.slice(1))}`;
+  }
+  return normalizeRelPosix(trimmed);
+}
+
+function findResolvedLockEntry(lockPackages, pkgRelDir, depName) {
+  let cur = pkgRelDir;
+  while (true) {
+    const candidate = cur ? `${cur}/node_modules/${depName}` : `node_modules/${depName}`;
+    if (Object.hasOwn(lockPackages, candidate) && isPlainObject(lockPackages[candidate])) {
+      return { key: candidate, info: lockPackages[candidate] };
+    }
+    if (!cur) {
+      return null;
+    }
+    const slash = cur.lastIndexOf('/');
+    cur = slash === -1 ? '' : cur.slice(0, slash);
+  }
+}
+
+function hasRootOverrideForPackage(rootManifest, depName) {
+  if (!isPlainObject(rootManifest) || !isPlainObject(rootManifest.overrides)) {
+    return false;
+  }
+  for (const key of Object.keys(rootManifest.overrides)) {
+    if (extractOverridePkgName(key) === depName) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validateManifestLockSources(
+  manifest,
+  relPath,
+  pkgRelDir,
+  lockRecord,
+  rootManifest,
+  failures
+) {
+  const lockPackages = lockRecord.lock.packages;
+  const lockPkg = Object.hasOwn(lockPackages, pkgRelDir) ? lockPackages[pkgRelDir] : null;
+  if (!isPlainObject(lockPkg)) {
+    failures.push(
+      `[npm] ${relPath} is not covered by ${lockRecord.relPath} (missing packages["${pkgRelDir}"] entry)`
+    );
+    return;
+  }
+
+  // Validate workspaces declaration synchronization on root manifest so removed workspaces
+  // cannot leave stale workspace metadata in package-lock.json.
+  if (pkgRelDir === '') {
+    const manifestWs = extractWorkspacePatterns(manifest).map(normalizeWorkspacePattern);
+    const lockWs = extractWorkspacePatterns(lockPkg).map(normalizeWorkspacePattern);
+    if (
+      lockWs.length !== manifestWs.length ||
+      lockWs.some((pattern, idx) => pattern !== manifestWs[idx])
+    ) {
+      failures.push(
+        `[npm] ${lockRecord.relPath} workspaces declaration does not match ${relPath} (stale lockfile)`
+      );
+    }
+
+    // Verify file: overrides (root-level and nested) match resolved entries when the target package is present.
+    if (isPlainObject(manifest.overrides)) {
+      const fileOverrides = [];
+      collectFileOverrides(manifest.overrides, [], fileOverrides);
+      for (const { pkgName, spec, ancestorChain } of fileOverrides) {
+        const expectedRel = normalizeRelPosix(spec.slice('file:'.length));
+        const expectedPathSuffix =
+          ancestorChain.length === 0
+            ? `node_modules/${pkgName}`
+            : `node_modules/${ancestorChain.join('/node_modules/')}/node_modules/${pkgName}`;
+        const matchedEntries = [];
+        for (const [pkgKey, pkgInfo] of Object.entries(lockPackages)) {
+          if (!isPlainObject(pkgInfo)) {
+            continue;
+          }
+          if (pkgKey === expectedPathSuffix || pkgKey.endsWith(`/${expectedPathSuffix}`)) {
+            matchedEntries.push({ key: pkgKey, info: pkgInfo });
+          } else if (ancestorChain.length > 0) {
+            const parentSuffix = `node_modules/${ancestorChain.join('/node_modules/')}`;
+            if (pkgKey === parentSuffix || pkgKey.endsWith(`/${parentSuffix}`)) {
+              const parentHasDep =
+                (isPlainObject(pkgInfo.dependencies) && Object.hasOwn(pkgInfo.dependencies, pkgName)) ||
+                (isPlainObject(pkgInfo.optionalDependencies) &&
+                  Object.hasOwn(pkgInfo.optionalDependencies, pkgName));
+              if (parentHasDep) {
+                const resolved = findResolvedLockEntry(lockPackages, pkgKey, pkgName);
+                if (resolved) {
+                  matchedEntries.push(resolved);
+                }
+              }
+            }
+          }
+        }
+        for (const { key: matchedKey, info: pkgInfo } of matchedEntries) {
+          const actualResolved = typeof pkgInfo.resolved === 'string' ? pkgInfo.resolved : '';
+          const matchesArchive =
+            actualResolved.startsWith('file:') &&
+            normalizeRelPosix(actualResolved.slice('file:'.length)) === expectedRel;
+          const matchesLink =
+            pkgInfo.link === true && normalizeRelPosix(actualResolved) === expectedRel;
+          if (!matchesArchive && !matchesLink) {
+            failures.push(
+              `[npm] ${relPath} overrides.${[...ancestorChain, pkgName].join('.')} (${spec}) does not match ${lockRecord.relPath} ${matchedKey} resolved "${actualResolved}" (stale lockfile)`
+            );
+          }
+        }
+      }
+    }
+  }
+
+  const manifestOptDeps = isPlainObject(manifest.optionalDependencies)
+    ? manifest.optionalDependencies
+    : {};
+  const lockOptDeps = isPlainObject(lockPkg.optionalDependencies)
+    ? lockPkg.optionalDependencies
+    : {};
+
+  for (const section of NPM_DEP_SECTIONS) {
+    const manifestDeps = isPlainObject(manifest[section]) ? manifest[section] : {};
+    const lockDeps = isPlainObject(lockPkg[section]) ? lockPkg[section] : {};
+
+    for (const [depName, depSpec] of Object.entries(manifestDeps)) {
+      // npm promotes dependencies duplicated in optionalDependencies into lockPkg.optionalDependencies
+      // and omits them from lockPkg.dependencies.
+      if (section === 'dependencies' && Object.hasOwn(manifestOptDeps, depName)) {
+        if (!Object.hasOwn(lockOptDeps, depName)) {
+          failures.push(
+            `[npm] ${relPath} optionalDependencies.${depName} (${manifestOptDeps[depName]}) is missing from ${lockRecord.relPath} (stale lockfile)`
+          );
+        }
+        if (Object.hasOwn(lockDeps, depName) && lockDeps[depName] !== depSpec) {
+          failures.push(
+            `[npm] ${relPath} ${section}.${depName} (${depSpec}) does not match ${lockRecord.relPath} (${lockDeps[depName]}) (stale lockfile)`
+          );
+        }
+        continue;
+      }
+
+      if (!Object.hasOwn(lockDeps, depName)) {
+        failures.push(
+          `[npm] ${relPath} ${section}.${depName} (${depSpec}) is missing from ${lockRecord.relPath} (stale lockfile)`
+        );
+        continue;
+      }
+      if (lockDeps[depName] !== depSpec) {
+        failures.push(
+          `[npm] ${relPath} ${section}.${depName} (${depSpec}) does not match ${lockRecord.relPath} (${lockDeps[depName]}) (stale lockfile)`
+        );
+      }
+
+      if (
+        typeof depSpec === 'string' &&
+        depSpec.startsWith('file:') &&
+        !hasRootOverrideForPackage(rootManifest, depName)
+      ) {
+        const pkgAbsDir = pkgRelDir
+          ? path.resolve(lockRecord.lockDir, pkgRelDir)
+          : lockRecord.lockDir;
+        const targetAbs = path.resolve(pkgAbsDir, depSpec.slice('file:'.length));
+        if (!isInsideDir(lockRecord.lockDir, targetAbs)) {
+          failures.push(
+            `[npm] ${relPath} ${section}.${depName} (${depSpec}) escapes lockfile root ${lockRecord.relPath}`
+          );
+          continue;
+        }
+        const expectedRel = normalizeRelPosix(path.relative(lockRecord.lockDir, targetAbs));
+        const resolved = findResolvedLockEntry(lockPackages, pkgRelDir, depName);
+        if (resolved) {
+          const actualResolved =
+            typeof resolved.info.resolved === 'string' ? resolved.info.resolved : '';
+          const matchesArchive =
+            actualResolved.startsWith('file:') &&
+            normalizeRelPosix(actualResolved.slice('file:'.length)) === expectedRel;
+          const matchesLink =
+            resolved.info.link === true && normalizeRelPosix(actualResolved) === expectedRel;
+          if (!matchesArchive && !matchesLink) {
+            failures.push(
+              `[npm] ${relPath} ${section}.${depName} (${depSpec}) does not match ${lockRecord.relPath} ${resolved.key} resolved "${actualResolved}" (stale lockfile)`
+            );
+          }
+        } else {
+          const isOptionalPeer =
+            section === 'peerDependencies' &&
+            isPlainObject(manifest.peerDependenciesMeta) &&
+            isPlainObject(manifest.peerDependenciesMeta[depName]) &&
+            manifest.peerDependenciesMeta[depName].optional === true;
+          if (section !== 'optionalDependencies' && !isOptionalPeer) {
+            failures.push(
+              `[npm] ${relPath} ${section}.${depName} (${depSpec}) has no resolved entry in ${lockRecord.relPath} (stale lockfile)`
+            );
+          }
+        }
+      }
+    }
+
+    for (const depName of Object.keys(lockDeps)) {
+      if (!Object.hasOwn(manifestDeps, depName)) {
+        failures.push(
+          `[npm] ${lockRecord.relPath} still records ${section}.${depName} not declared in ${relPath} (stale lockfile)`
+        );
+      }
+    }
+  }
+}
+
 function validateLockfileWithNpm(lockRecord, npmBin, failures) {
   const npmCacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bind-npm-cache-'));
   try {
@@ -541,30 +1084,6 @@ function validateLockfileWithNpm(lockRecord, npmBin, failures) {
   }
 }
 
-function validateRemovedLockDeps(manifest, relPath, pkgRelDir, lockRecord, failures) {
-  const lockPackages = lockRecord.lock.packages;
-  const lockPkg = Object.hasOwn(lockPackages, pkgRelDir) ? lockPackages[pkgRelDir] : null;
-  if (!isPlainObject(lockPkg)) {
-    return;
-  }
-
-  // `npm ci --dry-run` validates that idealTree is satisfied by the lockfile, but allows
-  // stale entries removed from package.json to linger in packages[pkgRelDir]. Reject those
-  // without breaking valid duplicate dependencies/optionalDependencies (where npm omits the
-  // optional entry from lockPkg.dependencies and keeps it in lockPkg.optionalDependencies).
-  for (const section of NPM_DEP_SECTIONS) {
-    const manifestDeps = isPlainObject(manifest[section]) ? manifest[section] : {};
-    const lockDeps = isPlainObject(lockPkg[section]) ? lockPkg[section] : {};
-    for (const depName of Object.keys(lockDeps)) {
-      if (!Object.hasOwn(manifestDeps, depName)) {
-        failures.push(
-          `[npm] ${lockRecord.relPath} still records ${section}.${depName} not declared in ${relPath} (stale lockfile)`
-        );
-      }
-    }
-  }
-}
-
 function resolvePrivateWorkspaceManifest(lockDir, lockDirReal, pkgKey, pkgInfo, workspacePatterns) {
   if (pkgKey.startsWith('node_modules/') || pkgKey.includes('/node_modules/')) {
     return null;
@@ -597,9 +1116,17 @@ function resolvePrivateWorkspaceManifest(lockDir, lockDirReal, pkgKey, pkgInfo, 
   return null;
 }
 
-function checkNpmWorkspaces(rootDir, allowedSet, packageOverrides, privateWorkspacesPolicy, failures) {
+function checkNpmWorkspaces(
+  rootDir,
+  allowedSet,
+  packageOverrides,
+  privateWorkspacesPolicy,
+  disallowShrinkwrap,
+  failures
+) {
   const packageJsons = [];
   const lockfiles = [];
+  const shrinkwraps = [];
 
   walkFiles(rootDir, (fullPath, relPath) => {
     const base = path.basename(fullPath);
@@ -607,8 +1134,18 @@ function checkNpmWorkspaces(rootDir, allowedSet, packageOverrides, privateWorksp
       packageJsons.push({ fullPath, relPath });
     } else if (base === 'package-lock.json') {
       lockfiles.push({ fullPath, relPath });
+    } else if (base === 'npm-shrinkwrap.json') {
+      shrinkwraps.push({ fullPath, relPath });
     }
   });
+
+  if (disallowShrinkwrap) {
+    for (const { relPath } of shrinkwraps) {
+      failures.push(
+        `[npm] ${relPath} is disallowed by Bind supply-chain policy (npm-shrinkwrap.json takes precedence over package-lock.json; commit package-lock.json only)`
+      );
+    }
+  }
 
   const lockByPath = new Map();
   for (const { fullPath, relPath } of lockfiles) {
@@ -651,10 +1188,34 @@ function checkNpmWorkspaces(rootDir, allowedSet, packageOverrides, privateWorksp
       failures.push(`[npm] ${relPath} must contain a JSON object`);
       continue;
     }
-
     const pkgDir = path.dirname(fullPath);
     manifestByDir.set(pkgDir, { fullPath, relPath, pkgDir, manifest });
+  }
 
+  // Reject lockfiles without a corresponding sibling package.json, and compute the active
+  // workspace/link graph for every lockfile with a root manifest.
+  const activeDirsByLock = new Map();
+  const locksToValidateWithNpm = [];
+  for (const lockRecord of lockByPath.values()) {
+    const rootManifestRec = manifestByDir.get(lockRecord.lockDir);
+    if (!rootManifestRec) {
+      failures.push(
+        `[npm] ${lockRecord.relPath} has no corresponding package.json (orphan lockfile)`
+      );
+      continue;
+    }
+    if (!lockRecord.valid) {
+      continue;
+    }
+    activeDirsByLock.set(
+      lockRecord.fullPath,
+      computeActiveGraphDirs(lockRecord, rootManifestRec.manifest, manifestByDir)
+    );
+    locksToValidateWithNpm.push(lockRecord);
+  }
+
+  // Validate coverage and source-aware manifest specs for every discovered package.json.
+  for (const { relPath, pkgDir, manifest } of manifestByDir.values()) {
     const needsLockfile = manifestNeedsLockfile(manifest);
     const lockPath = findAncestorLockfile(pkgDir, rootDir);
 
@@ -665,30 +1226,45 @@ function checkNpmWorkspaces(rootDir, allowedSet, packageOverrides, privateWorksp
       continue;
     }
 
-    if (lockPath) {
-      const lockRecord = lockByPath.get(lockPath);
-      if (lockRecord && lockRecord.valid) {
-        const pkgRelDir = normalizeRelPosix(path.relative(lockRecord.lockDir, pkgDir));
-        if (pkgRelDir !== '' && needsLockfile && !Object.hasOwn(lockRecord.lock.packages, pkgRelDir)) {
-          failures.push(
-            `[npm] ${relPath} is not covered by ${lockRecord.relPath} (missing packages["${pkgRelDir}"] entry)`
-          );
-          continue;
-        }
-        validateRemovedLockDeps(manifest, relPath, pkgRelDir, lockRecord, failures);
-      }
+    if (!lockPath) {
+      continue;
     }
+
+    const lockRecord = lockByPath.get(lockPath);
+    if (!lockRecord || !lockRecord.valid) {
+      continue;
+    }
+
+    const activeDirs = activeDirsByLock.get(lockPath);
+    if (!activeDirs) {
+      continue;
+    }
+
+    const pkgRelDir = normalizeRelPosix(path.relative(lockRecord.lockDir, pkgDir));
+    const inActiveGraph = activeDirs.has(pkgRelDir);
+
+    if (pkgRelDir !== '' && !inActiveGraph) {
+      if (needsLockfile) {
+        failures.push(
+          `[npm] ${relPath} declares dependencies outside ${lockRecord.relPath}'s active workspace/link graph and has no committed package-lock.json`
+        );
+      }
+      continue;
+    }
+
+    const rootManifestRec = manifestByDir.get(lockRecord.lockDir);
+    validateManifestLockSources(
+      manifest,
+      relPath,
+      pkgRelDir,
+      lockRecord,
+      rootManifestRec ? rootManifestRec.manifest : null,
+      failures
+    );
   }
 
   // Validate lockfiles with sibling package.json using npm's own lockfile validator
   // via script-disabled, offline, no-side-effect `npm ci --dry-run`.
-  const locksToValidateWithNpm = [];
-  for (const lockRecord of lockByPath.values()) {
-    if (lockRecord.valid && manifestByDir.has(lockRecord.lockDir)) {
-      locksToValidateWithNpm.push(lockRecord);
-    }
-  }
-
   if (locksToValidateWithNpm.length > 0) {
     const npmResolution = resolveNpmBin();
     if (!npmResolution.ok) {
@@ -710,6 +1286,7 @@ function checkNpmWorkspaces(rootDir, allowedSet, packageOverrides, privateWorksp
     }
     const { relPath, lockDir, lock } = lockRecord;
     const lockDirReal = fs.realpathSync(lockDir);
+    const activeDirs = activeDirsByLock.get(lockRecord.fullPath);
     const rootManifestRecord = manifestByDir.get(lockDir);
     const workspacePatterns = extractWorkspacePatterns(rootManifestRecord?.manifest);
 
@@ -729,7 +1306,20 @@ function checkNpmWorkspaces(rootDir, allowedSet, packageOverrides, privateWorksp
           failures.push(
             `[npm] ${relPath}: linked package entry "${pkgKey}" has invalid or unresolved target "${typeof target === 'string' ? target : ''}"`
           );
+        } else if (activeDirs && !activeDirs.has(normalizeRelPosix(target))) {
+          failures.push(
+            `[npm] ${relPath}: linked package entry "${pkgKey}" points to "${target}" outside active workspace/link graph (stale lockfile)`
+          );
         }
+        continue;
+      }
+
+      const isNodeModulesEntry =
+        pkgKey.startsWith('node_modules/') || pkgKey.includes('/node_modules/');
+      if (!isNodeModulesEntry && activeDirs && !activeDirs.has(normalizeRelPosix(pkgKey))) {
+        failures.push(
+          `[npm] ${relPath}: stale local package entry "${pkgKey}" is outside active workspace/link graph`
+        );
         continue;
       }
 
@@ -773,31 +1363,106 @@ function checkNpmWorkspaces(rootDir, allowedSet, packageOverrides, privateWorksp
           : pkgKey);
       const version = pkgInfo.version || 'unknown';
       const exactKey = `${inferredName}@${version}`;
+      const hasOverride =
+        Object.hasOwn(packageOverrides, exactKey) || Object.hasOwn(packageOverrides, inferredName);
 
-      if (Object.hasOwn(packageOverrides, exactKey) || Object.hasOwn(packageOverrides, inferredName)) {
+      // For local file: archives, always verify SRI integrity and inspect the embedded package.json
+      // so changed or tampered same-name/version archives cannot bypass lock or license checks.
+      let archiveManifest = null;
+      if (typeof pkgInfo.resolved === 'string' && pkgInfo.resolved.startsWith('file:')) {
+        const archiveCheck = inspectLocalFileArchive(lockDir, lockDirReal, pkgInfo);
+        if (!archiveCheck.ok) {
+          failures.push(
+            `[npm] ${relPath}: package ${exactKey} (${pkgKey}) failed local archive verification: ${archiveCheck.reason}`
+          );
+          checkedPackages += 1;
+          continue;
+        }
+        archiveManifest = archiveCheck.manifest;
+      }
+
+      if (hasOverride) {
         checkedPackages += 1;
         continue;
       }
 
-      let licenseExpr = extractLicenseField(pkgInfo);
-      if (!licenseExpr && isSafeRelativeLockPath(lockDir, pkgKey)) {
+      const licenseCandidates = [];
+      const lockLicense = extractLicenseField(pkgInfo);
+      if (lockLicense) {
+        licenseCandidates.push({ source: 'lockfile', expr: lockLicense });
+      }
+      if (archiveManifest) {
+        const archiveLicense = extractLicenseField(archiveManifest);
+        licenseCandidates.push({ source: 'archive package.json', expr: archiveLicense });
+      } else if (!isNodeModulesEntry) {
+        if (!isSafeRelativeLockPath(lockDir, pkgKey)) {
+          failures.push(
+            `[npm] ${relPath}: local package entry "${pkgKey}" has unsafe path`
+          );
+          checkedPackages += 1;
+          continue;
+        }
+        const installedManifest = path.join(lockDir, pkgKey, 'package.json');
+        if (!fs.existsSync(installedManifest)) {
+          failures.push(
+            `[npm] ${relPath}: local package entry "${pkgKey}" is missing on-disk package.json`
+          );
+          checkedPackages += 1;
+          continue;
+        }
+        try {
+          const installedReal = fs.realpathSync(installedManifest);
+          if (!isInsideDir(lockDirReal, installedReal)) {
+            failures.push(
+              `[npm] ${relPath}: local package entry "${pkgKey}" package.json escapes lockfile root`
+            );
+            checkedPackages += 1;
+            continue;
+          }
+          const installedPkg = JSON.parse(fs.readFileSync(installedReal, 'utf8'));
+          licenseCandidates.push({
+            source: 'on-disk package.json',
+            expr: extractLicenseField(installedPkg),
+          });
+        } catch (err) {
+          failures.push(
+            `[npm] ${relPath}: failed to inspect on-disk package.json for "${pkgKey}": ${err.message}`
+          );
+          checkedPackages += 1;
+          continue;
+        }
+      } else if (isSafeRelativeLockPath(lockDir, pkgKey)) {
         const installedManifest = path.join(lockDir, pkgKey, 'package.json');
         if (fs.existsSync(installedManifest)) {
           try {
-            const installedPkg = JSON.parse(fs.readFileSync(installedManifest, 'utf8'));
-            licenseExpr = extractLicenseField(installedPkg);
+            const installedReal = fs.realpathSync(installedManifest);
+            if (isInsideDir(lockDirReal, installedReal)) {
+              const installedPkg = JSON.parse(fs.readFileSync(installedReal, 'utf8'));
+              const diskLicense = extractLicenseField(installedPkg);
+              if (diskLicense || !lockLicense) {
+                licenseCandidates.push({ source: 'on-disk package.json', expr: diskLicense });
+              }
+            }
           } catch {
-            // Fall through to missing-license failure below.
+            if (!lockLicense) {
+              licenseCandidates.push({ source: 'on-disk package.json', expr: null });
+            }
           }
         }
       }
 
+      if (licenseCandidates.length === 0) {
+        licenseCandidates.push({ source: 'lockfile', expr: null });
+      }
+
       checkedPackages += 1;
-      const verdict = evaluateSpdxExpression(licenseExpr, allowedSet);
-      if (!verdict.ok) {
-        failures.push(
-          `[npm] ${relPath}: package ${exactKey} (${pkgKey}) failed license policy: ${verdict.reason}`
-        );
+      for (const candidate of licenseCandidates) {
+        const verdict = evaluateSpdxExpression(candidate.expr, allowedSet);
+        if (!verdict.ok) {
+          failures.push(
+            `[npm] ${relPath}: package ${exactKey} (${pkgKey}, ${candidate.source}) failed license policy: ${verdict.reason}`
+          );
+        }
       }
     }
   }
@@ -993,6 +1658,7 @@ function main() {
 
   const policy = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
   const allowedSet = new Set(policy.allowedSpdx || []);
+  const disallowShrinkwrap = policy.disallowShrinkwrap !== false;
   const privateWorkspacesPolicy = isPlainObject(policy.privateWorkspaces)
     ? policy.privateWorkspaces
     : { allowUnlicensed: true };
@@ -1013,6 +1679,7 @@ function main() {
     allowedSet,
     packageOverrides,
     privateWorkspacesPolicy,
+    disallowShrinkwrap,
     failures
   );
   const spdxStats = checkSpdxHeaders(root, allowedSet, failures);

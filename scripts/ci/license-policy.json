@@ -1,5 +1,5 @@
 {
-  "description": "Bind license policy for JS/TS dependencies, SPDX headers, and evaluation corpus hygiene (T0.1.7, section 17, risk B9).",
+  "description": "Bind license policy for JS/TS dependencies, SPDX headers, and evaluation corpus hygiene (T0.1.7, section 17, risk B9). Uses package-lock.json exclusively (npm-shrinkwrap.json is disallowed fail-closed so it cannot shadow package-lock.json).",
   "allowedSpdx": [
     "0BSD",
     "Apache-2.0",
@@ -22,6 +22,7 @@
     "WTFPL",
     "Zlib"
   ],
+  "disallowShrinkwrap": true,
   "privateWorkspaces": {
     "allowUnlicensed": true
   },

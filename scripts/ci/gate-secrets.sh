@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CI gate: Secret scanning via gitleaks (T0.1.7).
 # Scans working tree files (`gitleaks dir`) and optionally git history (`gitleaks git`),
-# always redacting matched secrets from logs.
+# always including merge-result diffs (`-m`) and redacting matched secrets from logs.
 
 set -euo pipefail
 
@@ -102,6 +102,8 @@ validate_git_history_input() {
       echo "FAIL [secret-scan]: unable to enumerate git history in '$repo'" >&2
       return 1
     fi
+    # Include merge-result diffs (-m) when scanning full git history.
+    NORMALIZED_LOG_OPTS="-m --all"
     return 0
   fi
 
@@ -120,6 +122,8 @@ validate_git_history_input() {
   fi
 
   local has_dashdash=0
+  local has_merge_diff=0
+  local has_rev_or_all=0
   local idx=0
   local arg next_arg left right ref
   while [ "$idx" -lt "${#opt_args[@]}" ]; do
@@ -131,7 +135,13 @@ validate_git_history_input() {
 
     if [[ "$arg" == -* ]]; then
       case "$arg" in
-        --all|--first-parent|--no-merges|--merges)
+        -m)
+          has_merge_diff=1
+          ;;
+        --all)
+          has_rev_or_all=1
+          ;;
+        --first-parent)
           ;;
         -n|--max-count)
           idx=$((idx + 1))
@@ -183,24 +193,40 @@ validate_git_history_input() {
         echo "FAIL [secret-scan]: unknown or non-commit revision in --log-opts range" >&2
         return 1
       fi
+      has_rev_or_all=1
     else
       ref="${arg#^}"
       if [ -z "$ref" ] || ! git -C "$repo" rev-parse --verify --quiet "${ref}^{commit}" >/dev/null 2>&1; then
         echo "FAIL [secret-scan]: unknown or non-commit revision in --log-opts: '$arg'" >&2
         return 1
       fi
+      has_rev_or_all=1
     fi
 
     idx=$((idx + 1))
   done
 
+  if [ "$has_rev_or_all" = "0" ]; then
+    echo "FAIL [secret-scan]: --log-opts must specify at least one commit revision, range, or --all" >&2
+    return 1
+  fi
+
+  # Always include -m so git log emits per-parent diffs for merge commits,
+  # ensuring secrets introduced during merge conflict resolution are scanned.
+  local -a final_args=()
+  if [ "$has_merge_diff" = "0" ]; then
+    final_args=(-m "${opt_args[@]}")
+  else
+    final_args=("${opt_args[@]}")
+  fi
+
   if [ "$has_dashdash" = "1" ]; then
-    if ! git -C "$repo" rev-list --max-count=1 "${opt_args[@]}" >/dev/null 2>&1; then
+    if ! git -C "$repo" rev-list --max-count=1 "${final_args[@]}" >/dev/null 2>&1; then
       echo "FAIL [secret-scan]: invalid --log-opts git history input" >&2
       return 1
     fi
   else
-    if ! git -C "$repo" rev-list --max-count=1 "${opt_args[@]}" -- >/dev/null 2>&1; then
+    if ! git -C "$repo" rev-list --max-count=1 "${final_args[@]}" -- >/dev/null 2>&1; then
       echo "FAIL [secret-scan]: invalid --log-opts git history input" >&2
       return 1
     fi
@@ -208,7 +234,7 @@ validate_git_history_input() {
 
   # Normalize to single ASCII space delimiters so gitleaks's strings.Split(logOpts, " ")
   # produces the exact token array validated by git rev-list above.
-  NORMALIZED_LOG_OPTS="$(IFS=' '; printf '%s' "${opt_args[*]}")"
+  NORMALIZED_LOG_OPTS="$(IFS=' '; printf '%s' "${final_args[*]}")"
 }
 
 echo "INFO [secret-scan]: using gitleaks $(NO_COLOR=1 "$GITLEAKS" version) with config $CONFIG"
@@ -237,13 +263,8 @@ if [ "$SCAN_GIT" = "1" ]; then
     exit 1
   fi
 
-  git_args=("${common_args[@]}")
-  if [ -n "$NORMALIZED_LOG_OPTS" ]; then
-    echo "INFO [secret-scan]: scanning git history ($NORMALIZED_LOG_OPTS)"
-    git_args+=(--log-opts "$NORMALIZED_LOG_OPTS")
-  else
-    echo "INFO [secret-scan]: scanning full git history"
-  fi
+  git_args=("${common_args[@]}" --log-opts "$NORMALIZED_LOG_OPTS")
+  echo "INFO [secret-scan]: scanning git history ($NORMALIZED_LOG_OPTS)"
 
   gitleaks_err="$(mktemp)"
   trap 'rm -f "${gitleaks_err:-}"' EXIT
