@@ -1,0 +1,26 @@
+# Local OpenTofu working directory and downloaded providers
+.terraform/
+.terraform.lock.hcl.bak
+
+# State files and backups (state is encrypted, never commit staging state to git)
+*.tfstate
+*.tfstate.*
+
+# Saved execution plans (encrypted, ephemeral)
+*.tfplan
+*.tfplan.*
+
+# Operator-local variable files and backend configs (keep *.example tracked)
+*.tfvars
+*.tfvars.json
+!terraform.tfvars.example
+backend.hcl
+!backend.hcl.example
+
+# Crash logs and override files
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json

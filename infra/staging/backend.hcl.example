@@ -1,0 +1,27 @@
+# Example S3-compatible remote backend configuration using a dedicated
+# Cloudflare R2 bucket in the `us` jurisdiction.
+#
+# Usage:
+#   1. Create an R2 bucket in the `us` jurisdiction for OpenTofu state (separate
+#      from the `segments`, `backups`, and `exports` data buckets).
+#   2. Copy this file to `backend.hcl` (gitignored) and fill in your account ID.
+#   3. Uncomment `backend "s3" {}` in versions.tf.
+#   4. Export AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (scoped R2 S3 API
+#      token for the state bucket only) plus TF_VAR_state_encryption_passphrase.
+#   5. Run: tofu init -backend-config=backend.hcl
+
+bucket = "bind-staging-tofu-state"
+key    = "staging/terraform.tfstate"
+region = "auto"
+
+endpoints = {
+  s3 = "https://<CLOUDFLARE_ACCOUNT_ID>.us.r2.cloudflarestorage.com"
+}
+
+skip_credentials_validation = true
+skip_metadata_api_check     = true
+skip_region_validation      = true
+skip_requesting_account_id  = true
+skip_s3_checksum            = true
+use_path_style              = true
+use_lockfile                = true

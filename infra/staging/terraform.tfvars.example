@@ -1,0 +1,87 @@
+# Copy to terraform.tfvars (gitignored) and fill in real staging values after
+# founder task T0.4.1 (OVHcloud US servers + Cloudflare account/domain) completes.
+#
+# NEVER commit terraform.tfvars or put secrets/passphrases in this file.
+# Supply secrets only through environment variables:
+#   export TF_VAR_state_encryption_passphrase="<long-random-passphrase>"
+#   export OVH_APPLICATION_KEY="..."
+#   export OVH_APPLICATION_SECRET="..."
+#   export OVH_CONSUMER_KEY="..."
+#   export CLOUDFLARE_API_TOKEN="..."
+
+environment    = "staging"
+ovh_endpoint   = "ovh-us"
+ovh_subsidiary = "US"
+
+# Set to an existing vRack ID (e.g. "pn-123456") if already created in OVHcloud US;
+# leave null to have OpenTofu order a free vRack automatically.
+existing_vrack_service_name = null
+vrack_name                  = "bind-staging-vrack"
+vrack_subnet_cidr           = "10.42.0.0/24"
+
+# Two founder-ordered OVHcloud US Rise servers (T0.4.1).
+# Replace service_name values with the delivered OVHcloud dedicated server names.
+staging_servers = {
+  app = {
+    service_name         = "ns1000001.ip-198-51-100.us"
+    display_name         = "bind-staging-app-1"
+    role                 = "core-edge-postgres-ops"
+    hardware_profile     = "rise-1"
+    vrack_private_ipv4   = "10.42.0.10"
+    ingress_enabled      = true
+    vrack_interface_mode = "standard"
+  }
+  data = {
+    service_name         = "ns1000002.ip-198-51-100.us"
+    display_name         = "bind-staging-data-1"
+    role                 = "clickhouse-keeper"
+    hardware_profile     = "rise-5"
+    vrack_private_ipv4   = "10.42.0.20"
+    ingress_enabled      = false
+    vrack_interface_mode = "standard"
+  }
+}
+
+# Founder fixed IPv4 CIDRs allowed to reach WireGuard (UDP/51820) and admin.<domain> via WAF.
+# Replace RFC 5737 documentation IP below with your real static IP(s).
+admin_cidrs    = ["203.0.113.10/32"]
+wireguard_port = 51820
+
+# Temporary SSH bootstrap CIDRs for initial T0.4.3 provisioning; set back to [] once WireGuard is live.
+bootstrap_ssh_cidrs = []
+
+# OVH Edge Network Firewall stateless reply rules & mode.
+allow_external_dns_replies                     = true
+allow_external_ntp_replies                     = true
+allow_icmp                                     = true
+edge_firewall_restrict_https_to_cloudflare_ipv4 = false
+
+# Cloudflare account, zone, and staging hostnames.
+cloudflare_account_id = "0123456789abcdef0123456789abcdef"
+cloudflare_zone_id    = null # Optional: omit/null to look up by domain_name
+domain_name           = "bind.example"
+env_subdomain         = "staging" # Produces ingest/api/app/admin.staging.bind.example
+
+# Optional Cloudflare Pages & external status page targets.
+app_pages_cname   = null
+admin_pages_cname = null
+status_page_cname = null
+
+create_host_dns_records = true
+unproxied_dns_ttl       = 300
+
+# Set these three flags to false if staging shares a Cloudflare zone owned by production.
+manage_zone_settings    = true
+manage_waf_rules        = true
+manage_rate_limit_rules = true
+
+# Cloudflare Free-plan compatible defaults (10s window / 10s timeout).
+ingest_rate_limit_requests_per_period        = 600
+ingest_rate_limit_period_seconds             = 10
+ingest_rate_limit_mitigation_timeout_seconds = 10
+
+# Three R2 buckets in the guaranteed `us` jurisdiction (<prefix>-segments, -backups, -exports).
+manage_r2_buckets                  = true
+r2_bucket_prefix                   = "bind-staging"
+r2_location_hint                   = "enam"
+r2_abort_incomplete_multipart_days = 7
