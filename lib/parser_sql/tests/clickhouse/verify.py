@@ -162,6 +162,69 @@ def fixture_vectors():
     def error(code):
         return {"status": "parse_error", "code": code}
 
+    inner_marker = {"status": "redacted", "token": "<redacted>"}
+    inner = f"<user:~{digest.hex()}>"
+    escaped_inner = r"\u003cuser:\u007e" + digest.hex() + r"\u003e"
+    split = [
+        {"lit": "é<"}, {"hole": "x", "class": "until"}, {"lit": ":"},
+        {"hole": "digest", "class": "until"}, {"lit": "> "},
+        {"hole": "sibling", "class": "rest"},
+    ]
+    split_fields = [
+        field("label", "string", hole, drop),
+        field("digest", "string", {"hole": "digest"}, hash_user),
+        field("sibling", "string", {"hole": "sibling"}),
+    ]
+    yield vector("custom_inner_edge_overlap_with_utf8_prefix_and_sibling",
+                 {"kind": "text", "segments": split}, split_fields,
+                 {"kind": "text", "line": f"é{inner} <nil>"},
+                 {"matched": True, "fields": {
+                     "label": inner_marker, "digest": inner_marker, "sibling": ok("string", "<nil>"),
+                 }})
+    yield vector("custom_inner_edge_overlap_in_decoded_object_message",
+                 {"kind": "object", "shape": ["msg"], "message": {"path": "msg", "segments": split}},
+                 split_fields, {"kind": "object", "body_json": '{"msg":"é' + escaped_inner + ' keep"}'},
+                 {"matched": True, "fields": {
+                     "label": inner_marker, "digest": inner_marker, "sibling": ok("string", "keep"),
+                 }})
+    yield vector("custom_inner_edge_fits_typed_hole", text_match("int"),
+                 [field("x", "int", hole)], {"kind": "text", "line": inner},
+                 {"matched": True, "fields": {"x": inner_marker}})
+    yield vector("custom_incoming_final_and_mask_shapes_remain_ordinary",
+                 {"kind": "args", "strings": ["", "", "", ""]},
+                 [field("final", "string", source, drop),
+                  field("mask", "string", {"arg": 1}, drop), field("nil", "string", {"arg": 2})],
+                 {"kind": "args", "strings": ["", "", "", ""], "args": [f"<user:{tag}>", "<user>", "<nil>"]},
+                 {"matched": True, "fields": {"final": dropped, "mask": dropped, "nil": ok("string", "<nil>")}})
+    yield vector("custom_inner_edge_embedded_in_decoded_quoted_capture", text_match("quoted"),
+                 [field("x", "string", hole)], {"kind": "text", "line": '"prefix ' + escaped_inner + ' suffix"'},
+                 {"matched": True, "fields": {"x": inner_marker}})
+    yield vector("custom_inner_edge_nested_object_key",
+                 {"kind": "object", "shape": ["payload"]},
+                 [field("payload", "json", {"path": "payload"}), field("safe", "json", {"path": "payload.safe"})],
+                 {"kind": "object", "body_json": '{"payload":{"nested":[{"' + escaped_inner + '":1}],"safe":[]}}'},
+                 {"matched": True, "fields": {"payload": inner_marker, "safe": ok("json", [])}})
+    yield vector("custom_inner_edge_nested_args_value", args_match,
+                 [field("x", "json", source, drop)],
+                 {"kind": "args", "strings": ["", ""], "args_json": '[{"nested":[["before ' + escaped_inner + '"]]}]'},
+                 {"matched": True, "fields": {"x": inner_marker}})
+    yield vector("custom_inner_edge_decoded_by_json_cast", text_match("rest"),
+                 [field("x", "json", hole, {"op": "cast", "to": "json"})],
+                 {"kind": "text", "line": '{"nested":["' + escaped_inner + '"]}'},
+                 {"matched": True, "fields": {"x": inner_marker}})
+    yield vector("custom_inner_edge_adjacent_spans_at_input_limit",
+                 {"kind": "text", "segments": [
+                     {"hole": "empty", "class": "until"}, {"lit": inner},
+                     {"hole": "x", "class": "rest"},
+                 ]},
+                 [field("empty", "string", {"hole": "empty"}), field("x", "string", hole)],
+                 {"kind": "text", "line": inner * (65536 // len(inner)) + "a" * (65536 % len(inner))},
+                 {"matched": True, "fields": {"empty": ok("string", ""), "x": inner_marker}})
+    for name, near_match in (("incomplete", inner[:-1]), ("uppercase", inner.replace(digest.hex(), digest.hex().upper()))):
+        yield vector(f"custom_inner_edge_{name}_is_ordinary", text_match("rest"),
+                     [field("x", "string", hole)], {"kind": "text", "line": near_match},
+                     {"matched": True, "fields": {"x": ok("string", near_match)}})
+
     yield vector("explicit_transforms_after_hash", args_match, [
         field("keep", "string", source, hash_user, {"op": "cast", "to": "string"}, lower, hash_again),
         field("hide", "string", source, hash_user, mask),
