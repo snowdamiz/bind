@@ -23,7 +23,7 @@ test("the shipped bundle carries no fixture code", async () => {
   expect(files.length).toBeGreaterThan(0);
   const code = (await Promise.all(files.map((name) => readFile(new URL(name, dir), "utf8")))).join("\n");
   expect(code).toContain("/v1/session");
-  for (const marker of ["__fixture", "x-bind-fixture", "bind_fixture", "Ada Lovelace", "Night Shift Labs"]) {
+  for (const marker of ["__fixture", "x-bind-fixture", "bind_fixture", "Ada Lovelace", "Night Shift Labs", "ingest.example.com", "+fresh"]) {
     expect(code, `bundle contains ${marker}`).not.toContain(marker);
   }
 });
