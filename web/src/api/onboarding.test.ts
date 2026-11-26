@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "./client.ts";
-import { createOnboarding, fetchInstallInfo, type OnboardingInput } from "./onboarding.ts";
+import { createOnboarding, fetchInstallInfo, watchInstall, type OnboardingInput } from "./onboarding.ts";
 
 const input: OnboardingInput = {
   org: { name: "Acme", slug: "acme" },
@@ -82,4 +82,45 @@ describe("fetchInstallInfo", () => {
       await expect(fetchInstallInfo("1")).rejects.toMatchObject({ reason: { kind: "contract" } });
     },
   );
+});
+
+describe("fetchInstallInfo ingest_origin", () => {
+  it.each(["https://ingest.example.com/", "https://ingest.example.com/v1", "ftp://ingest.example.com", "ingest.example.com"])(
+    "refuses %j, which would break the OpenTelemetry endpoint",
+    async (origin) => {
+      answer(200, { ...record("2026-11-20T09:14:03Z"), ingest_origin: origin });
+      await expect(fetchInstallInfo("1")).rejects.toMatchObject({ reason: { kind: "contract" } });
+    },
+  );
+});
+
+class FakeSocket {
+  static made: FakeSocket[] = [];
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  constructor(readonly url: string) {
+    FakeSocket.made.push(this);
+  }
+  close() {}
+  deliver(data: unknown) {
+    this.onmessage?.({ data: JSON.stringify(data) });
+  }
+}
+
+describe("watchInstall", () => {
+  it("ignores a frame that arrives after it stopped, so another project's record never shows", () => {
+    FakeSocket.made = [];
+    vi.stubGlobal("WebSocket", FakeSocket);
+    vi.stubGlobal("window", { location: { href: "https://app.example.com/acme/storefront/onboarding/install" } });
+    const seen: unknown[] = [];
+    const stop = watchInstall("7", { onStatus: () => {}, onFirstRecord: (r) => seen.push(r) });
+    const socket = FakeSocket.made[0]!;
+    expect(socket.url).toBe("wss://app.example.com/v1/projects/7/onboarding/install/live");
+
+    socket.deliver({ type: "install", first_record: null });
+    stop();
+    socket.deliver({ type: "install", first_record: record("2026-11-20T09:14:03Z").first_record });
+    expect(seen).toEqual([null]);
+  });
 });

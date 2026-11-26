@@ -243,3 +243,26 @@ test("a failed install request explains itself and recovers on retry", async ({ 
   await expect(page.getByRole("region", { name: "Waiting for the first log" })).toBeVisible();
   await expect(page.getByRole("radio", { name: "Node" })).toBeChecked();
 });
+
+test("leaving the install page drops the new keys from memory", async ({ page, request }) => {
+  const account = await createProject(page, request, "leave");
+  const serverKey = await keyFrom(page, "environment variable", /bsk_[0-9A-Za-z]{8}_[0-9A-Za-z]+/);
+  await page.getByRole("navigation", { name: "Project" }).getByRole("link", { name: "Logs" }).click();
+  await expect(page).toHaveURL(`/${account.orgSlug}/storefront/logs`);
+  await page.goBack();
+  await expect(page).toHaveURL(`/${account.orgSlug}/storefront/onboarding/install`);
+  await expect(page.getByText("Your keys were shown once")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(serverKey);
+});
+
+test("an install page whose session has ended sends the user to sign in", async ({ page, context }) => {
+  await signInWithGitHub(page, "/acme/payments/dashboards");
+  await context.clearCookies();
+  await page.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = "/acme/payments/onboarding/install";
+    document.body.append(link);
+    link.click();
+  });
+  await expect(page).toHaveURL("/login?return_to=%2Facme%2Fpayments%2Fonboarding%2Finstall");
+});

@@ -12,3 +12,7 @@ export function keepFreshInstall(projectId: string, install: FreshInstall): void
 export function freshInstall(projectId: string): FreshInstall | undefined {
   return fresh.get(projectId);
 }
+
+export function forgetFreshInstall(projectId: string): void {
+  fresh.delete(projectId);
+}

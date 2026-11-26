@@ -77,6 +77,7 @@ function NewProjectForm(props: { session: Session }) {
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
+    if (creating()) return;
     const fields: Fields = trimFields({
       orgName: orgName(),
       orgSlug: orgSlug(),

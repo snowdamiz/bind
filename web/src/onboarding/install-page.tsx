@@ -1,4 +1,18 @@
-import { createEffect, createMemo, createSignal, createUniqueId, Errored, For, Loading, Match, onCleanup, Show, Switch, useContext } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  Errored,
+  For,
+  Loading,
+  Match,
+  onCleanup,
+  onSettled,
+  Show,
+  Switch,
+  useContext,
+} from "solid-js";
 import { useSearchParams } from "@solidjs/router";
 import circleCheckIcon from "lucide-static/icons/circle-check.svg?raw";
 import { fetchInstallInfo, watchInstall, type FirstRecord, type LiveStatus, type RecordShape } from "../api/onboarding.ts";
@@ -6,14 +20,16 @@ import type { Project } from "../api/session.ts";
 import { projectPath } from "../lib/paths.ts";
 import { severityLabel } from "../lib/severity.ts";
 import { useDocumentTitle } from "../lib/title.ts";
+import { ApiFailure } from "../api/client.ts";
 import { explainFailure } from "../pages/failure.tsx";
+import { SessionContext } from "../session/session.tsx";
 import { ProjectContext } from "../shell/project-context.ts";
 import { Button, buttonClass } from "../ui/button.tsx";
 import { CodeBlock } from "../ui/code-block.tsx";
 import { Icon } from "../ui/icon.tsx";
 import { Notice } from "../ui/notice.tsx";
 import { Spinner } from "../ui/spinner.tsx";
-import { freshInstall } from "./fresh-install.ts";
+import { forgetFreshInstall, freshInstall } from "./fresh-install.ts";
 import { findStack, STACKS, stackSteps, type StackId, type Step } from "./stacks.ts";
 import styles from "./install-page.module.css";
 
@@ -32,7 +48,11 @@ export function InstallPage() {
     () => project().id,
     (id) => {
       setLive(null);
-      return watchInstall(id, { onStatus: setStatus, onFirstRecord: setLive });
+      const stop = watchInstall(id, { onStatus: setStatus, onFirstRecord: setLive });
+      return () => {
+        stop();
+        forgetFreshInstall(id);
+      };
     },
   );
 
@@ -239,7 +259,7 @@ function Received(props: { record: FirstRecord; logsHref: string }) {
       </dl>
       <figure class={styles.record}>
         <figcaption>Record</figcaption>
-        <pre>{bodyText(props.record.body)}</pre>
+        <pre tabindex="0">{bodyText(props.record.body)}</pre>
       </figure>
       <ShapeNote shape={props.record.shape} />
       <a class={buttonClass({ variant: "primary", block: true })} href={props.logsHref}>
@@ -277,7 +297,13 @@ function ShapeNote(props: { shape: RecordShape }) {
 }
 
 function InstallFailure(props: { error: unknown; onRetry: () => void }) {
+  const { reload } = useContext(SessionContext);
   const explanation = createMemo(() => explainFailure(props.error));
+  onSettled(() => {
+    if (props.error instanceof ApiFailure && props.error.reason.kind === "status" && props.error.reason.status === 401) {
+      void reload().catch(() => undefined);
+    }
+  });
   return (
     <div class={styles.failure}>
       <Notice tone="danger" title={explanation().title}>

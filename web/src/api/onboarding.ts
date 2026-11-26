@@ -78,8 +78,17 @@ const FirstRecord = v.object({
 export type FirstRecord = v.InferOutput<typeof FirstRecord>;
 export type RecordShape = FirstRecord["shape"];
 
+const BareOrigin = v.pipe(
+  v.string(),
+  v.check((text) => {
+    if (!URL.canParse(text)) return false;
+    const url = new URL(text);
+    return (url.protocol === "https:" || url.protocol === "http:") && url.origin === text;
+  }, "must be a bare http(s) origin, with no path"),
+);
+
 const InstallInfo = v.object({
-  ingest_origin: v.pipe(v.string(), v.url()),
+  ingest_origin: BareOrigin,
   first_record: v.nullable(FirstRecord),
 });
 
@@ -118,10 +127,12 @@ export function watchInstall(projectId: string, handlers: LiveHandlers): () => v
     handlers.onStatus(attempt === 0 ? "connecting" : "reconnecting");
     socket = new WebSocket(url);
     socket.onopen = () => {
+      if (stopped) return;
       attempt = 0;
       handlers.onStatus("open");
     };
     socket.onmessage = (event) => {
+      if (stopped) return;
       const message = parseMessage(event.data);
       if (message) handlers.onFirstRecord(message.first_record);
     };
@@ -137,7 +148,9 @@ export function watchInstall(projectId: string, handlers: LiveHandlers): () => v
   return () => {
     stopped = true;
     clearTimeout(retry);
-    socket?.close();
+    if (!socket) return;
+    socket.onopen = socket.onmessage = socket.onclose = null;
+    socket.close();
   };
 }
 

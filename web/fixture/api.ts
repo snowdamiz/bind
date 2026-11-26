@@ -356,7 +356,12 @@ export function createFixtureApi(): FixtureApi {
       if (!url.pathname.startsWith("/v1/")) return;
       const live = INSTALL_LIVE_ROUTE.exec(url.pathname);
       const session = sessionOf(req);
-      const projectId = live ? decodeURIComponent(live[1]!) : "";
+      let projectId = "";
+      try {
+        projectId = live ? decodeURIComponent(live[1]!) : "";
+      } catch {
+        return refuseUpgrade(socket, "400 Bad Request");
+      }
       const wsKey = req.headers["sec-websocket-key"];
       if (!live || typeof wsKey !== "string") return refuseUpgrade(socket, "404 Not Found");
       if (!sameOrigin(req) || !session) return refuseUpgrade(socket, "403 Forbidden");

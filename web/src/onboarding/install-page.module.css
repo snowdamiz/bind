@@ -254,7 +254,7 @@
   max-height: 12rem;
   margin: 0;
   padding: var(--space-3);
-  overflow: hidden;
+  overflow: auto;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface-sunken);

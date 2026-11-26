@@ -5,7 +5,8 @@ import { fixtureApi } from "./fixture/plugin.ts";
 
 function parseApiOrigin(raw: string | undefined): string {
   if (!raw) return "";
-  const origin = URL.canParse(raw) ? new URL(raw).origin : null;
+  const url = URL.canParse(raw) ? new URL(raw) : null;
+  const origin = url && (url.protocol === "https:" || url.protocol === "http:") ? url.origin : null;
   if (origin !== raw) {
     throw new Error(`VITE_BIND_API_ORIGIN must be a bare origin such as https://api.example.com, got ${JSON.stringify(raw)}.`);
   }
