@@ -47,9 +47,11 @@ services:
       - ./clickhouse/config.d/bind-local.xml:/etc/clickhouse-server/config.d/bind-local.xml:ro
       - ./clickhouse/users.d/bind-local.xml:/etc/clickhouse-server/users.d/bind-local.xml:ro
     healthcheck:
+      # Wait until entrypoint.sh has exec'd the main clickhouse-server (PID 1), avoiding
+      # the temporary init-server restart race on fresh volumes before migrations run.
       test:
         - "CMD-SHELL"
-        - "clickhouse-client --host 127.0.0.1 --user \"${CLICKHOUSE_USER:-bind}\" --password \"${CLICKHOUSE_PASSWORD:-bind_local_dev}\" --database \"${CLICKHOUSE_DB:-bind}\" --query 'SELECT 1' >/dev/null"
+        - "tr '\\0' ' ' </proc/1/cmdline | grep -q clickhouse-server && wget -qO- http://127.0.0.1:8123/ping | grep -q Ok && clickhouse-client --host 127.0.0.1 --user \"${CLICKHOUSE_USER:-bind}\" --password \"${CLICKHOUSE_PASSWORD:-bind_local_dev}\" --database \"${CLICKHOUSE_DB:-bind}\" --query 'SELECT 1' >/dev/null"
       interval: 5s
       timeout: 5s
       retries: 24

@@ -1,0 +1,29 @@
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.3.72.6
+    ports:
+      - "127.0.0.1::8123"
+      - "127.0.0.1::9000"
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    environment:
+      CLICKHOUSE_DB: bind
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ""
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - ./config.d/bind.xml:/etc/clickhouse-server/config.d/bind.xml:ro
+      - ./users.d/bind_admin.xml:/etc/clickhouse-server/users.d/bind_admin.xml:ro
+      - clickhouse_data:/var/lib/clickhouse
+    healthcheck:
+      # Wait until entrypoint.sh has exec'd the main clickhouse-server (PID 1), avoiding
+      # the temporary init-server restart race on fresh volumes.
+      test: ["CMD-SHELL", "tr '\\0' ' ' </proc/1/cmdline | grep -q clickhouse-server && wget -qO- http://127.0.0.1:8123/ping | grep -q Ok && clickhouse-client --query 'SELECT 1' >/dev/null"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  clickhouse_data:
