@@ -27,11 +27,23 @@ def setup(db):
     migration = runpy.run_path(str(ROOT / "scripts/migrate"))
     migration["migrate_postgres"](db.url("bind_migrator", "bind_test"), migration["postgres_pairs"]())
     db.query(f"""
+        ALTER SEQUENCE registry_templates_storage_id_seq RESTART WITH 9007199254740993;
+        ALTER SEQUENCE registry_event_types_storage_id_seq RESTART WITH 9223372036854775806;
         INSERT INTO organizations (slug, name) VALUES ('one', 'One'), ('two', 'Two');
         INSERT INTO projects (org_id, slug, name)
             SELECT id, slug, name FROM organizations ORDER BY slug;
         INSERT INTO registry_event_types (project_id, id, name)
             VALUES (1, '{EVENT}', 'fixture.publish'), (2, '{EVENT}', 'fixture.publish');
+
+        CREATE FUNCTION fixture_bad_storage() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            NEW.bundle := jsonb_set(NEW.bundle, '{{storage,version}}', '2');
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER zz_fixture_bad_storage BEFORE INSERT ON registry_project_snapshots
+        FOR EACH ROW WHEN (NEW.project_id = 1 AND NEW.snapshot_version = 7)
+        EXECUTE FUNCTION fixture_bad_storage();
     """)
 
 
@@ -47,58 +59,60 @@ def pin_unit(db):
     assert db.query("SELECT snapshot_version FROM loader_units WHERE shard_id = 1", "bind_loader") == "4"
 
 
-def inspect(db, project, version, expected):
+def inspect(db, project, version, expected, *, pii="none"):
     raw = db.query(f"SELECT bundle FROM registry_project_snapshots "
                    f"WHERE project_id = {project} AND snapshot_version = {version}")
     body = json.loads(raw)
+    assert set(body) == {"specs", "storage"}, body
     assert body["specs"] == [PUBLISH["encode"](spec) for spec in expected], body
-    return sorted(body)
+    assert body["storage"]["version"] == 1, body
+    catalogs = db.query(f"SELECT id, storage_id FROM registry_templates WHERE project_id = {project}")
+    template_ids = dict(row.split("|") for row in catalogs.splitlines())
+    event_id = db.query(f"SELECT storage_id FROM registry_event_types WHERE project_id = {project}")
+    assert int(event_id) == 9223372036854775805 + project
+    metadata = [
+        PUBLISH["storage_parser"](spec, template_ids[spec["template"]], event_id, {"fld_order": "i01"})
+        for spec in expected
+    ]
+    for entry in metadata:
+        assert int(entry["template_storage_id"]) > 2**53
+        for field in entry["fields"]:
+            field["pii"] = pii
+    assert body["storage"]["parsers"] == metadata, body
 
 
 def run_actor_test(db, fixture, work):
     spec = PUBLISH["spec"]
-    sdk = spec("tpl_Args", {"kind": "args", "strings": ["order ", " paid"]}, [],
-               [{"args": [17], "expect": {}}])
-    obj = spec("tpl_Object", {"kind": "object", "shape": ["order_id"]}, [],
-               [{"object": {"order_id": 17}, "expect": {}}])
+    sdk = spec("tpl_Args", {"kind": "args", "strings": ["order ", " paid"]},
+               [PUBLISH["field"]("order", "int", {"arg": 0})],
+               [{"args": [17], "expect": {"order": 17}}])
+    obj = spec("tpl_Object", {"kind": "object", "shape": ["order.id", "order"]}, [],
+               [{"object": {"order": {"id": 17}}, "expect": {}}])
     prefix = spec("tpl_Prefix", {"kind": "text", "segments": [
         {"lit": "payment "}, {"hole": "count", "class": "int"}, {"lit": " done"},
     ]}, [], [{"line": "payment 17 done", "expect": {}}])
     recovery = spec("tpl_Recover", {"kind": "text", "segments": [{"lit": "recovery complete"}]}, [],
                     [{"line": "recovery complete", "expect": {}}])
     for draft in [sdk, obj, prefix, recovery]:
-        fixture.register(draft)
+        fixture.register(draft, slots={"fld_order": "i01"})
     fixture.register(prefix, project=2)
     assert fixture.publish(sdk) == 2
     assert fixture.publish(obj) == 3
     assert fixture.publish(prefix, project=2) == 4
-    members = inspect(db, 1, 3, [sdk, obj])
+    inspect(db, 1, 3, [sdk, obj])
     inspect(db, 2, 4, [prefix])
     pin_unit(db)
+    db.query("""
+        REVOKE SELECT ON registry_templates, registry_event_types, registry_fields,
+            registry_parser_specs, registry_live_versions FROM bind_loader
+    """)
 
-    def authority(project, *drafts):
-        # Freeze actual numeric identities as fixture input keyed by the publication.
-        # The Mesh compiler performs no mutable catalog lookup on refresh or replay.
-        ids = db.query(f"SELECT id, storage_id FROM registry_templates WHERE project_id = {project}")
-        identities = {name: int(storage) for name, storage in (row.split("|") for row in ids.splitlines())}
-        return {draft["template"]: identities[draft["template"]] for draft in drafts}
-
-    authorities = {
-        "1/3": authority(1, sdk, obj),
-        "2/4": authority(2, prefix),
-        "1/5": authority(1, sdk, obj, prefix),
-        "2/6": authority(2, prefix),
-        "1/7": authority(1, sdk, obj, prefix),
-        "1/8": authority(1, sdk, obj, prefix, recovery),
-    }
-    assert authorities["1/5"]["tpl_Prefix"] != authorities["2/4"]["tpl_Prefix"]
-    print(f"PASS persisted publisher bundle members {members} preserve byte-exact spec strings", flush=True)
+    print("PASS publisher persisted byte-exact specs and decimal IDs wider than 53 bits", flush=True)
 
     signals = work / "signals"
     signals.mkdir()
     env = {**os.environ, "BIND_MATCHER_SIGNALS": str(signals),
-           "BIND_MATCHER_LOADER_URL": db.url("bind_loader", "bind_test"),
-           "BIND_MATCHER_AUTHORITY": json.dumps(authorities)}
+           "BIND_MATCHER_LOADER_URL": db.url("bind_loader", "bind_test")}
     compiler = os.environ.get("MESHC_BIN", "meshc")
     log = work / "actors.log"
     with log.open("w") as output, subprocess.Popen([compiler, "test", HERE / "live"], env=env,
@@ -115,12 +129,13 @@ def run_actor_test(db, fixture, work):
 
         try:
             wait_signal("old", time.monotonic() + 30)
+            db.query("UPDATE registry_fields SET pii_class = 'secret' WHERE project_id = 1 AND id = 'fld_order'")
             started = time.monotonic()
             assert fixture.publish(prefix) == 5
             wait_signal("new", started + 12)
             elapsed = time.monotonic() - started
             assert elapsed <= 10
-            inspect(db, 1, 5, [sdk, obj, prefix])
+            inspect(db, 1, 5, [sdk, obj, prefix], pii="secret")
             print(f"PASS all four readers saw new matching in {elapsed:.3f}s from publish start", flush=True)
 
             db.query("""
@@ -138,10 +153,12 @@ def run_actor_test(db, fixture, work):
 
             assert fixture.publish(recovery) == 7
             wait_signal("failed", time.monotonic() + 10)
-            print("PASS failed compilation kept the previous ready bundle", flush=True)
-            recovery_v2 = {**recovery, "version": 2}
-            assert fixture.publish(recovery_v2) == 8
-            inspect(db, 1, 8, [sdk, obj, prefix, recovery, recovery_v2])
+            print("PASS malformed storage kept the previous ready bundle", flush=True)
+            release = "f3a2c1b"
+            recovery_v2 = {**recovery, "version": 2, "source": {**recovery["source"], "valid_from_commit": release}}
+            assert fixture.publish(recovery_v2, release=release) == 8
+            inspect(db, 1, 8, [sdk, obj, prefix, recovery, recovery_v2], pii="secret")
+            inspect(db, 1, 3, [sdk, obj])
             assert actors.wait(timeout=20) == 0, log.read_text()
         finally:
             if actors.poll() is None:
