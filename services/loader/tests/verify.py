@@ -184,6 +184,7 @@ class Check:
         headers = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
         with loader_server(self.binary, self.directory, disabled) as host:
             assert http(host, "POST", path, b"{}", headers)[0] == 404
+            assert http(host, "GET", "/metrics")[0] == 404
 
         with loader_server(self.binary, self.directory, self.env) as host:
             def request(gateway, shard=7, boot="boot", authentication=headers):
@@ -301,10 +302,21 @@ class Check:
         self.command("discover", 10, "gap", "boot", "current", epoch, "true",
                      error="noncontiguous stream listing")
         assert self.cursor(10, "gap") == "0|0|"
+        first_seen = self.db.query("""
+            SELECT discovered_at FROM loader_unclaimed_segments
+            WHERE shard_id = 10 AND gateway_id = 'gap' AND segment_no = 2
+        """)
+        assert first_seen
+        self.db.query("UPDATE loader_shards SET lease_until = clock_timestamp() WHERE shard_id = 10")
+        epoch = self.lease(10, "replacement")
+        self.command("discover", 10, "gap", "boot", "replacement", epoch, "true",
+                     error="noncontiguous stream listing")
+        assert self.db.query("SELECT discovered_at FROM loader_unclaimed_segments WHERE shard_id = 10") == first_seen
         assert self.watermark(10) == floor
         self.command("append", 10, "gap", "boot", 0, expect="APPENDED")
-        self.command("discover", 10, "gap", "boot", "current", epoch, "false", expect="ACTIVE")
+        self.command("discover", 10, "gap", "boot", "replacement", epoch, "false", expect="ACTIVE")
         assert self.cursor(10, "gap") == "2|0|"
+        assert self.db.query("SELECT count(*) FROM loader_unclaimed_segments WHERE shard_id = 10") == "0"
 
 
     def require_exact_marker(self):
@@ -321,10 +333,79 @@ class Check:
         assert self.cursor(11, "valid") == "0|0|terminal"
         self.command("append", 11, "valid", "boot", 0, expect="OCCUPIED")
 
+    def lease_watchdog(self):
+        self.db.query("""
+            ALTER FUNCTION public.loader_confirm_lease(integer, text) RENAME TO fixture_confirm_lease;
+            CREATE FUNCTION public.loader_confirm_lease(shard integer, holder text) RETURNS bigint
+            LANGUAGE plpgsql AS $$
+            DECLARE remaining bigint := public.fixture_confirm_lease(shard, holder);
+            BEGIN
+                IF remaining > 0 AND NOT pg_try_advisory_xact_lock(441) THEN
+                    remaining := least(remaining, 1000000000);
+                    PERFORM pg_advisory_xact_lock(441);
+                END IF;
+                RETURN remaining;
+            END;
+            $$;
+        """)
+        assert self.lease(12, "blocker") == 1
+        with tempfile.TemporaryDirectory(prefix="bind-notify-") as directory, socket.socket(
+            socket.AF_UNIX, socket.SOCK_DGRAM
+        ) as receiver:
+            path = str(Path(directory) / "notify")
+            receiver.bind(path)
+            env = {**self.env, "BIND_SHARD_ID": "12", "NOTIFY_SOCKET": path, "WATCHDOG_USEC": "60000000"}
+            env.pop("WATCHDOG_PID", None)
+            with loader_server(self.binary, self.directory, env):
+                expect_no_notification(receiver)
+
+                self.db.query("UPDATE loader_shards SET lease_until = clock_timestamp() WHERE shard_id = 12")
+                receiver.settimeout(5)
+                assert receiver.recv(128) == b"READY=1\nWATCHDOG=1"
+                assert receiver.recv(128) == b"WATCHDOG=1"
+
+                with subprocess.Popen(self.db.psql("bind_test_admin", "bind_test"), stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, text=True) as blocking:
+                    blocking.stdin.write("SELECT pg_advisory_lock(441);\n\\echo locked\n")
+                    blocking.stdin.flush()
+                    try:
+                        assert next(line.strip() for line in blocking.stdout if line.strip()) == "locked"
+                        wait_for(lambda: self.db.query("""
+                            SELECT 1 FROM pg_stat_activity WHERE usename = 'bind_loader'
+                                AND wait_event = 'advisory' AND query LIKE '%loader_confirm_lease%'
+                        """))
+                        receiver.setblocking(False)
+                        try:
+                            while receiver.recv(128):
+                                pass
+                        except BlockingIOError:
+                            pass
+                        epoch = int(self.db.query("""
+                            BEGIN;
+                            UPDATE loader_shards SET lease_until = clock_timestamp() WHERE shard_id = 12;
+                            SELECT loader_acquire_lease(12, 'successor', 120000);
+                            COMMIT;
+                        """))
+                        assert epoch == 3
+                        time.sleep(1.1)
+                    finally:
+                        blocking.stdin.close()
+                expect_no_notification(receiver)
+
+
+def expect_no_notification(receiver):
+    receiver.settimeout(2.2)
+    try:
+        message = receiver.recv(128)
+    except TimeoutError:
+        return
+    raise AssertionError(f"unexpected systemd notification {message!r}")
+
 
 def main():
     meshc = os.environ.get("MESHC_BIN", "meshc")
     with tempfile.TemporaryDirectory(prefix="bind-loader-") as directory:
+        subprocess.run([HERE.parent / "notify/build.sh"], check=True, timeout=30)
         binary, driver = (Path(directory) / name for name in ("loader", "driver"))
         for project, output in [(HERE.parent, binary), (HERE / "driver", driver)]:
             subprocess.run([meshc, "build", project, "--output", output], check=True, timeout=120)
@@ -334,6 +415,12 @@ def main():
             db.query("CREATE DATABASE bind_test", database="postgres")
             sql = METADATA["MIGRATIONS"] / f"{METADATA['MIGRATION']}.up.sql"
             db.query(sql.read_text())
+            sql = METADATA["MIGRATIONS"] / "20261126230809_loader_segment_discovery.up.sql"
+            db.query(sql.read_text())
+            sql = METADATA["MIGRATIONS"] / "20261126230811_loader_lease_confirmation.up.sql"
+            db.query(sql.read_text())
+            assert db.query("SELECT loader_confirm_lease(12, 'missing') IS NULL") == "t"
+            db.query("SELECT loader_confirm_lease(12, 'missing')", role="bind_gateway", error="42501")
             check = Check(db, directory, binary, driver, store)
             earlier_ordinal = check.service()
             print("PASS health-only default, authenticated registration, delayed PUT, ordinals and watermark")
@@ -342,9 +429,11 @@ def main():
             check.stale_write_rejected()
             print("PASS lease takeover during LIST fences claims, closing and settlement")
             check.gaps_pin_stream()
-            print("PASS a gap pins the stream until the exact missing slot arrives")
+            print("PASS a gap pins the stream, preserves discovery time across lease takeover and clears on claim")
             check.require_exact_marker()
             print("PASS a retained marker recovers retirement and a marker with a successor pins the stream")
+            check.lease_watchdog()
+            print("PASS notify socket receives READY and WATCHDOG only with a live lease, even after a stale reply")
 
 
 if __name__ == "__main__":

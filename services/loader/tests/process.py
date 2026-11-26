@@ -25,6 +25,10 @@ FENCE = GATEWAY["fence"]
 INGEST = GATEWAY["ingest"]
 SNAPSHOT = 43
 RETENTION = 17
+LAG = 'bind_loader_lag_seconds{shard="0"}'
+COMPLETED_LOGS = 'bind_loader_completed_rows_per_second{shard="0",table="logs"}'
+COMPLETED_EVENTS = 'bind_loader_completed_rows_per_second{shard="0",table="events"}'
+UNCLAIMED = 'bind_loader_oldest_unclaimed_segment_age_seconds{shard="0"}'
 
 
 def configure(fixture):
@@ -42,6 +46,9 @@ def configure(fixture):
     fixture.execute((WRITE["MIGRATIONS"] / "20261126214212_install_progress.up.sql").read_text())
     fixture.execute((WRITE["MIGRATIONS"] / "20261126215254_load_policy.up.sql").read_text())
     fixture.execute((WRITE["MIGRATIONS"] / "20261126220343_load_install_sample.up.sql").read_text())
+    fixture.execute((WRITE["MIGRATIONS"] / "20261126230809_loader_segment_discovery.up.sql").read_text())
+    fixture.execute((WRITE["MIGRATIONS"] / "20261126230810_loader_metrics.up.sql").read_text())
+    fixture.execute((WRITE["MIGRATIONS"] / "20261126230811_loader_lease_confirmation.up.sql").read_text())
     fixture.execute("""
         INSERT INTO public.loader_raw_snapshots VALUES (%s, %s);
     """, (SNAPSHOT, Jsonb({"1": {"registry_empty": True, "logs_retention_days": RETENTION}})))
@@ -77,6 +84,16 @@ def run(args):
             "BIND_OBJECT_STORE_SECRET_KEY": secret,
             "BIND_OBJECT_STORE_TLS": "false",
         }, fixture.scratch), ExitStack() as services:
+            def metrics():
+                status, headers, body = GATEWAY["exchange"](f"127.0.0.1:{loader_port}", "GET", "/metrics")
+                assert status == 200, body
+                assert ("content-type", "text/plain; version=0.0.4; charset=utf-8") in [
+                    (name.lower(), value) for name, value in headers
+                ]
+                return {name: float(value) for name, value in (
+                    line.split() for line in body.decode().splitlines() if not line.startswith("#")
+                )}
+
             def units():
                 return fixture.select("""
                     SELECT first_ordinal, snapshot_version, target_incarnation, retention, log_rows, event_rows, drop_counts
@@ -144,14 +161,36 @@ def run(args):
                 assert fixture.select("SELECT count(*) FROM usage_ledger") == [(0,)]
                 assert fixture.select("SELECT count(*) FROM loader_unit_marks") == [(0,)]
                 assert fixture.writer.sql("SELECT count() FROM logs") == "0"
+                samples = metrics()
+                assert samples[COMPLETED_LOGS] == samples[COMPLETED_EVENTS] == samples[UNCLAIMED] == 0
+
+                if args.outage:
+                    docker = WRITE["docker"]
+                    docker("stop", "--time", "10", fixture.writer_name, timeout=20)
+                    assert docker("inspect", "--format", "{{.State.Running}}", fixture.writer_name) == "false"
+                    outage_start = metrics()[LAG]
 
                 fixture.execute("INSERT INTO public.loader_raw_snapshots VALUES (%s, %s)", (
                     SNAPSHOT + 1, Jsonb({"1": {"registry_empty": True, "logs_retention_days": RETENTION + 1}}),
                 ))
                 services.enter_context(fixture.dispatcher(args.dispatcher))
+                if args.outage:
+                    eventually("real gateway heartbeat queued during ClickHouse outage", lambda: fixture.select("""
+                        SELECT 1 FROM loader_segments WHERE gateway_id = 'loader-process-check'
+                            AND segment_no > %s AND flush_ns IS NULL
+                    """, (segment_no,)), timeout=40)
+                    samples = metrics()
+                    outage_peak = samples[LAG]
+                    assert outage_peak >= outage_start + 5, (outage_start, outage_peak)
+                    assert samples[COMPLETED_LOGS] == samples[COMPLETED_EVENTS] == samples[UNCLAIMED] == 0
+                    assert units() == []
+                    assert docker("inspect", "--format", "{{.State.Running}}", fixture.writer_name) == "false"
+                    docker("start", fixture.writer_name)
+                    assert WRITE["published_port"](fixture.writer_name, 8123) == fixture.writer.port
+                    fixture.writer.ready()
                 expected_pin = (SNAPSHOT, WRITE["TARGET"], {"1": RETENTION})
                 expected_first = (ordinal, *expected_pin, 1, 0, [0, 0, 0, 0, 0])
-                eventually("first exact mark and settlement", lambda: units() == [expected_first])
+                eventually("first exact mark and settlement", lambda: units()[:1] == [expected_first])
                 (flush_ns,), = fixture.select("SELECT flush_ns FROM loader_segments WHERE ordinal = %s", (ordinal,))
 
                 def repeated_unit():
@@ -174,6 +213,13 @@ def run(args):
                         AND loader_segments.closed = false AND loader_segments.flush_ns IS NOT NULL
                 """), timeout=40)
                 assert fixture.select("SELECT watermark_ns > %s FROM loader_shards WHERE shard_id=0", (flush_ns,)) == [(True,)]
+                samples = metrics()
+                assert samples[COMPLETED_LOGS] == round(1 / 60, 6), samples
+                assert samples[COMPLETED_EVENTS] == samples[UNCLAIMED] == 0
+                if args.outage:
+                    assert samples[LAG] < outage_peak, (outage_peak, samples)
+                    print(f"PASS ClickHouse outage/recovery lag {outage_start:.3f}s -> {outage_peak:.3f}s -> "
+                          f"{samples[LAG]:.3f}s", flush=True)
 
             eventually("clean stream retirement", lambda:
                        fixture.select("SELECT retirement_kind FROM loader_streams") == [("clean",), ("clean",)])
@@ -199,9 +245,27 @@ def run(args):
                 FROM logs
             """) == f'{ordinal << 24}\t1\tproduction\tmobile\tv1.2.3\t9\t{{"message":"durable"}}\tloader\t{RETENTION}\t0\t0\t0\t1'
             assert fixture.writer.sql("SELECT count() FROM events") == "0"
+            fixture.execute("SELECT loader_register_stream(0, 'metrics-gap', 'boot')", user="bind_gateway")
+            gap_file = fixture.scratch / "gap.slot"
+            gap_file.write_bytes(b"discovered payload")
+            aws("put-object", "--key", FENCE.slot("segments/0/metrics-gap/boot/", 2), "--body", str(gap_file),
+                "--metadata", "bind-slot=data")
+            eventually("object behind a gap is exposed as unclaimed", lambda: metrics()[UNCLAIMED] > 0)
+            assert fixture.select("SELECT count(*) FROM loader_segments WHERE gateway_id = 'metrics-gap'") == [(0,)]
+            fixture.execute("""
+                UPDATE loader_unclaimed_segments SET discovered_at = statement_timestamp() - interval '10 minutes'
+                WHERE shard_id = 0 AND gateway_id = 'metrics-gap' AND segment_no = 2
+            """)
+            assert metrics()[UNCLAIMED] >= 600
+            fixture.execute("""
+                UPDATE loader_units SET first_finished_at = statement_timestamp() - interval '61 seconds'
+                WHERE log_rows > 0
+            """)
+            assert metrics()[COMPLETED_LOGS] == 0
             print(f"PASS real object hash, snapshot {SNAPSHOT}, qualified exact mark and raw log rec_seq {ordinal << 24}")
             print("PASS cross-node batch retry: two copies, one owner, one log, one 200-byte ledger charge, zero events")
             print("PASS heartbeat advanced the watermark and close trailers retired both streams")
+            print("PASS metrics expose an aged unclaimed object and expire completed rows from the rate window")
 
 
 def main():
@@ -210,6 +274,7 @@ def main():
         parser.add_argument(binary, type=lambda value: Path(value).resolve())
     parser.add_argument("--api", type=lambda value: Path(value).resolve(),
                         help="run the install-progress route through the native API")
+    parser.add_argument("--outage", action="store_true", help="stop and restart the disposable ClickHouse writer")
     parser.add_argument("--ddl-root", type=Path, default=ROOT / "db/migrations/clickhouse")
     run(parser.parse_args())
 

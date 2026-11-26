@@ -6,6 +6,7 @@ bin_dir="$root/.build/bin"
 meshc=${MESHC:-meshc}
 
 "$root/native/mesh-codec/build-native.sh"
+"$root/services/loader/notify/build.sh"
 mkdir -p "$bin_dir"
 for service in api gateway loader worker; do
     "$meshc" build "$root/services/$service" --output "$bin_dir/$service"

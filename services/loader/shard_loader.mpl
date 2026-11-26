@@ -1,4 +1,5 @@
 from LoadJanitor import sweep_retirements
+from LeaseWatchdog import start_lease_watchdog
 from LoadMeta import LoaderLease, acquire_lease, renew_lease
 from LoadRun import process_claimed_load
 from ObjectStore import ObjectStore, close_store, open_store
@@ -115,6 +116,7 @@ pub fn run_shard(config :: ShardConfig, request_writes :: Bool) -> Unit!String d
     config.use_tls)?
   let result = case signing_key(config.secret_key) do
     Ok(secret) ->
+      start_lease_watchdog(config.database_url, config.shard_id, holder)
       run_store(config, store, secret, holder, request_writes)
       Secret.destroy(secret)
       Ok(())
