@@ -18,7 +18,7 @@ async function emit(Exporter, url, format) {
       'service.version': 'node-0.301.2',
       'deployment.environment.name': 'integration',
     }),
-    processors: [new SimpleLogRecordProcessor(exporter)],
+    processors: [new SimpleLogRecordProcessor({ exporter })],
   });
   provider.getLogger('bind-gateway-interop').emit({
     body: `node ${format} exporter fixture@example.com`,

@@ -576,7 +576,6 @@ def main():
     parser.add_argument("--node-modules", type=Path, help="OpenTelemetry Node exporter dependency directory")
     parser.add_argument("--swift-exporter", type=Path, help="path to the built Swift ExportLogs executable")
     parser.add_argument("--loader", type=Path, help="also check the real loader registration binary")
-    parser.add_argument("--minio", type=Path, help="local MinIO executable instead of the pinned Docker image")
     args = parser.parse_args()
     if not args.otlp and (args.node_modules or args.swift_exporter):
         parser.error("exporter options require --otlp")
