@@ -211,7 +211,7 @@ fn next_token(source :: Input, at :: Int, gap :: Bool) -> (Token, Int) do
   ordinary(source, at, gap)
 end
 
-fn scan(source :: Input, at :: Int, reversed :: List<Token>) -> Option<List<Token>> do
+fn scan(source :: Input, at :: Int, reversed :: List<Token>, mask :: Bool) -> Option<List<Token>> do
   let start = run(source, at, space)
   if start == source.size do
     return Some(List.reverse(reversed))
@@ -220,14 +220,23 @@ fn scan(source :: Input, at :: Int, reversed :: List<Token>) -> Option<List<Toke
     return None
   end
   let (item, stop) = next_token(source, start, at > 0 && start > at)
-  scan(source, stop, [item] ++ reversed)
+  let retained = if mask || item.kind == TokenKind.Literal do
+    item
+  else
+    token(Literal, fragment(source, start, stop), item.space_before)
+  end
+  scan(source, stop, [retained] ++ reversed, mask)
 end
 
 pub fn tokenize(body :: String) -> Option<List<Token>> do
+  tokenize_with_masking(body, true)
+end
+
+pub fn tokenize_with_masking(body :: String, mask :: Bool) -> Option<List<Token>> do
   if Bytes.length(Bytes.from_utf8(body)) > max_body_bytes() do
     None
   else
-    scan(input(body), 0, [])
+    scan(input(body), 0, [], mask)
   end
 end
 
