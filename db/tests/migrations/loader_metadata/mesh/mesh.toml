@@ -1,0 +1,6 @@
+[package]
+name = "bind-loadmeta-postgres-test"
+version = "0.1.0"
+
+[dependencies]
+bind-loadmeta = { path = "../../../../../lib/loadmeta" }
