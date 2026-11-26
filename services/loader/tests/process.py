@@ -79,11 +79,9 @@ def run(args):
                     FROM loader_units WHERE settled_at IS NOT NULL ORDER BY first_ordinal
                 """)
 
-            with GATEWAY["launch"](args.gateway, {
+            gateway_env = {
                 **env,
-                "HTTP_PORT": str(gateway_port),
                 "BIND_GATEWAY_PG_URL": gateway_url,
-                "BIND_GATEWAY_ID": "loader-process-check",
                 "BIND_SHARD_COUNT": "1",
                 "BIND_LOADER_REGISTER_ORIGIN": f"http://127.0.0.1:{loader_port}",
                 "BIND_STREAM_REGISTER_TOKEN": token,
@@ -92,6 +90,11 @@ def run(args):
                 "BIND_R2_REGION": "us-east-1",
                 "BIND_R2_ACCESS_KEY_ID": access,
                 "BIND_R2_SECRET_ACCESS_KEY": secret,
+            }
+            with GATEWAY["launch"](args.gateway, {
+                **gateway_env,
+                "HTTP_PORT": str(gateway_port),
+                "BIND_GATEWAY_ID": "loader-process-check",
             }, fixture.scratch):
                 eventually("gateway key snapshot", lambda:
                            INGEST.request(gateway_port, {}, key="unknown")[0] == 401)
@@ -127,27 +130,44 @@ def run(args):
                 expected_first = (ordinal, *expected_pin, 1, 0, [0, 0, 0, 0, 0])
                 eventually("first exact mark and settlement", lambda: units() == [expected_first])
                 (flush_ns,), = fixture.select("SELECT flush_ns FROM loader_segments WHERE ordinal = %s", (ordinal,))
-                INGEST.assert_status(INGEST.request(gateway_port, batch), 200)
-                def repeated_unit():
-                    settled = units()
-                    return settled[1] if len(settled) >= 2 else None
 
-                repeated = eventually("duplicate batch settles", repeated_unit)
-                assert repeated[1:] == (
-                    SNAPSHOT + 1, WRITE["TARGET"], {"1": RETENTION + 1}, 0, 0, [1, 0, 0, 0, 0],
-                ), repeated
+                def repeated_unit():
+                    copies = fixture.select("""
+                        SELECT first_ordinal FROM loader_unit_segments JOIN loader_segments USING (ordinal, shard_id)
+                        WHERE gateway_id = 'loader-process-retry' AND original_rows = 1
+                    """)
+                    return next((entry for entry in units() if (entry[0],) in copies), None)
+
+                retry_port = INGEST.port()
+                retry_dir = fixture.scratch / "retry"
+                retry_dir.mkdir()
+                with GATEWAY["launch"](args.gateway, {
+                    **gateway_env,
+                    "HTTP_PORT": str(retry_port),
+                    "BIND_GATEWAY_ID": "loader-process-retry",
+                }, retry_dir):
+                    eventually("retry gateway key snapshot", lambda:
+                               INGEST.request(retry_port, {}, key="unknown")[0] == 401)
+                    INGEST.assert_status(INGEST.request(retry_port, batch), 200)
+                    repeated = eventually("cross-node duplicate batch settles", repeated_unit)
+                    assert repeated[1:] == (
+                        SNAPSHOT + 1, WRITE["TARGET"], {"1": RETENTION + 1}, 0, 0, [1, 0, 0, 0, 0],
+                    ), repeated
+
                 eventually("idle heartbeat settles", lambda: fixture.select("""
                     SELECT 1 FROM loader_segments JOIN loader_unit_segments USING (ordinal)
-                    WHERE original_rows = 0 AND loader_segments.closed = false AND loader_segments.flush_ns IS NOT NULL
+                    WHERE gateway_id = 'loader-process-check' AND original_rows = 0
+                        AND loader_segments.closed = false AND loader_segments.flush_ns IS NOT NULL
                 """), timeout=40)
                 assert fixture.select("SELECT watermark_ns > %s FROM loader_shards WHERE shard_id=0", (flush_ns,)) == [(True,)]
 
             eventually("clean stream retirement", lambda:
-                       fixture.select("SELECT retirement_kind FROM loader_streams") == [("clean",)])
+                       fixture.select("SELECT retirement_kind FROM loader_streams") == [("clean",), ("clean",)])
             assert fixture.select("""
-                SELECT s.closed, m.original_rows FROM loader_segments AS s
-                JOIN loader_unit_segments AS m USING (ordinal) ORDER BY ordinal
-            """) == [(False, 1), (False, 1), (False, 0), (True, 0)]
+                SELECT gateway_id, count(*) FILTER (WHERE original_rows = 1), count(*) FILTER (WHERE s.closed)
+                FROM loader_segments AS s JOIN loader_unit_segments AS m USING (ordinal)
+                GROUP BY gateway_id ORDER BY gateway_id
+            """) == [("loader-process-check", 1, 1), ("loader-process-retry", 1, 1)]
             assert fixture.select("""
                 SELECT project_id, batch_id, ordinal, batch_position FROM batches_seen
             """) == [(1, batch["batch_id"], ordinal, 0)]
@@ -163,8 +183,8 @@ def run(args):
             """) == f'{ordinal << 24}\t1\tproduction\tmobile\tv1.2.3\t9\t{{"message":"durable"}}\tloader\t{RETENTION}\t0\t0\t0\t1'
             assert fixture.writer.sql("SELECT count() FROM events") == "0"
             print(f"PASS real object hash, snapshot {SNAPSHOT}, qualified exact mark and raw log rec_seq {ordinal << 24}")
-            print("PASS repeated batch: one owner, one log, one ledger charge of 200 bytes, zero events")
-            print("PASS heartbeat advanced the watermark and closed trailer retired the stream")
+            print("PASS cross-node batch retry: two copies, one owner, one log, one 200-byte ledger charge, zero events")
+            print("PASS heartbeat advanced the watermark and close trailers retired both streams")
 
 
 def main():

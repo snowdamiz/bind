@@ -22,7 +22,7 @@ ClickHouse credentials belong to the dispatcher. The loopback fixture passes dis
 
 ## Local service check
 
-`tests/process.py` provisions disposable PostgreSQL, MinIO, and ClickHouse replicas. It qualifies the fixture target through the existing dispatcher fixture, sends the same batch twice, and checks logs, marks, the ledger, and stream retirement. It takes the three executables built with the pinned compiler.
+`tests/process.py` provisions disposable PostgreSQL, MinIO, and ClickHouse replicas. It qualifies the fixture target through the dispatcher fixture and sends the same batch through two gateway processes so both copies reach the loader. It checks logs, marks, one ledger charge, and retirement of both streams. It takes the three executables built with the pinned compiler.
 
 ```sh
 uv run --script services/loader/tests/process.py .build/bin/gateway .build/bin/loader .build/bin/dispatcher
