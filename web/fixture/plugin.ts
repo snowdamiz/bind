@@ -8,11 +8,13 @@ export function fixtureApi(): Plugin {
   return {
     name: "bind-fixture-api",
     configureServer(server) {
-      server.middlewares.use(api);
+      server.middlewares.use(api.middleware);
+      server.httpServer?.on("upgrade", api.upgrade);
       server.config.logger.warn(BANNER);
     },
     configurePreviewServer(server) {
-      server.middlewares.use(api);
+      server.middlewares.use(api.middleware);
+      server.httpServer.on("upgrade", api.upgrade);
       server.config.logger.warn(BANNER);
     },
   };

@@ -4,7 +4,7 @@ import { fetchSession, type Session, type SessionState } from "../api/session.ts
 
 type SessionApi = {
   state: Accessor<SessionState>;
-  reload: () => void;
+  reload: () => Promise<unknown>;
 };
 
 export const SessionContext = createContext<SessionApi>();

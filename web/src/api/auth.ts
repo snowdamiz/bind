@@ -50,8 +50,8 @@ export async function confirmMagicLink(token: string): Promise<MagicLinkConfirma
   }
 }
 
-export async function signOut(): Promise<void> {
+export async function signOut(csrfToken: string): Promise<void> {
   const path = "/v1/auth/logout";
-  const response = await send(path, { method: "POST", json: {} });
+  const response = await send(path, { method: "POST", json: {}, csrfToken });
   if (!response.ok) throw unexpectedStatus(path, response, await readError(response));
 }

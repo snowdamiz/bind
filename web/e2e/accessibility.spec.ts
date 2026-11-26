@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { signInWithGitHub, switcher, uniqueEmail } from "./helpers.ts";
+import { freshAccount, signInWithEmail, signInWithGitHub, snippet, switcher, uniqueEmail } from "./helpers.ts";
 
 const SCREENSHOTS = "test-results/screens";
 
@@ -40,6 +40,39 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.getByRole("region", { name: "Switch project" })).toBeVisible();
       await expectNoViolations(page);
       await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-switcher.png` });
+    });
+
+    test("the onboarding screens pass axe", async ({ page, request }, info) => {
+      const account = freshAccount(`axe-${colorScheme}`);
+      await signInWithEmail(page, request, account.email);
+      await expect(page.getByRole("heading", { name: "Create your project" })).toBeVisible();
+      await expectNoViolations(page);
+      await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-new.png` });
+
+      await page.getByText("Addresses, service and environment").click();
+      await page.getByLabel("Organization URL name").fill("acme");
+      await page.getByRole("button", { name: "Create project" }).click();
+      await expect(page.getByText("The organization URL name acme is taken.", { exact: false })).toBeVisible();
+      await expectNoViolations(page);
+      await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-new-taken.png`, fullPage: true });
+
+      await page.getByLabel("Organization URL name").fill(account.orgSlug);
+      await page.getByRole("button", { name: "Create project" }).click();
+      await expect(page.getByRole("region", { name: "Waiting for the first log" })).toBeVisible();
+      await expectNoViolations(page);
+      await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-install-waiting.png`, fullPage: true });
+
+      const key = /bsk_\w+/.exec((await snippet(page, "environment variable").textContent()) ?? "")?.[0] ?? "";
+      const sent = await request.post("/__fixture/ingest", { headers: { Authorization: `Bearer ${key}` }, data: { body: "Bind is connected" } });
+      expect(sent.status()).toBe(202);
+      await expect(page.getByRole("region", { name: "First log received" })).toBeVisible();
+      await expectNoViolations(page);
+      await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-install-received.png`, fullPage: true });
+
+      await page.context().clearCookies();
+      await signInWithGitHub(page, "/acme/storefront/onboarding/install?stack=swift");
+      await expect(page.getByText("Matched the logging call at", { exact: false })).toBeVisible();
+      await expectNoViolations(page);
     });
   });
 }

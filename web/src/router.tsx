@@ -3,7 +3,9 @@ import { AREA_SLUGS } from "./lib/areas.ts";
 import { ConfirmLink } from "./pages/confirm.tsx";
 import { Home } from "./pages/home.tsx";
 import { Login } from "./pages/login.tsx";
+import { NewProject } from "./pages/new.tsx";
 import { NotFound } from "./pages/not-found.tsx";
+import { InstallPage } from "./onboarding/install-page.tsx";
 import { AreaPage } from "./shell/area-page.tsx";
 import { ProjectLayout } from "./shell/project-layout.tsx";
 import { OrgIndex, ProjectIndex } from "./shell/redirects.tsx";
@@ -13,12 +15,14 @@ export const Router = createRouter({
     { path: "/", component: Home },
     { path: "/login", component: Login },
     { path: "/login/confirm", component: ConfirmLink },
+    { path: "/new", component: NewProject },
     { path: "/:org", component: OrgIndex },
     {
       path: "/:org/:project",
       component: ProjectLayout,
       children: [
         { path: "/", component: ProjectIndex },
+        { path: "/onboarding/install", component: InstallPage },
         { path: "/:area/*rest", component: AreaPage, matchFilters: { area: AREA_SLUGS } },
       ],
     },
