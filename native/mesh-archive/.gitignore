@@ -1,0 +1,7 @@
+/archives/
+/mesh.toml
+/target/
+/.native-build.*
+/fuzz/target/
+/fuzz/hfuzz_target/
+/fuzz/hfuzz_workspace/

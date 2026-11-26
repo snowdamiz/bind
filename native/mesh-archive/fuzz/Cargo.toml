@@ -1,0 +1,29 @@
+[package]
+name = "mesh-archive-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+honggfuzz = { version = "0.5.63", default-features = false }
+mesh-archive = { path = ".." }
+tempfile = "3.27.0"
+zlib-rs = { version = "0.6.9", default-features = false, features = ["c-allocator"] }
+
+[[bin]]
+name = "open"
+path = "fuzz_targets/open.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "push"
+path = "fuzz_targets/push.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "close"
+path = "fuzz_targets/close.rs"
+test = false
+doc = false
