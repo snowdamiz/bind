@@ -28,6 +28,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.goto("/login/confirm?token=nope");
       await expect(page.getByRole("heading", { name: "This link no longer works" })).toBeVisible();
       await expectNoViolations(page);
+
+      await page.goto("/login/github/confirm");
+      await expect(page.getByRole("heading", { name: "GitHub sign-in did not finish" })).toBeVisible();
+      await expectNoViolations(page);
     });
 
     test("the project shell and the open switcher pass axe", async ({ page }, info) => {

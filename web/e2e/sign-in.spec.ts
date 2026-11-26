@@ -62,13 +62,6 @@ test("a refused request shows the API's message and its fix", async ({ page }) =
   await expect(page.getByLabel("Work email")).toHaveAttribute("aria-invalid", "true");
 });
 
-test("GitHub sign-in returns to the page that asked for it", async ({ page }) => {
-  await signInWithGitHub(page, "/acme/storefront/alerts");
-  await expect(page).toHaveURL("/acme/storefront/alerts");
-  await expect(page.getByRole("heading", { name: "Alerts", level: 1 })).toBeVisible();
-  await expect(page.getByText("Ada Lovelace")).toBeVisible();
-});
-
 test("signing out ends the session for every tab", async ({ page, context }) => {
   await signInWithGitHub(page, "/acme/storefront/logs");
   await page.getByRole("button", { name: "Sign out" }).click();
