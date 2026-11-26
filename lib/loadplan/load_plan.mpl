@@ -200,6 +200,16 @@ pub fn bind_selection(inputs :: UnitInputs, selections :: List<Bool>) -> Selecte
   Ok(SelectedUnit { pin: inputs.pin, batches: List.zip(batches, selections) })
 end
 
+pub fn selected_projects(unit :: SelectedUnit) -> Set<Int> do
+  Set.from_list(List.flat_map(unit.batches, fn ((source, selected)) ->
+    if selected && List.length(source.batch.records) > 0 do
+      [source.batch.project_id]
+    else
+      []
+    end
+  end))
+end
+
 pub fn rec_seq(ordinal :: Int, record_index :: Int) -> String!String do
   if ordinal < 1 || ordinal > 1099511627775 || record_index < 0 || record_index >= 16777216 do
     return Err("record identity is outside the rec_seq bit ranges")
