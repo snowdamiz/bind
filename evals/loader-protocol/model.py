@@ -1,0 +1,693 @@
+"""Small, executable storage protocol. Time is in integer minutes."""
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from itertools import chain
+from typing import NamedTuple
+
+DAY = 24 * 60
+WEEK = 7 * DAY
+TOKEN_AGE = 8 * DAY
+INDEX_BITS = 24
+
+
+class Record(NamedTuple):
+    ts: int
+    actor: str = "alice"
+    size: int = 200
+    edge: bool = False
+    fault: str = ""
+    template: int = 1
+
+
+class Batch(NamedTuple):
+    project: int
+    id: str
+    records: tuple[Record, ...]
+
+
+class Row(NamedTuple):
+    seq: int
+    project: int
+    batch: str
+    index: int
+    record: Record
+    version: int
+    generation: int = 0
+
+    @property
+    def logical_id(self):
+        return self.project, self.batch, self.index
+
+
+class Part(NamedTuple):
+    table: str
+    chunk: int
+    partition: int
+
+
+@dataclass
+class Segment:
+    stream: str
+    number: int
+    flush: int
+    batches: tuple[Batch, ...]
+    corrupt: bool = False
+    closed: bool = False
+    ordinal: int = 0
+    done: int | None = None
+    claimed: bool = False
+
+    @property
+    def key(self):
+        return self.stream, self.number
+
+
+@dataclass
+class Stream:
+    shard: int
+    loaded: int
+    closing: bool = False
+    ended: bool = False
+    number: int = 0
+    pending: Segment | None = None
+
+
+@dataclass
+class Unit:
+    shard: int
+    segments: tuple[Segment, ...]
+    snapshot: int
+    retention: int
+    phase: str = "read"
+    plan: dict[Part, tuple[Row, ...]] = field(default_factory=dict)
+    marks: set[tuple[str, int]] = field(default_factory=set)
+    crashes: int = 0
+    done: bool = False
+    billed: bool = False
+
+    @property
+    def id(self):
+        return self.segments[0].ordinal
+
+
+class Write(NamedTuple):
+    epoch: int
+    unit: int
+    part: Part
+    incarnation: int
+    rows: tuple[Row, ...]
+
+
+class Delete(NamedTuple):
+    project: int
+    actor: str | None
+
+    def matches(self, row):
+        return row.project == self.project and (
+            self.actor is None or row.record.actor == self.actor
+        )
+
+
+@dataclass
+class Generation:
+    project: int
+    version: int
+    start: int
+    frontier: int
+    chunks: dict[int, tuple[Row, ...]]
+    marks: set[int] = field(default_factory=set)
+    pending: bool = True
+
+
+class Backup(NamedTuple):
+    cuts: dict[int, int]
+    parts: dict[tuple[int, Part], tuple[Row, ...]]
+
+
+class Model:
+    def __init__(self, *, chunk_size=2, defect=""):
+        self.now = 100 * DAY
+        self.chunk_size = chunk_size
+        self.defect = defect
+        self.streams = {}
+        self.objects = {}
+        self.discovery = {}
+        self.project_shards = {}
+        self.units = {}
+        self.active = {}
+        self.epochs = {}
+        self.next_ordinal = 1
+        self.snapshot = 1
+        self.loader_snapshot = {}
+        self.retention = 30
+        self.watermarks = {}
+        self.frontiers = {}
+        self.owners = {}
+        self.seen = {}
+        self.quarantine = set()
+        self.ledger = {}
+        self.journal = set()
+        self.writes = set()
+        self.parts = {}
+        self.tokens = {}
+        self.generations = {}
+        self.generated = {}
+        self.rollups = {}
+        self.dirty = set()
+        self.revision = 0
+        self.incarnation = 0
+        self.restore = None
+        self.installed = False
+        self.restored_generations = False
+        self.log_ttl_cut = 0
+
+    def advance(self, minutes):
+        self.now += minutes
+        self.tokens = {key: at for key, at in self.tokens.items() if self.now - at < TOKEN_AGE}
+        self.seen = {key: at for key, at in self.seen.items() if self.now - at < WEEK}
+        if self.defect == "expire-batch-owner":
+            self.owners = {key: owner for key, owner in self.owners.items() if key in self.seen}
+
+    def change_retention(self, days):
+        self.retention = days
+
+    def remove_part_row(self, unit_id, part):
+        key = unit_id, part
+        self.parts[key] = self.parts[key][:-1]
+
+    def token_eviction(self):
+        self.tokens.clear()
+
+    def register(self, name, shard=0):
+        assert name not in self.streams
+        self.epochs.setdefault(shard, 1)
+        self.watermarks.setdefault(shard, 0)
+        self.streams[name] = Stream(shard, max(self.now, self.watermarks[shard]))
+
+    def begin_put(self, name, batches=(), *, corrupt=False, closed=False):
+        stream = self.streams[name]
+        assert stream.pending is None and not stream.closing
+        for batch in batches:
+            self.project_shards.setdefault(batch.project, stream.shard)
+        stream.number += 1
+        stream.pending = Segment(name, stream.number, self.now, batches, corrupt, closed)
+        return stream.pending.key
+
+    def settle_put(self, name, landed=True):
+        stream = self.streams[name]
+        segment = stream.pending
+        assert segment is not None
+        if landed:
+            self.objects[segment.key] = segment
+        stream.pending = None
+        if segment.closed or not landed:
+            stream.closing = True
+        return segment.key
+
+    def ack(self, key):
+        return self.objects[key].batches
+
+    def close_stream(self, name):
+        stream = self.streams[name]
+        stream.closing = True
+        if self.defect != "idle-means-ended":
+            if stream.pending or any(
+                segment.done is None
+                for segment in self.objects.values() if segment.stream == name
+            ):
+                return False
+        stream.ended = True
+        self.publish_watermark(stream.shard)
+        return True
+
+    def discover(self, shard=0, newest_stream_first=False):
+        # A listing is a snapshot. It cannot include a PUT that has not landed.
+        found = self.discovery.setdefault(shard, {})
+        names = sorted(self.streams, reverse=newest_stream_first)
+        for name in names:
+            stream = self.streams[name]
+            if stream.shard != shard or stream.ended:
+                continue
+            for key, segment in self.objects.items():
+                if segment.stream == name and not segment.claimed:
+                    found[key] = segment
+
+    def claim(self, shard=0, limit=2, epoch=None):
+        if epoch is not None and epoch != self.epochs[shard]:
+            return None
+        if shard in self.active or (self.restore and not self.installed):
+            return None
+        found = self.discovery.get(shard, {})
+        segments = tuple(list(found.values())[:limit])
+        if not segments:
+            return None
+        for segment in segments:
+            del found[segment.key]
+            segment.claimed = True
+            segment.ordinal = self.next_ordinal
+            self.next_ordinal += 1
+        snapshot = self.loader_snapshot.get(shard, self.snapshot)
+        unit = Unit(shard, segments, snapshot, self.retention)
+        self.units[unit.id] = self.active[shard] = unit
+        for version in range(1, snapshot + 1):
+            self.frontiers.setdefault((shard, version), unit.id << INDEX_BITS)
+        return unit
+
+    def refresh_snapshot(self, shard, version):
+        previous = self.loader_snapshot.get(shard, 1)
+        assert previous <= version <= self.snapshot
+        self.loader_snapshot[shard] = version
+
+    def publish(self, versions=1):
+        self.snapshot += versions
+        return self.snapshot
+
+    def lose_lease(self, shard=0, *, crash=False):
+        self.epochs[shard] += 1
+        unit = self.active.get(shard)
+        if unit and unit.phase != "write":
+            unit.phase = "read"
+        if unit and crash:
+            unit.crashes += 1
+        return self.epochs[shard]
+
+    def read(self, shard, epoch):
+        unit = self.active[shard]
+        if epoch != self.epochs[shard]:
+            return False
+        assert unit.phase == "read"
+        assert all(segment.key in self.objects for segment in unit.segments)
+        unit.phase = "select"
+        return True
+
+    def select(self, shard, epoch):
+        unit = self.active[shard]
+        if epoch != self.epochs[shard]:
+            return False
+        assert unit.phase == "select"
+        for segment in unit.segments:
+            if segment.corrupt:
+                continue
+            for position, batch in enumerate(segment.batches):
+                key = batch.project, batch.id
+                self.owners.setdefault(key, (segment.ordinal, position))
+                self.seen[key] = self.now
+        unit.phase = "parse"
+        return True
+
+    def deleted(self, row):
+        return any(entry.matches(row) for entry in self.journal)
+
+    def prepare(self, shard, epoch):
+        unit = self.active[shard]
+        if epoch != self.epochs[shard]:
+            return False
+        assert unit.phase == "parse"
+        plan = defaultdict(list)
+        snapshot = self.snapshot if self.defect == "repin-on-replay" else unit.snapshot
+        position_in_unit = 0
+        for segment in unit.segments:
+            if segment.corrupt:
+                self.quarantine.add(segment.key)
+                continue
+            index_in_segment = 0
+            for position, batch in enumerate(segment.batches):
+                owner = self.owners[batch.project, batch.id] == (segment.ordinal, position)
+                for index, record in enumerate(batch.records):
+                    seq = (segment.ordinal << INDEX_BITS) | index_in_segment
+                    chunk = position_in_unit // self.chunk_size
+                    index_in_segment += 1
+                    position_in_unit += 1
+                    if not owner:
+                        continue
+                    row = Row(seq, batch.project, batch.id, index, record, 1 if record.edge else snapshot)
+                    if record.fault == "crash" and unit.crashes < 3:
+                        self.lose_lease(shard, crash=True)
+                        return False
+                    if record.fault:
+                        self.quarantine.add(seq)
+                        continue
+                    if not segment.flush - min(unit.retention, 90) * DAY <= record.ts <= segment.flush + DAY:
+                        continue
+                    if self.deleted(row):
+                        continue
+                    day = record.ts // DAY
+                    plan[Part("logs", chunk, day)].append(row)
+                    plan[Part("events", chunk, (day + 3) // 7)].append(row)
+        ordered = sorted(plan, key=lambda part: (part.chunk, part.table != "logs", part.partition))
+        unit.plan = {part: tuple(plan[part]) for part in ordered}
+        unit.phase = "write"
+        return True
+
+    def wanted(self, unit, part):
+        # Restore targets a fresh write incarnation. The manifest and original
+        # charge persist. A journal match can be omitted from a rebuilt part.
+        rows = unit.plan[part]
+        if self.restore:
+            return tuple(
+                row for row in rows if not any(entry.matches(row) for entry in self.restore_journal)
+            )
+        return rows
+
+    def groups(self, unit):
+        return {(part.table, part.chunk) for part in unit.plan}
+
+    def fenced(self, unit, epoch):
+        if epoch != self.epochs[unit.shard] or (self.restore and not self.installed):
+            return True
+        if self.defect == "no-predecessor-drain":
+            return False
+        return any(
+            self.units[write.unit].shard == unit.shard and write.epoch != epoch
+            for write in self.writes
+        )
+
+    def inspect(self, unit_id, part, epoch):
+        unit = self.units[unit_id]
+        if self.fenced(unit, epoch) or unit.done:
+            return None
+        rows = self.parts.get((unit.id, part), ())
+        wanted = self.wanted(unit, part)
+        if rows == wanted or (rows and self.defect == "any-row-is-part"):
+            return None
+        assert not rows or all(row in wanted for row in rows)
+        present = set(rows)
+        return Write(epoch, unit.id, part, self.incarnation, tuple(row for row in wanted if row not in present))
+
+    def submit(self, write):
+        unit = self.units[write.unit]
+        if self.defect != "no-admission-fence" and (
+            self.fenced(unit, write.epoch) or unit.done or write.incarnation != self.incarnation
+        ):
+            return False
+        if self.defect != "no-admission-fence" and self.inspect(unit.id, write.part, write.epoch) != write:
+            return False
+        if write in self.writes:
+            return False
+        self.writes.add(write)
+        return True
+
+    def settle_write(self, write, landed=True):
+        self.writes.remove(write)
+        unit = self.units[write.unit]
+        token = write.incarnation, write.unit, write.part, tuple(row.seq for row in write.rows)
+        if landed and token not in self.tokens:
+            key = unit.id, write.part
+            current = self.parts.get(key, ())
+            self.parts[key] = tuple(sorted(current + write.rows))
+            self.tokens[token] = self.now
+            self.touch(write.part.table, write.rows)
+        return landed
+
+    def mark(self, unit_id, group, epoch):
+        unit = self.units[unit_id]
+        if self.fenced(unit, epoch) or unit.done:
+            return False
+        for part in unit.plan:
+            if (part.table, part.chunk) != group:
+                continue
+            rows = self.parts.get((unit.id, part), ())
+            wanted = self.wanted(unit, part)
+            if rows != wanted and not (rows and self.defect == "any-row-is-part"):
+                return False
+        unit.marks.add(group)
+        return True
+
+    def finish(self, unit_id, epoch):
+        unit = self.units[unit_id]
+        if self.fenced(unit, epoch) or unit.done or unit.phase != "write" or any(
+            write.unit == unit.id for write in self.writes
+        ):
+            return False
+        if unit.marks != self.groups(unit):
+            return False
+        if not unit.billed or self.defect == "rebill-on-restore":
+            charges = defaultdict(Counter)
+            for part, rows in unit.plan.items():
+                if part.table != "logs":
+                    continue
+                for row in rows:
+                    if not self.deleted(row) or self.defect == "bill-skipped":
+                        charges[row.seq >> INDEX_BITS, row.project][row.batch] += row.record.size
+            for key, amounts in charges.items():
+                if key in self.ledger:
+                    self.ledger[key].update(amounts)
+                else:
+                    self.ledger[key] = amounts
+            unit.billed = True
+        for segment in unit.segments:
+            if segment.done is None:
+                segment.done = self.now
+            self.streams[segment.stream].loaded = max(
+                self.streams[segment.stream].loaded, segment.flush
+            )
+        unit.done = True
+        del self.active[unit.shard]
+        self.publish_watermark(unit.shard)
+        if self.restore:
+            self.activate_replay()
+        return True
+
+    def publish_watermark(self, shard):
+        if self.restore:
+            return
+        bounds = [s.loaded for s in self.streams.values() if s.shard == shard and not s.ended]
+        if bounds:
+            self.watermarks[shard] = max(self.watermarks[shard], min(bounds))
+
+    def janitor(self):
+        if self.restore:
+            return
+        for key, segment in tuple(self.objects.items()):
+            if segment.done is not None and self.now - segment.done >= WEEK and key not in self.quarantine:
+                del self.objects[key]
+
+    def delete(self, project, actor=None):
+        entry = Delete(project, actor)
+        self.journal.add(entry)
+        self.touch_matching(entry)
+
+    def touch_matching(self, entry):
+        for (unit_id, part), rows in self.parts.items():
+            self.touch(part.table, (row for row in rows if entry.matches(row)))
+        for rows in self.generated.values():
+            self.touch("events", (row for row in rows if entry.matches(row)))
+
+    def purge(self, project, actor=None):
+        entry = Delete(project, actor)
+        assert entry in self.journal
+        if self.active or self.writes or self.restore or any(g.pending for g in self.generations.values()):
+            return False
+        for store in (self.parts, self.generated):
+            for key, rows in store.items():
+                store[key] = tuple(row for row in rows if not entry.matches(row))
+        return True
+
+    def expire_logs(self, before):
+        self.log_ttl_cut = max(self.log_ttl_cut, before)
+        for (unit_id, part), rows in self.parts.items():
+            if part.table == "logs" and self.units[unit_id].done:
+                expired = tuple(row for row in rows if row.record.ts < before)
+                self.touch("logs", expired)
+                self.parts[unit_id, part] = tuple(row for row in rows if row.record.ts >= before)
+
+    def begin_generation(self, project, shard, version, start):
+        frontier = self.frontiers.get((shard, version))
+        active = self.active.get(shard)
+        if not frontier or self.restore:
+            return None
+        if active and active.id << INDEX_BITS < frontier:
+            return None
+        if any(g.project == project and (g.pending or g.version >= version)
+               for g in self.generations.values()):
+            return None
+        generation = len(self.generations) + 1
+        chunks = defaultdict(list)
+        for row in self.visible("logs"):
+            if (row.project == project and row.record.template == 1 and not row.record.edge
+                    and row.record.ts >= start and row.seq < frontier):
+                chunks[row.record.ts // DAY].append(
+                    row._replace(version=version, generation=generation)
+                )
+        self.generations[generation] = Generation(
+            project, version, start, frontier, {day: tuple(rows) for day, rows in chunks.items()}
+        )
+        return generation
+
+    def fill_generation(self, generation, day):
+        job = self.generations[generation]
+        assert job.pending and not self.restore
+        if day in job.marks:
+            return False
+        key = generation, day
+        previous = self.generated.get(key, ()) if self.defect == "append-backfill-retry" else ()
+        self.generated[key] = previous + tuple(row for row in job.chunks[day] if not self.deleted(row))
+        return True
+
+    def mark_generation(self, generation, day):
+        job = self.generations[generation]
+        assert job.pending and not self.restore
+        exists = self.generated.get((generation, day), ())
+        if (generation, day) not in self.generated:
+            return False
+        present = set(exists)
+        assert all(row in present for row in job.chunks[day] if not self.deleted(row))
+        job.marks.add(day)
+        return True
+
+    def cutover(self, generation):
+        job = self.generations[generation]
+        if self.restore or not job.pending or job.marks != job.chunks.keys():
+            return False
+        if self.defect != "clean-cutover":
+            rewritten = {row.seq for row in chain.from_iterable(job.chunks.values())}
+            self.touch("events", (row for row in self.visible("events") if row.seq in rewritten))
+            self.touch("events", chain.from_iterable(job.chunks.values()))
+        job.pending = False
+        return True
+
+    def visible(self, table):
+        if self.restore and self.defect != "open-restore":
+            return []
+        rows = [
+            row for (_, part), values in self.parts.items() if part.table == table for row in values
+            if table != "logs" or row.record.ts >= self.log_ttl_cut
+        ]
+        if table == "events" and self.generations:
+            replacement = {}
+            for gen, job in self.generations.items():
+                if job.pending:
+                    continue
+                for day, planned in job.chunks.items():
+                    for row in planned:
+                        replacement[row.seq] = gen
+                    rows.extend(self.generated.get((gen, day), ()))
+            rows = [row for row in rows if row.generation == replacement.get(row.seq, 0)]
+            if self.defect == "supersede-by-time":
+                rows = [
+                    row for row in rows
+                    if row.record.edge or not any(
+                        not job.pending and job.project == row.project and row.record.template == 1
+                        and row.version < job.version and row.record.ts >= job.start
+                        for job in self.generations.values()
+                    )
+                ]
+        if self.defect != "delete-only-physical":
+            rows = [row for row in rows if not self.deleted(row)]
+        return rows
+
+    @staticmethod
+    def bucket(table, row):
+        # This fixture assigns a different event type to each parser version.
+        dimension = row.record.template if table == "logs" else (row.record.template, row.version)
+        return table, row.project, dimension, row.record.ts
+
+    def touch(self, table, rows):
+        for row in rows:
+            self.dirty.add(self.bucket(table, row))
+            self.revision += 1
+
+    def mature(self, key):
+        return key[-1] + 3 < self.watermarks[self.project_shards[key[1]]]
+
+    def read_rollups(self):
+        if self.restore:
+            return None
+        ready = {key for key in self.dirty if self.mature(key)}
+        if not ready:
+            return None
+        result = dict.fromkeys(ready)
+        for table in ("logs", "events"):
+            for row in self.visible(table):
+                key = self.bucket(table, row)
+                if key not in result:
+                    continue
+                count, size, actors = result[key] or (0, 0, frozenset())
+                result[key] = (
+                    count + 1,
+                    size + (row.record.size if table == "logs" else 0),
+                    actors | {row.record.actor} if table == "events" else actors,
+                )
+        return self.revision, result
+
+    def install_rollups(self, packet):
+        if self.restore or not packet:
+            return False
+        version, result = packet
+        if version != self.revision and self.defect != "stale-rollup":
+            return False
+        for key, value in result.items():
+            if value is None:
+                self.rollups.pop(key, None)
+            else:
+                self.rollups[key] = value
+        self.dirty.difference_update(result)
+        return True
+
+    def backup(self):
+        cuts = {shard: self.active[shard].id if shard in self.active else self.next_ordinal
+                for shard in self.epochs}
+        return Backup(cuts, self.parts.copy())
+
+    def begin_restore(self, backup):
+        assert not self.restore
+        self.restore = backup
+        self.installed = self.restored_generations = False
+        self.revision += 1
+        for shard in self.epochs:
+            self.lose_lease(shard)
+
+    def install_restore(self):
+        if self.writes or self.installed:
+            return False
+        self.incarnation += 1
+        self.restore_journal = frozenset(self.journal)
+
+        self.parts = {
+            key: tuple(row for row in rows if not self.deleted(row))
+            for key, rows in self.restore.parts.items()
+            if key[0] < self.restore.cuts.get(self.units[key[0]].shard, 0)
+        }
+        self.generated = {}
+        for unit in self.units.values():
+            if unit.id >= self.restore.cuts.get(unit.shard, 0):
+                assert all(segment.key in self.objects for segment in unit.segments)
+                unit.done = False
+                if self.defect != "keep-restore-marks":
+                    unit.marks.clear()
+        for job in self.generations.values():
+            if job.pending:
+                job.marks.clear()
+        self.active.clear()
+        self.installed = True
+        self.activate_replay()
+        return True
+
+    def activate_replay(self):
+        for unit in self.units.values():
+            if not unit.done:
+                self.active.setdefault(unit.shard, unit)
+
+    def restore_generations(self):
+        assert self.installed and not self.active
+        if self.defect != "forget-restore-generation":
+            for gen, job in self.generations.items():
+                if not job.pending:
+                    for day, rows in job.chunks.items():
+                        self.generated[gen, day] = tuple(row for row in rows if not self.deleted(row))
+        self.restored_generations = True
+
+    def reopen(self):
+        if not (self.installed and not self.active and self.restored_generations):
+            return False
+        self.restore = None
+        self.installed = False
+        self.revision += 1
+        self.dirty.update(self.rollups)
+        for (unit_id, part), rows in self.parts.items():
+            self.touch(part.table, rows)
+        for rows in self.generated.values():
+            self.touch("events", rows)
+        for shard in self.epochs:
+            self.publish_watermark(shard)
+        return True
