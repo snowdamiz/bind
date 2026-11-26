@@ -4,10 +4,9 @@ pub fn text_sql() -> String do
   (bps_arg0 -> arrayMap(s -> extractGroups(s, '\\\\A("(?:(?:[^"\\\\\\\\]|\\\\\\\\(?s:.)))*"|\\'(?:(?:[^\\'\\\\\\\\]|\\\\\\\\(?s:.)))*\\')')[1], [bps_arg0])[1]) AS bps_quote,
   (bps_arg0 -> arrayMap(s -> concat('"', arrayStringConcat(arrayMap(part -> multiIf(
       part = unhex('5C27'), unhex('27'), part = '"', unhex('5C22'), part),
-      extractAll(substring(s,2,greatest(0,toInt64(length(s))-2)), '[^"\\\\\\\\]+|\\\\\\\\(?s:.)|"'))), '"'), [bps_arg0])[1]) AS bps_single_quote,
-  (bps_arg0 -> arrayMap(s -> if(startsWith(s,unhex('27')),bps_single_quote(s),s), [bps_arg0])[1]) AS bps_quote_json,
+      extractAll(substring(s,2,greatest(0,toInt64(length(s))-2)), '[^"\\\\\\\\]+|\\\\\\\\(?s:.)|"'))), '"'), [bps_arg0])[1]) AS bps_quote_json,
   (s -> extractGroups(s, '\\\\A([[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12})')[1]) AS bps_uuid,
-  (s -> extractGroups(s, '\\\\A([0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]+)?(?:[Zz]|[+-][0-9]{2}:[0-9]{2})|[A-Za-z]{3} {1,2}[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2}|\\\\[[0-9]{1,2}/[A-Za-z]{3}/[0-9]{4}:[0-9]{2}:[0-9]{2}:[0-9]{2} [+-][0-9]{4}\\\\]|[0-9]{1,2}/[A-Za-z]{3}/[0-9]{4}:[0-9]{2}:[0-9]{2}:[0-9]{2} [+-][0-9]{4})')[1]) AS bps_time_prefix,
+  (s -> extractGroups(s, '\\\\A([0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]+)?(?:[Zz]|[+-][0-9]{2}:?[0-9]{2})|[A-Za-z]{3} {1,2}[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2}|\\\\[[0-9]{1,2}/[A-Za-z]{3}/[0-9]{4}:[0-9]{2}:[0-9]{2}:[0-9]{2} [+-][0-9]{4}\\\\]|[0-9]{1,2}/[A-Za-z]{3}/[0-9]{4}:[0-9]{2}:[0-9]{2}:[0-9]{2} [+-][0-9]{4})')[1]) AS bps_time_prefix,
   (s -> extractGroups(s, '\\\\A([0-9]{1,3}(?:[.][0-9]{1,3}){3})')[1]) AS bps_v4_prefix,
   (s -> extractGroups(s, '\\\\A([:[:xdigit:].]+)')[1]) AS bps_ip_chars,
   ((bps_arg0,bps_arg1,bps_arg2) -> arrayMap((s,v4,ip) -> if(bps_ipv4(v4) AND NOT match(substring(s,length(v4)+1), '^[.0-9]'),
@@ -36,7 +35,7 @@ pub fn text_sql() -> String do
   ((bps_arg0,bps_arg1,bps_arg2,bps_arg3,bps_arg4) -> arrayMap((state,segment,tail,token,pos_) -> multiIf(
       NOT state.2, state,
       segment.1 = 'lit', (state.1 + length(segment.2), toUInt8(startsWith(tail,segment.2)), state.3),
-      NOT empty(token) AND (segment.1 != 'rest' OR length(token) = length(tail)),
+      NOT empty(token) AND segment.1 NOT IN ('until','rest'),
           (state.1 + length(token),state.2,arrayPushBack(state.3,token)),
       segment.1 = 'until' AND pos_ = 0, (state.1,0::UInt8,state.3),
       bps_add_hole(state,segment.1,bps_capture(segment.1,tail,segment.3,pos_))), [bps_arg0],[bps_arg1],[bps_arg2],[bps_arg3],[bps_arg4])[1]) AS bps_scan_part,
