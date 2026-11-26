@@ -18,6 +18,7 @@ const EXCLUDED_DIRS = new Set([
   '.git',
   '.mesh',
   '.audit',
+  '.build',
   'vendor',
   'target',
   'node_modules',

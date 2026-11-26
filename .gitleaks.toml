@@ -18,7 +18,20 @@ description = "Bind ingest or API key"
 regex = '''\bbind_(?:live|test|pub|sec)_[A-Za-z0-9_-]{24,}\b'''
 keywords = ["bind_live_", "bind_test_", "bind_pub_", "bind_sec_"]
 
-[allowlist]
+[[rules]]
+id = "bind-current-ingest-key"
+description = "Bind public or server ingest key"
+regex = '''\bb(?:pk|sk)_[A-Za-z0-9]{8}_[A-Za-z0-9]{43}\b'''
+keywords = ["bpk_", "bsk_"]
+
+[[allowlists]]
+description = "Static OVH firewall rule identifier"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)infra/staging/locals\.tf$''']
+regexes = ['''^default-deny-ipv4$''']
+
+[[allowlists]]
 description = "Exclude upstream Mesh submodule fixtures and local build output"
 paths = [
   '''(^|/)vendor/mesh/''',
