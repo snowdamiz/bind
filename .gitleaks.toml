@@ -20,9 +20,9 @@ keywords = ["bind_live_", "bind_test_", "bind_pub_", "bind_sec_"]
 
 [[rules]]
 id = "bind-current-ingest-key"
-description = "Bind public or server ingest key"
-regex = '''\bb(?:pk|sk)_[A-Za-z0-9]{8}_[A-Za-z0-9]{43}\b'''
-keywords = ["bpk_", "bsk_"]
+description = "Bind ingest key or API token"
+regex = '''\bb(?:pk|sk|pat|prj)_[A-Za-z0-9]{8}_[A-Za-z0-9]{43}\b'''
+keywords = ["bpk_", "bsk_", "bpat_", "bprj_"]
 
 [[allowlists]]
 description = "Static OVH firewall rule identifier"

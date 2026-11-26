@@ -12,17 +12,22 @@ set -euo pipefail
 
 ROOT="."
 LIST_FILES=0
-REQUIRE_FILES=0
+REQUIRE_FILES=1
 
 usage() {
   cat <<'EOF'
-Usage: scripts/ci/gate-mesh.sh [--root DIR] [--list-files] [--require-files]
+Usage: scripts/ci/gate-mesh.sh [--root DIR] [--list-files] [--require-files] [--allow-empty]
 
 Environment:
   MESHC_BIN                 Explicit path to meshc binary (overrides PATH lookup)
-  GATE_MESH_REQUIRE_FILES   Set to 1 to fail when 0 Bind-owned .mpl files exist
+  GATE_MESH_REQUIRE_FILES   Set to 1 to fail when 0 Bind-owned .mpl files exist (default: 1)
+  GATE_MESH_ALLOW_EMPTY     Set to 1 to skip cleanly when 0 Bind-owned .mpl files exist
 EOF
 }
+
+if [ "${GATE_MESH_ALLOW_EMPTY:-0}" = "1" ]; then
+  REQUIRE_FILES=0
+fi
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -36,6 +41,10 @@ while [ $# -gt 0 ]; do
       ;;
     --require-files)
       REQUIRE_FILES=1
+      shift
+      ;;
+    --allow-empty)
+      REQUIRE_FILES=0
       shift
       ;;
     -h|--help)
@@ -60,7 +69,7 @@ if [ ! -d "$ROOT" ]; then
 fi
 
 discover_mesh_files() {
-  find "$ROOT" \
+  find "$ROOT" -mindepth 1 \
     \( -name .git -o -name .mesh -o -name vendor -o -name target -o -name node_modules -o -name .audit -o -name .build -o -name dist -o -name build \) -prune \
     -o -type f -name '*.mpl' -print | LC_ALL=C sort
 }
@@ -93,12 +102,17 @@ resolve_meshc() {
   return 1
 }
 
+if ! discovered_mesh_files="$(discover_mesh_files)"; then
+  echo "FAIL [mesh-fmt-lint]: failed to discover Mesh source files under '$ROOT'" >&2
+  exit 1
+fi
+
 MESH_FILES=()
 while IFS= read -r file; do
   if [ -n "$file" ]; then
     MESH_FILES+=("$file")
   fi
-done < <(discover_mesh_files)
+done <<< "$discovered_mesh_files"
 
 if [ "$LIST_FILES" = "1" ]; then
   if [ "${#MESH_FILES[@]}" -gt 0 ]; then
@@ -109,7 +123,7 @@ fi
 
 if [ "${#MESH_FILES[@]}" -eq 0 ]; then
   if [ "$REQUIRE_FILES" = "1" ]; then
-    echo "FAIL [mesh-fmt-lint]: no Bind-owned .mpl files found under '$ROOT' (--require-files set)" >&2
+    echo "FAIL [mesh-fmt-lint]: no Bind-owned .mpl files found under '$ROOT' (pass --allow-empty to permit 0 files)" >&2
     exit 1
   fi
   echo "SKIP [mesh-fmt-lint]: 0 Bind-owned .mpl files found under '$ROOT'"

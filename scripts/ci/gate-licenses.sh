@@ -86,37 +86,51 @@ fi
 
 NATIVE_DIR="$ROOT/native"
 
-discover_rust_roots() {
-  if [ ! -d "$NATIVE_DIR" ]; then
-    return 0
-  fi
-
-  # If native/Cargo.toml is a workspace root, audit at the workspace manifest level.
-  if [ -f "$NATIVE_DIR/Cargo.toml" ] && grep -qE '^[[:space:]]*\[workspace\]' "$NATIVE_DIR/Cargo.toml"; then
-    printf '%s\n' "$NATIVE_DIR/Cargo.toml"
-    return 0
-  fi
-
-  find "$NATIVE_DIR" \
-    \( -name target -o -name vendor -o -name .git -o -name node_modules \) -prune \
-    -o -type f -name 'Cargo.toml' -print | LC_ALL=C sort
-}
-
-RUST_MANIFESTS=()
-while IFS= read -r manifest; do
-  if [ -n "$manifest" ]; then
-    RUST_MANIFESTS+=("$manifest")
-  fi
-done < <(discover_rust_roots)
-
 if [ "$HAS_RUST_CRATES_ONLY" = "1" ]; then
-  if [ "${#RUST_MANIFESTS[@]}" -gt 0 ]; then
+  if [ ! -d "$NATIVE_DIR" ]; then
+    echo "false"
+    exit 0
+  fi
+  if ! found_manifests="$(
+    find "$NATIVE_DIR" -mindepth 1 \
+      \( -name target -o -name vendor -o -name .git -o -name node_modules \) -prune \
+      -o -type f -name 'Cargo.toml' -print
+  )"; then
+    echo "FAIL [license-check/rust]: failed to scan '$NATIVE_DIR' for Cargo.toml" >&2
+    exit 1
+  fi
+  if [ -n "$found_manifests" ]; then
     echo "true"
   else
     echo "false"
   fi
   exit 0
 fi
+
+NODE="${NODE_BIN:-}"
+if [ -n "$NODE" ]; then
+  if [ ! -x "$NODE" ]; then
+    echo "FAIL [license-check/repo]: NODE_BIN is not executable: $NODE" >&2
+    exit 1
+  fi
+else
+  if ! NODE="$(command -v node 2>/dev/null)"; then
+    echo "FAIL [license-check/repo]: 'node' binary not found in PATH" >&2
+    exit 1
+  fi
+fi
+
+if ! discovered_rust_roots="$("$NODE" "$SCRIPT_DIR/check-licenses.mjs" --list-rust-roots --root "$ROOT")"; then
+  echo "FAIL [license-check/rust]: failed to enumerate Cargo workspaces under '$NATIVE_DIR'" >&2
+  exit 1
+fi
+
+RUST_MANIFESTS=()
+while IFS= read -r manifest; do
+  if [ -n "$manifest" ]; then
+    RUST_MANIFESTS+=("$manifest")
+  fi
+done <<< "$discovered_rust_roots"
 
 failures=0
 
@@ -166,19 +180,6 @@ else
 fi
 
 # 2. JS/TS lockfile, SPDX header, and eval corpus license hygiene check
-NODE="${NODE_BIN:-}"
-if [ -n "$NODE" ]; then
-  if [ ! -x "$NODE" ]; then
-    echo "FAIL [license-check/repo]: NODE_BIN is not executable: $NODE" >&2
-    exit 1
-  fi
-else
-  if ! NODE="$(command -v node 2>/dev/null)"; then
-    echo "FAIL [license-check/repo]: 'node' binary not found in PATH" >&2
-    exit 1
-  fi
-fi
-
 if ! "$NODE" "$SCRIPT_DIR/check-licenses.mjs" --root "$ROOT" --policy "$POLICY_PATH"; then
   failures=$((failures + 1))
 fi
