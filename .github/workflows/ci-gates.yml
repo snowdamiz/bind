@@ -34,10 +34,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository with full history
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
           submodules: false
+          persist-credentials: false
 
       - name: Install pinned gitleaks
         run: |
@@ -64,22 +65,23 @@ jobs:
             --config .gitleaks.toml \
             --log-opts "${BASE_SHA}..${HEAD_SHA}"
 
-      - name: Run secret scanning gate (full history)
+      - name: Run secret scanning gate (HEAD history)
         if: github.event_name != 'pull_request'
         run: |
           bash scripts/ci/gate-secrets.sh \
             --root . \
             --config .gitleaks.toml \
-            --git
+            --log-opts HEAD
 
   rust-cargo-audit:
     name: Rust native/ cargo audit
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           submodules: false
+          persist-credentials: false
 
       - name: Check for native/ Rust crates
         id: native_crates
@@ -111,9 +113,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           submodules: false
+          persist-credentials: false
 
       - name: Check for native/ Rust manifests
         id: native_rust
@@ -145,10 +148,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository with full history
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
           submodules: false
+          persist-credentials: false
 
       - name: Install pinned gitleaks
         run: |

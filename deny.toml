@@ -1,8 +1,8 @@
 # cargo-deny license policy for Rust native packages under native/ (T0.1.7).
-# Validated against cargo-deny 0.22.1.
+# Configured for cargo-deny 0.22.1.
 # Bind is a commercial closed-source service; native/ static archives allow only
-# permissive OSI licenses by default. Any crate needing another license must go
-# through an explicit, narrow [[licenses.exceptions]] review.
+# approved permissive and public-domain licenses by default. Any crate needing
+# another license must go through an explicit, narrow [[licenses.exceptions]] review.
 
 [graph]
 targets = [
