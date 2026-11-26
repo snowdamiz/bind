@@ -10,7 +10,7 @@ from ObjectStore import ObjectStore, close_store, get_object, open_store
 from SigV4 import signing_key
 from StreamDiscovery import StreamObservation, discover_stream
 from StreamFence import AppendOutcome, CloseOutcome, append_next, close_next
-from StreamIdentity import claim_object_key, stream_key, stream_prefix
+from StreamIdentity import claim_object_key, stream_key, discovery_stream_prefix
 
 fn integer(text :: String) -> Int!String do
   case String.to_int(text) do
@@ -82,7 +82,7 @@ fn command(store :: ObjectStore,
   args :: List<String>) -> String!String do
   case args do
     ["append", shard, gateway, boot, previous] ->
-      let prefix = stream_prefix(stream_key(integer(shard)?, gateway, boot)?)?
+      let prefix = discovery_stream_prefix(stream_key(integer(shard)?, gateway, boot)?)?
       case append_next(store,
         secret,
         prefix,
@@ -94,7 +94,7 @@ fn command(store :: ObjectStore,
         AppendOutcome.SlotOccupied -> Ok("OCCUPIED")
       end
     ["seal", shard, gateway, boot, settled] ->
-      let prefix = stream_prefix(stream_key(integer(shard)?, gateway, boot)?)?
+      let prefix = discovery_stream_prefix(stream_key(integer(shard)?, gateway, boot)?)?
       case close_next(store, secret, prefix, integer(settled)?, "test-close")? do
         CloseOutcome.StreamClosed(_) -> Ok("SEALED")
         CloseOutcome.DataBeforeClose(_) -> Err("data beats test seal")

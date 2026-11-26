@@ -11,7 +11,7 @@ from LoadMeta import (
 )
 from ObjectStore import ObjectStore, head_object_if_present, list_objects
 from StreamFence import CloseOutcome, close_next, slot_key
-from StreamIdentity import stream_key, stream_prefix
+from StreamIdentity import stream_key, discovery_stream_prefix
 
 pub type StreamObservation do
   Idle
@@ -100,7 +100,7 @@ pub fn discover_stream(conn :: borrow PgConn,
     return Err("loader lease and stream are on different shards")
   end
   let key = stream_key(stream.shard_id, stream.gateway_id, stream.boot_id)?
-  let prefix = stream_prefix(key)?
+  let prefix = discovery_stream_prefix(key)?
   let page = inspect_page(store, secret, prefix, stream.claimed_through)?
   if Option.is_some(stream.closed_segment_no) && List.length(page.data) > 0 do
     return Err("data follows a loaded closed trailer")
