@@ -1,6 +1,7 @@
 from Ingest import DurableReceipt, DurableSink, IngestBatch
 from ObjectStore import ObjectStore
 from Record import RawRecord, encode_record
+from SdkRetryCache import SdkRetryCache, empty_retry_cache, recently_confirmed, remember_confirmation
 from Segment import SegmentBatch, encode_segment, stream_prefix
 from SigV4 import signing_key
 from StreamFence import AppendOutcome, append_next
@@ -29,10 +30,17 @@ struct Permit do
   receipt :: Channel<Bool>
 end
 
+type Admission do
+  Cached
+  Write(Permit)
+  Join(Permit)
+end
+
 struct Reservation do
   permit :: Permit
   bytes :: Int
   state :: ReceiptState
+  retry_key :: Option<String>
 end
 
 struct Budget do
@@ -44,6 +52,10 @@ struct Budget do
   workers :: Int
   closing :: Bool
   failed_close :: Bool
+  retry_clock :: Fun() -> Int
+  retry_cache :: SdkRetryCache
+  # A key exists while its leader owns the write. The list holds follower slots.
+  retry_waiters :: Map<String, List<Int>>
 end
 
 fn free_permit(budget :: Budget, reservation :: Reservation) -> Budget do
@@ -74,8 +86,69 @@ fn finish_permit(budget :: Budget, slot :: Int, stored :: Bool) -> Budget do
   end
 end
 
+fn reserve_permit(budget :: Budget, bytes :: Int, retry_key :: Option<String>) -> (Budget, Admission) do
+  let slot = List.head(budget.free)
+  let free = List.tail(budget.free)
+  let epoch = if List.length(free) == 0 do
+    budget.flush_epoch + 1
+  else
+    budget.flush_epoch
+  end
+  let permit = Permit {
+    slot: slot,
+    flush_epoch: budget.flush_epoch,
+    receipt: List.get(budget.receipts, slot)
+  }
+  let reservation = Reservation { permit: permit, bytes: bytes, state: Waiting, retry_key: retry_key }
+  let budget = %{budget |
+    free: free,
+    pending: Map.put(budget.pending, slot, reservation),
+    bytes: budget.bytes + bytes,
+    flush_epoch: epoch
+  }
+  case retry_key do
+    None -> (budget, Write(permit))
+    Some(key) ->
+      if Map.has_key(budget.retry_waiters, key) do
+        let waiters = Map.get(budget.retry_waiters, key)
+        let retry_waiters = Map.put(budget.retry_waiters, key, List.append(waiters, slot))
+        (%{budget | retry_waiters: retry_waiters}, Join(permit))
+      else
+        (%{budget | retry_waiters: Map.put(budget.retry_waiters, key, [])}, Write(permit))
+      end
+  end
+end
+
+fn finish_write(budget :: Budget, slot :: Int, stored :: Bool) -> Budget do
+  let retry_key = Map.get(budget.pending, slot).retry_key
+  let budget = finish_permit(budget, slot, stored)
+  case retry_key do
+    None -> budget
+    Some(key) ->
+      let waiters = Map.get(budget.retry_waiters, key)
+      let budget = List.reduce(waiters, budget, fn current, waiter -> finish_permit(current, waiter, stored) end)
+      let cache = if stored do
+        remember_confirmation(budget.retry_cache, key, budget.retry_clock())
+      else
+        budget.retry_cache
+      end
+      %{budget | retry_cache: cache, retry_waiters: Map.delete(budget.retry_waiters, key)}
+  end
+end
+
+fn detach_permit(budget :: Budget, slot :: Int) -> Budget do
+  let reservation = Map.get(budget.pending, slot)
+  case reservation.state do
+    Delivered ->
+      # If the wait timed out as the result arrived, clear it before slot reuse.
+      let _ = Channel.recv(reservation.permit.receipt, 0)
+      free_permit(budget, reservation)
+    _ -> %{budget | pending: Map.put(budget.pending, slot, %{reservation | state: WaiterGone})}
+  end
+end
+
 service PendingBudget do
-  fn init(workers :: Int, receipts :: List<Channel<Bool>>) -> Budget do
+  fn init(workers :: Int, receipts :: List<Channel<Bool>>, retry_clock :: Fun() -> Int) -> Budget do
     let free = for slot in 0..pending_limit() do
       slot
     end
@@ -87,57 +160,42 @@ service PendingBudget do
       flush_epoch: 0,
       workers: workers,
       closing: false,
-      failed_close: false
+      failed_close: false,
+      retry_clock: retry_clock,
+      retry_cache: empty_retry_cache(),
+      retry_waiters: Map.new()
     }
   end
 
-  call Reserve(bytes :: Int) :: Permit!String do |state|
+  call Reserve(bytes :: Int, retry_key :: Option<String>) :: Admission!String do |state|
     if state.closing || Process.shutdown_requested() || List.length(state.free) == 0 do
       (state, Err("gateway batch writer is full or closing"))
     else if state.bytes + bytes > buffered_bytes_limit() do
       (%{state | flush_epoch: state.flush_epoch + 1}, Err("gateway batch byte budget is full"))
     else
-      let slot = List.head(state.free)
-      let free = List.tail(state.free)
-      let epoch = if List.length(free) == 0 do
-        state.flush_epoch + 1
-      else
-        state.flush_epoch
+      let cached = case retry_key do
+        Some(key) -> recently_confirmed(state.retry_cache, key, state.retry_clock())
+        None -> false
       end
-      let permit = Permit {
-        slot: slot,
-        flush_epoch: state.flush_epoch,
-        receipt: List.get(state.receipts, slot)
-      }
-      let reservation = Reservation { permit: permit, bytes: bytes, state: Waiting }
-      (%{state |
-          free: free,
-          pending: Map.put(state.pending, slot, reservation),
-          bytes: state.bytes + bytes,
-          flush_epoch: epoch
-        },
-        Ok(permit))
+      if cached do
+        (state, Ok(Cached))
+      else
+        let (next, admission) = reserve_permit(state, bytes, retry_key)
+        (next, Ok(admission))
+      end
     end
   end
 
   call Refuse(slot :: Int) :: Unit do |state|
-    (free_permit(state, Map.get(state.pending, slot)), ())
+    (detach_permit(finish_write(state, slot, false), slot), ())
   end
 
   call Finish(slots :: List<Int>, stored :: Bool) :: Unit do |state|
-    (List.reduce(slots, state, fn budget, slot -> finish_permit(budget, slot, stored) end), ())
+    (List.reduce(slots, state, fn budget, slot -> finish_write(budget, slot, stored) end), ())
   end
 
   call Detach(slot :: Int) :: Unit do |state|
-    let reservation = Map.get(state.pending, slot)
-    case reservation.state do
-      Delivered ->
-        # If the wait timed out as the result arrived, clear it before slot reuse.
-        let _ = Channel.recv(reservation.permit.receipt, 0)
-        (free_permit(state, reservation), ())
-      _ -> (%{state | pending: Map.put(state.pending, slot, %{reservation | state: WaiterGone})},
-        ())
-    end
+    (detach_permit(state, slot), ())
   end
 
   call Status() :: (Bool, Int) do |state|
@@ -178,6 +236,15 @@ pub fn start_grouped_sink(store :: ObjectStore,
   gateway_id :: String,
   shard_count :: Int,
   registrar :: RegisterStream) -> GroupedSink!String do
+  start_grouped_sink_with_clock(store, secret, gateway_id, shard_count, registrar, fn -> Monotonic.now_nanos() end)
+end
+
+pub fn start_grouped_sink_with_clock(store :: ObjectStore,
+  secret :: String,
+  gateway_id :: String,
+  shard_count :: Int,
+  registrar :: RegisterStream,
+  retry_clock :: Fun() -> Int) -> GroupedSink!String do
   if shard_count < 1 || shard_count > 256 do
     return Err("shard count must be between 1 and 256")
   end
@@ -190,7 +257,7 @@ pub fn start_grouped_sink(store :: ObjectStore,
   let receipts = for _slot in 0..pending_limit() do
     Channel.bounded(1, :reject_newest)?
   end
-  let budget = PendingBudget.start(shard_count, receipts)
+  let budget = PendingBudget.start(shard_count, receipts, retry_clock)
   for shard in 0..shard_count do
     let _ = spawn(write_shard,
       store,
@@ -243,37 +310,63 @@ end
 
 impl DurableSink for GroupedSink do
   fn persist_batch(self, batch :: IngestBatch) -> DurableReceipt!String do
-    if batch.key.project_id < 1
-      || batch.key.project_id > 4_294_967_295
-      || !Regex.is_match(~r/\A[0-9A-Fa-f-]{36}\z/, batch.batch_id) do
-      return Err("invalid durable batch identity")
-    end
-    let bytes = batch_bytes(batch.records, 512)?
-    let shard = shard_for_project(batch.key.project_id, List.length(self.queues))
-    let permit = PendingBudget.reserve(self.budget, bytes)?
-    let request = PendingBatch {
-      batch: SegmentBatch {
-        project_id: batch.key.project_id,
-        batch_id: batch.batch_id,
-        records: batch.records
-      },
-      bytes: bytes,
-      queued_at: Monotonic.now_nanos(),
-      flush_epoch: permit.flush_epoch,
-      permit_slot: permit.slot
-    }
-    case Channel.try_send(List.get(self.queues, shard), request) do
-      Ok(_) ->
-        let reply = Channel.recv(permit.receipt, 250_000_000_000)
-        PendingBudget.detach(self.budget, permit.slot)
-        case reply do
-          Ok(true) -> Ok(Committed)
-          _ -> Err("durable segment could not be confirmed")
-        end
-      Err(_) ->
-        PendingBudget.refuse(self.budget, permit.slot)
-        Err("gateway shard queue refused the batch")
-    end
+    persist(self, batch, None)
+  end
+end
+
+pub struct SdkRetrySink do
+  grouped :: GroupedSink
+end
+
+pub fn sdk_retry_sink(grouped :: GroupedSink) -> SdkRetrySink do
+  SdkRetrySink { grouped: grouped }
+end
+
+impl DurableSink for SdkRetrySink do
+  fn persist_batch(self, batch :: IngestBatch) -> DurableReceipt!String do
+    let batch = %{batch | batch_id: String.to_lower(batch.batch_id)}
+    persist(self.grouped, batch, Some("#{batch.key.project_id}/#{batch.batch_id}"))
+  end
+end
+
+fn persist(sink :: GroupedSink, batch :: IngestBatch, retry_key :: Option<String>) -> DurableReceipt!String do
+  if batch.key.project_id < 1
+    || batch.key.project_id > 4_294_967_295
+    || !Regex.is_match(~r/\A[0-9A-Fa-f-]{36}\z/, batch.batch_id) do
+    return Err("invalid durable batch identity")
+  end
+  let bytes = batch_bytes(batch.records, 512)?
+  case PendingBudget.reserve(sink.budget, bytes, retry_key)? do
+    Cached -> Ok(Committed)
+    Join(permit) -> wait_for_receipt(sink.budget, permit)
+    Write(permit) ->
+      let shard = shard_for_project(batch.key.project_id, List.length(sink.queues))
+      let request = PendingBatch {
+        batch: SegmentBatch {
+          project_id: batch.key.project_id,
+          batch_id: batch.batch_id,
+          records: batch.records
+        },
+        bytes: bytes,
+        queued_at: Monotonic.now_nanos(),
+        flush_epoch: permit.flush_epoch,
+        permit_slot: permit.slot
+      }
+      case Channel.try_send(List.get(sink.queues, shard), request) do
+        Ok(_) -> wait_for_receipt(sink.budget, permit)
+        Err(_) ->
+          PendingBudget.refuse(sink.budget, permit.slot)
+          Err("gateway shard queue refused the batch")
+      end
+  end
+end
+
+fn wait_for_receipt(budget :: Pid, permit :: Permit) -> DurableReceipt!String do
+  let reply = Channel.recv(permit.receipt, 250_000_000_000)
+  PendingBudget.detach(budget, permit.slot)
+  case reply do
+    Ok(true) -> Ok(Committed)
+    _ -> Err("durable segment could not be confirmed")
   end
 end
 

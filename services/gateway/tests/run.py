@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import secrets
 import select
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -184,7 +185,7 @@ def groups(stored, first, shard):
     return [(key, *decoded(body)) for key, body, _ in stored[first:] if key.startswith(f"segments/{shard}/")]
 
 
-def check_pending_cap(port, actions, attempted, stored):
+def check_pending_cap(port, actions, attempted, stored, *, retry_batch=None):
     release = Event()
     actions[0] = [release]
     actions[1] = [release]
@@ -194,7 +195,8 @@ def check_pending_cap(port, actions, attempted, stored):
         for index in range(360):
             conn = HTTPConnection("127.0.0.1", port, timeout=10)
             key = ingest.SERVER_KEY if index % 2 else ingest.PUBLIC_KEY
-            conn.request("POST", "/v1/batch", json.dumps(ingest.payload()).encode(),
+            batch = ingest.payload() if retry_batch is None else retry_batch
+            conn.request("POST", "/v1/batch", json.dumps(batch).encode(),
                          {"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
             requests[conn.sock] = conn
 
@@ -215,6 +217,11 @@ def check_pending_cap(port, actions, attempted, stored):
         assert refused == 10
         assert len(stored) == start_stored, "write landed with both streams held"
         assert len(attempted) <= start_put + 2, "another PUT started while its stream was in flight"
+        if retry_batch is not None:
+            ingest.until(time.monotonic() + 3, lambda: len(attempted) == start_put + 2)
+            # Leave both writes held while a retrying client disconnects.
+            _, disconnected = requests.popitem()
+            disconnected.close()
         release.set()
         for conn in requests.values():
             response = conn.getresponse()
@@ -225,6 +232,19 @@ def check_pending_cap(port, actions, attempted, stored):
         for conn in requests.values():
             conn.close()
     print("PASS exactly 350 pending requests across two shards, with the excess refused")
+
+    if retry_batch is not None:
+        assert len(attempted) == start_put + 2
+        for shard, project in ((0, 2), (1, 1)):
+            [(_, rows, trailer)] = groups(stored, start_stored, shard)
+            [row] = rows
+            [batch] = trailer["batches"]
+            assert row["project_id"] == project
+            assert batch["project_id"] == project and batch["batch_id"] == retry_batch["batch_id"]
+            assert trailer["rows"] == 1
+            assert trailer["counts"] == [{"project_id": project, "accepted": 1, "unknown_key": 0,
+                                          "rate_limit": 0, "quota": 0, "oversize": 0}]
+        print("PASS concurrent SDK retries share one durable batch and one trailer acceptance per project")
 
 
 def check_size_cap(port, stored):
@@ -288,9 +308,16 @@ def check_gateway(port, app, seen, allow, registered, actions, attempted, stored
     assert "hello <email>" in [row["body"] for row in rows]
     print("PASS registered before PUT, grouped timer flush, held acknowledgement, real PG grant, scrub and gzip")
 
+    before_retry = len(attempted)
+    ingest.assert_status(ingest.request(port, first), 200)
+    assert len(attempted) == before_retry
+    print("PASS production gateway re-acknowledges the confirmed SDK batch without another PUT")
+
     actions[1] = ["lose"]
     previous = len(attempted)
-    ingest.assert_status(ingest.request(port, ingest.payload()), 200)
+    reconciled = ingest.payload()
+    ingest.assert_status(ingest.request(port, reconciled), 200)
+    ingest.assert_status(ingest.request(port, reconciled), 200)
     assert len(attempted[previous:]) == 2
     assert attempted[previous] == attempted[previous + 1]
     assert attempted[previous][0] == key.replace("0000000000000000001.slot", "0000000000000000002.slot")
@@ -298,6 +325,7 @@ def check_gateway(port, app, seen, allow, registered, actions, attempted, stored
 
     actions[1] = ["drop", "drop"]
     previous = len(attempted)
+    before_stored = len(stored)
     candidate = ingest.payload()
     failed = ingest.request(port, candidate)
     ingest.assert_status(failed, 503)
@@ -307,7 +335,11 @@ def check_gateway(port, app, seen, allow, registered, actions, attempted, stored
     old_stream = failed_first[0].rsplit("/", 1)[0]
     assert not any(key == failed_first[0] for key, *_ in stored)
     ingest.assert_status(ingest.request(port, candidate), 200)
-    new_key = [key for key, *_ in stored if key.startswith("segments/1/")][-1]
+    before_retry = len(attempted)
+    ingest.assert_status(ingest.request(port, candidate), 200)
+    assert len(attempted) == before_retry
+    [(new_key, rows, trailer)] = groups(stored, before_stored, 1)
+    assert len(rows) == 1 and trailer["batches"][0]["batch_id"] == candidate["batch_id"]
     new_stream = new_key.rsplit("/", 1)[0]
     assert new_stream != old_stream and new_stream in registered
     assert all(key <= failed_first[0] for key, *_ in attempted if key.startswith(old_stream + "/"))
@@ -319,7 +351,7 @@ def check_gateway(port, app, seen, allow, registered, actions, attempted, stored
     sql("-c", "UPDATE public.ingest_keys SET revoked_at = now() WHERE key_id = 'server01'")
     # An invalid authorized payload never persists while the real snapshot refreshes.
     ingest.until(time.monotonic() + 8, lambda: ingest.request(port, {}, key=ingest.SERVER_KEY)[0] == 401)
-    ingest.assert_status(ingest.request(port, ingest.payload()), 401)
+    ingest.assert_status(ingest.request(port, first), 401)
     print("PASS revoked key rejected by the refreshed production snapshot")
 
     heartbeat_start = len(stored)
@@ -357,6 +389,35 @@ def check_gateway(port, app, seen, allow, registered, actions, attempted, stored
         slots = sorted(key.rsplit("/", 1)[1] for key, *_ in stored if key.startswith(stream + "/"))
         assert slots == [f"{index:019}.slot" for index in range(1, len(slots) + 1)]
     print("PASS 30-second heartbeat, SIGTERM drain and close trailers, contiguous immutable slots")
+
+
+def check_sdk_retries(port, clock, actions, attempted, stored):
+    ingest.until(time.monotonic() + 10, lambda: ingest.request(port, {}, key="unknown")[0] == 401)
+    batch = ingest.payload(batch_id="abcdefab-cdef-4abc-8def-abcdefabcdef", project_id=99)
+    check_pending_cap(port, actions, attempted, stored, retry_batch=batch)
+
+    before = len(attempted)
+    uppercase = {**batch, "batch_id": batch["batch_id"].upper()}
+    ingest.assert_status(ingest.request(port, uppercase), 200)
+    ingest.assert_status(ingest.request(port, uppercase, key=ingest.PUBLIC_KEY), 200)
+    ingest.assert_status(ingest.request(port, batch, key="unknown"), 401)
+    ingest.assert_status(ingest.request(port, {**batch, "service": "other"}, key=ingest.PUBLIC_KEY), 403)
+    assert len(attempted) == before
+    print("PASS cache hits normalize the SDK UUID and still enforce authentication and key scope")
+
+    window = 600_000_000_000
+    clock.write_text(str(window - 1))
+    ingest.assert_status(ingest.request(port, batch), 200)
+    assert len(attempted) == before
+    clock.write_text(str(window))
+    before_stored = len(stored)
+    ingest.assert_status(ingest.request(port, batch), 200)
+    assert len(attempted) == before + 1
+    [(_, rows, trailer)] = groups(stored, before_stored, 1)
+    assert len(rows) == 1 and trailer["batches"][0]["batch_id"] == batch["batch_id"]
+    ingest.assert_status(ingest.request(port, batch), 200)
+    assert len(attempted) == before + 1
+    print("PASS SDK retry hits at 10 minutes minus 1 ns, rewrites at 10 minutes and caches the new receipt")
 
 
 def check_otlp(port, actions, attempted, stored, sql, args):
@@ -495,6 +556,14 @@ def check_otlp(port, actions, attempted, stored, sql, args):
     assert all(row["project_id"] == 1 for row in canonical)
     print("PASS OTLP native canonical protobuf, binary and JSON partial success, tenant scope and redaction before PUT")
 
+    first_otlp_id = groups(stored, 0, 1)[0][2]["batches"][0]["batch_id"]
+    before = len(stored)
+    send((fixtures / "otlp-logs.pb").read_bytes(), 200, media=protobuf)
+    [(_, rows, trailer)] = groups(stored, before, 1)
+    assert len(rows) == 1 and rows[0] == {**canonical[0], "observed_ts": rows[0]["observed_ts"]}
+    assert trailer["batches"][0]["batch_id"] != first_otlp_id
+    print("PASS identical OTLP exports retain independent durable batch identities")
+
     actions[1] = ["drop", "drop"]
     first = len(stored)
     headers, detail = send(partial, 503, media=protobuf)
@@ -568,11 +637,45 @@ def check_real_registrar(binary, loader, env, directory, target, sql):
     print("PASS production gateway and loader interoperate over the registration route and persist its floor")
 
 
+def build_clock_gateway(directory):
+    build = ROOT / ".build"
+    build.mkdir(exist_ok=True)
+    binary = directory / "gateway-clock"
+    with tempfile.TemporaryDirectory(prefix="gateway-clock-", dir=build) as tmp:
+        project = Path(tmp)
+        for source in ("mesh.toml", "gateway.mpl", "stream_registrar.mpl"):
+            shutil.copyfile(GATEWAY / source, project / source)
+        (project / "main.mpl").write_text('''from Gateway import serve_gateway
+
+fn read_clock(path :: String) -> Int!String do
+  let text = File.read(path)?
+  case String.to_int(String.trim(text)) do
+    Some(now) -> Ok(now)
+    None -> Err("invalid fixture clock")
+  end
+end
+
+fn main() do
+  let path = Env.get("BIND_FIXTURE_RETRY_CLOCK", "")
+  serve_gateway(fn -> case read_clock(path) do
+    Ok(now) -> now
+    Err(error) -> panic(error)
+  end end)
+end
+''')
+        subprocess.run([os.environ.get("MESHC", "meshc"), "build", project, "--output", binary],
+                       check=True)
+    return binary
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("gateway", type=Path, help="path to a built services/gateway executable")
     parser.add_argument("--minio", type=Path, help="use a local MinIO binary instead of Docker")
-    parser.add_argument("--otlp", action="store_true", help="exercise the OTLP HTTP routes")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--otlp", action="store_true", help="exercise the OTLP HTTP routes")
+    mode.add_argument("--sdk-retries", action="store_true",
+                      help="compile the same gateway with a deterministic SDK retry clock")
     parser.add_argument("--node-modules", type=Path, help="OpenTelemetry Node exporter dependency directory")
     parser.add_argument("--swift-exporter", type=Path, help="path to the built Swift ExportLogs executable")
     parser.add_argument("--loader", type=Path, help="also check the real loader registration binary")
@@ -612,8 +715,17 @@ def main():
                             "BIND_R2_ACCESS_KEY_ID": access_key,
                             "BIND_R2_SECRET_ACCESS_KEY": secret,
                         })
-                        with launch(binary, env, directory) as app:
-                            if args.otlp:
+                        gateway = binary
+                        if args.sdk_retries:
+                            gateway = build_clock_gateway(directory)
+                            clock = directory / "retry-clock"
+                            clock.write_text("0")
+                            env["BIND_FIXTURE_RETRY_CLOCK"] = str(clock)
+                        with launch(gateway, env, directory) as app:
+                            if args.sdk_retries:
+                                allow.set()
+                                check_sdk_retries(gateway_port, clock, actions, attempted, stored)
+                            elif args.otlp:
                                 allow.set()
                                 check_otlp(gateway_port, actions, attempted, stored, sql, args)
                             else:
