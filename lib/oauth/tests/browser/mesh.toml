@@ -1,0 +1,6 @@
+[package]
+name = "bind-oauth-browser-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-oauth = { path = "../.." }
