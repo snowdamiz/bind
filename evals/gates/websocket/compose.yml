@@ -1,0 +1,13 @@
+services:
+  envoy:
+    image: envoyproxy/envoy@sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed
+    command: ["--config-path", "/etc/envoy/envoy.yaml", "--log-level", "warning", "--concurrency", "2"]
+    ports:
+      - "127.0.0.1::8080"
+      - "127.0.0.1::9901"
+    volumes:
+      - "${GATE_ENVOY_CONFIG:?set by run.sh}:/etc/envoy/envoy.yaml:ro"
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
