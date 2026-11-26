@@ -1,0 +1,40 @@
+{
+  "perfect": {
+    "total_lines": 10,
+    "ng": 5,
+    "np": 5,
+    "nc": 5,
+    "nc_template": 5,
+    "ga": 1.0,
+    "pa": 1.0,
+    "pga": 1.0,
+    "rga": 1.0,
+    "fga": 1.0,
+    "pta": 1.0,
+    "rta": 1.0,
+    "fta": 1.0,
+    "jobs_per_template": 1.0,
+    "templates_per_cluster": 1.0,
+    "split_templates": 0,
+    "merged_clusters": 0
+  },
+  "mixed": {
+    "total_lines": 10,
+    "ng": 5,
+    "np": 5,
+    "nc": 2,
+    "nc_template": 1,
+    "ga": 0.6,
+    "pa": 0.5,
+    "pga": 0.4,
+    "rga": 0.4,
+    "fga": 0.4,
+    "pta": 0.2,
+    "rta": 0.2,
+    "fta": 0.2,
+    "jobs_per_template": 1.2,
+    "templates_per_cluster": 1.2,
+    "split_templates": 1,
+    "merged_clusters": 1
+  }
+}

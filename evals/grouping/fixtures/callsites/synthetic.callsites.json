@@ -1,0 +1,223 @@
+{
+  "repo_id": "github.com/bind/synthetic-bench",
+  "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+  "service": "synthetic",
+  "callsites": [
+    {
+      "site_id": "3001",
+      "path": "src/net/ingress.ts",
+      "line": 12,
+      "end_line": 12,
+      "column": 3,
+      "symbol": "acceptConnection",
+      "language": "ts",
+      "logger": "pino.info",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 9,
+      "kind": "text",
+      "skeleton": [
+        { "lit": "conn accepted ip=" },
+        { "hole": 0 },
+        { "lit": " trace=" },
+        { "hole": 1 },
+        { "lit": " sha=" },
+        { "hole": 2 }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "clientIp",
+          "name_hint": "client_ip",
+          "type_hint": null,
+          "class_hint": null,
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 1,
+          "expr": "traceId",
+          "name_hint": null,
+          "type_hint": null,
+          "class_hint": null,
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 2,
+          "expr": "commitSha",
+          "name_hint": null,
+          "type_hint": null,
+          "class_hint": null,
+          "origin": "interpolation",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "full",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "3002",
+      "path": "src/parser/audit.ts",
+      "line": 44,
+      "end_line": 44,
+      "column": 3,
+      "symbol": "auditEvent",
+      "language": "ts",
+      "logger": "pino.warn",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 13,
+      "kind": "text",
+      "skeleton": [
+        { "lit": "audit " },
+        { "hole": 0 },
+        { "lit": " detail=" },
+        { "hole": 1 },
+        { "lit": " meta=" },
+        { "hole": 2 }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "label",
+          "name_hint": "label",
+          "type_hint": "string",
+          "class_hint": "quoted",
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 1,
+          "expr": "summary",
+          "name_hint": "summary",
+          "type_hint": "string",
+          "class_hint": "until",
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 2,
+          "expr": "meta",
+          "name_hint": "meta",
+          "type_hint": "json",
+          "class_hint": "json",
+          "origin": "interpolation",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "full",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "3003",
+      "path": "src/scheduler/tick.ts",
+      "line": 71,
+      "end_line": 71,
+      "column": 3,
+      "symbol": "runTick",
+      "language": "ts",
+      "logger": "pino.debug",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 5,
+      "kind": "text",
+      "skeleton": [
+        { "lit": "tick at " },
+        { "hole": 0 },
+        { "lit": " ratio=" },
+        { "hole": 1 },
+        { "lit": " count=" },
+        { "hole": 2 },
+        { "lit": " note: " },
+        { "hole": 3 }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "startedAt",
+          "name_hint": null,
+          "type_hint": "timestamp",
+          "class_hint": null,
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 1,
+          "expr": "loadRatio",
+          "name_hint": null,
+          "type_hint": "float",
+          "class_hint": null,
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 2,
+          "expr": "batchCount",
+          "name_hint": null,
+          "type_hint": "int",
+          "class_hint": null,
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 3,
+          "expr": "note",
+          "name_hint": "note",
+          "type_hint": "string",
+          "class_hint": "rest",
+          "origin": "opaque",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "partial",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "3004",
+      "path": "src/health/ping.ts",
+      "line": 10,
+      "end_line": 10,
+      "column": 3,
+      "symbol": "pingPrimary",
+      "language": "ts",
+      "logger": "console.info",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 9,
+      "kind": "text",
+      "skeleton": [{ "lit": "health check ok" }],
+      "holes": [],
+      "payload_keys": [],
+      "completeness": "full",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "3005",
+      "path": "src/health/ping.ts",
+      "line": 22,
+      "end_line": 22,
+      "column": 3,
+      "symbol": "pingStandby",
+      "language": "ts",
+      "logger": "console.info",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 9,
+      "kind": "text",
+      "skeleton": [{ "lit": "health check ok" }],
+      "holes": [],
+      "payload_keys": [],
+      "completeness": "full",
+      "flags": [],
+      "extractor_version": 1
+    }
+  ]
+}

@@ -1,0 +1,194 @@
+{
+  "repo_id": "github.com/bind/small-exact-fixture",
+  "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "service": "small-fixture",
+  "callsites": [
+    {
+      "site_id": "9001",
+      "path": "src/orders.ts",
+      "line": 10,
+      "end_line": 10,
+      "column": 3,
+      "symbol": "payOrder",
+      "language": "ts",
+      "logger": "pino.info",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 9,
+      "kind": "text",
+      "skeleton": [
+        { "lit": "order " },
+        { "hole": 0 },
+        { "lit": " paid " },
+        { "hole": 1 }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "order.id",
+          "name_hint": "order_id",
+          "type_hint": "string",
+          "class_hint": "word",
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 1,
+          "expr": "cents",
+          "name_hint": "cents",
+          "type_hint": "int",
+          "class_hint": "int",
+          "origin": "interpolation",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "full",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "9002",
+      "path": "src/users.ts",
+      "line": 20,
+      "end_line": 20,
+      "column": 3,
+      "symbol": "loginUser",
+      "language": "ts",
+      "logger": "pino.info",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 9,
+      "kind": "text",
+      "skeleton": [
+        { "lit": "user " },
+        { "hole": 0 },
+        { "lit": " signed in from " },
+        { "hole": 1 }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "user.id",
+          "name_hint": "user_id",
+          "type_hint": "string",
+          "class_hint": "word",
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 1,
+          "expr": "clientIp",
+          "name_hint": "client_ip",
+          "type_hint": "string",
+          "class_hint": "ip",
+          "origin": "interpolation",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "full",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "9003",
+      "path": "src/payments.ts",
+      "line": 30,
+      "end_line": 30,
+      "column": 3,
+      "symbol": "failPayment",
+      "language": "ts",
+      "logger": "pino.error",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 17,
+      "kind": "text",
+      "skeleton": [
+        { "lit": "payment failed: " },
+        { "hole": 0 }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "err.message",
+          "name_hint": "error_message",
+          "type_hint": "string",
+          "class_hint": "rest",
+          "origin": "opaque",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "partial",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "9004",
+      "path": "src/cache.ts",
+      "line": 40,
+      "end_line": 40,
+      "column": 3,
+      "symbol": "evictKey",
+      "language": "ts",
+      "logger": "pino.debug",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 5,
+      "kind": "text",
+      "skeleton": [
+        { "lit": "cache evicted " },
+        { "hole": 0 }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "cacheKey",
+          "name_hint": "cache_key",
+          "type_hint": "string",
+          "class_hint": "word",
+          "origin": "interpolation",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "full",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "9005",
+      "path": "src/cache.ts",
+      "line": 50,
+      "end_line": 50,
+      "column": 3,
+      "symbol": "warmKey",
+      "language": "ts",
+      "logger": "pino.debug",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 5,
+      "kind": "text",
+      "skeleton": [
+        { "lit": "cache warmed " },
+        { "hole": 0 }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "cacheKey",
+          "name_hint": "cache_key",
+          "type_hint": "string",
+          "class_hint": "word",
+          "origin": "interpolation",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "full",
+      "flags": [],
+      "extractor_version": 1
+    }
+  ]
+}

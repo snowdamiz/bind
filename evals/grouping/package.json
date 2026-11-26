@@ -1,0 +1,19 @@
+{
+  "name": "@bind/eval-grouping",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Deterministic benchmark generator and Loghub-2.0 grouping scorer for Bind (section 17, T2.6.3).",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "bind-eval-grouping": "./src/cli.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "generate": "node src/cli.mjs generate",
+    "score": "node src/cli.mjs score",
+    "eval": "node src/cli.mjs eval"
+  }
+}

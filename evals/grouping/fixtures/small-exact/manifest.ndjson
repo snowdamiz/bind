@@ -1,0 +1,10 @@
+{"line_id":0,"template_id":"tpl_order_paid","site_id":"9001","ground_truth_template":"order <*> paid <*>"}
+{"line_id":1,"template_id":"tpl_order_paid","site_id":"9001","ground_truth_template":"order <*> paid <*>"}
+{"line_id":2,"template_id":"tpl_order_paid","site_id":"9001","ground_truth_template":"order <*> paid <*>"}
+{"line_id":3,"template_id":"tpl_order_paid","site_id":"9001","ground_truth_template":"order <*> paid <*>"}
+{"line_id":4,"template_id":"tpl_user_signin","site_id":"9002","ground_truth_template":"user <*> signed in from <*>"}
+{"line_id":5,"template_id":"tpl_user_signin","site_id":"9002","ground_truth_template":"user <*> signed in from <*>"}
+{"line_id":6,"template_id":"tpl_pay_fail","site_id":"9003","ground_truth_template":"payment failed: <*>"}
+{"line_id":7,"template_id":"tpl_pay_fail","site_id":"9003","ground_truth_template":"payment failed: <*>"}
+{"line_id":8,"template_id":"tpl_cache_evict","site_id":"9004","ground_truth_template":"cache evicted <*>"}
+{"line_id":9,"template_id":"tpl_cache_warm","site_id":"9005","ground_truth_template":"cache warmed <*>"}
