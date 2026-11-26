@@ -91,6 +91,11 @@ def check_placeholder_addresses(all_host_vars: dict[str, dict]) -> None:
                 f"{host_name}: ansible_host ({hvars.get('ansible_host')}) must default to wireguard_ip ({hvars['wireguard_ip']})"
             )
 
+        if hvars.get("tls_generate_staging_placeholders") is not False:
+            raise AssertionError(
+                f"{host_name}: tls_generate_staging_placeholders must be false in staging so shared signed CA/leaf certs are required"
+            )
+
 
 def check_no_committed_secrets() -> None:
     for path in CONFIG_ROOT.rglob("*"):
@@ -110,7 +115,12 @@ def validate_envoy(rendered: str) -> None:
     assert admin_addr["address"] == "127.0.0.1", "Envoy admin must bind strictly to 127.0.0.1"
 
     listeners = {lst["name"]: lst for lst in doc["static_resources"]["listeners"]}
-    assert {"public_https", "vrack_prometheus", "postgres_leader_loopback"} <= set(listeners)
+    assert {
+        "public_https",
+        "vrack_prometheus",
+        "postgres_leader_loopback",
+        "clickhouse_logs_loopback",
+    } <= set(listeners)
 
     # Check public HTTPS listener: TLS 1.2+, ALPN h2, Cloudflare AOP mTLS, buffer, gRPC reverse bridge
     pub_fc = listeners["public_https"]["filter_chains"][0]
@@ -128,12 +138,46 @@ def validate_envoy(rendered: str) -> None:
     vhosts = {vh["name"]: vh for vh in hcm["route_config"]["virtual_hosts"]}
     assert {"bind_ingest", "bind_api", "bind_admin"} <= set(vhosts)
 
+    # Verify public ingress NEVER routes to the ClickHouse logs upstream cluster
+    for vh in hcm["route_config"]["virtual_hosts"]:
+        for route in vh["routes"]:
+            route_target = route.get("route", {}).get("cluster")
+            assert route_target != "clickhouse_logs_upstream", (
+                f"Public virtual host {vh['name']} must never route to clickhouse_logs_upstream"
+            )
+
+    # Verify vrack_prometheus never routes to ClickHouse
+    prom_hcm = listeners["vrack_prometheus"]["filter_chains"][0]["filters"][0]["typed_config"]
+    for vh in prom_hcm["route_config"]["virtual_hosts"]:
+        for route in vh["routes"]:
+            assert route.get("route", {}).get("cluster") != "clickhouse_logs_upstream"
+
     # Verify /v1/admin is blocked on api.<domain> and allowed on admin.<domain>
     api_admin_routes = [r for r in vhosts["bind_api"]["routes"] if r["match"].get("prefix") == "/v1/admin"]
     assert api_admin_routes and api_admin_routes[0]["direct_response"]["status"] == 404
     ws_routes = [r for r in vhosts["bind_api"]["routes"] if r["match"].get("prefix") == "/v1/ws"]
     assert len(ws_routes) == 2, "WebSocket route must allow exact app Origin and reject all others"
     assert ws_routes[1]["direct_response"]["status"] == 403
+
+    # Verify dedicated loopback-only HTTP listener for Bind API ClickHouse logs reader
+    ch_lst = listeners["clickhouse_logs_loopback"]
+    ch_addr = ch_lst["address"]["socket_address"]
+    assert ch_addr["address"] == "127.0.0.1", "clickhouse_logs_loopback must bind strictly to 127.0.0.1"
+    assert ch_addr["port_value"] == 18123
+    ch_fc = ch_lst["filter_chains"][0]
+    assert "transport_socket" not in ch_fc, "clickhouse_logs_loopback must accept local HTTP from Mesh API"
+    ch_hcm = ch_fc["filters"][0]["typed_config"]
+    assert ch_hcm["@type"].endswith("HttpConnectionManager")
+    assert ch_hcm.get("normalize_path", False) is False
+    ch_vhosts = ch_hcm["route_config"]["virtual_hosts"]
+    assert len(ch_vhosts) == 1
+    ch_routes = ch_vhosts[0]["routes"]
+    assert len(ch_routes) == 1
+    assert ch_routes[0]["match"] == {"prefix": "/"}
+    assert ch_routes[0]["route"]["cluster"] == "clickhouse_logs_upstream"
+    assert "prefix_rewrite" not in ch_routes[0]["route"]
+    assert "request_headers_to_add" not in ch_routes[0]
+    assert "request_headers_to_remove" not in ch_routes[0]
 
     # Verify gateway cluster concurrency cap (400) and max_requests_per_connection=1
     clusters = {c["name"]: c for c in doc["static_resources"]["clusters"]}
@@ -147,6 +191,22 @@ def validate_envoy(rendered: str) -> None:
     pg_ep = clusters["postgres_primary"]["load_assignment"]["endpoints"][0]["lb_endpoints"][0]
     assert pg_ep["endpoint"]["address"]["socket_address"]["address"] == "10.20.0.12"
     assert pg_ep["endpoint"]["address"]["socket_address"]["port_value"] == 5432
+
+    # Verify ClickHouse logs upstream cluster uses configured vRack endpoint + internal CA + IP SAN verification
+    ch_cluster = clusters["clickhouse_logs_upstream"]
+    assert ch_cluster["type"] == "STATIC"
+    ch_ep = ch_cluster["load_assignment"]["endpoints"][0]["lb_endpoints"][0]
+    assert ch_ep["endpoint"]["address"]["socket_address"]["address"] == "10.20.0.12"
+    assert ch_ep["endpoint"]["address"]["socket_address"]["port_value"] == 8443
+    ch_tls = ch_cluster["transport_socket"]["typed_config"]
+    assert ch_tls["@type"].endswith("UpstreamTlsContext")
+    assert "sni" not in ch_tls, "RFC 6066 forbids IP literals in TLS SNI"
+    ch_common_tls = ch_tls["common_tls_context"]
+    assert ch_common_tls["tls_params"]["tls_minimum_protocol_version"] == "TLSv1_2"
+    ch_val = ch_common_tls["validation_context"]
+    assert ch_val["trusted_ca"]["filename"] == "/etc/bind/tls/internal-ca.crt"
+    san_matchers = ch_val["match_typed_subject_alt_names"]
+    assert san_matchers == [{"san_type": "IP_ADDRESS", "matcher": {"exact": "10.20.0.12"}}]
 
 
 def validate_clickhouse_xml(name: str, rendered: str) -> None:
@@ -221,6 +281,12 @@ def validate_systemd_unit(name: str, rendered: str) -> None:
 
     assert "Service" in parser
     svc = parser["Service"]
+    env_vars: dict[str, str] = {}
+    for line in rendered.splitlines():
+        if line.startswith("Environment="):
+            key, _, val = line[len("Environment=") :].partition("=")
+            env_vars[key] = val
+
     if name.startswith("bind-") and name.endswith(".service.j2") and "coredump" not in name:
         assert svc.get("Restart") == "always", f"{name}: Restart must be always"
         assert "MemoryMax" in svc, f"{name}: MemoryMax must be set (section 15)"
@@ -230,11 +296,24 @@ def validate_systemd_unit(name: str, rendered: str) -> None:
                 upper = line.upper()
                 for forbidden in ("PASSWORD", "SECRET", "API_KEY", "TOKEN", "PRIVATE_KEY"):
                     assert forbidden not in upper, f"{name}: secret-like env var forbidden: {line}"
+    if name == "bind-api@.service.j2":
+        assert env_vars.get("BIND_CLICKHOUSE_URL") == "https://10.20.0.12:8443"
+        assert env_vars.get("BIND_LOGS_CLICKHOUSE_URL") == "http://127.0.0.1:18123"
+        assert env_vars.get("BIND_CLICKHOUSE_CA") == "/etc/bind/tls/internal-ca.crt"
     if name == "bind-loader@.service.j2":
         assert svc.get("WatchdogSec") == "60s", "bind-loader must set WatchdogSec=60s (sections 6 & 15)"
+        assert env_vars.get("BIND_CLICKHOUSE_URL") == "https://10.20.0.12:8443"
+        assert "BIND_LOGS_CLICKHOUSE_URL" not in env_vars
+    if name == "bind-worker.service.j2":
+        assert env_vars.get("BIND_CLICKHOUSE_URL") == "https://10.20.0.12:8443"
+        assert "BIND_LOGS_CLICKHOUSE_URL" not in env_vars
+    if name == "bind-gateway@.service.j2":
+        assert "BIND_CLICKHOUSE_URL" not in env_vars
+        assert "BIND_LOGS_CLICKHOUSE_URL" not in env_vars
     if name == "bind-worker-sandbox.service.j2":
         assert svc.get("User") == "bind-worker-sandbox"
         assert "BIND_CLICKHOUSE_URL" not in rendered
+        assert "BIND_LOGS_CLICKHOUSE_URL" not in rendered
         assert "BIND_R2_ENDPOINT" not in rendered
 
 

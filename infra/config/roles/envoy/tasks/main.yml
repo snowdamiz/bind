@@ -55,6 +55,71 @@
     group: "{{ envoy_group }}"
     mode: "0750"
 
+- name: Require shared internal CA configuration for ClickHouse logs loopback proxy
+  ansible.builtin.assert:
+    that:
+      - not (tls_generate_staging_placeholders | default(false) | bool)
+      - tls_ca_cert is defined and (tls_ca_cert | length > 0)
+      - (envoy_clickhouse_logs_upstream_host | length > 0) or ((groups['clickhouse_hosts'] | default([])) | length > 0)
+      - (envoy_clickhouse_logs_upstream_port | int) > 0
+      - envoy_clickhouse_logs_upstream_san_type in ['IP_ADDRESS', 'DNS']
+    fail_msg: >-
+      The Envoy ClickHouse logs loopback proxy requires a provisioned shared internal CA
+      ({{ tls_ca_cert | default('/etc/bind/tls/internal-ca.crt') }}) signing the ClickHouse
+      host leaf certificate with the expected SAN; disable tls_generate_staging_placeholders
+      and provision shared internal PKI material before running the envoy role.
+  when: envoy_clickhouse_logs_loopback_enabled | bool
+
+- name: Check that provisioned internal CA certificate exists for ClickHouse TLS verification
+  ansible.builtin.stat:
+    path: "{{ tls_ca_cert }}"
+  register: envoy_internal_ca_stat
+  when: envoy_clickhouse_logs_loopback_enabled | bool
+
+- name: Check optional host leaf certificate for placeholder collision detection
+  ansible.builtin.stat:
+    path: "{{ tls_host_cert }}"
+  register: envoy_host_cert_stat
+  when:
+    - envoy_clickhouse_logs_loopback_enabled | bool
+    - tls_host_cert is defined and (tls_host_cert | length > 0)
+
+- name: Assert internal CA certificate file is present and distinct from host leaf cert
+  ansible.builtin.assert:
+    that:
+      - envoy_internal_ca_stat.stat.exists
+      - envoy_internal_ca_stat.stat.isreg
+      - >-
+        (not (envoy_host_cert_stat.stat.exists | default(false)))
+        or (envoy_internal_ca_stat.stat.checksum != envoy_host_cert_stat.stat.checksum)
+    fail_msg: >-
+      {{ tls_ca_cert }} must exist and be the shared internal CA certificate (T0.4.4),
+      distinct from this host's leaf certificate {{ tls_host_cert | default('') }}.
+  when: envoy_clickhouse_logs_loopback_enabled | bool
+
+- name: Inspect basicConstraints of internal CA certificate
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - x509
+      - -in
+      - "{{ tls_ca_cert }}"
+      - -noout
+      - -ext
+      - basicConstraints
+  register: envoy_internal_ca_constraints
+  changed_when: false
+  when: envoy_clickhouse_logs_loopback_enabled | bool
+
+- name: Assert internal CA certificate carries CA:TRUE basic constraint
+  ansible.builtin.assert:
+    that:
+      - "'CA:TRUE' in envoy_internal_ca_constraints.stdout"
+    fail_msg: >-
+      {{ tls_ca_cert }} must be a CA certificate (Basic Constraints CA:TRUE), not a leaf
+      certificate or per-host self-signed placeholder.
+  when: envoy_clickhouse_logs_loopback_enabled | bool
+
 - name: Render and validate Envoy configuration
   ansible.builtin.template:
     src: envoy.yaml.j2

@@ -58,8 +58,10 @@ tls_host_key: "{{ tls_dir }}/host.key"
 tls_origin_cert: "{{ tls_dir }}/origin.crt"
 tls_origin_key: "{{ tls_dir }}/origin.key"
 tls_cloudflare_aop_ca: "{{ tls_dir }}/cloudflare-origin-pull-ca.pem"
-# When true, generates local self-signed staging placeholder certs only if files are absent.
-tls_generate_staging_placeholders: true
+# Staging explicitly requires the shared T0.4.4-provisioned internal CA (tls_ca_cert) and
+# CA-signed host leaf certs (tls_host_cert/tls_host_key) with each host's vRack IP SAN.
+# Independent per-host self-signed placeholders cannot verify Envoy -> ClickHouse TLS across hosts.
+tls_generate_staging_placeholders: false
 
 # Systemd credential directory interface (owned by T0.4.4; no secrets in plaintext env files)
 bind_credstore_dir: /etc/credstore.encrypted
@@ -69,6 +71,7 @@ bind_config_dir: /etc/bind
 
 # Internal service ports (vRack / loopback contract)
 bind_clickhouse_https_port: 8443
+bind_clickhouse_logs_loopback_port: 18123
 bind_clickhouse_tcp_tls_port: 9440
 bind_clickhouse_interserver_https_port: 9010
 bind_clickhouse_keeper_tls_port: 9281
