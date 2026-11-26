@@ -17,12 +17,12 @@ pub fn stream_key(shard :: Int, gateway_id :: String, boot_id :: String) -> Stre
   Ok(StreamKey { shard_id: shard, gateway_id: gateway_id, boot_id: boot_id })
 end
 
-pub fn stream_prefix(key :: StreamKey) -> String!String do
+pub fn discovery_stream_prefix(key :: StreamKey) -> String!String do
   let key = stream_key(key.shard_id, key.gateway_id, key.boot_id)?
   Ok("segments/#{key.shard_id}/#{key.gateway_id}/#{key.boot_id}/")
 end
 
 pub fn claim_object_key(claim :: SegmentClaim) -> String!String do
   let key = stream_key(claim.shard_id, claim.gateway_id, claim.boot_id)?
-  slot_key(stream_prefix(key)?, claim.segment_no)
+  slot_key(discovery_stream_prefix(key)?, claim.segment_no)
 end
