@@ -25,3 +25,23 @@ export async function signInWithGitHub(page: Page, path: string): Promise<void> 
 export function switcher(page: Page) {
   return page.getByRole("button", { name: /switch project/ });
 }
+
+export function freshAccount(label: string): { email: string; org: string; orgSlug: string } {
+  const slug = `${label}-${Math.random().toString(36).slice(2, 8)}`;
+  const org = slug
+    .split("-")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+  return { email: `founder+fresh@${slug}.dev`, org, orgSlug: slug };
+}
+
+export async function signInWithEmail(page: Page, request: APIRequestContext, email: string): Promise<void> {
+  await page.goto("/login");
+  await page.getByLabel("Work email").fill(email);
+  await page.getByRole("button", { name: "Email me a sign-in link" }).click();
+  await page.goto(await latestLink(request, email));
+}
+
+export function snippet(page: Page, label: string) {
+  return page.getByRole("figure").filter({ has: page.getByRole("button", { name: `Copy ${label}` }) }).locator("pre");
+}

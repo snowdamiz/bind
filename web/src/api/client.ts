@@ -2,10 +2,16 @@ import * as v from "valibot";
 
 const API_ORIGIN = import.meta.env.VITE_BIND_API_ORIGIN ?? "";
 
-type ApiPath = `/v1/${string}`;
+export type ApiPath = `/v1/${string}`;
 
 export function apiUrl(path: ApiPath): string {
   return API_ORIGIN + path;
+}
+
+export function apiSocketUrl(path: ApiPath): string {
+  const url = new URL(apiUrl(path), window.location.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.href;
 }
 
 type ApiFailureReason =
@@ -35,17 +41,22 @@ const ErrorEnvelope = v.object({
 
 export type ApiErrorBody = v.InferOutput<typeof ErrorEnvelope>["error"];
 
-type SendOptions = { method: "GET" } | { method: "POST"; json: Record<string, unknown> };
+type SendOptions =
+  | { method: "GET" }
+  | { method: "POST"; json: Record<string, unknown>; csrfToken?: string };
+
+function headersFor(options: SendOptions): Record<string, string> {
+  if (options.method === "GET") return { Accept: "application/json" };
+  const json = { Accept: "application/json", "Content-Type": "application/json" };
+  return options.csrfToken === undefined ? json : { ...json, "X-CSRF-Token": options.csrfToken };
+}
 
 export async function send(path: ApiPath, options: SendOptions = { method: "GET" }): Promise<Response> {
   try {
     return await fetch(apiUrl(path), {
       method: options.method,
       credentials: "include",
-      headers:
-        options.method === "POST"
-          ? { Accept: "application/json", "Content-Type": "application/json" }
-          : { Accept: "application/json" },
+      headers: headersFor(options),
       body: options.method === "POST" ? JSON.stringify(options.json) : null,
     });
   } catch {

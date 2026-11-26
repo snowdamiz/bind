@@ -34,7 +34,7 @@ export default defineConfig(({ mode }) => {
   if (useFixture && (apiProxy || apiOrigin)) {
     throw new Error("--mode fixture answers /v1 itself. Unset BIND_API_PROXY and VITE_BIND_API_ORIGIN, or drop --mode fixture.");
   }
-  const proxy = apiProxy ? { "/v1": { target: apiProxy, changeOrigin: false } } : {};
+  const proxy = apiProxy ? { "/v1": { target: apiProxy, changeOrigin: false, ws: true } } : {};
   const headers = { "Content-Security-Policy": contentSecurityPolicy(apiOrigin) };
 
   return {

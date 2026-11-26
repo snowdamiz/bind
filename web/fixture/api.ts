@@ -1,6 +1,18 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { FIXTURE_ORGS, GITHUB_USER, userForEmail, type FixtureUser } from "./data.ts";
+import type { Duplex } from "node:stream";
+import {
+  FIXTURE_INGEST_ORIGIN,
+  FIXTURE_ORGS,
+  FRESH_ACCOUNT_MARKER,
+  GITHUB_USER,
+  OWNER_ACTIONS,
+  SEEDED_FIRST_RECORDS,
+  userForEmail,
+  type FixtureFirstRecord,
+  type FixtureOrg,
+  type FixtureUser,
+} from "./data.ts";
 
 const FIXTURE_HEADER = "x-bind-fixture";
 
@@ -8,15 +20,29 @@ const SESSION_COOKIE = "bind_fixture_session";
 const NONCE_COOKIE = "bind_fixture_login_nonce";
 const LINK_TTL_MS = 15 * 60 * 1000;
 const MAX_BODY_BYTES = 16 * 1024;
+const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const RESERVED_ORG_SLUGS = new Set(["login", "new", "account"]);
+const RESERVED_PROJECT_SLUGS = new Set(["settings"]);
+const WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+const INSTALL_ROUTE = /^\/v1\/projects\/([^/]+)\/onboarding\/install$/;
+const INSTALL_LIVE_ROUTE = /^\/v1\/projects\/([^/]+)\/onboarding\/install\/live$/;
 
+type Session = { user: FixtureUser; csrf: string };
 type Link = { email: string; nonce: string; returnTo: string; expiresAt: number; used: boolean };
 type Mail = { to: string; url: string };
+type IngestKey = { projectId: string; type: "server" | "public"; service: string; env: string };
 type Next = (error?: unknown) => void;
 type Request = IncomingMessage & { url: string };
 
-type FixtureApi = (req: IncomingMessage, res: ServerResponse, next: Next) => void;
+export type FixtureApi = {
+  middleware: (req: IncomingMessage, res: ServerResponse, next: Next) => void;
+  upgrade: (req: IncomingMessage, socket: Duplex) => void;
+};
 
 const token = () => randomBytes(24).toString("base64url");
+
+const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const base62 = (bytes: number) => Array.from(randomBytes(bytes), (byte) => BASE62[byte % 62]).join("");
 
 function cookies(req: IncomingMessage): Map<string, string> {
   const jar = new Map<string, string>();
@@ -59,26 +85,73 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown> |
   }
   try {
     const value: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+    return isRecord(value) ? value : null;
   } catch {
     return null;
   }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function textFrame(payload: string): Buffer {
+  const body = Buffer.from(payload, "utf8");
+  if (body.length < 126) return Buffer.concat([Buffer.from([0x81, body.length]), body]);
+  if (body.length < 65_536) {
+    const header = Buffer.from([0x81, 126, 0, 0]);
+    header.writeUInt16BE(body.length, 2);
+    return Buffer.concat([header, body]);
+  }
+  const header = Buffer.alloc(10);
+  header[0] = 0x81;
+  header[1] = 127;
+  header.writeBigUInt64BE(BigInt(body.length), 2);
+  return Buffer.concat([header, body]);
+}
+
 export function createFixtureApi(): FixtureApi {
-  const sessions = new Map<string, FixtureUser>();
+  const sessions = new Map<string, Session>();
   const links = new Map<string, Link>();
   const outbox: Mail[] = [];
+  const createdOrgs = new Map<string, FixtureOrg[]>();
+  const keys = new Map<string, IngestKey>();
+  const firstRecords = new Map<string, FixtureFirstRecord>(Object.entries(SEEDED_FIRST_RECORDS));
+  const watchers = new Map<string, Set<Duplex>>();
 
   function startSession(user: FixtureUser): string {
     const id = token();
-    sessions.set(id, user);
+    sessions.set(id, { user, csrf: token() });
     return cookie(SESSION_COOKIE, id, 14 * 24 * 3600);
   }
 
+  function sessionOf(req: IncomingMessage): Session | undefined {
+    return sessions.get(cookies(req).get(SESSION_COOKIE) ?? "");
+  }
+
+  function orgsFor(user: FixtureUser): FixtureOrg[] {
+    const base = user.email.split("@")[0]?.includes(FRESH_ACCOUNT_MARKER) ? [] : FIXTURE_ORGS;
+    return [...base, ...(createdOrgs.get(user.id) ?? [])];
+  }
+
+  function slugTaken(slug: string): boolean {
+    return [FIXTURE_ORGS, ...createdOrgs.values()].some((orgs) => orgs.some((org) => org.slug === slug));
+  }
+
+  function visibleProject(user: FixtureUser, projectId: string): boolean {
+    return orgsFor(user).some((org) => org.projects.some((project) => project.id === projectId));
+  }
+
+  function sameOrigin(req: IncomingMessage): boolean {
+    return req.headers.origin === `http://${req.headers.host}`;
+  }
+
   function checkStateChange(req: Request, res: ServerResponse): boolean {
-    const origin = req.headers.origin;
-    if (origin !== `http://${req.headers.host}`) {
+    if (!sameOrigin(req)) {
       fail(res, 403, "origin_mismatch", "This request did not come from the Bind web app.", "Send state-changing requests from the app origin.");
       return false;
     }
@@ -89,14 +162,106 @@ export function createFixtureApi(): FixtureApi {
     return true;
   }
 
+  function signedInMutation(req: Request, res: ServerResponse): Session | null {
+    if (!checkStateChange(req, res)) return null;
+    const session = sessionOf(req);
+    if (!session) {
+      fail(res, 401, "unauthenticated", "You are not signed in.", "Sign in at /login.");
+      return null;
+    }
+    if (req.headers["x-csrf-token"] !== session.csrf) {
+      fail(res, 403, "csrf_token_invalid", "This request is missing the session's CSRF token.", "Reload the page and try again.");
+      return null;
+    }
+    return session;
+  }
+
+  function issueKey(prefix: "bsk" | "bpk", key: IngestKey): { id: string; key: string } {
+    const id = base62(8);
+    const secret = `${prefix}_${id}_${base62(43)}`;
+    keys.set(secret, key);
+    return { id, key: secret };
+  }
+
+  function broadcast(projectId: string): void {
+    const frame = textFrame(JSON.stringify({ type: "install", first_record: firstRecords.get(projectId) ?? null }));
+    for (const socket of watchers.get(projectId) ?? []) socket.write(frame);
+  }
+
+  async function createOnboarding(req: Request, res: ServerResponse): Promise<void> {
+    const session = signedInMutation(req, res);
+    if (!session) return;
+    const body = await readJson(req);
+    const org = isRecord(body?.org) ? body.org : {};
+    const project = isRecord(body?.project) ? body.project : {};
+    const input = {
+      orgName: text(org.name),
+      orgSlug: text(org.slug),
+      projectName: text(project.name),
+      projectSlug: text(project.slug),
+      service: text(body?.service),
+      env: text(body?.env),
+    };
+    if (Object.values(input).some((value) => value === "")) {
+      return fail(res, 422, "onboarding_invalid", "Every field needs a value.", "Fill in the organization, project, service and environment.");
+    }
+    if (!SLUG.test(input.orgSlug) || !SLUG.test(input.projectSlug) || RESERVED_ORG_SLUGS.has(input.orgSlug) || RESERVED_PROJECT_SLUGS.has(input.projectSlug)) {
+      return fail(res, 422, "slug_invalid", "A URL name can use lowercase letters, digits and single hyphens.", "Choose another URL name.");
+    }
+    if (slugTaken(input.orgSlug)) {
+      return fail(res, 409, "org_slug_taken", `The organization URL name ${input.orgSlug} is taken.`, "Choose another URL name for your organization.");
+    }
+    const created: FixtureOrg = {
+      id: `org_fx_${base62(10)}`,
+      slug: input.orgSlug,
+      name: input.orgName,
+      role: "owner",
+      projects: [{ id: `prj_fx_${base62(10)}`, slug: input.projectSlug, name: input.projectName, actions: OWNER_ACTIONS }],
+    };
+    const createdProject = created.projects[0]!;
+    createdOrgs.set(session.user.id, [...(createdOrgs.get(session.user.id) ?? []), created]);
+    const binding = { projectId: createdProject.id, service: input.service, env: input.env };
+    return send(res, 201, {
+      org: { id: created.id, slug: created.slug, name: created.name },
+      project: { id: createdProject.id, slug: createdProject.slug, name: createdProject.name },
+      env: input.env,
+      keys: { server: issueKey("bsk", { ...binding, type: "server" }), public: issueKey("bpk", { ...binding, type: "public" }) },
+    });
+  }
+
+  async function ingest(req: Request, res: ServerResponse): Promise<void> {
+    const secret = req.headers.authorization?.replace(/^Bearer /, "") ?? "";
+    const key = keys.get(secret);
+    if (!key) return fail(res, 401, "ingest_key_invalid", "This ingest key is unknown to the fixture.", "Use a key from POST /v1/onboarding.");
+    const body = await readJson(req);
+    const service = text(body?.service) || key.service;
+    const env = text(body?.env) || key.env;
+    if (key.type === "public" && (service !== key.service || env !== key.env)) {
+      return fail(res, 403, "ingest_key_scope", `This public key sends for ${key.service} in ${key.env} only.`, "Send with the service and environment the key is bound to.");
+    }
+    if (!firstRecords.has(key.projectId)) {
+      firstRecords.set(key.projectId, {
+        received_at: new Date().toISOString(),
+        service,
+        env,
+        release: text(body?.release) || null,
+        severity: typeof body?.severity === "number" ? body.severity : 9,
+        body: body?.body ?? "",
+        shape: { kind: "no_repo" },
+      });
+      broadcast(key.projectId);
+    }
+    return send(res, 202, { accepted: 1 });
+  }
+
   async function route(req: Request, res: ServerResponse, url: URL): Promise<void> {
     const jar = cookies(req);
     const key = `${req.method} ${url.pathname}`;
 
     if (key === "GET /v1/session") {
-      const user = sessions.get(jar.get(SESSION_COOKIE) ?? "");
-      if (!user) return fail(res, 401, "unauthenticated", "You are not signed in.", "Sign in at /login.");
-      return send(res, 200, { user, orgs: FIXTURE_ORGS, flags: {} });
+      const session = sessionOf(req);
+      if (!session) return fail(res, 401, "unauthenticated", "You are not signed in.", "Sign in at /login.");
+      return send(res, 200, { user: session.user, orgs: orgsFor(session.user), flags: {}, csrf_token: session.csrf });
     }
 
     if (key === "GET /v1/auth/github/start") {
@@ -138,10 +303,25 @@ export function createFixtureApi(): FixtureApi {
     }
 
     if (key === "POST /v1/auth/logout") {
-      if (!checkStateChange(req, res)) return;
+      if (!signedInMutation(req, res)) return;
       sessions.delete(jar.get(SESSION_COOKIE) ?? "");
       return send(res, 204, undefined, { "Set-Cookie": cookie(SESSION_COOKIE, "", 0) });
     }
+
+    if (key === "POST /v1/onboarding") return createOnboarding(req, res);
+
+    const install = req.method === "GET" ? INSTALL_ROUTE.exec(url.pathname) : null;
+    if (install) {
+      const session = sessionOf(req);
+      if (!session) return fail(res, 401, "unauthenticated", "You are not signed in.", "Sign in at /login.");
+      const projectId = decodeURIComponent(install[1]!);
+      if (!visibleProject(session.user, projectId)) {
+        return fail(res, 404, "project_not_found", "There is no such project that you can open.", "Pick a project from the switcher.");
+      }
+      return send(res, 200, { ingest_origin: FIXTURE_INGEST_ORIGIN, first_record: firstRecords.get(projectId) ?? null });
+    }
+
+    if (key === "POST /__fixture/ingest") return ingest(req, res);
 
     if (key === "GET /__fixture/outbox") {
       const to = url.searchParams.get("to")?.toLowerCase();
@@ -151,9 +331,41 @@ export function createFixtureApi(): FixtureApi {
     return fail(res, 404, "not_found", `The fixture API has no route ${key}.`, "Add the route to web/fixture/api.ts, or run against the real api.");
   }
 
-  return (req, res, next) => {
-    const url = new URL(req.url ?? "/", "http://fixture.invalid");
-    if (!url.pathname.startsWith("/v1/") && !url.pathname.startsWith("/__fixture/")) return next();
-    route(req as Request, res, url).catch(next);
+  function refuseUpgrade(socket: Duplex, status: string): void {
+    socket.end(`HTTP/1.1 ${status}\r\n${FIXTURE_HEADER}: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  }
+
+  return {
+    middleware(req, res, next) {
+      const url = new URL(req.url ?? "/", "http://fixture.invalid");
+      if (!url.pathname.startsWith("/v1/") && !url.pathname.startsWith("/__fixture/")) return next();
+      route(req as Request, res, url).catch(next);
+    },
+
+    upgrade(req, socket) {
+      const url = new URL(req.url ?? "/", "http://fixture.invalid");
+      if (!url.pathname.startsWith("/v1/")) return;
+      const live = INSTALL_LIVE_ROUTE.exec(url.pathname);
+      const session = sessionOf(req);
+      const projectId = live ? decodeURIComponent(live[1]!) : "";
+      const wsKey = req.headers["sec-websocket-key"];
+      if (!live || typeof wsKey !== "string") return refuseUpgrade(socket, "404 Not Found");
+      if (!sameOrigin(req) || !session) return refuseUpgrade(socket, "403 Forbidden");
+      if (!visibleProject(session.user, projectId)) return refuseUpgrade(socket, "404 Not Found");
+
+      const accept = createHash("sha1").update(wsKey + WEBSOCKET_GUID).digest("base64");
+      socket.write(
+        ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "Connection: Upgrade", `Sec-WebSocket-Accept: ${accept}`, `${FIXTURE_HEADER}: 1`, "", ""].join("\r\n"),
+      );
+      const set = watchers.get(projectId) ?? new Set<Duplex>();
+      watchers.set(projectId, set.add(socket));
+      const forget = () => set.delete(socket);
+      socket.on("close", forget);
+      socket.on("error", forget);
+      socket.on("data", (chunk: Buffer) => {
+        if (((chunk[0] ?? 0) & 0x0f) === 0x8) socket.end(Buffer.from([0x88, 0]));
+      });
+      socket.write(textFrame(JSON.stringify({ type: "install", first_record: firstRecords.get(projectId) ?? null })));
+    },
   };
 }

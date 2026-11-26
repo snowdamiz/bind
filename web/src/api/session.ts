@@ -24,9 +24,10 @@ const WireUser = v.object({
 });
 
 export const SessionSchema = v.pipe(
-  v.object({ user: WireUser, orgs: v.array(WireOrg) }),
-  v.transform(({ user, orgs }) => ({
+  v.object({ user: WireUser, orgs: v.array(WireOrg), csrf_token: v.pipe(v.string(), v.nonEmpty()) }),
+  v.transform(({ user, orgs, csrf_token }) => ({
     user: { id: user.id, email: user.email, displayName: user.name ?? user.email },
+    csrfToken: csrf_token,
     orgs: orgs.map((org) => {
       const ref = { slug: org.slug, name: org.name };
       return { ...ref, id: org.id, projects: org.projects.map((project) => ({ ...project, org: ref })) };

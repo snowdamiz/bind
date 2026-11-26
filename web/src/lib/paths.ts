@@ -14,3 +14,7 @@ export function switchProjectPath(currentPathname: string, to: ProjectRef): stri
 export function loginPath(returnTo: string): string {
   return returnTo === "/" ? "/login" : `/login?return_to=${encodeURIComponent(returnTo)}`;
 }
+
+export function installPath(project: ProjectRef): string {
+  return `/${encodeURIComponent(project.org.slug)}/${encodeURIComponent(project.slug)}/onboarding/install`;
+}

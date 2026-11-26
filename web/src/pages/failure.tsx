@@ -7,7 +7,7 @@ import styles from "./message.module.css";
 
 type Explanation = { title: string; detail: string };
 
-function explain(error: unknown): Explanation {
+export function explainFailure(error: unknown): Explanation {
   if (!(error instanceof ApiFailure)) {
     return { title: "Something went wrong", detail: "Bind hit an unexpected error. Try again, and reload the page if it keeps happening." };
   }
@@ -33,7 +33,7 @@ function explain(error: unknown): Explanation {
 }
 
 export function FailureScreen(props: { error: unknown; onRetry: () => void }) {
-  const explanation = createMemo(() => explain(props.error));
+  const explanation = createMemo(() => explainFailure(props.error));
   return (
     <CenteredCard>
       <div class={styles.message}>

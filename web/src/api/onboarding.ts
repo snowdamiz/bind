@@ -1,0 +1,141 @@
+import * as v from "valibot";
+import { apiSocketUrl, readBody, readError, send, unexpectedStatus, type ApiErrorBody, type ApiPath } from "./client.ts";
+
+export type OnboardingInput = {
+  org: { name: string; slug: string };
+  project: { name: string; slug: string };
+  service: string;
+  env: string;
+};
+
+const Ref = v.object({ id: v.string(), slug: v.pipe(v.string(), v.nonEmpty()), name: v.string() });
+const WireKey = v.object({ id: v.string(), key: v.pipe(v.string(), v.nonEmpty()) });
+
+const Created = v.object({
+  org: Ref,
+  project: Ref,
+  env: v.string(),
+  keys: v.object({ server: WireKey, public: WireKey }),
+});
+
+export type IngestKeys = v.InferOutput<typeof Created>["keys"];
+
+export type OnboardingResult =
+  | { kind: "created"; org: { slug: string }; project: { id: string; slug: string }; env: string; keys: IngestKeys }
+  | { kind: "slug_taken"; error: ApiErrorBody }
+  | { kind: "refused"; error: ApiErrorBody }
+  | { kind: "signed_out" };
+
+export async function createOnboarding(input: OnboardingInput, csrfToken: string): Promise<OnboardingResult> {
+  const path = "/v1/onboarding";
+  const response = await send(path, { method: "POST", json: input, csrfToken });
+  if (response.status === 201) {
+    const body = await readBody(path, response, Created);
+    return { kind: "created", org: body.org, project: body.project, env: body.env, keys: body.keys };
+  }
+  if (response.status === 401) return { kind: "signed_out" };
+  const error = await readError(response);
+  if (response.status === 409 && error) return { kind: "slug_taken", error };
+  if (error && response.status >= 400 && response.status < 500) return { kind: "refused", error };
+  throw unexpectedStatus(path, response, error);
+}
+
+const Shape = v.variant("kind", [
+  v.object({ kind: v.literal("matched"), file: v.string(), line: v.pipe(v.number(), v.integer(), v.minValue(1)) }),
+  v.object({ kind: v.literal("unmatched") }),
+  v.object({ kind: v.literal("no_repo") }),
+]);
+
+const FirstRecord = v.object({
+  received_at: v.pipe(v.string(), v.isoTimestamp()),
+  service: v.string(),
+  env: v.string(),
+  release: v.nullable(v.string()),
+  severity: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(24)),
+  body: v.unknown(),
+  shape: Shape,
+});
+
+export type FirstRecord = v.InferOutput<typeof FirstRecord>;
+export type RecordShape = FirstRecord["shape"];
+
+const InstallInfo = v.object({
+  ingest_origin: v.pipe(v.string(), v.url()),
+  first_record: v.nullable(FirstRecord),
+});
+
+export type InstallInfo = { ingestOrigin: string; firstRecord: FirstRecord | null };
+
+const installPath = (projectId: string): ApiPath => `/v1/projects/${encodeURIComponent(projectId)}/onboarding/install`;
+
+export async function fetchInstallInfo(projectId: string): Promise<InstallInfo> {
+  const path = installPath(projectId);
+  const response = await send(path);
+  if (!response.ok) throw unexpectedStatus(path, response, await readError(response));
+  const body = await readBody(path, response, InstallInfo);
+  return { ingestOrigin: body.ingest_origin, firstRecord: body.first_record };
+}
+
+const LiveMessage = v.object({ type: v.literal("install"), first_record: v.nullable(FirstRecord) });
+const LiveEnvelope = v.object({ type: v.string() });
+
+export type LiveStatus = "connecting" | "open" | "reconnecting";
+
+type LiveHandlers = {
+  onStatus: (status: LiveStatus) => void;
+  onFirstRecord: (record: FirstRecord | null) => void;
+};
+
+const RETRY_MS = [1000, 2000, 5000, 10_000];
+
+export function watchInstall(projectId: string, handlers: LiveHandlers): () => void {
+  const url = apiSocketUrl(`${installPath(projectId)}/live`);
+  let socket: WebSocket | null = null;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let attempt = 0;
+  let stopped = false;
+
+  function connect() {
+    handlers.onStatus(attempt === 0 ? "connecting" : "reconnecting");
+    socket = new WebSocket(url);
+    socket.onopen = () => {
+      attempt = 0;
+      handlers.onStatus("open");
+    };
+    socket.onmessage = (event) => {
+      const message = parseMessage(event.data);
+      if (message) handlers.onFirstRecord(message.first_record);
+    };
+    socket.onclose = () => {
+      if (stopped) return;
+      handlers.onStatus("reconnecting");
+      retry = setTimeout(connect, RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]);
+      attempt += 1;
+    };
+  }
+
+  connect();
+  return () => {
+    stopped = true;
+    clearTimeout(retry);
+    socket?.close();
+  };
+}
+
+function parseMessage(data: unknown): v.InferOutput<typeof LiveMessage> | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(String(data));
+  } catch {
+    console.error("The onboarding live socket sent a message that is not JSON.");
+    return null;
+  }
+  const envelope = v.safeParse(LiveEnvelope, json);
+  if (!envelope.success || envelope.output.type !== "install") return null;
+  const parsed = v.safeParse(LiveMessage, json);
+  if (!parsed.success) {
+    console.error(`The onboarding live socket sent an install message in an unexpected shape: ${v.summarize(parsed.issues)}`);
+    return null;
+  }
+  return parsed.output;
+}
