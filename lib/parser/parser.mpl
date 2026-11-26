@@ -15,6 +15,7 @@ from ParserRuntime.Cursor import (
 from ParserRuntime.Scan import (
   ParserCapture,
   ParserHoleClass,
+  next_inner_edge,
   scan_hole
 )
 from ParserRuntime.Transform import (
@@ -309,6 +310,7 @@ end
 fn scan_segments(src :: ScanInput,
   at :: Int,
   segments :: List<Segment>,
+  edge_span :: (Int, Int),
   bindings :: Map<String, ParserCapture>) -> Map<String, ParserCapture>!String do
   if List.length(segments) == 0 do
     if at == src.size do
@@ -322,7 +324,7 @@ fn scan_segments(src :: ScanInput,
       if !literal_at(src, at, lit) do
         return Err("literal did not match")
       end
-      scan_segments(src, at + lit.size, tail, bindings)
+      scan_segments(src, at + lit.size, tail, edge_span, bindings)
     Hole(name, class) ->
       let following = if List.length(tail) == 0 do
         None
@@ -333,7 +335,19 @@ fn scan_segments(src :: ScanInput,
         end
       end
       let (stop, value) = scan_hole(src, at, class, following, List.length(tail))?
-      scan_segments(src, stop, tail, Map.put(bindings, name, value))
+      let (edge_start, edge_stop) = edge_span
+      let next = if edge_stop <= at && edge_start < src.size do
+        next_inner_edge(src, edge_stop, at)
+      else
+        edge_span
+      end
+      let (start, end_byte) = next
+      let capture = if at < stop && start < stop && at < end_byte do
+        InnerEdgeCapture
+      else
+        value
+      end
+      scan_segments(src, stop, tail, next, Map.put(bindings, name, capture))
   end
 end
 
@@ -341,7 +355,8 @@ fn match_text(line :: String, segments :: List<Segment>) -> Map<String, ParserCa
   if Bytes.length(Bytes.from_utf8(line)) > 65536 do
     return Err("text exceeds 64 KiB")
   end
-  scan_segments(scan_input(line), 0, segments, Map.new())
+  let src = scan_input(line)
+  scan_segments(src, 0, segments, next_inner_edge(src, 0, 0), Map.new())
 end
 
 fn path_value(value :: JsonValue, path :: List<String>) -> Option<JsonValue> do

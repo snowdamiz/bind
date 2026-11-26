@@ -217,6 +217,88 @@ test("only a complete recognized captured value is a redaction token") do
   verify(check(simple_text_spec("quoted"), TextInput("\"" <> tag <> "\""), expected_text(tag)))
 end
 
+test("custom inner-edge spans mask both sides of a literal boundary") do
+  let spec = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"lit":"☃<"},
+      {"hole":"label","class":"until"},{"lit":":"},{"hole":"digest","class":"until"},
+      {"lit":"> "},{"hole":"status","class":"int"}]},
+      "fields":[{"name":"label","from":{"hole":"label"},"type":"string","transforms":[{"op":"drop"}]},
+      {"name":"digest","from":{"hole":"digest"},"type":"string"},
+      {"name":"status","from":{"hole":"status"},"type":"int"}]}
+    """
+  let digest = String.repeat("ab", 32)
+  verify(check(spec,
+    TextInput("☃<user_scope0:~" <> digest <> "> 204"),
+    """{"matched":true,"fields":{"label":{"status":"redacted","token":"<redacted>"},"digest":{"status":"redacted","token":"<redacted>"},"status":{"status":"ok","type":"int","value":"204"}}}"""))
+  verify(check(spec,
+    TextInput("☃<user_scope0:9f2c41d07a3b55e1> 204"),
+    """{"matched":true,"fields":{"label":{"status":"dropped"},"digest":{"status":"ok","type":"string","value":"9f2c41d07a3b55e1"},"status":{"status":"ok","type":"int","value":"204"}}}"""))
+  verify(check(simple_text_spec("int"),
+    TextInput("<user:~" <> digest <> ">"),
+    """{"matched":true,"fields":{"value":{"status":"redacted","token":"<redacted>"}}}"""))
+  for value in ["<user>", "<user:9f2c41d07a3b55e1>", "<user:~" <> digest <> "a>"] do
+    verify(check(simple_text_spec("word"), TextInput(value), expected_text(value)))
+    verify(check(simple_text_spec("int"), TextInput(value), """{"matched":false}"""))
+  end
+end
+
+test("empty holes and holes that touch a token boundary keep their values") do
+  let spec = """
+    {"spec_version":1,"match":{"kind":"text","segments":[
+      {"hole":"left","class":"until"},{"lit":"<user:"},
+      {"hole":"empty","class":"until"},{"lit":"~"},
+      {"hole":"digest","class":"until"},{"lit":">"},{"hole":"right","class":"rest"}]},
+      "fields":[{"name":"left","from":{"hole":"left"},"type":"string"},
+      {"name":"empty","from":{"hole":"empty"},"type":"string"},
+      {"name":"digest","from":{"hole":"digest"},"type":"string"},
+      {"name":"right","from":{"hole":"right"},"type":"string"}]}
+    """
+  verify(check(spec,
+    TextInput("left<user:~" <> String.repeat("a", 64) <> ">right"),
+    """{"matched":true,"fields":{"left":{"status":"ok","type":"string","value":"left"},"empty":{"status":"ok","type":"string","value":""},"digest":{"status":"redacted","token":"<redacted>"},"right":{"status":"ok","type":"string","value":"right"}}}"""))
+end
+
+test("decoded inner-edge tags mask quoted text and whole JSON captures") do
+  let escaped = "\\u003cuser\\u003a\\u007e" <> String.repeat("\\u0061", 64) <> "\\u003e"
+  let hidden = """{"matched":true,"fields":{"value":{"status":"redacted","token":"<redacted>"}}}"""
+  for quote in ["'", "\""] do
+    verify(check(simple_text_spec("quoted"),
+      TextInput(quote <> "before" <> escaped <> "after" <> quote),
+      hidden))
+  end
+  let payload = "{\"outer\":[{\"" <> escaped <> "\":true}]}"
+  verify(check(simple_text_spec("json"), TextInput(payload), hidden))
+  let cast_spec = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v","class":"rest"}]},
+      "fields":[{"name":"value","from":{"hole":"v"},"type":"json","transforms":[{"op":"cast","to":"json"},{"op":"drop"}]}]}
+    """
+  verify(check(cast_spec, TextInput(payload), hidden))
+end
+
+test("structured subtrees and object message holes mask inner-edge tags") do
+  let tag = "<user:~" <> String.repeat("e", 64) <> ">"
+  let object_spec = """
+    {"spec_version":1,"match":{"kind":"object","shape":["extras","msg"],
+      "message":{"path":"msg","segments":[{"lit":"<"},{"hole":"v","class":"until"},{"lit":">"}]}},
+      "fields":[{"name":"v","from":{"hole":"v"},"type":"string"},
+      {"name":"data","from":{"path":"extras"},"type":"json"},
+      {"name":"safe","from":{"path":"extras.keep"},"type":"string"}]}
+    """
+  let nested = JsonObject([("keep", JsonString("safe")), ("mask", JsonArray([JsonString("prefix " <> tag)]))])
+  let body = JsonObject([("extras", nested), ("msg", JsonString(tag))])
+  verify(check(object_spec,
+    ObjectInput(body),
+    """{"matched":true,"fields":{"v":{"status":"redacted","token":"<redacted>"},"data":{"status":"redacted","token":"<redacted>"},"safe":{"status":"ok","type":"string","value":"safe"}}}"""))
+  let args_spec = """
+    {"spec_version":1,"match":{"kind":"args","strings":["",""]},
+      "fields":[{"name":"value","from":{"arg":0},"type":"json"}]}
+    """
+  let tpl = TemplateCapture { strings: ["", ""], args: [nested] }
+  verify(check(args_spec,
+    ArgsInput(tpl),
+    """{"matched":true,"fields":{"value":{"status":"redacted","token":"<redacted>"}}}"""))
+end
+
 test("fixed syntax consumes delimiters inside UUIDs and timestamps") do
   let cases = [
     ("uuid", "-", "550e8400-e29b-41d4-a716-446655440000"),
