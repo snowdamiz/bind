@@ -59,6 +59,7 @@
   position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
   column-gap: var(--space-2);
   padding: var(--space-3);
   border: 1px solid var(--color-border-strong);
