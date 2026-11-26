@@ -1,5 +1,5 @@
 from MinerMatch import Fit, apply_fit, fit
-from MinerTokens import Token, TokenKind, render, tokenize
+from MinerTokens import Token, TokenKind, render, tokenize_with_masking
 
 pub struct Cluster do
   id :: Int
@@ -253,7 +253,9 @@ fn observe_tokens(miner :: Miner,
 end
 
 ## The registry owns the durable candidates and their retention.
-pub fn observe_restored(miner :: Miner, scope :: String, tokens :: List<Token>) -> (Miner, Cluster) do
+pub fn observe_restored(miner :: Miner,
+  scope :: String,
+  tokens :: List<Token>) -> (Miner, Cluster) do
   let next = Miner {
     branches: miner.branches,
     entries: miner.entries,
@@ -268,13 +270,21 @@ pub fn observe(miner :: Miner,
   scope :: String,
   body :: String,
   seen_ns :: Int) -> (Miner, Cluster) do
+  observe_with_masking(miner, scope, body, seen_ns, true)
+end
+
+pub fn observe_with_masking(miner :: Miner,
+  scope :: String,
+  body :: String,
+  seen_ns :: Int,
+  mask :: Bool) -> (Miner, Cluster) do
   let next = Miner {
     branches: miner.branches,
     entries: miner.entries,
     observation: miner.observation + 1
   }
   let masked = if Bytes.length(Bytes.from_utf8(scope)) <= 4096 do
-    tokenize(body)
+    tokenize_with_masking(body, mask)
   else
     None
   end
