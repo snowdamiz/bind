@@ -1,0 +1,230 @@
+# 18. Roadmap from first commit to public launch and beyond
+
+This section orders the work into thirteen phases. Every phase ends in something a person can use. Section 21 breaks each phase into tasks.
+
+Agents work on this around the clock (D8), so the roadmap gives no dates. It gives order, dependencies, size, and the few steps that agents cannot speed up.
+
+## How to read sizes
+
+Size is the count of verified pull requests a phase needs, not time.
+
+| Size | Pull requests |
+| --- | --- |
+| S | Up to 3 |
+| M | 4 to 10 |
+| L | 11 to 25 |
+| XL | 26 to 60 |
+
+## Phases
+
+| Phase | Name | Size | Depends on | What ships at the end |
+| --- | --- | --- | --- | --- |
+| P0 | Foundations and Mesh gates | L | Nothing | `make dev` starts every process locally. A gate report says whether Mesh meets the gateway and loader targets. |
+| P1 | Ingest to log viewer | XL | P0 | A hosted log viewer. Sign in, create a project, send logs from Node, Swift or OTLP, search and tail them. |
+| P2 | Templates without a model | L | P1 | Logs grouped by template. Hand-written parser specs produce typed events, with backfill. |
+| P3 | Code intelligence | XL | P2 | The read-only GitHub App. Every template links to its source line. Shapes are known before the first log arrives. |
+| P4 | Structuring agent | L | P3 | New log shapes become named, typed events with no human step. The review queue works. |
+| P5 | Query layer and primitives | XL | P2 | Hand-built dashboards. Every primitive in section 7 renders from a spec, with the inspect drawer, revisions and revert. |
+| P6 | Dashboard agent | L | P4, P5 | A new project's dashboard builds itself, evolves, and respects user edits. |
+| P7 | Chat agent | L | P5 | Chat answers from executed queries and can save results to a dashboard. |
+| P8 | Alerts | M | P5 | Alert rules, incidents, three notification channels, chart annotations. |
+| P9 | Drift, edge mode and export | L | P4 | The drift inbox and `bind drift`. Logging rewrite suggestions. Client-side parsing and redaction in both SDKs. `bind pull`, `push` and `test`. |
+| P10 | Commercial surface | L | P1 | Stripe billing on the ingest meter, quotas, teams and roles, settings, retention and deletion, the admin console. |
+| P11 | Hardening | XL | P1 onward, finishes after P10 | The full high-availability footprint, tested backups, load and failure tests passed, a penetration test, the security page, the docs site. |
+| P12 | Public launch | M | All of the above | Open sign-up with pricing live. |
+
+## Dependency graph
+
+```mermaid
+flowchart LR
+  P0["P0 Foundations"] --> P1["P1 Ingest to log viewer"]
+  P1 --> P2["P2 Templates"]
+  P2 --> P3["P3 Code intelligence"]
+  P3 --> P4["P4 Structuring agent"]
+  P2 --> P5["P5 Query and primitives"]
+  P4 --> P6["P6 Dashboard agent"]
+  P5 --> P6
+  P5 --> P7["P7 Chat agent"]
+  P5 --> P8["P8 Alerts"]
+  P4 --> P9["P9 Drift, edge, export"]
+  P1 --> P10["P10 Commercial surface"]
+  P1 --> P11["P11 Hardening"]
+  P10 --> P11
+  P6 --> P12["P12 Public launch"]
+  P7 --> P12
+  P8 --> P12
+  P9 --> P12
+  P11 --> P12
+```
+
+The critical path is P0, P1, P2, P3, P4, P6, P12. P5 runs beside P3 and P4. P10 and most of P11 run beside everything after P1.
+
+## Execution: as parallel as the dependency graph allows
+
+The work is run by a coordinator that hands tasks to subagents (D18). Its one job is to keep every unblocked task running. Speed comes from width, so the coordinator never queues work that could start.
+
+### Rules for the coordinator
+
+1. **Start every task whose inputs exist, at once.** A task does not wait for its phase, its epic or a neighbor. A phase in the table above is a set of dependencies, not a gate. P5 starts the moment the `events` table and the registry exist, not when P2 "ends".
+2. **One subagent, one task, one worktree.** No two subagents share a checkout or a branch.
+3. **Fan out wherever a task says so.** "One task per kind", "per primitive" and "per tool" in section 21 mean one subagent each. The ten query kinds, the eighteen primitives and the ten chat tools are each built in parallel.
+4. **Split by seam, not by size.** A task tagged with two models in section 21 runs as two subagents at once, one on each side of the directory boundary, against the interface the plan already fixes.
+5. **Build against the contract before the other side exists.** Sections 5, 6 and 7 fix the data shapes. A web task starts against a stub of the API it needs, and an SDK task starts against a fake gateway. Neither waits for the real service.
+6. **Verify in parallel too.** Each finished task gets its check, its review and its verification lanes at once, while its author's next task is already running.
+7. **Replace, do not wait.** A subagent that makes no observable progress for its task's size is stopped and replaced by a fresh one with the full brief.
+
+### What limits the width
+
+| Limit | Why it exists | How the plan keeps it small |
+| --- | --- | --- |
+| Shared files | Two changes to one file cannot both land first | Only three exist: the `RawRecord` definition and the two schema directories. Each migration and each DDL change is its own new file with a timestamp in its name, so two tasks never edit the same file. Only a change to an existing table's definition takes the **shared** lock. |
+| Real dependencies | A backfill needs the registry | The dependency graph above, and "Depends on" in each section's build units |
+| Founder steps | Accounts, secrets, production approvals | Listed below. The coordinator asks for all of them on day one and never blocks other work on one. |
+| Wall-clock steps | A 14-day keep rate cannot be hurried | Listed below. Started as early as their inputs allow. |
+| The Mesh pin | Every Mesh task builds against one compiler commit | A Mesh fix lands upstream, then one pull request moves the pin and reruns the suite. Tasks keep running on the old pin meanwhile. |
+
+### Which model does what
+
+Three models build the product, each on the kind of work the founder assigned it (D18).
+
+| Work | Model and setting | Covers |
+| --- | --- | --- |
+| Mesh | GPT-6.2 Sol, reasoning effort `xhigh` | `services/`, `lib/`, `native/`, Mesh migrations, the Mesh gates, and every fix in `vendor/mesh` |
+| What a person sees or interacts with | Claude Opus 5.5, effort `xhigh` | `web/`, the admin console, and the layout and visual design of the docs site, the pricing page and the security page |
+| Everything else | Gemini 4 Neon at `xhigh` | `bind-oss` (SDKs, CLI, spec, TypeScript and Swift runtimes), `infra/`, ClickHouse DDL and roles, `evals/`, benchmarks, runbooks, docs text, and the message templates for email and Slack in `templates/` |
+
+- **The directory decides.** A task's model follows from where its code lives. Section 21 tags every task, so no subagent has to judge it.
+- **Mesh wins a tie.** A Mesh service that serves a page is Mesh work. The page is visual work. They are two pull requests.
+- **Message text goes to Gemini.** Emails, Slack messages, webhook payload text and CLI output are written by Gemini. Email and Slack messages are template files, and the Mesh code that fills and sends a template is Sol's. Text inside a screen, such as a label or an empty state, is written with the screen, because it lives in the component.
+- **Review comes from the other two.** The model that wrote a change never reviews it. Each pull request is reviewed by the two other families, so every change is read by three models in total.
+- **A model that fails a task twice hands it over.** The task goes to the next family in the order Sol, Opus, Gemini, and the swap is recorded on the task. In the review of this plan, Gemini 4 Neon failed once on a brief that asked it to read the whole plan, and its narrower second run was cancelled before it reported. Briefs for it therefore name only the sections a task needs, which every section being its own file makes possible. It builds 55 of the 188 tasks in section 21 alone, so the coordinator watches its failure rate from the first day.
+
+In Acid, these are the `delegate_task` targets on the machine the plan was written on. Provider instance IDs differ per machine, so the coordinator reads them from `orchestrator_capabilities`.
+
+| Model | Target |
+| --- | --- |
+| GPT-6.2 Sol | An enabled Codex instance, model `gpt-6.2-sol`, `reasoningEffort=xhigh` |
+| Claude Opus 5.5 | `claudeAgent`, model `claude-opus-5-5`, `effort=xhigh` |
+| Gemini 4 Neon | `antigravity`, model `gemini-4-neon-xhigh` |
+
+### Tracks
+
+Each track owns its directories, so two subagents never edit the same files. A track is an ownership boundary, not a queue. Many subagents work inside one track at once.
+
+| Track | Phases | Owns | Mostly built by |
+| --- | --- | --- | --- |
+| Structuring | P2, P3, P4, P9 | `services/loader`, `lib/registry`, `lib/llm`, `native/mesh-treesitter`, worker jobs for indexing and structuring | Sol |
+| Query and web | P5, P6, P7, P8 | `lib/query`, `web/`, worker jobs for dashboards and alerts, chat in `services/api` | Sol for `lib/` and `services/`, Opus for `web/` |
+| Commercial | P10 | Accounts, billing, settings and admin in `services/api` and `web/` | Sol for `services/`, Opus for `web/` |
+| SDKs | P1, P3, P9 | `bind-oss` | Gemini |
+| Mesh | Continuous | `vendor/mesh`, upstream pull requests | Sol |
+| Infrastructure | P0, P11 | `infra/`, runbooks, monitoring | Gemini |
+| Evaluation | P2 onward | `evals/`, benchmark corpora, CI gates | Gemini |
+
+### How wide each phase can run
+
+These are the largest sets of tasks in section 21 that have no dependency on each other inside a phase. The real width is larger, because phases overlap.
+
+| Phase | Tasks that can run at once |
+| --- | --- |
+| P0 | The repos, the staging infrastructure code and the storage spike on day one. Once the toolchain image exists, the native package gate, and then the other seven Mesh gates together, since three of them use `mesh-codec`. |
+| P1 | `mesh-codec`, the gateway endpoints, the loader model and simulator, accounts, the Node SDK, the Swift SDK, the web shell and the demo apps. Eight streams. |
+| P2 | The spec schema and vectors, three runtimes, the matcher, the miner, the registry and the benchmark generator |
+| P3 | The GitHub App, repo fetch, the four grammars and their skeleton rules per language, and SDK capture |
+| P5 | Ten query kinds, eighteen primitives, the dashboard store and the builder. Over thirty subagents. |
+| P6 to P10 | Five phases at once after P5, each with five to ten independent tasks |
+| P11 | Infrastructure, backups, monitoring, load tests, failure tests, docs and runbooks |
+
+## Launch stages
+
+The stages are decision D15. Each has entry criteria and exit tests. Section 17 defines the measurements and section 19 has the checklists.
+
+| Stage | Starts when | Who | Ends when |
+| --- | --- | --- | --- |
+| Design partners | P4 is done | Three to five teams the founder picks. At least two Node backends and two Swift apps. | P6 and P7 are in partners' hands, structuring metrics meet their targets on partner repos, and partners keep most agent-built items after 14 days. |
+| Private beta | P6 to P10 are done and the P11 backup and isolation tests pass | A waitlist, admitted in batches | Load and failure tests pass, the penetration test findings are closed, billing has charged real invoices correctly, and the beta has run two weeks without a data-loss incident. |
+| Public launch | P11 and the beta exit tests are done | Anyone | Ongoing |
+
+Partners start before dashboards exist on purpose. Their repos and logs are the evaluation set for the structuring agent, and the dashboard agent is tuned on their data as P6 lands.
+
+## The Mesh track
+
+Each item is a gap found in the source review (`.audit/research/mesh-lang.md`). "Workaround" is what the plan does until the fix lands. A phase never waits on an item marked as an improvement.
+
+| ID | Mesh change | Needed by | Kind | Workaround until then |
+| --- | --- | --- | --- | --- |
+| M1 | Pin a `main` commit, vendor it, and build the toolchain reproducibly in CI for Linux x86_64 | P0 | Blocker | None |
+| M2 | Configurable HTTP request body limit | P1 | Improvement | SDK batches stay under 256 KiB compressed. Envoy rejects larger bodies. |
+| M3 | HTTP/1.1 keep-alive in the server | P1 | Improvement | Envoy opens a connection per request to Mesh on the private network. |
+| M4 | Non-blocking socket I/O in the HTTP server | P11 | Improvement | Envoy caps concurrency per node below the worker count. |
+| M5 | Streamed HTTP responses | P7 | Improvement | Chat and live tail use WebSocket. |
+| M6 | HTTP client: total timeout above 120 seconds, an error channel for stream callbacks | P4 | Improvement | Model calls are sized to finish well inside 120 seconds. Slow endpoints are excluded from the allow list. |
+| M7 | Regex without the process-wide mutex and the 64-pattern cache limit | P1 | Improvement | The scrubber's detectors and the parser runtime are hand-written lexers and use no regex (section 14). |
+| M8 | File append and writes past 16 MiB | P3 | Improvement | Repo tarballs unpack inside `mesh-archive`. |
+| M9 | Public `LISTEN` and `NOTIFY` in the Postgres driver | P2 | Improvement | The loader polls the registry snapshot version. |
+| M10 | A metrics API and exporter | P1 | Blocker for P11 | A hand-written `/metrics` handler with counters held in an actor. |
+| M11 | A subprocess API | P3 | Improvement | The SwiftSyntax fallback, if needed, runs as an HTTP sidecar. |
+| M12 | `BytesBuilder` beyond 64 KiB | P1 | Improvement | Large bodies are built with `Bytes.concat`. |
+| M13 | Soak test and fixes for durable `Jobs` | P2 | Blocker | None. Backfills in P2, and every agent after it, run on durable jobs. The soak itself runs in P0. |
+| M14 | `meshc test --coverage` | P11 | Improvement | Coverage is not measured for Mesh code. Behavior tests and end-to-end tests carry the proof. |
+| M15 | WebSocket binary frames and a verified `Ws.serve_tls` | P7 | Improvement | Text frames only. TLS ends at Envoy. |
+| M16 | A per-job handler timeout above the 60-second default, verified on the pinned commit | P4 | Blocker | None. One model call can take 74 seconds at P90 and cannot be split, so a 60-second limit would kill and repeat it. |
+
+Rules for the track:
+
+1. An agent that hits a Mesh defect writes a minimal reproduction in `vendor/mesh` first.
+2. The fix is a pull request to `mesh-lang`. The founder merges it as the maintainer.
+3. `bind` moves its pin in a separate pull request that runs the full test suite.
+4. A fix that would take longer than its workaround is filed and the workaround ships.
+
+## The fallback if a Mesh gate fails
+
+P0 measures two things (A6).
+
+| Gate | Target | If it fails |
+| --- | --- | --- |
+| `gateway` behind Envoy | 2,000 requests per second per node with P99 under 250 ms before the R2 write and no 503. A second run holds requests as grouped acknowledgement does and reports the highest rate with no refusal. Section 6 expects about 1,300 for that run. | Fix the HTTP server first (M3, M4) and measure again. Between 500 and 2,000 requests per second, add nodes, because `gateway` holds no state. Below 500, the founder chooses between more runtime work and moving the accept path into a native package. |
+| `loader` match and extract | 50,000 lines per second per core | Move the per-batch kernel into the `mesh-logkernel` native package. Mesh keeps the actors, the R2 and ClickHouse I/O and the registry logic. |
+
+Neither fallback changes any other component, because `gateway` and the loader kernel sit behind the interfaces in section 6. Neither changes the backend language, which D2b rules out.
+
+## Steps only the founder can do
+
+| Step | Needed by |
+| --- | --- |
+| Order OVHcloud US servers and choose the install fee or the 12-month commitment | P0 for staging, P11 for the full footprint |
+| Create the Cloudflare account, the domain, and the R2 buckets in the `us` jurisdiction | P0 |
+| Open the OpenRouter Business plan and set the account privacy and guardrail settings | P4 |
+| Register the GitHub App and its webhook secret | P3 |
+| Open and verify the Stripe account, register for sales tax | P10 |
+| Hold production secrets and approve production deploys | P1 onward |
+| Merge Mesh pull requests upstream | Continuous |
+| Recruit design partners and run their feedback sessions | Before P4 ends |
+| Approve the terms of service, the privacy policy and the data processing agreement | P11 |
+| Choose and book the penetration test | P11 |
+| Approve pricing and the launch date | P12 |
+
+## Steps bound by wall-clock time
+
+| Step | Why agents cannot shorten it |
+| --- | --- |
+| Server delivery | The research found no published OVHcloud delivery time (`.audit/research/us-hosting.md`). Order early. |
+| The 14-day keep rate | The dashboard agent's main quality metric needs items to be at least 14 days old. |
+| Partner Swift data | A partner's iOS app sends logs only after its next App Store release includes the SDK. Node partners produce data on their next deploy. |
+| The two-week beta soak | Its purpose is elapsed time under real traffic. |
+| The penetration test | Booked with an outside firm. |
+| Stripe and tax registration | Verification by third parties. |
+| A SOC 2 audit, when a customer asks | A Type II report needs an observation window of months (D14). |
+
+## After public launch
+
+Ordered by expected demand. Each is a phase of its own with the same rules.
+
+1. Python SDK and call-site analysis. An existing open-source extractor already covers Python (`.audit/research/prior-art-and-benchmarks.md`).
+2. Browser capture in the Node SDK's sibling package.
+3. An MCP server, so a developer's own coding agent can query Bind and apply logging suggestions.
+4. SSO and SCIM.
+5. SOC 2, when the first customer asks.
+6. Kotlin and Android, then Go.
+7. A second region in the EU.
+8. Per-item rollups for heavy dashboards, and a self-serve long-retention archive.

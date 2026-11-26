@@ -1,0 +1,146 @@
+# Bind implementation plan
+
+Bind is an agent-run logging and analytics service. Developers send unstructured logs through a thin SDK or an OpenTelemetry endpoint and install a read-only GitHub App. An agent uses the source code to turn log lines into typed events, a second agent builds the project's dashboards from a blank slate, and a chat agent answers questions from executed queries.
+
+This plan takes Bind from an empty repository to a public, billed, multi-tenant service. "Bind" is a working name.
+
+## How to read this plan
+
+Section 1 is on this page. Every other section is its own file, so an agent can load only what its task needs. Section 0 is an added plain-language summary of sections 4, 6, 8, 10 and 12.
+
+| # | Section | File |
+| --- | --- | --- |
+| 0 | How the main loop works, in plain terms | [plan/00-main-loop.md](plan/00-main-loop.md) |
+| 1 | Decisions log | This page |
+| 2 | Architecture overview | [plan/02-architecture.md](plan/02-architecture.md) |
+| 3 | Tech stack | [plan/03-tech-stack.md](plan/03-tech-stack.md) |
+| 4 | Code analysis scope and roadmap | [plan/04-code-analysis.md](plan/04-code-analysis.md) |
+| 5 | The parser artifact | [plan/05-parser-artifact.md](plan/05-parser-artifact.md) |
+| 6 | Ingest and storage pipeline | [plan/06-ingest-storage.md](plan/06-ingest-storage.md) |
+| 7 | Dashboard primitive library | [plan/07-dashboard-primitives.md](plan/07-dashboard-primitives.md) |
+| 8 | Dashboard agent design | [plan/08-dashboard-agent.md](plan/08-dashboard-agent.md) |
+| 9 | Chat agent design | [plan/09-chat-agent.md](plan/09-chat-agent.md) |
+| 10 | Structuring agent design | [plan/10-structuring-agent.md](plan/10-structuring-agent.md) |
+| 11 | GitHub App | [plan/11-github-app.md](plan/11-github-app.md) |
+| 12 | Alerts and notifications | [plan/12-alerts.md](plan/12-alerts.md) |
+| 13 | Product surface | [plan/13-product-surface.md](plan/13-product-surface.md) |
+| 14 | Privacy, security and compliance | [plan/14-privacy-security-compliance.md](plan/14-privacy-security-compliance.md) |
+| 15 | Reliability and operations | [plan/15-reliability-operations.md](plan/15-reliability-operations.md) |
+| 16 | Cost model and pricing | [plan/16-cost-model-pricing.md](plan/16-cost-model-pricing.md), computed by [plan/cost-model.mjs](plan/cost-model.mjs) |
+| 17 | Testing and evaluation | [plan/17-testing-evaluation.md](plan/17-testing-evaluation.md) |
+| 18 | Roadmap | [plan/18-roadmap.md](plan/18-roadmap.md) |
+| 19 | Documentation, developer experience and launch checklist | [plan/19-docs-dx-gtm.md](plan/19-docs-dx-gtm.md) |
+| 20 | Risks and mitigations | [plan/20-risks.md](plan/20-risks.md) |
+| 21 | Task breakdown and the first two weeks | [plan/21-task-breakdown.md](plan/21-task-breakdown.md) |
+
+Read section 0 first. It explains in plain terms when the agent acts and how it decides what to build. Then read sections 2, 5, 6 and 7, which define the names and data shapes that every other section uses.
+
+## What changed from the original brief
+
+Three answers in the Decisions log reshaped the product. Read these before the rest.
+
+1. **The GitHub App is read-only (D6).** The brief had the agent open pull requests that commit parsers to the customer's repo, post a drift status check, and propose rewrite pull requests. None of that exists now. Parsers live in Bind's registry and apply at once. Review happens in the web app. A team that wants parsers in its repo exports them with the CLI and commits them itself. A team that wants a status check runs the CLI in its own CI.
+2. **A parser is a declarative spec, not generated code (A8).** Read-only access, App Store rules and multi-tenant safety each rule out generated code. The spec is still versioned, reviewable, testable and exportable.
+3. **The backend is written in Mesh (D2, D2b).** Mesh is the founder's own language and not yet production-stable. The plan keeps Mesh off the riskiest parts of the data path, measures it in the first two weeks, and treats every Mesh gap as a task.
+
+## 1. Decisions log
+
+Each row records the question, the answer, and what the answer forces. Assumptions are calls made without asking. Override any of them.
+
+Research fact sheets are in `.audit/research/`. Each fact in them carries a source URL and a verified or unverified mark. They were gathered on 2026-11-26.
+
+### Decisions
+
+| ID | Question | Answer | Implications |
+| --- | --- | --- | --- |
+| D1 | Which customer languages do the SDK and code analysis support first? | Swift and TypeScript/Node. | Two SDKs and two call-site resolvers at launch. Python moves after launch. |
+| D1a | Where does customer Swift code run? | Both Apple apps and server-side Swift. | The Swift SDK ships as Swift source, because binary XCFramework dependencies work on Apple platforms only (`swift.md`). It has a device path and a Linux server path. Most sampled Swift apps log through their own wrapper, so wrapper resolution is the main case for Swift code analysis. |
+| D2 | Which languages is the service built in? | Mesh for the backend. SolidJS 2.0 for the web app, with the router left to the plan. | See D2b for Mesh and A2 for the router. |
+| D2b | What is the founder's relationship to Mesh? | The founder built Mesh and wants this project to dogfood it. The project keeps a copy of the language so agents can fix what they find broken. | Changing the backend language is off the table. Every Mesh gap is a task in the Mesh track (section 18). The project pins a `main` commit and builds the toolchain from source, because durable `Jobs` exists on `main` only (`mesh-lang.md`). |
+| D3 | Which deployment models exist at public launch? | Hosted multi-tenant SaaS plus an optional parser and redaction runtime on the customer's side. | The parser logic runs in the hosted ingest, in Node, and in Swift on devices and Linux. That forces a parser format that is data with a small runtime per platform. |
+| D4 | Which analytical store holds raw logs and structured events? | Self-hosted ClickHouse, plus whatever companion storage is best and cheapest. | The founder operates ClickHouse. Cloudflare's SQL engine on R2 is ruled out as the serving store (`cloudflare-and-r2.md`). R2 is the object store. |
+| D5 | Where do ClickHouse, Postgres and the Mesh services run? | Hetzner plus Cloudflare was picked, then D5a required the US, with the note that another host may be needed. | Cloudflare stays in front. The US host is chosen in A9. |
+| D5a | Where must customer data live at launch? | US only, later clarified by the founder: optimized for the US first where applicable, not a strict residency guarantee. | One US region. Storage and processing are in the US by default: OVHcloud US, R2 buckets in the `us` jurisdiction, and US model endpoints. Cloudflare may decrypt a request at the data center nearest the client, and that is accepted. No EU region at launch. The security page says where data is stored and makes no US-only transit claim (section 14). |
+| D6 | What is the parser artifact, and where does it live? | The agent must not commit to customer repos. The GitHub App may only read. | Parsers live in the service's versioned registry. See "What changed from the original brief". |
+| D7 | When does a newly generated parser start applying? | Right away. | A parser takes effect once it passes its own tests. Low-confidence parsers apply as provisional and enter the review queue. |
+| D8 | How much time goes to the project, and when is launch? | Full-time. Calendar timeframes do not matter, because agents work on it around the clock in swarms. | The roadmap is a dependency graph of tasks an agent can execute and verify. Effort is relative size. Founder-only steps and wall-clock-bound steps are listed separately (section 18). |
+| D9 | Which LLM provider carries customer code and log samples? | OpenRouter, probably running DeepSeek V4.1 Flash (the 10-17 version). | The model is `deepseek/deepseek-v4.1-flash-1017`. Zero retention needs request and account settings, and the plan also routes through the `us.openrouter.ai` host, which needs the Business plan (`openrouter-deepseek.md`). The headline price does not apply under those limits. See A12. |
+| D10 | What is open source? | The SDKs, the parser spec format, its reference runtimes, and the CLI. The service stays closed. | Apache-2.0, in a public repo separate from the service. |
+| D11 | Which auth provider? | Built in Mesh. | The service owns sign-in, sessions, organizations, roles and account security. SSO and SCIM are a later build. |
+| D12 | Which billing provider? | Stripe Billing. | Usage meters carry the pricing metric. The founder registers for and remits sales tax. |
+| D13 | What are customers charged for? | Per GB ingested, with AI use included. | One meter and unlimited seats. A fair-use cap bounds AI use per plan (section 16). |
+| D14 | Which compliance targets? | A security page only, until a customer asks for an audit. | A security page, a data processing agreement and a sub-processor list ship at launch. Controls and evidence are still built from the first commit, so an audit later is cheap (section 14). |
+| D15 | How is the launch staged? | Design partners, then a private beta, then public. | Each stage has entry criteria and exit tests (sections 17, 18 and 19). |
+| D16 | What are the retention defaults? | Raw logs 30 days, parsed events 13 months. | `logs` and `events` are separate tables with separate TTLs. Re-parsing history reaches back 30 days. |
+| D17 | Which price list? | $0.50 per GB up to 100 GB, $0.40 up to 1,000 GB, $0.30 above, with 5 GB free. | The cost model gives a margin before fixed costs of 50.6% with the cold volume and 35.4% without it, and break-even at public launch at 7,950 GB per month (section 16). No list at or below $0.50 reached the 60% the plan first aimed for. The storage spike in the first two weeks measures the two inputs that could change this, so the list is revisited then and nothing is published before. |
+| D18 | How is the build executed, and by which models? | Parallelize as much work as possible with subagents, to finish as fast as possible. Mesh code goes to GPT-6.2 Sol at `xhigh`. Anything a person sees or interacts with goes to Claude Opus 5.5 at `xhigh`. Everything else goes to Gemini 4 Neon at `xhigh`, and that includes text output such as Slack and email messages. | The coordinator starts every unblocked task at once, one subagent per task in its own worktree, and treats a phase as a set of dependencies and not as a gate. Section 18 holds the rules and the limits. Section 21 tags each of its 188 agent tasks with its model. A change is reviewed by the two families that did not write it. |
+
+### Assumptions
+
+| ID | Assumption | Why |
+| --- | --- | --- |
+| A1 | The plan lives in `docs/plan.md` and `docs/plan/`. | No path was named. |
+| A2 | The router is `@solidjs/router` 2.0.1 in a Vite single-page app. | The founder left the router to the plan. It is the only router with a stable Solid 2 release (`solid2-frontend.md`). |
+| A3 | Mesh gaps are closed in Mesh when the gap is a general runtime capability, and by a Mesh native package when the gap is an existing C or Rust library. Envoy terminates HTTP/2 and bridges OTLP/gRPC. | Follows from D2b. |
+| A4 | The Node and Swift SDKs are plain TypeScript and plain Swift. The Mesh runtime is not embedded in customer processes. | A runtime fault inside a customer's app is an outage the service cannot hotfix. |
+| A5 | Local development uses a single-node ClickHouse container, not DuckDB. | DuckDB lacks ClickHouse functions the queries need and cannot exercise row policies, quotas or TTL (`storage.md`). |
+| A6 | Whether the per-line matcher and extractor run in pure Mesh or in a Rust native package is settled by a benchmark in the first two weeks. | No regex or string benchmark for Mesh exists (`mesh-lang.md`). |
+| A7 | The GitHub App requests read permissions only: Contents, Pull requests, Metadata and Deployments. | Follows from D6. A check run needs a write permission. |
+| A8 | A parser is a declarative spec executed by small runtimes and compiled to ClickHouse SQL for re-parsing. Developers can export specs and generated types with the CLI. | Follows from D3 and D6. |
+| A9 | The US host is OVHcloud US, Rise range bare metal. Vultr is the second choice. | The founder asked for the best and cheapest option. The reference build is $1,154 per month on OVHcloud against $1,240 on Vultr and $2,117 on AWS on demand (`us-hosting.md`). |
+| A10 | The working product name is Bind. | The project directory is named `bind`. |
+| A11 | Charts use Apache ECharts behind one wrapper. | It has no Solid dependency and covers every chart primitive. |
+| A12 | The `fast` model tier is DeepSeek V4.1 Flash on US zero-retention endpoints. A `strong` tier takes escalations, chosen by evals from models with a strict US zero-retention route. | D9 names the default model. No public text-to-SQL score exists for it, so a measured fallback is needed (`openrouter-deepseek.md`). |
+| A13 | The durable buffer between `gateway` and ClickHouse is R2 objects, not Kafka and not a local write-ahead log. | Replay without a broker. The Mesh file API cannot append large files today (`mesh-lang.md`). |
+| A14 | The CLI is written in TypeScript and shares the TypeScript parser runtime. | One runtime to test. |
+| A15 | The Node SDK covers Node 20 and later, Bun and Deno. Browser capture comes after launch. | D1 names Node. |
+| A16 | Alert channels at launch are email, Slack and a signed webhook. | The smallest set that reaches a small team. |
+| A17 | Infrastructure runs on systemd units managed by OpenTofu and a configuration tool. No Kubernetes. | Four binaries and two databases. |
+| A18 | The founder creates accounts, holds production secrets, approves production deploys, merges Mesh pull requests, signs legal documents and talks to customers. Agents do everything else. | Follows from D8. |
+| A19 | Design partners start when the structuring agent works (P4), before dashboards exist. | Their repos and logs are the evaluation set (D15). |
+| A20 | `events` rows older than 30 days live on an object storage disk, not on NVMe. `events` carries a compact sequence number in place of the random record ID. | D4 asked for the best and cheapest companion storage. The cost model found that 13 months of `events` on replicated NVMe costs more per GB than most competitors charge (section 16). |
+| A21 | Sign-in with GitHub uses a GitHub OAuth App that is separate from the read-only GitHub App. | Reading a verified email address needs the `user:email` scope. Keeping it apart leaves the GitHub App at four read permissions (A7). |
+| A22 | The billing meter is a ledger that `loader` writes per segment and project. `gateway` only keeps an in-memory counter for quotas. | A replayed segment cannot bill twice, and `gateway` never writes to Postgres. |
+
+## Research fact sheets
+
+| File | Covers |
+| --- | --- |
+| `.audit/research/prior-art-and-benchmarks.md` | Drain, Brain, LILAC, Loghub-2.0, LLM-SrcLog, Matryoshka, evaluation repos |
+| `.audit/research/market-and-pricing.md` | Competitors and per-GB log pricing |
+| `.audit/research/storage.md` | ClickHouse design, pricing and alternatives |
+| `.audit/research/platform-facts.md` | GitHub App mechanics, OTLP logs, LLM data retention |
+| `.audit/research/mesh-lang.md` | What Mesh supports today against the backend's needs |
+| `.audit/research/cloudflare-and-r2.md` | Cloudflare's analytics stack on R2 and hosting options |
+| `.audit/research/solid2-frontend.md` | Solid 2.0 library support and the router choice |
+| `.audit/research/swift.md` | Swift logging APIs, call-site capture, iOS SDK constraints |
+| `.audit/research/us-hosting.md` | US hosting options and prices for self-hosted ClickHouse |
+| `.audit/research/openrouter-deepseek.md` | OpenRouter routing controls and DeepSeek V4.1 Flash endpoints |
+
+## Review record
+
+Three model families reviewed the whole plan independently: Claude Opus, GPT and Grok. A fourth reviewer, Gemini, failed twice and returned nothing. A GPT reviewer then checked the fixes.
+
+| Round | Reviewers | Findings | Outcome |
+| --- | --- | --- | --- |
+| 1 | Claude Opus, GPT | 35 | Fixed. Five defects were raised by both reviewers independently. |
+| 2 | Grok, reading the plan after the first fixes | 14 | Fixed. Five of the first fixes were incomplete. |
+| 3 | GPT, checking the fixes | 12 | Fixed. Eleven were in the loading protocol. |
+
+One finding was dismissed. A reviewer rated Cloudflare decrypting traffic outside the US as a broken decision, and the founder clarified D5a.
+
+Most findings were of one kind: a crash, a pause or a retry at one exact point in the loading protocol that loses, doubles or miscounts a record. Each round found new ones, including in the previous round's fixes. Review does not converge on that protocol, so the plan changed its method in two ways. The events rollup is recomputed from its base table and never patched. The loading protocol is proven by an executable model and a schedule simulator, which is the first loader task (section 6, T1.4.0).
+
+## What is not verified
+
+- **The loading protocol in section 6.** It is the best current statement, and it is not proven. Expect the simulator to find more defects.
+- **The third fix round.** No reviewer has read it.
+- **Section 16's method.** Reviewers criticized the first cost method, and the final pass answered each point. No reviewer has read the final pass. The script's own check confirms that the section matches its output.
+- **Facts the design rests on that no one has tested.** A ClickHouse row policy on a custom setting sent with `readonly=1` (section 9). R2 as a ClickHouse disk and backup target. R2 listings showing an object as soon as its PUT returns. Mesh throughput for `gateway` and `loader`. Each has a gate in the first two weeks (section 21).
+- **Numbers marked as starting values.** Every accuracy target in section 17, every weight and threshold in sections 4, 8 and 10, and every token count in section 16 is a hypothesis until its first measured run.
+
+## Decisions still open for the founder
+
+1. **OVHcloud install fee or 12-month commitment.** The fee is $748 for the first stage. Section 15 recommends paying it and committing at the second stage.
+2. **The price list after the storage spike.** D17 is revisited when the spike reports.
+3. **What to do if no object store passes the cold volume gate.** `events` then stay on NVMe, the margin on the chosen list is 35.4%, and the choice is between that margin, a higher list, and a shorter default retention for `events`.

@@ -1,0 +1,4 @@
+.DS_Store
+.audit/*.todo.md
+.audit/*brief*.md
+.audit/mermaid/
