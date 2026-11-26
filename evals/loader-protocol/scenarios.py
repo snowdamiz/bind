@@ -1,0 +1,633 @@
+"""Replayable interleavings against the model and its independent oracle."""
+import random
+
+from model import Batch, DAY, Model, Record, TOKEN_AGE, WEEK
+from oracle import Oracle
+
+
+class Run:
+    def __init__(self, *, seed=None, defect="", chunk_size=2, trace=False):
+        self.m = Model(chunk_size=chunk_size, defect=defect)
+        self.oracle = Oracle()
+        self.rng = random.Random(seed) if seed is not None else None
+        self.trace = [] if trace else None
+        self.boundaries = set()
+        self.interruptions = set()
+
+    def call(self, action, *args, **kwargs):
+        if self.trace is not None:
+            self.trace.append((action, args, kwargs))
+        self.boundaries.add(action)
+        result = getattr(self.m, action)(*args, **kwargs)
+        self.oracle.observe(self.m, action, args, result)
+        self.oracle.check(self.m)
+        return result
+
+    def put(self, name, *batches, ack=True, corrupt=False, closed=False):
+        self.call("begin_put", name, batches, corrupt=corrupt, closed=closed)
+        key = self.call("settle_put", name)
+        if ack:
+            self.call("ack", key)
+        return key
+
+    def batch(self, label, *records, project=1):
+        return Batch(project, label, records or (Record(self.m.now),))
+
+    def load_action(self, shard=0):
+        m = self.m
+        unit = m.active.get(shard)
+        epoch = m.epochs[shard]
+        if any(m.units[write.unit].shard == shard for write in m.writes):
+            writes = [write for write in m.writes if m.units[write.unit].shard == shard]
+            self.call("settle_write", min(writes))
+            return "settle_write"
+        if not unit:
+            if not m.restore:
+                self.call("discover", shard)
+                self.call("claim", shard)
+                return "claim"
+            return None
+        if unit.phase != "write":
+            action = {"read": "read", "select": "select", "parse": "prepare"}[unit.phase]
+            self.call(action, shard, epoch)
+            return action
+        checked = set()
+        for part in unit.plan:
+            group = part.table, part.chunk
+            if group in unit.marks or group in checked:
+                continue
+            checked.add(group)
+            for candidate in unit.plan:
+                if (candidate.table, candidate.chunk) != group:
+                    continue
+                ticket = self.call("inspect", unit.id, candidate, epoch)
+                if ticket:
+                    self.call("submit", ticket)
+                    return "submit"
+            if self.call("mark", unit.id, group, epoch):
+                return "mark"
+        if self.call("finish", unit.id, epoch):
+            return "finish"
+        raise AssertionError("loader made no progress")
+
+    def interrupt(self, boundary, shard, budget):
+        if not budget or self.rng.randrange(7):
+            return budget
+        write = min(self.m.writes, default=None)
+        faults = ["crash", "pause", "token-eviction"]
+        if write:
+            faults.append("write-lost")
+        fault = self.rng.choice(faults)
+        self.interruptions.add((boundary, fault))
+        if fault in ("crash", "pause"):
+            self.call("lose_lease", shard, crash=fault == "crash")
+        elif fault == "write-lost":
+            self.call("settle_write", write, False)
+        else:
+            self.call("token_eviction")
+        return budget - 1
+
+    def load(self, shard=0, *, fuzz=False):
+        m = self.m
+        budget = 3 if fuzz else 0
+        if not m.restore and shard not in m.active:
+            self.call("discover", shard)
+            budget = self.interrupt("discover", shard, budget)
+            self.call("claim", shard)
+            budget = self.interrupt("claim", shard, budget)
+        while shard in m.active:
+            boundary = self.load_action(shard)
+            budget = self.interrupt(boundary, shard, budget)
+
+    def ready(self):
+        self.call("discover")
+        unit = self.call("claim")
+        epoch = self.m.epochs[0]
+        for phase in ("read", "select", "prepare"):
+            self.call(phase, 0, epoch)
+        return unit
+
+    def write(self, unit, part, *, settle=True):
+        write = self.call("inspect", unit.id, part, self.m.epochs[unit.shard])
+        assert self.call("submit", write)
+        if settle:
+            self.call("settle_write", write)
+        return write
+
+    def generation(self, *, retry=False, project=1, version=None):
+        generation = self.call("begin_generation", project, 0, version or self.m.snapshot, 0)
+        assert generation is not None
+        for day in self.m.generations[generation].chunks:
+            self.call("fill_generation", generation, day)
+            if retry:
+                self.call("fill_generation", generation, day)
+            self.call("mark_generation", generation, day)
+        assert self.call("cutover", generation)
+        return generation
+
+    def restore_from(self, backup, *, fuzz=False):
+        self.call("begin_restore", backup)
+        for write in sorted(self.m.writes):
+            self.call("settle_write", write)
+        assert self.call("install_restore")
+        for shard in self.m.epochs:
+            self.load(shard, fuzz=fuzz)
+        self.call("restore_generations")
+        assert self.call("reopen")
+
+    def mature(self, stream="a", shard=0):
+        self.call("advance", 5)
+        self.put(stream, closed=True)
+        self.load(shard)
+        self.call("close_stream", stream)
+
+    def drain_rollups(self):
+        self.call("install_rollups", self.call("read_rollups"))
+
+    def done(self):
+        self.drain_rollups()
+        self.oracle.check(self.m, settled=True)
+
+
+def outage(r):
+    r.call("register", "a")
+    r.put("a", r.batch("a"))
+    r.call("discover")
+    assert r.call("claim")
+    # The object outlives both the outage and the batch/token timers.
+    r.call("advance", TOKEN_AGE + 1)
+    r.call("janitor")
+    r.load()
+    assert len(r.m.visible("logs")) == 1
+
+
+def gateway_failures(r):
+    r.call("register", "a")
+    r.call("begin_put", "a", (r.batch("never-acked"),))
+    r.call("settle_put", "a", False)
+    assert not r.oracle.accepted
+    r.call("close_stream", "a")
+    r.call("register", "b")
+    r.put("b", r.batch("never-acked"))
+    r.load()
+    assert r.oracle.accepted == {(1, "never-acked")}
+
+
+def timed_out_put(r):
+    r.call("register", "a")
+    r.call("register", "b")
+    batch = r.batch("retry", Record(r.m.now, size=271))
+    r.call("begin_put", "a", (batch, batch))
+    r.call("close_stream", "a")  # repeated timeouts, outcome still unknown
+    r.put("b", batch)
+    r.load()
+    r.call("settle_put", "a")
+    r.load()
+    r.call("close_stream", "a")
+    assert len(r.m.visible("logs")) == 1
+
+
+def late_put(r):
+    r.call("register", "a")
+    r.call("register", "b")
+    r.call("begin_put", "a", (r.batch("late"),))
+    r.call("close_stream", "a")
+    r.call("advance", 10)
+    r.put("b", r.batch("fast"))
+    r.load()
+    r.call("settle_put", "a")
+    r.call("ack", ("a", 1))
+    r.load()
+    r.call("close_stream", "a")
+    assert len(r.m.visible("logs")) == 2
+
+
+def inside_insert(r):
+    r.call("register", "a")
+    r.put("a", r.batch("twenty-days", *(Record(r.m.now - day * DAY) for day in range(20))))
+    unit = r.ready()
+    parts = [part for part in unit.plan if part.table == "logs"]
+    assert len(parts) == 20
+    for part in parts[:8]:
+        r.write(unit, part)
+    write = r.write(unit, parts[8], settle=False)
+    r.call("lose_lease", crash=True)
+    r.call("settle_write", write)
+    r.load()
+    assert len(r.m.visible("logs")) == len(r.m.visible("events")) == 20
+
+
+def between_tables(r):
+    r.call("register", "a")
+    r.put("a", r.batch("one"))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    r.write(unit, part)
+    assert r.call("mark", unit.id, ("logs", 0), 1)
+    r.call("lose_lease", crash=True)
+    r.load()
+
+
+def stale_writer(r):
+    r.call("register", "a")
+    r.put("a", r.batch("one"))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    stale = r.call("inspect", unit.id, part, 1)
+    r.call("lose_lease")
+    r.load()
+    r.call("advance", TOKEN_AGE + 1)
+    if r.call("submit", stale):
+        r.call("settle_write", stale)
+    assert not r.call("mark", unit.id, ("logs", 0), 1)
+    assert not r.call("finish", unit.id, 1)
+
+
+def drain_writes(r):
+    r.call("register", "a")
+    r.put("a", r.batch("one"))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    old = r.write(unit, part, settle=False)
+    epoch = r.call("lose_lease")
+    competing = r.call("inspect", unit.id, part, epoch)
+    if competing and r.call("submit", competing):
+        r.call("settle_write", competing)
+        r.call("token_eviction")
+    r.call("settle_write", old)
+    r.load()
+
+
+def aged_retry(r):
+    r.call("register", "a")
+    r.call("register", "b")
+    batch = r.batch("repeat")
+    r.put("a", batch)
+    r.load()
+    r.call("advance", WEEK - 1)
+    r.put("b", batch)  # Durably accepted inside seven days; read later.
+    r.call("advance", 2)
+    r.call("janitor")
+    r.load()
+
+
+def token_window(r):
+    r.call("register", "a")
+    r.put("a", r.batch("one"))
+    unit = r.ready()
+    r.write(unit, next(iter(unit.plan)))
+    r.call("lose_lease", crash=True)
+    r.call("token_eviction")
+    r.call("advance", TOKEN_AGE + 1)
+    r.load()
+
+
+def repin(r):
+    r.call("register", "a")
+    r.put("a", r.batch("one"))
+    r.call("discover")
+    r.call("claim")
+    r.call("read", 0, 1)
+    r.call("select", 0, 1)
+    r.call("lose_lease", crash=True)
+    version = r.call("publish", 2)
+    r.load()
+    r.put("a")
+    r.load()
+    assert r.m.frontiers[0, version - 1] == r.m.frontiers[0, version]
+    r.generation(version=version)
+
+
+def poison(r):
+    r.call("register", "a")
+    key = r.put("a", r.batch("unreadable"), corrupt=True)
+    r.put("a", r.batch("poison", Record(r.m.now, fault="insert"), *(
+        Record(r.m.now) for _ in range(1000)
+    )))
+    r.load()
+    r.call("advance", WEEK)
+    r.call("janitor")
+    assert key in r.m.objects and key in r.m.quarantine
+    assert len(r.m.visible("logs")) == 1000
+
+
+def crash_loop(r):
+    r.call("register", "a")
+    r.put("a", r.batch("poison", Record(r.m.now, fault="crash"), Record(r.m.now)))
+    r.load()
+    unit = next(iter(r.m.units.values()))
+    assert unit.crashes == 3 and len(r.m.quarantine) == 1
+
+
+def deleted_during_writes(r):
+    r.call("register", "a")
+    r.put("a", r.batch("one", Record(r.m.now), Record(r.m.now, "bob")))
+    unit = r.ready()
+    pending = r.write(unit, next(iter(unit.plan)), settle=False)
+    r.call("delete", 1, "alice")
+    assert not r.call("purge", 1, "alice")
+    r.call("settle_write", pending)
+    r.load()
+    r.call("purge", 1, "alice")
+    assert [row.record.actor for row in r.m.visible("logs")] == ["bob"]
+
+
+def stale_rollup(r):
+    r.call("register", "a")
+    r.put("a", r.batch("one"))
+    r.load()
+    r.mature()
+    packet = r.call("read_rollups")
+    assert packet
+    r.call("delete", 1)
+    r.call("install_rollups", packet)
+
+
+def late_rollup(r):
+    r.call("register", "a")
+    original = r.m.now
+    r.put("a", r.batch("first", Record(original)))
+    r.load()
+    r.call("advance", 5)
+    r.put("a")
+    r.load()
+    r.drain_rollups()
+    assert sorted(value[0] for value in r.m.rollups.values()) == [1, 1]
+
+    r.put("a", r.batch("late", Record(original, "bob")))
+    r.load()
+    assert len(r.m.dirty) == 2
+    r.drain_rollups()
+    assert sorted(value[0] for value in r.m.rollups.values()) == [2, 2]
+
+
+def backfill(r):
+    r.call("register", "a")
+    now = r.m.now
+    r.put("a", r.batch("older", Record(now - DAY)))
+    r.load()
+    r.call("expire_logs", now)
+    r.put("a", r.batch("pre-frontier", Record(now), Record(now, edge=True), Record(now, template=2)))
+    r.load()
+    r.call("publish")
+    r.call("advance", 1)
+    r.put("a", r.batch("late-device", Record(now)))
+    r.load()
+    r.generation(retry=True)
+    assert len(r.m.visible("events")) == 5
+
+
+def backfill_deletion(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history", Record(r.m.now), Record(r.m.now, "bob")))
+    r.load()
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+    gen = r.call("begin_generation", 1, 0, version, 0)
+    day = next(iter(r.m.generations[gen].chunks))
+    r.call("fill_generation", gen, day)
+    r.call("delete", 1, "alice")
+    assert not r.call("purge", 1, "alice")
+    r.call("fill_generation", gen, day)
+    r.call("mark_generation", gen, day)
+    r.call("cutover", gen)
+    r.call("purge", 1, "alice")
+
+
+def restore(r):
+    r.call("register", "a")
+    older = r.batch("older", Record(r.m.now), Record(r.m.now, "bob"))
+    r.put("a", older)
+    r.load()
+    backup = r.call("backup")
+    version = r.call("publish")
+    r.put("a", r.batch("after-backup", Record(r.m.now, "bob")))
+    r.load()
+    r.generation(version=version)
+    r.call("delete", 1, "alice")
+    r.restore_from(backup)
+    r.put("a", older)
+    r.load()
+    assert len(r.m.visible("logs")) == len(r.m.visible("events")) == 2
+
+
+def backfill_rollups(r):
+    r.call("register", "a")
+    r.put("a", r.batch("one-thousand", *(Record(r.m.now) for _ in range(1000))))
+    r.load()
+    r.call("publish")
+    r.mature()
+    r.drain_rollups()
+    for total in ("logs", "events"):
+        assert sum(value[0] for key, value in r.m.rollups.items() if key[0] == total) == 1000
+    r.generation(retry=True)
+    r.drain_rollups()
+    assert sum(value[0] for key, value in r.m.rollups.items() if key[0] == "events") == 1000
+
+
+
+def restore_pending(r):
+    r.call("register", "a")
+    r.put("a", r.batch("before"))
+    r.load()
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+    gen = r.call("begin_generation", 1, 0, version, 0)
+    day = next(iter(r.m.generations[gen].chunks))
+    r.call("fill_generation", gen, day)
+    r.call("mark_generation", gen, day)
+    r.put("a", r.batch("in-progress"))
+    unit = r.ready()
+    first, second = tuple(unit.plan)
+    r.write(unit, first)
+    backup = r.call("backup")
+    pending = r.write(unit, second, settle=False)
+
+    r.call("begin_restore", backup)
+    assert not r.call("install_restore")
+    r.call("settle_write", pending)
+    assert r.call("install_restore")
+    assert not r.call("reopen")
+    r.load()
+    r.call("restore_generations")
+    assert r.call("reopen")
+    assert not r.call("cutover", gen)
+    r.call("fill_generation", gen, day)
+    r.call("mark_generation", gen, day)
+    assert r.call("cutover", gen)
+
+
+def snapshot_refresh(r):
+    r.call("register", "a")
+    r.call("refresh_snapshot", 0, 1)
+    version = r.call("publish", 2)
+    r.put("a", r.batch("older"))
+    r.load()
+    assert r.call("begin_generation", 1, 0, version, 0) is None
+    r.call("refresh_snapshot", 0, version)
+    r.put("a")
+    r.load()
+    assert r.m.frontiers[0, version - 1] == r.m.frontiers[0, version]
+    r.generation(version=version)
+
+def partial_membership(r):
+    r.call("register", "a")
+    r.put("a", r.batch("two", Record(r.m.now), Record(r.m.now)))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    r.write(unit, part)
+    r.call("remove_part_row", unit.id, part)
+    r.call("lose_lease", crash=True)
+    r.load()
+
+
+def shards(r):
+    r.call("register", "a", 0)
+    r.call("register", "b", 1)
+    r.put("a", r.batch("same"))
+    r.put("b", r.batch("same", project=2))
+    r.load(1)
+    r.load(0)
+    assert [row.seq >> 24 for row in r.m.visible("logs")] == [1, 2]
+
+
+def window_and_pinned_policy(r):
+    r.call("register", "a")
+    now = r.m.now
+    r.put("a", r.batch("limits", Record(now - 30 * DAY), Record(now - 30 * DAY - 1),
+                       Record(now + DAY), Record(now + DAY + 1)))
+    r.call("discover")
+    r.call("claim")
+    r.call("change_retention", 1)
+    r.call("advance", 2 * DAY)
+    r.load()
+    assert len(r.m.visible("logs")) == 2
+
+
+CASES = {
+    "clickhouse-postgres-or-disk-unavailable": (outage, 8),
+    "r2-down-or-gateway-crash-before-ack": (gateway_failures, 8),
+    "timed-out-put-lost-response-and-retry": (timed_out_put, 8),
+    "out-of-order-stream-and-late-put-after-idle": (late_put, 8),
+    "crash-inside-insert-across-20-partitions": (inside_insert, 50_000),
+    "crash-between-logs-and-events": (between_tables, 8),
+    "paused-holder-resumes-after-token-expiry": (stale_writer, 8),
+    "old-server-write-completes-during-takeover": (drain_writes, 8),
+    "retry-discovered-after-batch-owner-expiry": (aged_retry, 8),
+    "unmarked-part-after-dedup-window": (token_window, 8),
+    "crash-then-new-snapshot-and-skipped-version": (repin, 8),
+    "corrupt-object-and-one-bad-record-among-1000": (poison, 50_000),
+    "isolate-record-after-three-crashes": (crash_loop, 8),
+    "delete-during-in-flight-insert": (deleted_during_writes, 8),
+    "delete-during-hidden-generation-retry": (backfill_deletion, 8),
+    "late-record-invalidates-closed-rollup-bucket": (late_rollup, 8),
+    "dirty-rollup-cannot-lose-newer-invalidation": (stale_rollup, 8),
+    "backfill-live-late-strict-and-expired-source": (backfill, 8),
+    "reparse-1000-and-drain-rollups": (backfill_rollups, 50_000),
+    "restore-older-clickhouse-with-deletion-and-cutover": (restore, 8),
+    "restore-drains-old-writes-and-resets-pending-backfill": (restore_pending, 8),
+    "heartbeat-records-frontier-after-registry-refresh": (snapshot_refresh, 8),
+    "partition-probe-must-check-membership": (partial_membership, 8),
+    "global-ordinals-and-project-scoped-batches": (shards, 8),
+    "event-time-bounds-and-retention-pin": (window_and_pinned_policy, 8),
+}
+
+# Each control runs an actual named schedule with exactly one safeguard disabled.
+CONTROLS = {
+    "idle-means-ended": ("out-of-order-stream-and-late-put-after-idle", 4),
+    "expire-batch-owner": ("retry-discovered-after-batch-owner-expiry", 1),
+    "no-admission-fence": ("paused-holder-resumes-after-token-expiry", 1),
+    "no-predecessor-drain": ("old-server-write-completes-during-takeover", 1),
+    "any-row-is-part": ("partition-probe-must-check-membership", 1),
+    "repin-on-replay": ("crash-then-new-snapshot-and-skipped-version", 1),
+    "bill-skipped": ("delete-during-in-flight-insert", 3),
+    "delete-only-physical": ("delete-during-in-flight-insert", 6),
+    "append-backfill-retry": ("backfill-live-late-strict-and-expired-source", 2),
+    "supersede-by-time": ("backfill-live-late-strict-and-expired-source", 2),
+    "clean-cutover": ("reparse-1000-and-drain-rollups", 5),
+    "stale-rollup": ("dirty-rollup-cannot-lose-newer-invalidation", 5),
+    "open-restore": ("restore-older-clickhouse-with-deletion-and-cutover", 6),
+    "keep-restore-marks": ("restore-older-clickhouse-with-deletion-and-cutover", 1),
+    "rebill-on-restore": ("restore-older-clickhouse-with-deletion-and-cutover", 3),
+    "forget-restore-generation": ("restore-older-clickhouse-with-deletion-and-cutover", 2),
+}
+
+
+def random_schedule(r):
+    rng, m = r.rng, r.m
+    profile = rng.randrange(8)
+    r.call("register", "a")
+    if profile in (1, 2):
+        r.call("register", "b")
+
+    now = m.now
+    records = [Record(now + rng.choice((0, 0, -DAY, DAY + 1)),
+                      rng.choice(("alice", "bob")), rng.randrange(200, 250),
+                      edge=rng.randrange(5) == 0, fault="insert" if rng.randrange(13) == 0 else "")
+               for _ in range(rng.randrange(1, 4))]
+    batch = r.batch("initial", *records)
+    first = r.call("begin_put", "a", (batch,) * rng.randrange(1, 3))
+    landing = rng.randrange(2)
+    if profile in (1, 2):
+        if landing:
+            r.call("settle_put", "a")
+            r.call("ack", first)
+        else:
+            r.call("close_stream", "a")
+        r.call("advance", rng.randrange(1, 10))
+        r.put("b", batch if profile == 1 else r.batch("competing", project=2))
+        if rng.randrange(2):
+            r.load(fuzz=True)
+        if not landing:
+            r.call("settle_put", "a")
+            if rng.randrange(2):
+                r.call("ack", first)
+        r.load(fuzz=True)
+        r.load(fuzz=True)
+        if not landing:
+            r.call("close_stream", "a")
+        r.mature("b")
+    else:
+        r.call("settle_put", "a")
+        if landing:
+            r.call("ack", first)
+        if profile == 3:
+            r.call("discover")
+            r.call("claim")
+            for _ in range(rng.randrange(3, 9)):
+                if m.active:
+                    r.load_action()
+            if not m.restore:
+                r.call("delete", 1, rng.choice((None, "alice", "bob")))
+        r.load(fuzz=True)
+        if profile == 4:
+            r.call("advance", rng.choice((WEEK - 1, TOKEN_AGE + 1)))
+            r.call("janitor")
+            r.put("a", batch)
+            r.load(fuzz=True)
+        if profile in (5, 6, 7):
+            backup = r.call("backup") if profile >= 6 else None
+            version = r.call("publish", rng.randrange(1, 4))
+            r.call("advance", 1)
+            r.put("a", r.batch("late", Record(now, "bob")) if rng.randrange(2) else r.batch("second"))
+            if profile == 7 and rng.randrange(2):
+                r.call("discover")
+                r.call("claim")
+                for _ in range(rng.randrange(1, 7)):
+                    if m.active:
+                        r.load_action()
+                r.restore_from(backup, fuzz=True)
+            else:
+                r.load(fuzz=True)
+                if rng.randrange(2):
+                    r.drain_rollups()
+                r.generation(retry=bool(rng.randrange(2)), version=version)
+                if profile >= 6:
+                    if rng.randrange(2):
+                        r.call("delete", 1, rng.choice(("alice", "bob")))
+                    r.restore_from(backup, fuzz=True)
+        r.mature()
+    r.done()
+    return profile
