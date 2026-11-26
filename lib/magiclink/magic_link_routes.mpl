@@ -1,14 +1,35 @@
+from BrowserHttp import browser_response, browser_error, browser_unavailable, browser_post_rejection
 from MagicLink import (
   MagicLinkConfig,
   ResolveVerifiedAddress,
   new_browser_nonce,
   valid_browser_nonce,
-  send_magic_link
+  send_magic_link,
+  single_address
 )
 
-# The callback consumes the link, verifies the address still belongs to the user,
-# and calls lib/session in one transaction. On commit it returns the session Set-Cookie.
-pub type ConfirmMagicLink = Fun(String, String) -> Result<Option<String>, String>
+pub struct ConfirmedMagicLink do
+  set_cookie :: String
+  return_to :: String
+end
+
+pub type MagicLinkConfirmation do
+  EmailSignedIn(ConfirmedMagicLink)
+  EmailOtherBrowser
+  EmailExpired
+  EmailConfirmationLimited
+end
+
+pub type MagicLinkAdmission do
+  DeliverMagicLink
+  SuppressMagicLink
+  LimitMagicLinkRequest
+end
+
+pub type AdmitMagicLink = Fun(Request, String) -> Result<MagicLinkAdmission, String>
+
+# Return the cookie only after link consumption and session issuance commit.
+pub type ConfirmMagicLink = Fun(Request, String, Option<String>) -> Result<MagicLinkConfirmation, String>
 
 fn cookie_name() -> String do
   "__Host-bind_magic_nonce"
@@ -33,100 +54,106 @@ fn browser_nonce(request :: Request) -> Option<String> do
   end
 end
 
-fn allowed_post(request :: Request, origin :: String) -> Bool do
-  case (Request.header(request, "Origin"), Request.header(request, "Content-Type")) do
-    (Some(source), Some(content_type)) ->
-      let media_type = String.to_lower(String.trim(List.head(String.split(content_type, ";"))))
-      Request.method(request) == "POST" && source == origin && media_type == "application/json"
-    _ -> false
-  end
-end
-
-fn string_field(request :: Request, key :: String) -> Result<String, String> do
-  let body = Json.parse(Request.body(request))?
+fn string_field(body :: Json, key :: String) -> Result<String, String> do
   Json.as_string(Json.object_get(body, key)?)
 end
 
-fn response(status :: Int, body :: String, cookie :: Option<String>) -> Response do
-  let headers = %{"Cache-Control" => "no-store", "Referrer-Policy" => "no-referrer"}
-  let headers = case cookie do
-    Some(value) -> Map.put(headers, "Set-Cookie", value)
-    None -> headers
-  end
-  HTTP.response_with_headers(status, body, headers)
-end
-
-fn invalid_link_response() -> Response do
-  response(400,
-    json { error: "invalid_or_expired_link", action: "request_new_link_in_this_browser" },
-    None)
-end
-
-actor deliver(config :: MagicLinkConfig,
-  email :: String,
-  nonce :: String,
+actor deliver(config :: MagicLinkConfig, email :: String, nonce :: String, return_to :: String,
   resolve_verified :: ResolveVerifiedAddress) do
-  case send_magic_link(config, email, nonce, resolve_verified) do
+  case send_magic_link(config, email, nonce, return_to, resolve_verified) do
     Ok(_) -> ()
     Err(_) -> io_eprintln("magic link delivery failed")
   end
 end
 
-pub fn request_magic_link(config :: MagicLinkConfig,
-  resolve_verified :: ResolveVerifiedAddress,
-  request :: Request) -> Response do
-  if !allowed_post(request, config.app_origin) do
-    return response(403, json { error: "request_rejected" }, None)
+fn accept_request(config :: MagicLinkConfig, resolve_verified :: ResolveVerifiedAddress,
+  request :: Request, email :: String, return_to :: String, delivery :: Bool) -> Response do
+  let nonce = case browser_nonce(request) do
+    Some(value) -> Ok(value)
+    None -> new_browser_nonce()
   end
-  case string_field(request, "email") do
-    Err(_) -> response(400, json { error: "invalid_request" }, None)
-    Ok(email) ->
-      let nonce = case browser_nonce(request) do
-        Some(nonce) -> Ok(nonce)
-        None -> new_browser_nonce()
+  case nonce do
+    Ok(value) ->
+      if delivery do
+        let _ = spawn(deliver, config, email, value, return_to, resolve_verified)
       end
-      case nonce do
-        Ok(nonce) ->
-          let _ = spawn(deliver, config, email, nonce, resolve_verified)
-          # Token expiry starts after the asynchronous delivery actor creates its row.
-          let cookie = "#{cookie_name()}=#{nonce}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=1800"
-          response(202, json { status: "check_your_inbox" }, Some(cookie))
-        Err(_) -> response(503, json { error: "sign_in_unavailable" }, None)
-      end
+      # The token expires 15 minutes after the asynchronous delivery actor inserts it.
+      let cookie = "#{cookie_name()}=#{value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=1800"
+      browser_response(request, config.app_origin, 202, json { status: "check_your_inbox" },
+        %{"Set-Cookie" => cookie, "Referrer-Policy" => "no-referrer"})
+    Err(_) -> browser_unavailable(request, config.app_origin)
   end
 end
 
-pub fn confirm_magic_link(app_origin :: String,
-  confirm :: ConfirmMagicLink,
-  request :: Request) -> Response do
-  if !allowed_post(request, app_origin) do
-    return response(403, json { error: "request_rejected" }, None)
+fn read_link_request(request :: Request) -> Result<(String, String), String> do
+  let body = Json.parse(Request.body(request))?
+  let email = String.trim(string_field(body, "email")?)
+  let return_to = case string_field(body, "return_to") do
+    Ok(path) -> path
+    Err(_) -> "/"
   end
-  case (browser_nonce(request), string_field(request, "token")) do
-    (None, _) -> invalid_link_response()
-    (Some(nonce), Ok(token)) ->
-      case confirm(token, nonce) do
-        Ok(Some(session_cookie)) -> response(200,
-          json { status: "signed_in" },
-          Some(session_cookie))
-        Ok(None) -> invalid_link_response()
-        Err(_) -> response(503, json { error: "sign_in_unavailable" }, None)
+  Ok((email, return_to))
+end
+
+fn request_magic_link(config :: MagicLinkConfig, resolve_verified :: ResolveVerifiedAddress,
+  admit :: AdmitMagicLink, request :: Request) -> Response do
+  let origin = config.app_origin
+  case browser_post_rejection(request, origin) do
+    Some(rejection) -> return rejection
+    None -> ()
+  end
+  case read_link_request(request) do
+    Ok((email, return_to)) ->
+      if !single_address(email) do
+        return browser_error(request, origin, 422, "email_invalid",
+          "That does not look like an email address.", "Check the address and send it again.")
       end
-    _ -> response(400, json { error: "invalid_request" }, None)
+      case admit(request, email) do
+        Ok(DeliverMagicLink) -> accept_request(config, resolve_verified, request, email, return_to, true)
+        Ok(SuppressMagicLink) -> accept_request(config, resolve_verified, request, email, return_to, false)
+        Ok(LimitMagicLinkRequest) -> browser_error(request, origin, 429, "rate_limited",
+          "Too many sign-in links were requested.", "Wait an hour, or continue with GitHub.")
+        Err(_) -> browser_unavailable(request, origin)
+      end
+    Err(_) -> browser_error(request, origin, 400, "invalid_request",
+      "The sign-in request is invalid.", "Send a JSON object with an email address.")
   end
 end
 
-pub fn register_magic_link_routes(router :: Router,
-  config :: MagicLinkConfig,
-  resolve_verified :: ResolveVerifiedAddress,
-  confirm :: ConfirmMagicLink) -> Router do
-  let request_handler = fn(request :: Request) -> request_magic_link(config,
-    resolve_verified,
-    request) end
-  let confirm_handler = fn(request :: Request) -> confirm_magic_link(config.app_origin,
-    confirm,
-    request) end
+fn read_token(request :: Request) -> Result<String, String> do
+  let body = Json.parse(Request.body(request))?
+  string_field(body, "token")
+end
+
+fn confirm_magic_link(app_origin :: String, confirm :: ConfirmMagicLink, request :: Request) -> Response do
+  case browser_post_rejection(request, app_origin) do
+    Some(rejection) -> return rejection
+    None -> ()
+  end
+  case read_token(request) do
+    Ok(token) ->
+      case confirm(request, token, browser_nonce(request)) do
+        Ok(EmailSignedIn(signed_in)) -> browser_response(request, app_origin, 200,
+          json { return_to: signed_in.return_to },
+          %{"Set-Cookie" => signed_in.set_cookie, "Referrer-Policy" => "no-referrer"})
+        Ok(EmailOtherBrowser) -> browser_error(request, app_origin, 403, "login_link_other_browser",
+          "This link was requested from another browser.", "Open it in the browser where you asked for it.")
+        Ok(EmailExpired) -> browser_error(request, app_origin, 410, "login_link_expired",
+          "This sign-in link has expired or was already used.", "Ask for a new link.")
+        Ok(EmailConfirmationLimited) -> browser_error(request, app_origin, 429, "rate_limited",
+          "Too many sign-in confirmations were attempted.", "Wait ten minutes before trying again.")
+        Err(_) -> browser_unavailable(request, app_origin)
+      end
+    Err(_) -> browser_error(request, app_origin, 400, "invalid_request",
+      "The confirmation request is invalid.", "Open the link from the sign-in email again.")
+  end
+end
+
+pub fn register_magic_link_routes(router :: Router, config :: MagicLinkConfig,
+  resolve_verified :: ResolveVerifiedAddress, admit :: AdmitMagicLink, confirm :: ConfirmMagicLink) -> Router do
+  let email = fn(request :: Request) -> request_magic_link(config, resolve_verified, admit, request) end
+  let confirmation = fn(request :: Request) -> confirm_magic_link(config.app_origin, confirm, request) end
   router
-    |> HTTP.on_post("/v1/auth/magic-link/request", request_handler)
-    |> HTTP.on_post("/v1/auth/magic-link/confirm", confirm_handler)
+    |> HTTP.on_post("/v1/auth/email", email)
+    |> HTTP.on_post("/v1/auth/email/confirm", confirmation)
 end

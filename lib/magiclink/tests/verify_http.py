@@ -24,10 +24,11 @@ TESTS = Path(__file__).resolve().parent
 MIGRATIONS = ROOT / "db/migrations/postgres"
 ACCOUNTS = MIGRATIONS / "20261126193942_accounts.up.sql"
 TOKENS = MIGRATIONS / "20261126200429_login_tokens"
+RETURN_TO = MIGRATIONS / "20261126202057_login_token_return_to"
 TEMPLATE = ROOT / "templates/email/magic_link.txt"
 ORIGIN = "https://app.bind.example"
-REQUEST = "/v1/auth/magic-link/request"
-CONFIRM = "/v1/auth/magic-link/confirm"
+REQUEST = "/v1/auth/email"
+CONFIRM = "/v1/auth/email/confirm"
 USER_ID = "6ba5b60d-1a9b-43ca-b452-f0cd45d9ccdd"
 EMAIL = "alex@acme.example"
 
@@ -64,7 +65,7 @@ def database(directory):
         ).strip()
 
     try:
-        sql("-1", "-f", ACCOUNTS, "-f", TOKENS.with_suffix(".up.sql"))
+        sql("-1", "-f", ACCOUNTS, "-f", TOKENS.with_suffix(".up.sql"), "-f", RETURN_TO.with_suffix(".up.sql"))
         sql("-c", f"""
             CREATE TABLE fixture_identities (
                 email text PRIMARY KEY,
@@ -145,8 +146,8 @@ def digest(hex_credential):
 
 
 def verify(port, provider, sql):
-    def request(email=EMAIL, cookie=None):
-        return call_api(port, "POST", REQUEST, {"email": email}, cookie)
+    def request(email=EMAIL, cookie=None, return_to="/acme/payments/logs?level=warn#latest"):
+        return call_api(port, "POST", REQUEST, {"email": email, "return_to": return_to}, cookie)
 
     def confirm(token, cookie=None):
         return call_api(port, "POST", CONFIRM, {"token": token}, cookie)
@@ -160,16 +161,16 @@ def verify(port, provider, sql):
         assert message["To"] == EMAIL
         assert message["TrackLinks"] == "None" and message["TrackOpens"] is False
         url = urlsplit(re.search(r"https://[^\s]+", message["TextBody"]).group())
-        assert (url.scheme, url.netloc, url.path) == ("https", "app.bind.example", "/login/magic")
+        assert (url.scheme, url.netloc, url.path) == ("https", "app.bind.example", "/login/confirm")
         token, = parse_qs(url.query)["token"]
         assert re.fullmatch("[0-9a-f]{64}", token)
         snapshot = (ROOT / "templates/snapshots/email/magic_link.txt").read_text()
         rendered = f'Subject: {message["Subject"]}\n\n{message["TextBody"]}'
-        assert rendered == snapshot.replace("example-magic-link-token-0001", token)
+        assert rendered == snapshot.replace("/login/magic?", "/login/confirm?").replace("example-magic-link-token-0001", token)
         return token
 
     assert call_api(port, "POST", REQUEST, {"email": EMAIL}, origin="https://elsewhere.example")[0] == 403
-    assert call_api(port, "POST", REQUEST, {"email": EMAIL}, content_type="text/plain")[0] == 403
+    assert call_api(port, "POST", REQUEST, {"email": EMAIL}, content_type="text/plain")[0] == 415
 
     status, headers, body = request("  Alex@acme.example  ")
     assert status == 202, (status, body)
@@ -184,7 +185,8 @@ def verify(port, provider, sql):
     assert token != nonce
 
     # The provider still waits on the test's gate while both response paths complete.
-    for email in (EMAIL, "missing@acme.example", "unverified@acme.example", f"{EMAIL},other@acme.example"):
+    assert request(f"{EMAIL},other@acme.example", cookie)[0] == 422
+    for email in (EMAIL, "missing@acme.example", "unverified@acme.example"):
         other_status, other_headers, other_body = request(email, cookie)
         assert (other_status, other_headers["set-cookie"], other_body) == (status, headers["set-cookie"], body)
     second_token = email_token()
@@ -206,10 +208,10 @@ def verify(port, provider, sql):
 
     assert call_api(port, "GET", f"{CONFIRM}?token={token}", cookie=cookie)[0] == 404
     status, _, body = confirm(token)
-    assert status == 400 and json.loads(body)["action"] == "request_new_link_in_this_browser"
+    assert status == 403 and json.loads(body)["error"]["code"] == "login_link_other_browser"
     status, _, wrong_browser = confirm(token, f"{cookie_name}={secrets.token_hex(32)}")
-    assert status == 400 and wrong_browser == body
-    assert confirm(token, f"{cookie}; {cookie}")[0] == 400
+    assert status == 403 and wrong_browser == body
+    assert confirm(token, f"{cookie}; {cookie}")[0] == 403
     assert call_api(port, "POST", CONFIRM, {"token": token}, cookie, origin="https://elsewhere.example")[0] == 403
     assert sql("-c", "SELECT count(*) FROM sessions") == "0"
     assert sql("-c", "SELECT count(*) FROM login_tokens") == "2"
@@ -222,12 +224,13 @@ def verify(port, provider, sql):
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
         replies = sorted(executor.map(concurrent_confirm, range(8)), key=lambda reply: reply[0])
-    assert [reply[0] for reply in replies] == [200] + [400] * 7, replies
+    assert [reply[0] for reply in replies] == [200] + [410] * 7, replies
+    assert json.loads(replies[0][2]) == {"return_to": "/acme/payments/logs?level=warn#latest"}
     session_cookie = replies[0][1]["set-cookie"].split(";", 1)[0]
     session_name, session_token = session_cookie.split("=", 1)
     assert session_name == "__Host-bind_session"
     assert sql("-c", "SELECT encode(token_hash, 'hex'), user_id FROM sessions") == f"{digest(session_token)}|{USER_ID}"
-    assert confirm(token, cookie)[0] == 400
+    assert confirm(token, cookie)[0] == 410
     print("PASS scanner GET, missing/wrong/duplicate nonce, cross-origin POST, one concurrent winner, and replay")
 
     sql("-c", "UPDATE fixture_session_failure SET fail = true")
@@ -244,7 +247,7 @@ def verify(port, provider, sql):
     sql("-c", """UPDATE login_tokens
         SET created_at = statement_timestamp() - interval '15 minutes',
             expires_at = statement_timestamp()""")
-    assert confirm(expired, cookie)[0] == 400
+    assert confirm(expired, cookie)[0] == 410
     assert sql("-c", "SELECT count(*) FROM sessions") == "2"
     status, _, body = call_api(port, "POST", "/prune")
     assert status == 200 and json.loads(body) == {"deleted": 1}
@@ -254,7 +257,7 @@ def verify(port, provider, sql):
     assert request(cookie=cookie)[0] == 202
     revoked = email_token()
     sql("-c", "UPDATE fixture_identities SET verified = false")
-    assert confirm(revoked, cookie)[0] == 400
+    assert confirm(revoked, cookie)[0] == 410
     assert sql("-c", "SELECT count(*) FROM sessions") == "2"
     print("PASS identity revalidation prevents issuance after address verification is revoked")
 
@@ -291,6 +294,12 @@ def main():
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait()
+            sql("-1", "-f", RETURN_TO.with_suffix(".down.sql"))
+            assert sql("-c", """
+                SELECT count(*) FROM information_schema.columns WHERE table_name = 'login_tokens' AND column_name = 'return_to'
+            """) == "0"
+            sql("-1", "-f", RETURN_TO.with_suffix(".up.sql"))
+            print("PASS return target migration down and up")
             sql("-1", "-f", TOKENS.with_suffix(".down.sql"))
             assert sql("-c", "SELECT to_regclass('public.login_tokens') IS NULL") == "t"
             sql("-1", "-f", TOKENS.with_suffix(".up.sql"))
