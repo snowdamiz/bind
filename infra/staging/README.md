@@ -44,7 +44,8 @@ Traffic flows:
 
 Before running `tofu plan` or `tofu apply`:
 
-1. **Tooling:** Install OpenTofu `>= 1.9.0, < 2.0.0` (required for `encrypted_metadata_alias` and `tofu init -backend=false` early-evaluation behavior with encrypted state).
+1. **Tooling & provider lockfile:** Install OpenTofu `>= 1.9.0, < 2.0.0` (required for `encrypted_metadata_alias` and `tofu init -backend=false` early-evaluation behavior with encrypted state).
+   - Committed `.terraform.lock.hcl` pins signed provider releases `ovh/ovh` `2.26.0` (signing key `F56D1A6CBDAAADA5`) and `cloudflare/cloudflare` `5.29.0` (signing key `C76001609EE3B136`), verified via `tofu providers lock` for platforms `darwin_arm64`, `darwin_amd64`, `linux_amd64`, and `linux_arm64`.
 2. **OVHcloud US account (`us.ovhcloud.com`):**
    - Two Rise servers ordered, delivered, and in state `ok` in the **same US site** (recommended: Vint Hill `vin`; Section 15 notes cross-site vRack between `vin` and `hil` is unverified).
    - Default payment method attached if letting OpenTofu create the free vRack via the order workflow (or create a free vRack in the OVHcloud console and set `existing_vrack_service_name = "pn-..."`).
@@ -52,7 +53,7 @@ Before running `tofu plan` or `tofu apply`:
 3. **Cloudflare account:**
    - Domain added as an active zone.
    - R2 enabled on the account.
-   - If the three staging R2 buckets were already created in T0.4.1, keep `manage_r2_buckets = true` and import them before `apply` (see [Importing existing T0.4.1 resources](#importing-existing-t041-resources)).
+   - If the three staging R2 buckets were already created in T0.4.1, keep `manage_r2_buckets = true`, import them before `apply`, and audit their lifecycle rules (see [Importing existing T0.4.1 resources](#importing-existing-t041-resources)).
 4. **One-time manual Cloudflare dashboard toggle for gRPC:**
    - Section 15 requires gRPC over port 443 with TLS and HTTP/2 ALPN for OTLP/gRPC (`ingest.<staging_domain>`).
    - Cloudflare's OpenAPI specification and `cloudflare/cloudflare` v5 `cloudflare_zone_setting` do **not** expose a `grpc` `setting_id`. Enable **Network → gRPC** once in the Cloudflare dashboard for the staging zone.
@@ -171,7 +172,14 @@ Fields on each `staging_servers` entry (`app`, `data`):
 | `manage_r2_buckets` | No | `true` | Manages `<prefix>-segments`, `<prefix>-backups`, `<prefix>-exports` in `us` jurisdiction |
 | `r2_bucket_prefix` | No | `"bind-staging"` | 3–45 lowercase alphanumeric/hyphen chars |
 | `r2_location_hint` | No | `"enam"` | `"enam"` (US East / Vint Hill), `"wnam"` (US West / Hillsboro), or `null`; `jurisdiction` is always `"us"` |
-| `r2_abort_incomplete_multipart_days` | No | `7` | Multipart abort rule on `backups` and `exports` only (`segments` intentionally has **no** lifecycle rule per §6 & §15) |
+
+---
+
+## R2 jurisdiction and object lifecycle policy
+
+- **`us` jurisdiction is mandatory:** `r2.tf` fixes `jurisdiction = "us"` on all three `cloudflare_r2_bucket` resources (`segments`, `backups`, `exports`) per Sections 6, 14, and 15 ([Cloudflare R2 `us` jurisdiction](https://developers.cloudflare.com/changelog/post/2026-08-17-r2-us-jurisdiction/)).
+- **No `cloudflare_r2_bucket_lifecycle` resource in OpenTofu:** Newly created R2 buckets already ship with Cloudflare's documented default 7-day abort rule for incomplete multipart uploads ([R2 object lifecycles](https://developers.cloudflare.com/r2/buckets/object-lifecycles/)), and `cloudflare/cloudflare` `5.29.0` rejects `jurisdiction = "us"` on `cloudflare_r2_bucket_lifecycle` (`default`/`eu`/`fedramp` only).
+- **`segments` MUST have no object-expiration rules:** Per Sections 6 and 15, only the loader janitor deletes segment objects 7 days after load completion so unloaded or quarantined segments can never expire prematurely. Because OpenTofu does not manage bucket lifecycle configurations here, this invariant is checked both when importing pre-existing T0.4.1 buckets and as part of staging host acceptance (below).
 
 ---
 
@@ -248,6 +256,10 @@ tofu import 'cloudflare_ruleset.waf_custom[0]'  'zones/<ZONE_ID>/<RULESET_ID>'
 tofu import 'cloudflare_ruleset.rate_limits[0]' 'zones/<ZONE_ID>/<RULESET_ID>'
 ```
 
+**Mandatory check for imported R2 buckets:** Immediately after importing pre-existing T0.4.1 buckets (because OpenTofu does not reconcile `cloudflare_r2_bucket_lifecycle`), inspect the lifecycle configuration of all three buckets in the `us` jurisdiction via the Cloudflare dashboard or R2 API (`cf-r2-jurisdiction: us`):
+- Confirm `<PREFIX>-segments` has **no object-expiration (`deleteObjectsTransition`) rules** (remove any expiration rule before enabling ingest).
+- Confirm `<PREFIX>-backups` and `<PREFIX>-exports` still have the default 7-day incomplete multipart upload abort rule (`abortMultipartUploadsTransition`) and no unintended object-expiration rules.
+
 ---
 
 ## Workflow and T0.4.2 verification check
@@ -278,7 +290,7 @@ tofu plan -detailed-exitcode
 
 ---
 
-## Handoff to T0.4.3 (Ansible host configuration)
+## Handoff to T0.4.3 (Ansible host configuration) and host acceptance
 
 After `tofu apply`, export the structured handoff payload for Ansible:
 
@@ -293,5 +305,19 @@ tofu output -json ansible_handoff > ../ansible/inventories/staging.tofu.json
 - `cloudflare_ipv4_cidrs` and `cloudflare_ipv6_cidrs` (for stateful host `nftables` allowing only Cloudflare on port 443)
 - `r2_us_s3_endpoint` and `r2_buckets` (`segments`, `backups`, `exports`)
 - `public_hostnames` (`ingest`, `api`, `app`, `admin`, `status`)
+
+**Host acceptance check for R2 `segments` lifecycle safety:** Before declaring staging ready for ingest, host acceptance MUST verify that `<prefix>-segments` exists in the `us` jurisdiction and has **no object-expiration (`deleteObjectsTransition`) lifecycle rules** enabled (fail acceptance if any object-expiration rule is found):
+
+```bash
+# Read-only check against the Cloudflare R2 lifecycle API (requires Account R2 Read token)
+curl -fsS \
+  -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+  -H "cf-r2-jurisdiction: us" \
+  "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/r2/buckets/${R2_SEGMENTS_BUCKET}/lifecycle" \
+  | jq -e '
+      .success == true and
+      ([(.result.rules // [])[] | select(.enabled != false and .deleteObjectsTransition != null)] | length == 0)
+    '
+```
 
 Once T0.4.3 confirms WireGuard admin access works on both `app` and `data`, remove any temporary `bootstrap_ssh_cidrs` entry (set back to `[]`) and re-run `tofu apply` + `tofu plan -detailed-exitcode`.

@@ -244,8 +244,8 @@ variable "edge_firewall_restrict_https_to_cloudflare_ipv4" {
     When true, all 15 Cloudflare IPv4 CIDRs are written directly to the OVH Edge Network Firewall (consuming 15 of the 20
     rule slots per IP; requires reducing DNS/NTP/ICMP/admin/bootstrap rules so total non-deny rules <= 19).
   EOT
-  type    = bool
-  default = false
+  type        = bool
+  default     = false
 }
 
 variable "cloudflare_ipv4_cidrs" {
@@ -460,16 +460,5 @@ variable "r2_location_hint" {
   validation {
     condition     = var.r2_location_hint == null || contains(["enam", "wnam"], var.r2_location_hint)
     error_message = "r2_location_hint must be null, \"enam\", or \"wnam\"."
-  }
-}
-
-variable "r2_abort_incomplete_multipart_days" {
-  description = "Days after which incomplete multipart uploads are aborted on the backups and exports buckets. The segments bucket intentionally has NO lifecycle rule (Sections 6 and 15)."
-  type        = number
-  default     = 7
-
-  validation {
-    condition     = var.r2_abort_incomplete_multipart_days >= 1 && var.r2_abort_incomplete_multipart_days <= 30
-    error_message = "r2_abort_incomplete_multipart_days must be between 1 and 30 days."
   }
 }

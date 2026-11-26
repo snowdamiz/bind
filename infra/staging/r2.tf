@@ -1,10 +1,21 @@
-# Three Cloudflare R2 buckets in the guaranteed `us` jurisdiction (Sections 6, 14, 15).
+# Three Cloudflare R2 buckets in the guaranteed `us` jurisdiction (Sections 6, 14, 15;
+# https://developers.cloudflare.com/changelog/post/2026-08-17-r2-us-jurisdiction/).
 #
-#   - segments: durable grouped-flush ingest buffer. Intentionally has NO lifecycle
-#               expiration rule so unloaded or quarantined segments can never expire
+#   - segments: durable grouped-flush ingest buffer. MUST have NO object-expiration
+#               lifecycle rule so unloaded or quarantined segments can never expire
 #               before the loader janitor deletes them 7 days after load completion.
 #   - backups:  ClickHouse backups, pgBackRest WAL/backups, and compliance evidence.
 #   - exports:  subject data exports and paid long-retention Parquet archive.
+#
+# No `cloudflare_r2_bucket_lifecycle` resource is declared here:
+#   1. R2 applies a documented default 7-day abort rule for incomplete multipart uploads
+#      on new buckets (https://developers.cloudflare.com/r2/buckets/object-lifecycles/),
+#      so managing a 7-day abort rule in OpenTofu is redundant.
+#   2. `cloudflare/cloudflare` v5.29.0 rejects `jurisdiction = "us"` on
+#      `cloudflare_r2_bucket_lifecycle` (its schema only allows default/eu/fedramp).
+#   3. Imported T0.4.1 buckets and staging host acceptance must still verify lifecycle
+#      rules out-of-band, specifically enforcing that `segments` has no object-expiration
+#      rules (see README.md).
 
 resource "cloudflare_r2_bucket" "staging" {
   for_each = var.manage_r2_buckets ? local.r2_bucket_names : {}
@@ -21,33 +32,4 @@ resource "cloudflare_r2_bucket" "staging" {
     # changes prevents forced bucket replacement when importing buckets created in T0.4.1.
     ignore_changes = [location]
   }
-}
-
-# Abort orphaned multipart uploads on backups and exports only; never attach a lifecycle
-# configuration to segments (Sections 6 and 15).
-resource "cloudflare_r2_bucket_lifecycle" "abort_incomplete_multipart" {
-  for_each = var.manage_r2_buckets ? {
-    backups = local.r2_bucket_names.backups
-    exports = local.r2_bucket_names.exports
-  } : {}
-
-  account_id   = var.cloudflare_account_id
-  bucket_name  = cloudflare_r2_bucket.staging[each.key].name
-  jurisdiction = "us"
-
-  rules = [
-    {
-      id      = "abort-incomplete-multipart-uploads"
-      enabled = true
-      conditions = {
-        prefix = ""
-      }
-      abort_multipart_uploads_transition = {
-        condition = {
-          type    = "Age"
-          max_age = var.r2_abort_incomplete_multipart_days * 86400
-        }
-      }
-    }
-  ]
 }
