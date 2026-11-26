@@ -6,6 +6,7 @@ T2.3.2 passed on PostgreSQL 17.11 with Mesh `61f423a8a32eff8ab929df84c10411b17e5
 - A sweep admitted two records after the first was 60 seconds old. A cluster with one record stayed unqueued. The `bind_loader` and `bind_worker` sessions used project RLS, and the jobs used separate project namespaces.
 - A deferred PostgreSQL trigger rejected the commit after Jobs wrote its row and receipt. PostgreSQL rolled back the observation, cap charge, job, and receipt. The retry enqueued once. Later replay still skipped enqueue after the job and receipt were pruned.
 - Competing services shared the rolling caps of 60 jobs per hour and 500 per 24 hours. Admission resumed when the earlier charges aged out. The paired migration rolled back and reapplied on the disposable database.
+- The variable-width upgrade recovered patterns produced by the earlier binary, kept their signatures and replay receipts through database restart, and matched a different token count to the same cluster. The query returned two candidates from a service with 4,096 unrelated clusters and used both route indexes.
 
 ## Reproduce the checks
 
