@@ -1,0 +1,6 @@
+[package]
+name = "mesh-archive-tests"
+version = "0.1.0"
+
+[dependencies]
+mesh-archive = { path = ".." }

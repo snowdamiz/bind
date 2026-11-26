@@ -1,0 +1,13 @@
+[package]
+name = "mesh-archive"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+tar = { version = "0.4.46", default-features = false }
+tempfile = "3.27.0"
+zlib-rs = { version = "0.6.9", default-features = false, features = ["c-allocator"] }
