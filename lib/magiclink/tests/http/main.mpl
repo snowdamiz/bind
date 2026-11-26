@@ -1,11 +1,12 @@
 from MagicLink import (
   MagicLinkConfig,
+  MagicLinkUse,
   VerifiedAddress,
   consume_magic_link,
   new_browser_nonce,
   prune_expired_magic_links
 )
-from MagicLinkRoutes import register_magic_link_routes
+from MagicLinkRoutes import MagicLinkAdmission, MagicLinkConfirmation, ConfirmedMagicLink, register_magic_link_routes
 from Postmark import Postmark
 
 fn issue_fixture_session(conn :: borrow PgConn, user_id :: String) -> Result<String, String> do
@@ -36,21 +37,23 @@ end
 
 fn confirm_fixture(pool :: PoolHandle,
   token :: String,
-  nonce :: String) -> Result<Option<String>, String> do
+  nonce :: Option<String>) -> Result<MagicLinkConfirmation, String> do
   Repo.transaction(pool,
     fn(conn :: borrow PgConn) do
       case consume_magic_link(conn, token, nonce)? do
-        Some(address) ->
+        MagicLinkUse.MagicLinkUsed(used) ->
+          let address = used.address
           let rows = Pg.query(conn,
             "SELECT 1 FROM fixture_identities WHERE email = $1 AND user_id = $2::uuid AND verified FOR SHARE",
             [address.email, address.user_id])?
           case rows do
-            [] -> Ok(None)
+            [] -> Ok(MagicLinkConfirmation.EmailExpired)
             _ ->
               let cookie = issue_fixture_session(conn, address.user_id)?
-              Ok(Some(cookie))
+              Ok(MagicLinkConfirmation.EmailSignedIn(ConfirmedMagicLink { set_cookie: cookie, return_to: used.return_to }))
           end
-        None -> Ok(None)
+        MagicLinkUse.MagicLinkExpired -> Ok(MagicLinkConfirmation.EmailExpired)
+        MagicLinkUse.MagicLinkOtherBrowser -> Ok(MagicLinkConfirmation.EmailOtherBrowser)
       end
     end)
 end
@@ -69,7 +72,8 @@ fn run() -> Result<Unit, String> do
     }
   }
   let resolve = fn(email :: String) -> resolve_verified_fixture(pool, email) end
-  let confirm = fn(token :: String, nonce :: String) -> confirm_fixture(pool, token, nonce) end
+  let admit = fn(_request :: Request, _email :: String) -> Ok(MagicLinkAdmission.DeliverMagicLink) end
+  let confirm = fn(_request :: Request, token :: String, nonce :: Option<String>) -> confirm_fixture(pool, token, nonce) end
   let prune = fn(_request :: Request) do
     case prune_expired_magic_links(pool) do
       Ok(count) -> HTTP.response(200, json { deleted: count })
@@ -78,7 +82,7 @@ fn run() -> Result<Unit, String> do
   end
   let health = fn(_request :: Request) -> HTTP.response(200, "ready") end
   Process.install_shutdown_signals()
-  register_magic_link_routes(HTTP.router(), config, resolve, confirm)
+  register_magic_link_routes(HTTP.router(), config, resolve, admit, confirm)
     |> HTTP.on_get("/healthz", health)
     |> HTTP.on_post("/prune", prune)
     |> HTTP.serve(Env.get_int("MAGICLINK_TEST_PORT", 0))
