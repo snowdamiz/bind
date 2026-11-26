@@ -1,0 +1,10 @@
+[package]
+name = "bind-loadfinish-db-test"
+version = "0.1.0"
+
+[dependencies]
+bind-loadfinish = { path = "../../../../../lib/loadfinish" }
+bind-loadmeta = { path = "../../../../../lib/loadmeta" }
+bind-loadplan = { path = "../../../../../lib/loadplan" }
+bind-record = { path = "../../../../../lib/record" }
+bind-segment = { path = "../../../../../lib/segment" }
