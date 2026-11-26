@@ -7,7 +7,7 @@ from contextlib import contextmanager
 import gzip
 import importlib.util
 from hashlib import sha256
-from http.client import HTTPConnection
+from http.client import HTTPConnection, RemoteDisconnected
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -359,6 +359,184 @@ def check_gateway(port, app, seen, allow, registered, actions, attempted, stored
     print("PASS 30-second heartbeat, SIGTERM drain and close trailers, contiguous immutable slots")
 
 
+def check_otlp(port, actions, attempted, stored, sql, args):
+    url = f"http://127.0.0.1:{port}/otlp/v1/logs"
+    protobuf = "application/x-protobuf"
+    fixtures = ROOT / "native/mesh-codec/tests/fixtures"
+
+    def send(body, expected, *, key=ingest.SERVER_KEY, media="application/json", encoding=None):
+        headers = {"Content-Type": media}
+        if key is not None:
+            headers["Authorization"] = f"Bearer {key}"
+        if encoding:
+            headers["Content-Encoding"] = encoding
+        if isinstance(body, dict):
+            body = json.dumps(body, separators=(",", ":")).encode()
+        reply = exchange(f"127.0.0.1:{port}", "POST", "/otlp/v1/logs", body, headers)
+        status, headers, content = reply
+        headers = {name.lower(): value for name, value in headers}
+        assert status == expected, reply
+        assert headers["content-type"] == (protobuf if protobuf in media else "application/json"), reply
+        return headers, content
+
+    def attribute(key, value):
+        return {"key": key, "value": {"stringValue": value}}
+
+    def resource(records, service="mobile", release="1.2.3"):
+        return {
+            "resource": {"attributes": [
+                attribute("service.name", service),
+                attribute("deployment.environment.name", "production"),
+                attribute("service.version", release),
+                attribute("password", "opaque-resource-secret"),
+            ]},
+            "scopeLogs": [{"scope": {"attributes": [attribute("cookie", "opaque-scope-cookie")]},
+                           "logRecords": records}],
+        }
+
+    ingest.until(time.monotonic() + 10, lambda: ingest.request(port, {}, key="unknown")[0] == 401)
+    headers, body = send(b"\x0a", 401, key="unknown", media=protobuf)
+    assert headers["www-authenticate"] == "Bearer" and body == b"\x12\x0cunauthorized"
+    send(b"\x0a", 401, key=None, media=protobuf)
+    assert send(b"", 200, media=protobuf)[1] == b""
+    assert json.loads(send({}, 200)[1]) == {}
+    assert not attempted
+
+    send(b"\x0a\x02\x0a", 400, media=protobuf)
+    send(b'{"resourceLogs":[{"scopeLogs":[{"logRecords":[false]}]}]}', 400)
+    send(b'{"resourceLogs":{}}', 400)
+    send(b"\xff", 400)
+    send(b"not gzip", 400, encoding="gzip", media=protobuf)
+    send(b"{}", 415, encoding="br")
+    send(b"{}", 415, media="text/plain")
+    # Mesh 61f423a8 closes oversized HTTP frames before it can route them.
+    oversized = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        oversized.request("POST", "/otlp/v1/logs", headers={"Content-Length": "1048577"})
+        try:
+            oversized.getresponse()
+        except RemoteDisconnected:
+            pass
+        else:
+            raise AssertionError("the pinned HTTP reader accepted an oversized frame")
+    finally:
+        oversized.close()
+    send(b"x" * 262_145, 413, encoding="gzip", media=protobuf)
+    send(gzip.compress(b" " * 1_048_577), 413, encoding="gzip")
+    send({"resourceLogs": [{}] * 4097}, 413)
+    send({"resourceLogs": [resource([{}] * 4097)]}, 413)
+    large_resource = resource([{}] * 200)
+    large_resource["resource"]["attributes"].append(attribute("data", "a" * 48_000))
+    send({"resourceLogs": [large_resource]}, 413)
+    send({"resourceLogs": [resource([{}], service="other")]}, 400, key=ingest.PUBLIC_KEY)
+    assert not attempted
+    print("PASS OTLP authentication, empty exports, malformed inputs and all ingress limits")
+
+    send((fixtures / "otlp-logs.pb").read_bytes(), 200, media=protobuf)
+    send(gzip.compress((fixtures / "otlp-events.pb").read_bytes()), 200, media=protobuf, encoding="gzip")
+    partial = bytes.fromhex("0a081206120210191200")
+    _, response = send(partial, 200, media=protobuf)
+    assert response[0] == 10 and response[1] == len(response) - 2
+    assert response[2:5] == bytes([8, 1, 18])
+    assert len(response[6:]) == response[5] and response[6:].startswith(b"Some log records")
+
+    record = {
+        "projectId": 1,
+        "timeUnixNano": "1544712660300000123",
+        "traceId": "5B8EFFF798038103D269B633813FC60C",
+        "spanId": "EEE19B7EC3C1B174",
+        "body": {"kvlistValue": {"values": [
+            attribute("message", "json fixture@example.com"),
+            attribute("token", "opaque-body-token"),
+        ]}},
+        "attributes": [attribute("code.file.path", "sample.js"),
+                       {"key": "code.line.number", "value": {"intValue": "42"}},
+                       {"key": "details", "value": {"kvlistValue": {"values": [
+                           attribute("secret", "opaque-attribute-secret"),
+                       ]}}}],
+    }
+    mixed = {"resourceLogs": [
+        resource([record, {"severityNumber": 25}, {"timeUnixNano": "18446744073709551615"},
+                  {"body": {"stringValue": "a" * 66_000}}]),
+        resource([{}], service="other"),
+        resource([{}], release="fixture@example.com"),
+    ]}
+    release = Event()
+    actions[0] = [release]
+    first = len(attempted)
+    before = len(stored)
+    compressed = gzip.compress(json.dumps(mixed).encode())
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        pending = worker.submit(send, compressed, 200, key=ingest.PUBLIC_KEY, encoding="gzip",
+                                media="Application/JSON; charset=UTF-8")
+        try:
+            ingest.until(time.monotonic() + 5, lambda: len(attempted) > first or pending.done())
+            if pending.done():
+                pending.result()
+            assert len(stored) == before and not pending.done(), "OTLP replied before its PUT"
+        finally:
+            release.set()
+        _, response = pending.result()
+    assert json.loads(response)["partialSuccess"]["rejectedLogRecords"] == "5"
+    [(_, rows, trailer)] = groups(stored, before, 0)
+    [row] = rows
+    assert row["project_id"] == 2 and row["service"] == "mobile" and row["env"] == "production"
+    assert row["release"] == "1.2.3" and row["ts"] == 1544712660300000123
+    assert row["trace_id"] == "5b8efff798038103d269b633813fc60c" and row["span_id"] == "eee19b7ec3c1b174"
+    assert row["callsite"] == {"file": "sample.js", "line": 42}
+    assert row["body"] == {"message": "json <email>", "token": "<secret:kv_secret>"}
+    rendered = json.dumps(row)
+    for secret in ("opaque-resource-secret", "opaque-scope-cookie", "opaque-attribute-secret"):
+        assert secret not in rendered, row
+    assert trailer["rows"] == 1 and trailer["batches"][0]["project_id"] == 2
+    canonical = [row for _, rows, _ in groups(stored, 0, 1) for row in rows]
+    assert len(canonical) == 3 and canonical[0]["body"] == "Example log record"
+    assert canonical[0]["trace_id"] == "5b8efff798038103d269b633813fc60c"
+    assert all(row["project_id"] == 1 for row in canonical)
+    print("PASS OTLP native canonical protobuf, binary and JSON partial success, tenant scope and redaction before PUT")
+
+    actions[1] = ["drop", "drop"]
+    first = len(stored)
+    headers, detail = send(partial, 503, media=protobuf)
+    assert headers["retry-after"] == "5" and detail == b"\x12\x0bunavailable"
+    assert len(stored) == first
+    print("PASS OTLP storage outage returns retryable Status without partial success")
+
+    def check_exporter(command, endpoint, expected):
+        first = len(stored)
+        env = {**os.environ, "BIND_OTLP_URL": endpoint, "BIND_OTLP_TEST_KEY": ingest.SERVER_KEY}
+        if args.node_modules:
+            env["NODE_PATH"] = str(args.node_modules.resolve())
+        subprocess.run(command, check=True, env=env, timeout=25)
+        rows = [row for _, rows, _ in groups(stored, first, 1) for row in rows]
+        assert [(row["service"], row["body"], row["callsite"]["file"], row["callsite"]["line"])
+                for row in rows] == expected, rows
+        assert all(row["project_id"] == 1 and row["env"] == "integration" for row in rows), rows
+
+    if args.node_modules:
+        check_exporter(["node", GATEWAY / "tests/otlp-node/export.cjs"], url, [
+            ("otlp-node", "node json exporter <email>", "fixture.cjs", 22),
+            ("otlp-node", "node protobuf exporter <email>", "fixture.cjs", 22),
+        ])
+        print("PASS official Node gzip JSON and protobuf exporters persisted logs through a buffered HTTP hop")
+    if args.swift_exporter:
+        check_exporter([args.swift_exporter.resolve()], url, [
+            ("otlp-swift", "swift exporter <email>", "fixture.swift", 12),
+        ])
+        print("PASS official Swift gzip protobuf exporter persisted a log directly to the gateway")
+
+    sql("-c", "UPDATE public.ingest_keys SET revoked_at = now() WHERE key_id = 'server01'")
+
+    def revoked():
+        status, _, _ = exchange(f"127.0.0.1:{port}", "POST", "/otlp/v1/logs", b"{}", {
+            "Authorization": f"Bearer {ingest.SERVER_KEY}", "Content-Type": "application/json",
+        })
+        return status == 401
+
+    ingest.until(time.monotonic() + 8, revoked)
+    print("PASS OTLP rejects the revoked key after the production snapshot refresh")
+
+
 def check_real_registrar(binary, loader, env, directory, target, sql):
     migrations = ROOT / "db/migrations/postgres"
     sql("-f", migrations / "20261126200502_loader_metadata.up.sql")
@@ -393,9 +571,15 @@ def check_real_registrar(binary, loader, env, directory, target, sql):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("gateway", type=Path, help="path to a built services/gateway executable")
+    parser.add_argument("--minio", type=Path, help="use a local MinIO binary instead of Docker")
+    parser.add_argument("--otlp", action="store_true", help="exercise the OTLP HTTP routes")
+    parser.add_argument("--node-modules", type=Path, help="OpenTelemetry Node exporter dependency directory")
+    parser.add_argument("--swift-exporter", type=Path, help="path to the built Swift ExportLogs executable")
     parser.add_argument("--loader", type=Path, help="also check the real loader registration binary")
     parser.add_argument("--minio", type=Path, help="local MinIO executable instead of the pinned Docker image")
     args = parser.parse_args()
+    if not args.otlp and (args.node_modules or args.swift_exporter):
+        parser.error("exporter options require --otlp")
     binary = args.gateway.resolve()
     with tempfile.TemporaryDirectory(prefix="bind-gateway-") as tmp:
         directory = Path(tmp)
@@ -403,6 +587,7 @@ def main():
         env = {"PATH": os.environ["PATH"], "HTTP_PORT": str(gateway_port)}
         with launch(binary, env, directory):
             ingest.assert_status(ingest.request(gateway_port, ingest.payload()), 404)
+            assert exchange(f"127.0.0.1:{gateway_port}", "POST", "/otlp/v1/logs", b"{}")[0] == 404
         print("PASS health-only default")
 
         start_pg, stop_pg, sql = ingest.pg_setup(directory / "pg", pg_port, directory)
@@ -429,7 +614,11 @@ def main():
                             "BIND_R2_SECRET_ACCESS_KEY": secret,
                         })
                         with launch(binary, env, directory) as app:
-                            check_gateway(gateway_port, app, seen, allow, registered, actions, attempted, stored, sql)
+                            if args.otlp:
+                                allow.set()
+                                check_otlp(gateway_port, actions, attempted, stored, sql, args)
+                            else:
+                                check_gateway(gateway_port, app, seen, allow, registered, actions, attempted, stored, sql)
                         assert_in_store(aws, directory, stored)
                         assert exchange(target, "GET", f"/{fence.BUCKET}/{stored[0][0]}")[0] == 403
                         failed_keys = {key for key, *_ in attempted} - {key for key, *_ in stored}

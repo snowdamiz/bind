@@ -10,8 +10,18 @@ meshc build services/gateway --output .build/gateway
 ```
 
 The gateway serves `GET /healthz`. With all ingest settings present, it also
-serves `POST /v1/batch` using the PostgreSQL key snapshot and the grouped
-object-store sink.
+serves `POST /v1/batch` and `POST /otlp/v1/logs` using the PostgreSQL key snapshot
+and grouped object-store sink.
+
+OTLP accepts `application/x-protobuf` and `application/json`, with optional
+`Content-Encoding: gzip`. Send the ingest key as an Authorization bearer
+token. The key supplies the project and may restrict the environment and
+service. The gateway allocates a batch UUID for each nonempty OTLP export it
+persists. A successful response uses the request's OTLP encoding. If the
+gateway accepts only some records, the response counts the rejected records
+in `partial_success` (JSON `partialSuccess`) after the accepted records are
+durable. If it rejects every record, it returns 400. Empty exports return
+200 without writing a segment.
 
 | Setting | Value |
 | --- | --- |
@@ -60,5 +70,25 @@ registration fixture uses the loader's HTTP contract and its forwarding
 proxy can hold writes, lose responses or drop requests before committing.
 
 Pass `--loader /path/to/loader` to also check registration against the real
-loader service and its PostgreSQL metadata. Pass `--minio /path/to/minio`
-to use a local MinIO binary in place of the pinned Docker image.
+loader service and its PostgreSQL metadata.
+
+Run the OTLP checks with `--otlp`. To include both official exporters, install
+the pinned Node dependencies and build the Swift fixture.
+
+```sh
+mkdir -p .build/otlp-node
+cp services/gateway/tests/otlp-node/package*.json .build/otlp-node/
+npm ci --prefix .build/otlp-node
+swift build --package-path services/gateway/tests/otlp-swift \
+  --scratch-path "$PWD/.build/otlp-swift/build"
+python3 -B services/gateway/tests/run.py .build/gateway --otlp \
+  --node-modules .build/otlp-node/node_modules \
+  --swift-exporter .build/otlp-swift/build/debug/ExportLogs
+```
+
+The Node exporters send chunked HTTP requests. The test fixture buffers and
+forwards their original gzip bytes with the Content-Length header required by
+the pinned Mesh HTTP reader. The repository's Envoy configuration has a
+request buffer for the same requirement. The Swift exporter contacts the
+gateway directly. Pass `--minio /path/to/minio` to use a local MinIO binary
+for storage.

@@ -22,6 +22,13 @@ fn scrub_text(text :: String, field :: String, policy :: Policy) -> String!Strin
   scrub_scalar(text, field, false, policy)
 end
 
+pub fn scope_matches(restriction :: Option<String>, value :: String) -> Bool do
+  case restriction do
+    None -> true
+    Some(allowed) -> allowed == value
+  end
+end
+
 pub fn checked_identity(value :: String, policy :: Policy) -> Unit!String do
   let scrubbed = scrub_text(value, "", policy)?
   if scrubbed == value do

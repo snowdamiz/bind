@@ -1,7 +1,12 @@
-from Bindings.Codec import gzip_decode
+from Bindings.Codec import (
+  gzip_decode,
+  otlp_decode_logs,
+  otlp_decode_json_logs,
+  otlp_protobuf_response
+)
 from GatewayBatch import start_grouped_sink, stop_grouped_sink
 from Health import serve_health
-from Ingest import register_batch_route
+from Ingest import OtlpCodecs, register_batch_route, register_otlp_route
 from ObjectStore import open_store, close_store
 from PgKeySnapshot import start_pg_key_snapshot
 from StreamRegistrar import http_registrar
@@ -92,7 +97,13 @@ fn serve_ingest(config :: IngestConfig) -> Unit!String do
     "/healthz",
     fn _ -> HTTP.response(200, json { status: "ok", name: "gateway" }) end)
   let keys = start_pg_key_snapshot(config.pg_url)
-  HTTP.serve(register_batch_route(router, keys, sink, gzip_decode), port)
+  let router = register_batch_route(router, keys, sink, gzip_decode)
+  let otlp = OtlpCodecs {
+    protobuf: otlp_decode_logs,
+    json_logs: otlp_decode_json_logs,
+    protobuf_response: otlp_protobuf_response
+  }
+  HTTP.serve(register_otlp_route(router, keys, sink, gzip_decode, otlp), port)
   let closed = stop_grouped_sink(sink)
   close_store(store)
   if !Process.shutdown_requested() do
