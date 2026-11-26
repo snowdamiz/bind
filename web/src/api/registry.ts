@@ -104,7 +104,12 @@ const TemplateAnswer = v.object({
     v.object({ ...WireTemplate.entries, samples: v.pipe(v.array(v.string()), v.maxLength(MAX_SAMPLES, `must hold at most ${MAX_SAMPLES} samples`)) }),
     v.rawTransform(({ dataset, addIssue, NEVER }): TemplateDetail => {
       const template = toTemplate(dataset.value, addIssue);
-      return template ? { ...template, samples: dataset.value.samples } : NEVER;
+      if (!template) return NEVER;
+      if (template.activity.kind === "never_seen" && dataset.value.samples.length > 0) {
+        addIssue({ message: `${template.id}: a template with no records must have no samples` });
+        return NEVER;
+      }
+      return { ...template, samples: dataset.value.samples };
     }),
   ),
 });

@@ -29,8 +29,8 @@ export function RegistryPage() {
         <h1 id="registry-title">Registry</h1>
         <p class={styles.lead}>Each template is one logging statement: its shape, how many records matched it, and sample lines.</p>
       </header>
-      <Show when={attempt()} keyed>
-        {(_attempt) => (
+      <Show when={`${project().id}:${attempt()}`} keyed>
+        {(_key) => (
           <Errored fallback={(error) => <LoadFailure error={error()} onRetry={() => setAttempt((value) => value + 1)} />}>
             <Loading fallback={<div class={styles.center}><Spinner label="Loading templates" /></div>}>
               <TemplateList project={project()} />

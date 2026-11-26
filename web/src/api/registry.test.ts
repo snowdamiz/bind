@@ -113,9 +113,13 @@ describe("fetchTemplate", () => {
     await expect(fetchTemplate("1", id("tpl_X"))).rejects.toMatchObject({ reason: { kind: "status", status: 404, code: null } });
   });
 
-  it("refuses more than 20 samples, a broken template, or another template's answer", async () => {
+  it("refuses more than 20 samples, samples on a never-seen template, a broken template, or another template's answer", async () => {
     answer(200, { template: { ...active, samples: Array.from({ length: 21 }, (_, i) => `line ${i}`) } });
     await expect(fetchTemplate("1", id("tpl_01JD8Q2M4K"))).rejects.toMatchObject({ reason: { kind: "contract" } });
+    answer(200, { template: { ...dormant, samples: ["refund started"] } });
+    await expect(fetchTemplate("1", id("tpl_01JD8Q2M4L"))).rejects.toMatchObject({
+      reason: { kind: "contract", detail: expect.stringContaining("no samples") },
+    });
     answer(200, { template: { ...active, event_type: null, samples: [] } });
     await expect(fetchTemplate("1", id("tpl_01JD8Q2M4K"))).rejects.toMatchObject({ reason: { kind: "contract" } });
     answer(200, { template: { ...dormant, samples: [] } });

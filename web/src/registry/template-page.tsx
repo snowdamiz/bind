@@ -38,8 +38,8 @@ export function TemplatePage() {
       </nav>
       <Show when={id()} keyed fallback={<NotFound raw={params.template ?? ""} project={project()} listHref={listHref()} />}>
         {(templateId) => (
-          <Show when={attempt()} keyed>
-            {(_attempt) => (
+          <Show when={`${project().id}:${templateId}:${attempt()}`} keyed>
+            {(_key) => (
               <Errored fallback={(error) => <LoadFailure error={error()} onRetry={() => setAttempt((value) => value + 1)} />}>
                 <Loading fallback={<div class={styles.center}><Spinner label="Loading the template" /></div>}>
                   <TemplateBody project={project()} id={templateId} listHref={listHref()} />
