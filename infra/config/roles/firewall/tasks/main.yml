@@ -1,0 +1,23 @@
+---
+- name: Ensure nftables package is installed
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Render and validate host nftables ruleset
+  ansible.builtin.template:
+    src: nftables.conf.j2
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: "0600"
+    validate: "/usr/sbin/nft -c -f %s"
+  notify: Reload nftables
+
+- name: Enable and start nftables service
+  ansible.builtin.systemd_service:
+    name: nftables
+    enabled: true
+    state: started

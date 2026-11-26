@@ -1,0 +1,56 @@
+# Managed by Ansible (Bind PostgreSQL 18 configuration, sections 14 and 15)
+data_directory = '{{ postgres_data_dir }}'
+listen_addresses = '127.0.0.1,{{ vrack_ip }}'
+port = {{ bind_postgres_port }}
+
+# Connection budget (section 15: 200 total; alert fires at 140)
+max_connections = {{ postgres_max_connections }}
+superuser_reserved_connections = 5
+
+# TLS required on vRack (section 14: Mesh Postgres driver always verifies TLS)
+ssl = on
+ssl_min_protocol_version = 'TLSv1.2'
+ssl_ca_file = '{{ tls_ca_cert }}'
+ssl_cert_file = '{{ tls_host_cert }}'
+ssl_key_file = '{{ tls_host_key }}'
+password_encryption = 'scram-sha-256'
+
+# Server-enforced timeouts (section 15: Mesh driver has no client statement timeout)
+idle_in_transaction_session_timeout = '{{ postgres_idle_in_transaction_session_timeout }}'
+lock_timeout = '5s'
+
+# Memory sizing
+shared_buffers = '{{ postgres_shared_buffers }}'
+effective_cache_size = '{{ postgres_effective_cache_size }}'
+work_mem = '{{ postgres_work_mem }}'
+maintenance_work_mem = '{{ postgres_maintenance_work_mem }}'
+random_page_cost = 1.1
+effective_io_concurrency = 200
+
+# Replication & WAL archiving (pgBackRest continuous WAL archive)
+wal_level = replica
+max_wal_senders = 10
+max_replication_slots = 10
+wal_compression = zstd
+{% if postgres_pgbackrest_enabled | bool %}
+archive_mode = on
+archive_command = 'pgbackrest --stanza={{ postgres_pgbackrest_stanza }} archive-push %p'
+{% else %}
+archive_mode = off
+{% endif %}
+
+# Aggressive autovacuum defaults for durable job queue churn (section 15)
+autovacuum = on
+autovacuum_max_workers = 4
+autovacuum_naptime = '15s'
+autovacuum_vacuum_scale_factor = 0.05
+autovacuum_analyze_scale_factor = 0.02
+autovacuum_vacuum_cost_limit = 1000
+
+# Structured logging
+log_min_duration_statement = 1000
+log_connections = on
+log_disconnections = off
+log_lock_waits = on
+log_timezone = 'UTC'
+timezone = 'UTC'

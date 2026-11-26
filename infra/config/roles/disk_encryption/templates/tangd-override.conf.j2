@@ -1,0 +1,4 @@
+# Managed by Ansible (section 14: Tang listens exclusively on the private vRack network)
+[Socket]
+ListenStream=
+ListenStream={{ vrack_ip }}:{{ disk_encryption_tang_port }}

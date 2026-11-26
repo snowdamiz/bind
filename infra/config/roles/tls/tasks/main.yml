@@ -1,0 +1,88 @@
+---
+- name: Create shared TLS certificate reader group
+  ansible.builtin.group:
+    name: "{{ tls_group }}"
+    system: true
+    state: present
+
+- name: Ensure Bind TLS certificate directory exists
+  ansible.builtin.file:
+    path: "{{ tls_dir }}"
+    state: directory
+    owner: root
+    group: "{{ tls_group }}"
+    mode: "0750"
+
+- name: Check whether internal host TLS certificate already exists
+  ansible.builtin.stat:
+    path: "{{ tls_host_cert }}"
+  register: tls_host_cert_stat
+
+- name: Generate staging placeholder internal TLS certificate when absent
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      umask 027
+      openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
+        -keyout "{{ tls_host_key }}" \
+        -out "{{ tls_host_cert }}" \
+        -subj "/CN={{ inventory_hostname }}.{{ bind_domain }}" \
+        -addext "subjectAltName=DNS:{{ inventory_hostname }},DNS:localhost,IP:{{ vrack_ip }},IP:127.0.0.1"
+      cp "{{ tls_host_cert }}" "{{ tls_ca_cert }}"
+    executable: /bin/bash
+    creates: "{{ tls_host_cert }}"
+  when:
+    - tls_generate_staging_placeholders | bool
+    - not tls_host_cert_stat.stat.exists
+
+- name: Enforce permissions on internal TLS certificate files
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    owner: root
+    group: "{{ tls_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ tls_ca_cert }}", mode: "0644" }
+    - { path: "{{ tls_host_cert }}", mode: "0644" }
+    - { path: "{{ tls_host_key }}", mode: "0640" }
+  when: tls_generate_staging_placeholders | bool or tls_host_cert_stat.stat.exists
+
+- name: Check whether Envoy origin certificate exists on envoy_hosts
+  ansible.builtin.stat:
+    path: "{{ tls_origin_cert }}"
+  register: tls_origin_cert_stat
+  when: "'envoy_hosts' in group_names"
+
+- name: Generate staging placeholder origin and AOP CA certs on envoy_hosts when absent
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      umask 027
+      openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
+        -keyout "{{ tls_origin_key }}" \
+        -out "{{ tls_origin_cert }}" \
+        -subj "/CN=*.{{ bind_domain }}" \
+        -addext "subjectAltName=DNS:{{ bind_ingest_host }},DNS:{{ bind_api_host }},DNS:{{ bind_admin_host }}"
+      if [ ! -f "{{ tls_cloudflare_aop_ca }}" ]; then
+        cp "{{ tls_origin_cert }}" "{{ tls_cloudflare_aop_ca }}"
+      fi
+    executable: /bin/bash
+    creates: "{{ tls_origin_cert }}"
+  when:
+    - "'envoy_hosts' in group_names"
+    - tls_generate_staging_placeholders | bool
+    - not tls_origin_cert_stat.stat.exists
+
+- name: Enforce permissions on Envoy origin TLS files
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    owner: root
+    group: "{{ tls_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ tls_origin_cert }}", mode: "0644" }
+    - { path: "{{ tls_origin_key }}", mode: "0640" }
+    - { path: "{{ tls_cloudflare_aop_ca }}", mode: "0644" }
+  when:
+    - "'envoy_hosts' in group_names"
+    - tls_generate_staging_placeholders | bool or tls_origin_cert_stat.stat.exists

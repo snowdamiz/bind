@@ -1,0 +1,14 @@
+---
+- name: Configure ClickHouse 26.3 LTS
+  hosts: clickhouse_hosts
+  become: true
+  roles:
+    - role: clickhouse
+      tags: [clickhouse, databases]
+
+- name: Configure PostgreSQL 18
+  hosts: postgres_hosts
+  become: true
+  roles:
+    - role: postgres
+      tags: [postgres, databases]

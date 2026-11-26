@@ -1,0 +1,44 @@
+<?xml version="1.0"?>
+<!-- Managed by Ansible (Bind ClickHouse Keeper & ReplicatedMergeTree macros, section 15) -->
+<clickhouse>
+    <macros>
+        <cluster>{{ clickhouse_cluster_name }}</cluster>
+        <shard>{{ clickhouse_shard_id }}</shard>
+        <replica>{{ clickhouse_replica_name }}</replica>
+    </macros>
+
+{% if clickhouse_keeper_embedded | bool %}
+    <keeper_server>
+        <tcp_port_secure>{{ bind_clickhouse_keeper_tls_port }}</tcp_port_secure>
+        <server_id>{{ clickhouse_keeper_server_id }}</server_id>
+        <log_storage_path>{{ clickhouse_data_dir }}/coordination/log</log_storage_path>
+        <snapshot_storage_path>{{ clickhouse_data_dir }}/coordination/snapshots</snapshot_storage_path>
+
+        <coordination_settings>
+            <operation_timeout_ms>10000</operation_timeout_ms>
+            <session_timeout_ms>30000</session_timeout_ms>
+            <raft_logs_level>warning</raft_logs_level>
+        </coordination_settings>
+
+        <raft_configuration>
+{% for node in clickhouse_keeper_nodes %}
+            <server>
+                <id>{{ node.id }}</id>
+                <hostname>{{ node.host }}</hostname>
+                <port>{{ node.raft_port }}</port>
+            </server>
+{% endfor %}
+        </raft_configuration>
+    </keeper_server>
+{% endif %}
+
+    <zookeeper>
+{% for node in clickhouse_keeper_nodes %}
+        <node>
+            <host>{{ node.host }}</host>
+            <port>{{ node.port }}</port>
+            <secure>1</secure>
+        </node>
+{% endfor %}
+    </zookeeper>
+</clickhouse>

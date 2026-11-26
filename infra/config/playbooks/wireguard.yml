@@ -1,0 +1,9 @@
+---
+- name: Configure WireGuard admin VPN and nftables host firewall
+  hosts: all
+  become: true
+  roles:
+    - role: wireguard
+      tags: [wireguard, admin]
+    - role: firewall
+      tags: [firewall, admin]

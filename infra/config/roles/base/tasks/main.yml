@@ -1,0 +1,135 @@
+---
+- name: Assert Ubuntu 24.04 host OS
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] == 'Ubuntu'
+      - ansible_facts['distribution_version'] == '24.04'
+    fail_msg: "Bind hosts require Ubuntu 24.04 (section 15)."
+  when: ansible_facts['distribution'] is defined
+
+- name: Install base system packages
+  ansible.builtin.apt:
+    name: "{{ base_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create base Bind operational directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ base_config_dir }}", mode: "0755" }
+    - { path: "{{ base_credstore_dir }}", mode: "0700" }
+    - { path: "{{ base_releases_dir }}", mode: "0755" }
+    - { path: "/etc/ssh/auth_principals", mode: "0755" }
+    - { path: "/etc/systemd/journald.conf.d", mode: "0755" }
+
+- name: Configure kernel hardening and core dump path on encrypted volume
+  ansible.builtin.template:
+    src: 99-bind-hardening.conf.j2
+    dest: /etc/sysctl.d/99-bind-hardening.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload sysctl
+
+- name: Configure 7-day journald retention
+  ansible.builtin.template:
+    src: journald-bind.conf.j2
+    dest: /etc/systemd/journald.conf.d/99-bind.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart journald
+
+- name: Configure weekly OS security patch window
+  ansible.builtin.template:
+    src: 50unattended-upgrades.j2
+    dest: /etc/apt/apt.conf.d/50unattended-upgrades
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create ops-agent account without interactive shell
+  ansible.builtin.user:
+    name: "{{ base_ops_agent_user }}"
+    comment: "Bind operations agent (forced command only)"
+    shell: /usr/sbin/nologin
+    system: true
+    create_home: false
+    state: present
+
+- name: Install SSH trusted user CA public key
+  ansible.builtin.copy:
+    content: "{{ base_ssh_trusted_user_ca_pubkey }}\n"
+    dest: "{{ base_ssh_trusted_user_ca_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: base_ssh_trusted_user_ca_pubkey | length > 0
+  notify: Validate and reload sshd
+
+- name: Configure SSH authorized principals for admin user
+  ansible.builtin.copy:
+    content: "{{ base_admin_principals | join('\n') }}\n"
+    dest: "/etc/ssh/auth_principals/{{ base_admin_user }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Validate and reload sshd
+
+- name: Configure SSH authorized principals for ops-agent
+  ansible.builtin.copy:
+    content: "{{ base_ops_agent_principals | join('\n') }}\n"
+    dest: "/etc/ssh/auth_principals/{{ base_ops_agent_user }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Validate and reload sshd
+
+- name: Configure hardened SSH daemon drop-in
+  ansible.builtin.template:
+    src: sshd-bind.conf.j2
+    dest: /etc/ssh/sshd_config.d/99-bind.conf
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Validate and reload sshd
+
+- name: Install local kill-switch override file if absent
+  ansible.builtin.template:
+    src: overrides.json.j2
+    dest: "{{ base_config_dir }}/overrides.json"
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+
+- name: Install encrypted core-dump 7-day cleanup service
+  ansible.builtin.template:
+    src: bind-coredump-cleanup.service.j2
+    dest: /etc/systemd/system/bind-coredump-cleanup.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Install encrypted core-dump 7-day cleanup timer
+  ansible.builtin.template:
+    src: bind-coredump-cleanup.timer.j2
+    dest: /etc/systemd/system/bind-coredump-cleanup.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Enable encrypted core-dump cleanup timer
+  ansible.builtin.systemd_service:
+    name: bind-coredump-cleanup.timer
+    enabled: true
+    state: started
+    daemon_reload: true

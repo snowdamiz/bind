@@ -1,0 +1,82 @@
+---
+- name: Download Envoy APT signing key
+  ansible.builtin.get_url:
+    url: "{{ envoy_apt_key_url }}"
+    dest: /tmp/envoy-signing.key
+    mode: "0644"
+
+- name: Dearmor Envoy APT signing key into keyring
+  ansible.builtin.command:
+    cmd: "gpg --dearmor --yes -o {{ envoy_apt_keyring_path }} /tmp/envoy-signing.key"
+    creates: "{{ envoy_apt_keyring_path }}"
+
+- name: Configure Envoy deb822 APT repository
+  ansible.builtin.deb822_repository:
+    name: envoyproxy
+    types:
+      - deb
+    uris:
+      - "{{ envoy_apt_repo_url }}"
+    suites:
+      - noble
+    components:
+      - main
+    signed_by: "{{ envoy_apt_keyring_path }}"
+    state: present
+
+- name: Install Envoy package
+  ansible.builtin.apt:
+    name: envoy
+    state: present
+    update_cache: true
+
+- name: Create dedicated envoy system group
+  ansible.builtin.group:
+    name: "{{ envoy_group }}"
+    system: true
+    state: present
+
+- name: Create dedicated envoy system user with TLS reader access
+  ansible.builtin.user:
+    name: "{{ envoy_user }}"
+    group: "{{ envoy_group }}"
+    groups: "{{ tls_group | default('bind-tls') }}"
+    append: true
+    shell: /usr/sbin/nologin
+    system: true
+    create_home: false
+    state: present
+
+- name: Ensure /etc/envoy directory exists
+  ansible.builtin.file:
+    path: /etc/envoy
+    state: directory
+    owner: root
+    group: "{{ envoy_group }}"
+    mode: "0750"
+
+- name: Render and validate Envoy configuration
+  ansible.builtin.template:
+    src: envoy.yaml.j2
+    dest: /etc/envoy/envoy.yaml
+    owner: root
+    group: "{{ envoy_group }}"
+    mode: "0640"
+    validate: "/usr/bin/envoy --mode validate -c %s"
+  notify: Restart Envoy
+
+- name: Install hardened Envoy systemd service unit
+  ansible.builtin.template:
+    src: envoy.service.j2
+    dest: /etc/systemd/system/envoy.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Envoy
+
+- name: Enable and start Envoy service
+  ansible.builtin.systemd_service:
+    name: envoy
+    enabled: true
+    state: started
+    daemon_reload: true

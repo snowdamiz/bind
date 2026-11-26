@@ -1,0 +1,25 @@
+---
+# PostgreSQL 18 configuration (docs/plan/14-privacy-security-compliance.md, 15-reliability-operations.md)
+postgres_version: "18"
+postgres_cluster_name: "main"
+postgres_data_dir: "{{ disk_encryption_mount_point }}/postgresql/{{ postgres_version }}/{{ postgres_cluster_name }}"
+postgres_database_name: "bind"
+postgres_max_connections: 200
+postgres_idle_in_transaction_session_timeout: "10s"
+postgres_shared_buffers: "4GB"
+postgres_effective_cache_size: "12GB"
+postgres_work_mem: "16MB"
+postgres_maintenance_work_mem: "512MB"
+
+# pgBackRest S3/R2 client-side encrypted backup interface (T0.4.4 supplies cipher pass & R2 keys)
+postgres_pgbackrest_enabled: false
+postgres_pgbackrest_stanza: "bind-staging"
+postgres_pgbackrest_r2_endpoint: "placeholder-account-id.us.r2.cloudflarestorage.com"
+postgres_pgbackrest_r2_bucket: "bind-staging-backups"
+postgres_pgbackrest_r2_region: "auto"
+postgres_pgbackrest_secrets_include: "/etc/pgbackrest/conf.d/secrets.conf"
+
+# Patroni HA interface (disabled on 2-server staging, enabled on 2-node Postgres HA footprints)
+postgres_patroni_scope: "bind-staging-pg"
+postgres_patroni_etcd_hosts: []
+postgres_apply_role_bootstrap: false

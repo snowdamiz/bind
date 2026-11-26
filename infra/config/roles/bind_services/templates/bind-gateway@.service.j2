@@ -1,0 +1,35 @@
+[Unit]
+Description=Bind Gateway (slot %i)
+After=network-online.target envoy.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=bind-gateway
+Group=bind-gateway
+# Non-secret runtime parameters only; all secrets arrive via systemd credentials ($CREDENTIALS_DIRECTORY, T0.4.4).
+EnvironmentFile={{ bind_config_dir }}/gateway-%i.conf
+Environment=BIND_ENV={{ bind_env }}
+Environment=BIND_SHARD_COUNT={{ bind_services_shard_count }}
+Environment=BIND_PG_HOST={{ bind_services_postgres_loopback_host }}
+Environment=BIND_PG_PORT={{ bind_services_postgres_loopback_port }}
+Environment=BIND_PG_SSLROOTCERT={{ tls_ca_cert }}
+Environment=BIND_R2_ENDPOINT={{ bind_services_r2_endpoint }}
+Environment=BIND_R2_SEGMENTS_BUCKET={{ bind_services_r2_segments_bucket }}
+Environment=BIND_OVERRIDES_PATH={{ bind_config_dir }}/overrides.json
+Environment=MESH_SCHEDULER_MAX_WORKERS=64
+ExecStart={{ bind_current_release_link }}/gateway
+Restart=always
+RestartSec=2
+TimeoutStopSec=30
+MemoryMax=2G
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadOnlyPaths={{ bind_config_dir }} {{ tls_dir }} {{ bind_releases_dir }}
+
+[Install]
+WantedBy=multi-user.target

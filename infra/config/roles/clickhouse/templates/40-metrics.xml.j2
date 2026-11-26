@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<!-- Managed by Ansible (Bind ClickHouse Prometheus metrics & SQL_ custom setting prefix, sections 9 and 15) -->
+<clickhouse>
+    <!-- Required by section 9 Layer 3 row policies: SQL_bind_project -->
+    <custom_settings_prefixes>SQL_</custom_settings_prefixes>
+
+    <!-- Deduplication window >= 8 days (section 6: longer than 7-day segment retention) -->
+    <merge_tree>
+        <replicated_deduplication_window_seconds>691200</replicated_deduplication_window_seconds>
+    </merge_tree>
+
+    <!-- Prometheus metrics scraped over private vRack only -->
+    <prometheus>
+        <endpoint>/metrics</endpoint>
+        <port>{{ bind_clickhouse_metrics_port }}</port>
+        <metrics>true</metrics>
+        <events>true</events>
+        <asynchronous_metrics>true</asynchronous_metrics>
+        <errors>true</errors>
+    </prometheus>
+</clickhouse>
