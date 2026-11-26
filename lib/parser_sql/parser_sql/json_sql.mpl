@@ -3,7 +3,7 @@ pub fn json_sql() -> String do
   (bps_arg0 -> arrayMap(s -> extractAll(s, '"(?:[^"\\\\\\\\]|\\\\\\\\(?s:.))*"|-?(?:0|[1-9][0-9]*)(?:[.][0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null|[^ \\\\t\\\\r\\\\n]'), [bps_arg0])[1]) AS bps_tokens,
   (t -> arrayCumSum(arrayMap(x -> multiIf(x IN ('[','{'), 1, x IN (']','}'), -1, 0), t))) AS bps_depths,
   (bps_arg0 -> arrayMap(t -> arrayMax(bps_depths(t)) <= 128 AND isValidJSON(arrayStringConcat(
-      arrayMap(x -> if(match(x, '^-?[0-9]'), '0', x), t))), [bps_arg0])[1]) AS bps_valid_tokens,
+      arrayMap(x -> if(match(x, '^-?[0-9]'), '0', x), t), ' ')), [bps_arg0])[1]) AS bps_valid_tokens,
   (s -> bps_valid_tokens(bps_tokens(s))) AS bps_valid_json,
   (strings -> length(toJSONString(strings)) - if(getSetting('output_format_json_escape_forward_slashes'),
       arraySum(arrayMap(s -> countSubstrings(s,'/'), strings)), 0)) AS bps_args_strings_size,

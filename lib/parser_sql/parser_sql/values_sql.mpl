@@ -34,14 +34,15 @@ pub fn values_sql() -> String do
       (v.1 IN ('text','number','int') OR (v.1 = 'string' AND explicit_)) AND bps_is_float(v.2),
           bps_float_value(bps_read_float(v.2)),
       bps_error('type_mismatch')), [bps_arg0],[bps_arg1])[1]) AS bps_to_float,
-  ((bps_arg0,bps_arg1) -> arrayMap((v,explicit_) -> multiIf(
+  ((bps_arg0,bps_arg1) -> arrayMap((v,allow_string) -> multiIf(
       v.1 = 'int', v,
       v.1 = 'float', if(reinterpretAsFloat64(v.2) >= 9223372036854775808. OR reinterpretAsFloat64(v.2) < -9223372036854775808.,
         bps_error('int_overflow'), bps_optional('int', toString(accurateCastOrNull(reinterpretAsFloat64(v.2), 'Int64')), 'type_mismatch')),
-      v.1 = 'bool' AND explicit_, bps_value('int', if(v.2 = 'true', '1', '0')),
       v.1 = 'number', bps_decimal_int(bps_decimal_parts(v.2), 0, false),
-      (v.1 = 'text' OR (explicit_ AND v.1 = 'string')) AND bps_is_int(v.2), bps_checked_int(v.2),
+      (v.1 = 'text' OR (allow_string AND v.1 = 'string')) AND bps_is_int(v.2), bps_checked_int(v.2),
       bps_error('type_mismatch')), [bps_arg0],[bps_arg1])[1]) AS bps_to_int,
+  (bps_arg0 -> arrayMap(v -> if(v.1 = 'bool', bps_value('int', if(v.2 = 'true', '1', '0')),
+      bps_to_int(v,true)), [bps_arg0])[1]) AS bps_cast_int,
   (bps_arg0 -> arrayMap(s -> multiIf(lower(s) IN ('true','1'), bps_value('bool','true'),
       lower(s) IN ('false','0'), bps_value('bool','false'), bps_error('type_mismatch')), [bps_arg0])[1]) AS bps_bool_text,
   ((bps_arg0,bps_arg1) -> arrayMap((v,explicit_) -> multiIf(
@@ -70,7 +71,7 @@ pub fn values_sql() -> String do
       mapContains(mapping, v.2), bps_value('enum', mapping[v.2]),
       NOT empty(fallback), bps_value('enum',fallback), bps_error('unmapped_enum')), [bps_arg0],[bps_arg1],[bps_arg2])[1]) AS bps_enum_map,
   (bps_arg0 -> arrayMap(v -> if(bps_is_text(v),
-      bps_value(if(v.1 = 'hashed',v.1,'string'),lowerUTF8(replaceAll(v.2, 'İ', 'i̇'))),
+      bps_value(if(v.1 IN ('hashed','text'),v.1,'string'),lowerUTF8(replaceAll(v.2, 'İ', 'i̇'))),
       bps_error('type_mismatch')), [bps_arg0])[1]) AS bps_lower,
   (s -> extractGroups(s, concat('\\\\A(<(?:',
       'secret|private_key|jwt|auth_header|vendor_token|kv_secret|url_credentials|high_entropy|card|us_ssn|',

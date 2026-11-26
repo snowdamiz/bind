@@ -201,6 +201,62 @@ def fixture_vectors():
     def parse_time(fmt):
         return {"op": "parse_time", "format": fmt}
 
+    formats = ("unix_ms", "unix_us", "unix_ns")
+    cast_int = {"op": "cast", "to": "int"}
+    yield vector("unix_subsecond_boolean_requires_cast", args_match, [
+        field(fmt + suffix, "timestamp", source, *ops, parse_time(fmt))
+        for fmt in formats for suffix, ops in (("", []), ("_cast", [cast_int]))
+    ], {"kind": "args", "strings": ["", ""], "args": [True]}, {"matched": True, "fields": {
+        fmt + suffix: wanted
+        for fmt, millis in zip(formats, (1, 0, 0))
+        for suffix, wanted in (("", error("invalid_time")), ("_cast", ok("timestamp", millis)))
+    }})
+
+    cast_json = {"op": "cast", "to": "json"}
+    object_match = {"kind": "object", "shape": ["x"]}
+    for name, payload, wanted in (
+        ("split_decimal", '{"x": 1 . 2}', error("invalid_json")),
+        ("split_exponent", '[1e + 2]', error("invalid_json")),
+        ("leading_zero", '[01]', error("invalid_json")),
+        ("valid_spacing", ' { "x" : [ 1e2, "1 . 2", -3.5 ] } ', ok("json", {"x": [100, "1 . 2", -3.5]})),
+        ("wide_number", ' { "x" : 18446744073709551616 } ', ok("json", {"x": 18446744073709551616})),
+    ):
+        yield vector(f"cast_json_{name}", text_match("rest"), [field("x", "json", hole, cast_json)],
+                     {"kind": "text", "line": payload}, {"matched": True, "fields": {"x": wanted}})
+    for name, match, data in (
+        ("object", object_match, {"kind": "object", "body_json": '{"x": 1 . 2}'}),
+        ("args", args_match, {"kind": "args", "strings": ["", ""], "args_json": '[1e + 2]'}),
+    ):
+        yield vector(f"reject_malformed_{name}_json", match, [], data, {"matched": False})
+
+    for name, kind, raw, canonical, cast in (
+        ("int", "int", "+00042", "42", cast_int),
+        ("float", "float", ".5E+1", "4014000000000000", cast_float),
+        ("bool", "word", "TRUE", True, cast_bool),
+    ):
+        yield vector(f"lower_text_{name}", text_match(kind), [
+            field("direct", name, hole), field("lowered", name, hole, lower),
+            field("lexeme", "string", hole),
+        ], {"kind": "text", "line": raw}, {"matched": True, "fields": {
+            "direct": ok(name, canonical), "lowered": ok(name, canonical), "lexeme": ok("string", raw),
+        }})
+        yield vector(f"lower_structured_{name}", args_match, [
+            field("direct", name, source), field("lowered", name, source, lower),
+            field("cast", name, source, lower, cast),
+        ], {"kind": "args", "strings": ["", ""], "args": [raw]}, {"matched": True, "fields": {
+            "direct": error("type_mismatch"), "lowered": error("type_mismatch"), "cast": ok(name, canonical),
+        }})
+
+    for sign, expected_ms, expected_float in (("+", 10000, "4024000000000000"), ("-", 100, "3fb999999999999a")):
+        padded = "1E" + sign + "0" * 32 + "1"
+        yield vector(f"padded_exponent_{sign}", text_match("float"), [
+            field("lexeme", "string", hole), field("numeric", "float", hole),
+            field("seconds", "timestamp", hole, parse_time("unix_s")),
+        ], {"kind": "text", "line": padded}, {"matched": True, "fields": {
+            "lexeme": ok("string", padded), "numeric": ok("float", expected_float),
+            "seconds": ok("timestamp", expected_ms),
+        }})
+
     yield vector("fractional_seconds_decimal_then_truncate", text_match("rest"), [
         field("raw", "timestamp", hole, parse_time("unix_s")),
         field("float", "timestamp", hole, cast_float, parse_time("unix_s")),
@@ -212,7 +268,6 @@ def fixture_vectors():
         ("fractional", Decimal("-1500000.5"), [None, None, None]),
         ("overflow", Decimal("9223372036854775808"), [None, None, None]),
     ):
-        formats = ("unix_ms", "unix_us", "unix_ns")
         yield vector(f"unix_subsecond_{name}", args_match, [
             field(fmt + suffix, "timestamp", source, *ops, parse_time(fmt))
             for fmt in formats for suffix, ops in (("", []), ("_float", [cast_float]))
@@ -235,6 +290,35 @@ def fixture_vectors():
     yield vector("apostrophe_escape_inside_double_quotes", text_match("quoted"),
                  [field("x", "string", hole)], {"kind": "text", "line": "\"it\\'s\""},
                  {"matched": True, "fields": {"x": ok("string", "it's")}})
+
+    for kind, line, matched, left in (
+        ("word", "<secret:jwt> tail", True, ok("string", "<secret")),
+        ("word", "<secret:jwt>:tail", True, {"status": "redacted", "token": "<secret:jwt>"}),
+        ("int", "<secret:jwt> tail", False, None),
+        ("int", "<secret:jwt>:tail", True, {"status": "redacted", "token": "<secret:jwt>"}),
+    ):
+        yield vector(f"token_before_colon_{kind}_{line.endswith(':tail')}", {"kind": "text", "segments": [
+            {"hole": "x", "class": kind}, {"lit": ":"}, {"hole": "tail", "class": "rest"},
+        ]}, [field("x", "string", hole), field("tail", "string", {"hole": "tail"})],
+            {"kind": "text", "line": line}, {"matched": matched, "fields": {
+                "x": left, "tail": ok("string", "tail" if line.endswith(":tail") else "jwt> tail"),
+            }})
+
+    pseudonym = "<email:9f2c41d07a3b55e1>"
+    token_map = {"op": "enum_map", "map": {"hello": pseudonym, f"<user:{tag}>": pseudonym}}
+    token_digest = hmac.digest(keys["edge"].encode(), pseudonym.encode(), hashlib.sha256)
+    token_tag = hmac.digest(keys["server"].encode(), token_digest, hashlib.sha256).hex()[:16]
+    yield vector("hash_tracks_generated_tag_identity", args_match, [
+        field("lowered_token_shape", "string", source, token_map, lower, hash_again),
+        field("mapped_generated_tag", "string", source, hash_user, token_map, hash_again),
+    ], {"kind": "args", "strings": ["", ""], "args": ["hello"]}, {"matched": True, "fields": {
+        "lowered_token_shape": ok("string", f"<other:{token_tag}>"),
+        "mapped_generated_tag": ok("string", f"<other:{token_tag}>"),
+    }}, context={"hmac_keys": keys})
+    yield vector("token_shaped_transform_output_requires_hash_keys", args_match, [
+        field("x", "string", source, token_map, hash_again),
+    ], {"kind": "args", "strings": ["", ""], "args": ["hello"]},
+        {"matched": True, "fields": {"x": error("type_mismatch")}})
 
     for name, delimiter, line, left, right in (
         ("whole", ";", "<card>;<card>", {"status": "redacted", "token": "<card>"},
@@ -280,8 +364,8 @@ def evaluate(url, vector, plan):
 
     data = vector["input"]
     kind = data["kind"]
-    body = data.get("line", "") if kind == "text" else encode(data.get("object"))
-    args = encode(data.get("args", []))
+    body = data.get("line", "") if kind == "text" else data.get("body_json", encode(data.get("object")))
+    args = data.get("args_json", encode(data.get("args", [])))
     strings = data.get("strings", [])
     template = "CAST([" + ",".join(map(sql_string, strings)) + "] AS Array(String))"
     context = vector["context"]
@@ -321,7 +405,10 @@ def evaluate(url, vector, plan):
             if status == "ok":
                 kind = field["kind"]
                 if kind == "json":
-                    value = json.loads(value, parse_float=Decimal)
+                    try:
+                        value = json.loads(value, parse_float=Decimal)
+                    except json.JSONDecodeError as error:
+                        raise AssertionError(f"{field['name']}: SQL returned invalid JSON {value!r}") from error
                 elif kind == "timestamp":
                     value = int(value)
                 elif kind == "int":
@@ -364,12 +451,9 @@ def main():
         parser.error("no vectors selected")
 
     fixture = Path(__file__).resolve().parent
-    project = fixture.parents[3]
-    build = project / ".build"
-    build.mkdir(exist_ok=True)
     version = query(options.url, "SELECT version()").strip()
     print(f"ClickHouse {version}", flush=True)
-    with tempfile.TemporaryDirectory(dir=build, prefix="parser-sql-") as directory:
+    with tempfile.TemporaryDirectory(prefix="parser-sql-") as directory:
         binary = str(Path(directory) / "fixture")
         command = [options.meshc, "build", str(fixture), "--output", binary]
         print(shlex.join(command), flush=True)
