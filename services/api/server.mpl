@@ -11,6 +11,7 @@ from LogsRoute import logs_reader_from_environment, register_logs_route
 from MagicLink import MagicLinkConfig
 from Postmark import Postmark
 from ProjectsRoutes import ProjectRoutesConfig, register_project_routes
+from RegistryRoute import register_registry_routes
 from Session import matches_app_origin
 
 pub type ConfigureGithub = Fun(String, String) -> Result<GithubOAuth, String>
@@ -163,6 +164,7 @@ fn serve_api(config :: MagicLinkConfig,
     |> HTTP.on_get("/healthz", health)
     |> register_browser_auth(config, github, public_daily_byte_cap)
     |> register_logs_route(config.pool, config.app_origin, logs)
+    |> register_registry_routes(config.pool, config.app_origin, logs)
   register_install(router, config, port)?
     |> HTTP.route("/v1/*", fn(request :: Request) -> preflight(request, config.app_origin) end)
     |> HTTP.serve(port)

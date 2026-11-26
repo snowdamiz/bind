@@ -186,7 +186,7 @@ def verify(port, mail, sql, ch, base):
 
 
 @contextmanager
-def logs_api(*, live=False, reader_proxy=None):
+def logs_api(*, live=False, reader_proxy=None, seed_clickhouse=seed):
     with TemporaryDirectory(prefix="bind-logs-api-") as tmp:
         directory = Path(tmp)
         binary = directory / "api"
@@ -201,7 +201,7 @@ def logs_api(*, live=False, reader_proxy=None):
             (directory / "email_api_key").write_text("fixture-server-token\n")
             password = secrets.token_hex(24)
             (directory / "clickhouse_password").write_text(password + "\n")
-            base = seed(ch, password)
+            base = seed_clickhouse(ch, password)
             mail.release.set()
             env = {key: value for key, value in os.environ.items() if not key.startswith("BIND_")}
             env.update({
