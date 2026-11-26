@@ -47,6 +47,11 @@ const NPM_DEP_SECTIONS = [
   'optionalDependencies',
   'peerDependencies',
 ];
+const NPM_MANIFEST_OR_LOCK_NAMES = new Set([
+  'package.json',
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+]);
 const SUPPORTED_SRI_ALGOS = new Set(['sha512', 'sha384', 'sha256', 'sha1']);
 const MAX_TAR_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
 const MAX_SCORE_EVIDENCE_BYTES = 64 * 1024;
@@ -325,7 +330,7 @@ function extractLicenseField(pkgObj) {
   return null;
 }
 
-function walkFiles(rootDir, callback) {
+function walkFiles(rootDir, callback, symlinkCallback = null) {
   function recurse(currentDir) {
     const entries = fs.readdirSync(currentDir, { withFileTypes: true });
     entries.sort((a, b) => asciiCompare(a.name, b.name));
@@ -335,7 +340,11 @@ function walkFiles(rootDir, callback) {
       }
       const fullPath = path.join(currentDir, entry.name);
       const relPath = path.relative(rootDir, fullPath).split(path.sep).join('/');
-      if (entry.isDirectory()) {
+      if (entry.isSymbolicLink()) {
+        if (symlinkCallback) {
+          symlinkCallback(fullPath, relPath, entry.name);
+        }
+      } else if (entry.isDirectory()) {
         recurse(fullPath);
       } else if (entry.isFile()) {
         callback(fullPath, relPath);
@@ -343,6 +352,57 @@ function walkFiles(rootDir, callback) {
     }
   }
   recurse(rootDir);
+}
+
+function findNpmFilesInSymlinkedDir(dirPath) {
+  const visitedRealDirs = new Set();
+  const found = [];
+
+  function recurse(currentDir, relPrefix) {
+    let realDir;
+    try {
+      realDir = fs.realpathSync(currentDir);
+    } catch {
+      return;
+    }
+    if (visitedRealDirs.has(realDir)) {
+      return;
+    }
+    visitedRealDirs.add(realDir);
+
+    let entries;
+    try {
+      entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => asciiCompare(a.name, b.name));
+    for (const entry of entries) {
+      if (EXCLUDED_DIRS.has(entry.name)) {
+        continue;
+      }
+      const fullPath = path.join(currentDir, entry.name);
+      const relPath = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      if (NPM_MANIFEST_OR_LOCK_NAMES.has(entry.name)) {
+        found.push(relPath);
+        continue;
+      }
+      let isDir = entry.isDirectory();
+      if (entry.isSymbolicLink()) {
+        try {
+          isDir = fs.statSync(fullPath).isDirectory();
+        } catch {
+          isDir = false;
+        }
+      }
+      if (isDir) {
+        recurse(fullPath, relPath);
+      }
+    }
+  }
+
+  recurse(dirPath, '');
+  return found;
 }
 
 function hasObjectEntries(obj) {
@@ -358,11 +418,11 @@ function manifestNeedsLockfile(manifest) {
   );
 }
 
-function findAncestorLockfile(pkgDir, rootDir) {
+function findAncestorLockfile(pkgDir, rootDir, lockByPath) {
   let current = pkgDir;
   while (true) {
     const candidate = path.join(current, 'package-lock.json');
-    if (fs.existsSync(candidate)) {
+    if (lockByPath.has(candidate)) {
       return candidate;
     }
     if (current === rootDir) {
@@ -416,45 +476,6 @@ function isSafeRelativeLockPath(lockDir, relKey) {
   return isInsideDir(lockDir, resolved);
 }
 
-function workspaceGlobToRegExp(rawPattern) {
-  const pattern = normalizeRelPosix(rawPattern);
-  let regex = '^';
-  for (let i = 0; i < pattern.length; i += 1) {
-    const ch = pattern[i];
-    if (ch === '*' && pattern[i + 1] === '*') {
-      if (pattern[i + 2] === '/') {
-        regex += '(?:.*/)?';
-        i += 2;
-      } else {
-        regex += '.*';
-        i += 1;
-      }
-    } else if (ch === '*') {
-      regex += '[^/]*';
-    } else if (ch === '?') {
-      regex += '[^/]';
-    } else if (ch === '[') {
-      const closeIdx = pattern.indexOf(']', i + 1);
-      if (closeIdx !== -1) {
-        let cls = pattern.slice(i + 1, closeIdx);
-        if (cls.startsWith('!')) {
-          cls = `^${cls.slice(1)}`;
-        }
-        regex += `[${cls}]`;
-        i = closeIdx;
-      } else {
-        regex += '\\[';
-      }
-    } else if (/[.+^${}()|\\]/.test(ch)) {
-      regex += `\\${ch}`;
-    } else {
-      regex += ch;
-    }
-  }
-  regex += '$';
-  return new RegExp(regex);
-}
-
 function extractWorkspacePatterns(rootManifest) {
   if (!isPlainObject(rootManifest)) {
     return [];
@@ -466,32 +487,6 @@ function extractWorkspacePatterns(rootManifest) {
     return rootManifest.workspaces.packages.filter((p) => typeof p === 'string' && p.trim().length > 0);
   }
   return [];
-}
-
-function isDeclaredWorkspaceMember(pkgKey, workspacePatterns) {
-  if (!workspacePatterns || workspacePatterns.length === 0) {
-    return false;
-  }
-  const normDir = normalizeRelPosix(pkgKey);
-  if (!normDir) {
-    return false;
-  }
-  let matched = false;
-  for (const rawPattern of workspacePatterns) {
-    const trimmed = rawPattern.trim();
-    if (!trimmed) {
-      continue;
-    }
-    const negated = trimmed.startsWith('!');
-    const pattern = negated ? trimmed.slice(1) : trimmed;
-    if (!pattern) {
-      continue;
-    }
-    if (workspaceGlobToRegExp(pattern).test(normDir)) {
-      matched = !negated;
-    }
-  }
-  return matched;
 }
 
 // ---------------------------------------------------------------------------
@@ -758,22 +753,120 @@ function collectFileOverrides(overridesObj, ancestorChain, results) {
   }
 }
 
-function computeActiveGraphDirs(lockRecord, rootManifest, manifestByDir) {
+function resolveWorkspacesWithNpm(lockRecord, npmBin, failures) {
+  const workspaceDirs = new Set();
+  const npmCacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bind-npm-ws-cache-'));
+  try {
+    const childEnv = { ...process.env };
+    delete childEnv.NODE_ENV;
+    childEnv.npm_config_omit = '';
+    childEnv.npm_config_ignore_scripts = 'true';
+    childEnv.npm_config_offline = 'true';
+    childEnv.npm_config_audit = 'false';
+    childEnv.npm_config_fund = 'false';
+    childEnv.npm_config_update_notifier = 'false';
+
+    const res = spawnSync(
+      npmBin,
+      [
+        'query',
+        '.workspace',
+        '--package-lock-only',
+        '--ignore-scripts',
+        '--offline',
+        '--no-audit',
+        '--no-fund',
+        '--cache',
+        npmCacheDir,
+      ],
+      {
+        cwd: lockRecord.lockDir,
+        encoding: 'utf8',
+        env: childEnv,
+      }
+    );
+
+    if (res.error) {
+      failures.push(
+        `[npm] failed to resolve workspaces via npm for ${lockRecord.relPath}: ${res.error.message}`
+      );
+      return workspaceDirs;
+    }
+
+    if (res.status !== 0) {
+      const detail = (res.stderr || res.stdout || '')
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0 && !line.startsWith('npm error A complete log'))
+        .slice(0, 6)
+        .join(' | ');
+      failures.push(
+        `[npm] ${lockRecord.relPath} failed npm workspace resolution${detail ? `: ${detail}` : ''}`
+      );
+      return workspaceDirs;
+    }
+
+    let entries;
+    try {
+      entries = JSON.parse(res.stdout || '[]');
+    } catch (err) {
+      failures.push(
+        `[npm] failed to parse npm workspace query output for ${lockRecord.relPath}: ${err.message}`
+      );
+      return workspaceDirs;
+    }
+
+    if (!Array.isArray(entries)) {
+      failures.push(
+        `[npm] unexpected non-array npm workspace query output for ${lockRecord.relPath}`
+      );
+      return workspaceDirs;
+    }
+
+    const lockDirReal = fs.realpathSync(lockRecord.lockDir);
+    for (const entry of entries) {
+      if (!isPlainObject(entry) || typeof entry.location !== 'string') {
+        continue;
+      }
+      const loc = normalizeRelPosix(entry.location);
+      if (!loc || !isSafeRelativeLockPath(lockRecord.lockDir, loc)) {
+        failures.push(
+          `[npm] ${lockRecord.relPath} resolved unsafe workspace location "${entry.location}"`
+        );
+        continue;
+      }
+      const absWsDir = path.resolve(lockRecord.lockDir, loc);
+      try {
+        const realWsDir = fs.realpathSync(absWsDir);
+        if (!isInsideDir(lockDirReal, realWsDir)) {
+          failures.push(
+            `[npm] ${lockRecord.relPath} resolved workspace "${loc}" escaping lockfile root`
+          );
+          continue;
+        }
+      } catch {
+        failures.push(
+          `[npm] ${lockRecord.relPath} resolved missing workspace directory "${loc}"`
+        );
+        continue;
+      }
+      workspaceDirs.add(loc);
+    }
+  } finally {
+    fs.rmSync(npmCacheDir, { recursive: true, force: true });
+  }
+  return workspaceDirs;
+}
+
+function computeActiveGraphDirs(lockRecord, workspaceDirs, manifestByDir) {
   const { lockDir } = lockRecord;
   const activeDirs = new Set(['']);
   const queue = [''];
 
-  const workspacePatterns = extractWorkspacePatterns(rootManifest);
-  if (workspacePatterns.length > 0) {
-    for (const manifestRec of manifestByDir.values()) {
-      if (!isInsideDir(lockDir, manifestRec.pkgDir)) {
-        continue;
-      }
-      const relDir = normalizeRelPosix(path.relative(lockDir, manifestRec.pkgDir));
-      if (relDir && isDeclaredWorkspaceMember(relDir, workspacePatterns) && !activeDirs.has(relDir)) {
-        activeDirs.add(relDir);
-        queue.push(relDir);
-      }
+  for (const wsRelDir of workspaceDirs) {
+    if (wsRelDir && !activeDirs.has(wsRelDir)) {
+      activeDirs.add(wsRelDir);
+      queue.push(wsRelDir);
     }
   }
 
@@ -1084,7 +1177,7 @@ function validateLockfileWithNpm(lockRecord, npmBin, failures) {
   }
 }
 
-function resolvePrivateWorkspaceManifest(lockDir, lockDirReal, pkgKey, pkgInfo, workspacePatterns) {
+function resolvePrivateWorkspaceManifest(lockDir, lockDirReal, pkgKey, pkgInfo, workspaceDirs) {
   if (pkgKey.startsWith('node_modules/') || pkgKey.includes('/node_modules/')) {
     return null;
   }
@@ -1094,7 +1187,7 @@ function resolvePrivateWorkspaceManifest(lockDir, lockDirReal, pkgKey, pkgInfo, 
   if (typeof pkgInfo.resolved === 'string' || typeof pkgInfo.integrity === 'string') {
     return null;
   }
-  if (!isDeclaredWorkspaceMember(pkgKey, workspacePatterns)) {
+  if (!workspaceDirs || !workspaceDirs.has(normalizeRelPosix(pkgKey))) {
     return null;
   }
   const wsManifestPath = path.join(lockDir, pkgKey, 'package.json');
@@ -1128,16 +1221,41 @@ function checkNpmWorkspaces(
   const lockfiles = [];
   const shrinkwraps = [];
 
-  walkFiles(rootDir, (fullPath, relPath) => {
-    const base = path.basename(fullPath);
-    if (base === 'package.json') {
-      packageJsons.push({ fullPath, relPath });
-    } else if (base === 'package-lock.json') {
-      lockfiles.push({ fullPath, relPath });
-    } else if (base === 'npm-shrinkwrap.json') {
-      shrinkwraps.push({ fullPath, relPath });
+  walkFiles(
+    rootDir,
+    (fullPath, relPath) => {
+      const base = path.basename(fullPath);
+      if (base === 'package.json') {
+        packageJsons.push({ fullPath, relPath });
+      } else if (base === 'package-lock.json') {
+        lockfiles.push({ fullPath, relPath });
+      } else if (base === 'npm-shrinkwrap.json') {
+        shrinkwraps.push({ fullPath, relPath });
+      }
+    },
+    (fullPath, relPath, entryName) => {
+      if (NPM_MANIFEST_OR_LOCK_NAMES.has(entryName)) {
+        failures.push(
+          `[npm] ${relPath} is a symbolic link; symlinked npm manifests and lockfiles are disallowed`
+        );
+        return;
+      }
+      let targetStat = null;
+      try {
+        targetStat = fs.statSync(fullPath);
+      } catch {
+        return;
+      }
+      if (targetStat.isDirectory()) {
+        const hiddenNpmFiles = findNpmFilesInSymlinkedDir(fullPath);
+        for (const nestedRel of hiddenNpmFiles) {
+          failures.push(
+            `[npm] ${relPath} is a symlinked directory containing ${nestedRel}; symlinked npm package directories are disallowed`
+          );
+        }
+      }
     }
-  });
+  );
 
   if (disallowShrinkwrap) {
     for (const { relPath } of shrinkwraps) {
@@ -1192,9 +1310,7 @@ function checkNpmWorkspaces(
     manifestByDir.set(pkgDir, { fullPath, relPath, pkgDir, manifest });
   }
 
-  // Reject lockfiles without a corresponding sibling package.json, and compute the active
-  // workspace/link graph for every lockfile with a root manifest.
-  const activeDirsByLock = new Map();
+  // Reject lockfiles without a corresponding sibling package.json.
   const locksToValidateWithNpm = [];
   for (const lockRecord of lockByPath.values()) {
     const rootManifestRec = manifestByDir.get(lockRecord.lockDir);
@@ -1207,17 +1323,39 @@ function checkNpmWorkspaces(
     if (!lockRecord.valid) {
       continue;
     }
-    activeDirsByLock.set(
-      lockRecord.fullPath,
-      computeActiveGraphDirs(lockRecord, rootManifestRec.manifest, manifestByDir)
-    );
     locksToValidateWithNpm.push(lockRecord);
   }
 
-  // Validate coverage and source-aware manifest specs for every discovered package.json.
+  // Resolve workspaces and validate lockfiles using npm's own workspace/lockfile resolver
+  // via script-disabled, offline, no-side-effect `npm query .workspace` and `npm ci --dry-run`.
+  const workspaceDirsByLock = new Map();
+  const activeDirsByLock = new Map();
+  if (locksToValidateWithNpm.length > 0) {
+    const npmResolution = resolveNpmBin();
+    if (!npmResolution.ok) {
+      failures.push(`[npm] unable to validate package-lock.json: ${npmResolution.error}`);
+    } else {
+      for (const lockRecord of locksToValidateWithNpm) {
+        const rootManifestRec = manifestByDir.get(lockRecord.lockDir);
+        const workspaceDirs =
+          extractWorkspacePatterns(rootManifestRec.manifest).length > 0
+            ? resolveWorkspacesWithNpm(lockRecord, npmResolution.bin, failures)
+            : new Set();
+        workspaceDirsByLock.set(lockRecord.fullPath, workspaceDirs);
+        activeDirsByLock.set(
+          lockRecord.fullPath,
+          computeActiveGraphDirs(lockRecord, workspaceDirs, manifestByDir)
+        );
+        validateLockfileWithNpm(lockRecord, npmResolution.bin, failures);
+      }
+    }
+  }
+
+  // Validate coverage and source-aware manifest specs for every discovered package.json,
+  // using ONLY scanned authoritative lockfiles in lockByPath.
   for (const { relPath, pkgDir, manifest } of manifestByDir.values()) {
     const needsLockfile = manifestNeedsLockfile(manifest);
-    const lockPath = findAncestorLockfile(pkgDir, rootDir);
+    const lockPath = findAncestorLockfile(pkgDir, rootDir, lockByPath);
 
     if (needsLockfile && !lockPath) {
       failures.push(
@@ -1263,19 +1401,6 @@ function checkNpmWorkspaces(
     );
   }
 
-  // Validate lockfiles with sibling package.json using npm's own lockfile validator
-  // via script-disabled, offline, no-side-effect `npm ci --dry-run`.
-  if (locksToValidateWithNpm.length > 0) {
-    const npmResolution = resolveNpmBin();
-    if (!npmResolution.ok) {
-      failures.push(`[npm] unable to validate package-lock.json: ${npmResolution.error}`);
-    } else {
-      for (const lockRecord of locksToValidateWithNpm) {
-        validateLockfileWithNpm(lockRecord, npmResolution.bin, failures);
-      }
-    }
-  }
-
   const allowUnlicensedPrivateWorkspaces = privateWorkspacesPolicy.allowUnlicensed !== false;
   let checkedPackages = 0;
   let privateWorkspacePackages = 0;
@@ -1287,8 +1412,7 @@ function checkNpmWorkspaces(
     const { relPath, lockDir, lock } = lockRecord;
     const lockDirReal = fs.realpathSync(lockDir);
     const activeDirs = activeDirsByLock.get(lockRecord.fullPath);
-    const rootManifestRecord = manifestByDir.get(lockDir);
-    const workspacePatterns = extractWorkspacePatterns(rootManifestRecord?.manifest);
+    const workspaceDirs = workspaceDirsByLock.get(lockRecord.fullPath) || new Set();
 
     for (const [pkgKey, pkgInfo] of Object.entries(lock.packages)) {
       if (pkgKey === '' || !isPlainObject(pkgInfo)) {
@@ -1329,7 +1453,7 @@ function checkNpmWorkspaces(
         lockDirReal,
         pkgKey,
         pkgInfo,
-        workspacePatterns
+        workspaceDirs
       );
       if (privateWsManifest) {
         const declaredLicenses = [

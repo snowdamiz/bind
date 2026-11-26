@@ -1278,6 +1278,159 @@ fs.writeFileSync(p, JSON.stringify(lock, null, 2));
 run_expect_fail "licenses: removed workspaces with stripped root lock metadata still covers omitted nested package.json" \
   "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_REMOVED_WS_STRIPPED"
 
+# 4b6b. Symlinked npm manifests, lockfiles, shrinkwraps, and package dirs must fail closed
+LIC_SYM_SHRINKWRAP="$TMP_DIR/lic-sym-shrinkwrap"
+mkdir -p "$LIC_SYM_SHRINKWRAP/web"
+cp "$LIC_OK/web/package.json" "$LIC_SYM_SHRINKWRAP/web/package.json"
+cp "$LIC_OK/web/package-lock.json" "$LIC_SYM_SHRINKWRAP/web/package-lock.json"
+cat > "$LIC_SYM_SHRINKWRAP/web/hidden-shrinkwrap.json" <<'EOF'
+{
+  "name": "bind-web",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "bind-web", "dependencies": {"solid-js": "2.0.0", "dual-pkg": "1.0.0"}},
+    "node_modules/solid-js": {"version": "2.0.0", "license": "GPL-3.0-only"},
+    "node_modules/dual-pkg": {"version": "1.0.0", "license": "MIT"}
+  }
+}
+EOF
+ln -s hidden-shrinkwrap.json "$LIC_SYM_SHRINKWRAP/web/npm-shrinkwrap.json"
+run_expect_fail "licenses: symlinked npm-shrinkwrap.json shadowing package-lock.json fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_SYM_SHRINKWRAP"
+
+LIC_SYM_LOCK="$TMP_DIR/lic-sym-lock"
+mkdir -p "$LIC_SYM_LOCK/web"
+cat > "$LIC_SYM_LOCK/web/package.json" <<'EOF'
+{"name": "bind-web", "private": true, "dependencies": {"copyleft-pkg": "1.0.0"}}
+EOF
+cat > "$LIC_SYM_LOCK/web/hidden-lock.json" <<'EOF'
+{
+  "name": "bind-web",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "bind-web", "dependencies": {"copyleft-pkg": "1.0.0"}},
+    "node_modules/copyleft-pkg": {"version": "1.0.0", "license": "GPL-3.0-only"}
+  }
+}
+EOF
+ln -s hidden-lock.json "$LIC_SYM_LOCK/web/package-lock.json"
+run_expect_fail "licenses: symlinked package-lock.json cannot satisfy ancestor lock coverage and fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_SYM_LOCK"
+
+LIC_SYM_PKG="$TMP_DIR/lic-sym-pkg"
+mkdir -p "$LIC_SYM_PKG/web"
+cat > "$LIC_SYM_PKG/web/hidden-pkg.json" <<'EOF'
+{"name": "bind-web", "private": true, "dependencies": {"solid-js": "2.0.0"}}
+EOF
+ln -s hidden-pkg.json "$LIC_SYM_PKG/web/package.json"
+run_expect_fail "licenses: symlinked package.json fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_SYM_PKG"
+
+LIC_SYM_DIR="$TMP_DIR/lic-sym-dir"
+mkdir -p "$LIC_SYM_DIR/repo/web" "$LIC_SYM_DIR/outside-pkg"
+cat > "$LIC_SYM_DIR/outside-pkg/package.json" <<'EOF'
+{"name": "outside-app", "private": true, "dependencies": {"solid-js": "2.0.0"}}
+EOF
+ln -s "$LIC_SYM_DIR/outside-pkg" "$LIC_SYM_DIR/repo/web/linked-app"
+run_expect_fail "licenses: symlinked directory containing package.json fails closed" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_SYM_DIR/repo"
+
+# 4b6c. Authoritative npm workspace resolution supports brace patterns + active links + removed-member controls
+LIC_BRACE_WS_OK="$TMP_DIR/lic-brace-ws-ok"
+mkdir -p "$LIC_BRACE_WS_OK/web/packages/ui" "$LIC_BRACE_WS_OK/web/packages/core" "$LIC_BRACE_WS_OK/web/shared-lib"
+cat > "$LIC_BRACE_WS_OK/web/shared-lib/package.json" <<'EOF'
+{"name": "shared-lib", "version": "1.0.0", "license": "MIT"}
+EOF
+cat > "$LIC_BRACE_WS_OK/web/packages/ui/package.json" <<'EOF'
+{
+  "name": "@bind/ui",
+  "version": "0.0.1",
+  "private": true,
+  "dependencies": {"shared-lib": "file:../../shared-lib"}
+}
+EOF
+cat > "$LIC_BRACE_WS_OK/web/packages/core/package.json" <<'EOF'
+{"name": "@bind/core", "version": "0.0.1", "private": true, "license": "UNLICENSED"}
+EOF
+cat > "$LIC_BRACE_WS_OK/web/package.json" <<'EOF'
+{
+  "name": "bind-web-root",
+  "version": "0.0.1",
+  "private": true,
+  "workspaces": ["packages/{ui,core}"],
+  "dependencies": {"@bind/ui": "*", "@bind/core": "*"}
+}
+EOF
+(cd "$LIC_BRACE_WS_OK/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+run_expect_pass "licenses: brace workspace pattern packages/{ui,core} with active file: link passes via npm workspace resolution" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_BRACE_WS_OK"
+
+LIC_BRACE_MULTI_OK="$TMP_DIR/lic-brace-multi-ok"
+mkdir -p "$LIC_BRACE_MULTI_OK/web/apps/console" "$LIC_BRACE_MULTI_OK/web/packages/ui"
+cat > "$LIC_BRACE_MULTI_OK/web/apps/console/package.json" <<'EOF'
+{"name": "@bind/console", "version": "0.0.1", "private": true}
+EOF
+cat > "$LIC_BRACE_MULTI_OK/web/packages/ui/package.json" <<'EOF'
+{"name": "@bind/ui", "version": "0.0.1", "private": true}
+EOF
+cat > "$LIC_BRACE_MULTI_OK/web/package.json" <<'EOF'
+{
+  "name": "bind-web-root",
+  "version": "0.0.1",
+  "private": true,
+  "workspaces": ["{apps,packages}/*"]
+}
+EOF
+(cd "$LIC_BRACE_MULTI_OK/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+run_expect_pass "licenses: multi-root brace workspace pattern {apps,packages}/* passes via npm workspace resolution" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_BRACE_MULTI_OK"
+
+LIC_BRACE_WS_REMOVED="$TMP_DIR/lic-brace-ws-removed"
+cp -R "$LIC_BRACE_WS_OK" "$LIC_BRACE_WS_REMOVED"
+cat > "$LIC_BRACE_WS_REMOVED/web/package.json" <<'EOF'
+{
+  "name": "bind-web-root",
+  "version": "0.0.1",
+  "private": true,
+  "workspaces": ["packages/{core}"],
+  "dependencies": {"@bind/core": "*"}
+}
+EOF
+cat > "$LIC_BRACE_WS_REMOVED/web/packages/ui/package.json" <<'EOF'
+{
+  "name": "@bind/ui",
+  "version": "0.0.1",
+  "private": true,
+  "dependencies": {"untracked-gpl-pkg": "1.0.0"}
+}
+EOF
+"$REAL_NODE" -e '
+const fs = require("fs");
+const p = process.argv[1];
+const lock = JSON.parse(fs.readFileSync(p, "utf8"));
+lock.packages[""].workspaces = ["packages/{core}"];
+lock.packages[""].dependencies = {"@bind/core": "*"};
+fs.writeFileSync(p, JSON.stringify(lock, null, 2));
+' "$LIC_BRACE_WS_REMOVED/web/package-lock.json"
+run_expect_fail "licenses: brace workspace removing a member still rejects stale lockfile entry and omitted manifest deps" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_BRACE_WS_REMOVED"
+
+LIC_BRACE_LINK_GPL="$TMP_DIR/lic-brace-link-gpl"
+cp -R "$LIC_BRACE_WS_OK" "$LIC_BRACE_LINK_GPL"
+cat > "$LIC_BRACE_LINK_GPL/web/shared-lib/package.json" <<'EOF'
+{"name": "shared-lib", "version": "1.0.0", "license": "GPL-3.0-only"}
+EOF
+run_expect_fail "licenses: active file: link from brace workspace edited to GPL-3.0-only fails gate" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_BRACE_LINK_GPL"
+
+LIC_BRACE_LINK_PRIV_UNLIC="$TMP_DIR/lic-brace-link-priv-unlic"
+cp -R "$LIC_BRACE_WS_OK" "$LIC_BRACE_LINK_PRIV_UNLIC"
+cat > "$LIC_BRACE_LINK_PRIV_UNLIC/web/shared-lib/package.json" <<'EOF'
+{"name": "shared-lib", "version": "1.0.0", "private": true}
+EOF
+run_expect_fail "licenses: active file: link from brace workspace cannot inherit private workspace exemption" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_BRACE_LINK_PRIV_UNLIC"
+
 # 4b7. Valid unused optional overrides and optional peerDependencies remain allowed
 LIC_OPT_OVERRIDE_PEER_OK="$TMP_DIR/lic-opt-override-peer-ok"
 mkdir -p "$LIC_OPT_OVERRIDE_PEER_OK/web"
