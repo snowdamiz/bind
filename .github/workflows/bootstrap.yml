@@ -12,5 +12,13 @@ jobs:
   bootstrap:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - run: test -s docs/plan.md
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the repository layout
+        run: |
+          test -s docs/plan.md
+          for directory in services lib native web infra evals; do
+            test -d "$directory"
+          done
+          git check-ignore -q .build/bootstrap-probe
