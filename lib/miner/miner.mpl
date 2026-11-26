@@ -1,4 +1,5 @@
-from MinerTokens import Token, TokenKind, tokenize
+from MinerMatch import Fit, apply_fit, fit
+from MinerTokens import Token, TokenKind, render, tokenize
 
 pub struct Cluster do
   id :: Int
@@ -10,13 +11,12 @@ end
 
 struct Entry do
   cluster :: Cluster
-  root :: String
-  branch :: String
+  routes :: List<String>
   last_observation :: Int
 end
 
 pub struct Miner do
-  branches :: Map<String, Map<String, List<Int>>>
+  branches :: Map<String, List<Int>>
   entries :: Map<Int, Entry>
   observation :: Int
 end
@@ -33,107 +33,124 @@ pub fn cluster_count(miner :: Miner) -> Int do
   Map.size(miner.entries)
 end
 
-## Restore a persisted pattern in creation order. Drain breaks tied scores by cluster ID.
-pub fn restore_cluster(miner :: Miner,
-  scope :: String,
-  branch :: String,
-  tokens :: List<Token>) -> Miner do
-  let id = miner.observation + 1
-  let root = "#{List.length(tokens)}:#{scope}"
-  let branches = branches_at(miner, root)
-  let ids = if Map.has_key(branches, branch) do
-    Map.get(branches, branch)
+pub fn first_route(tokens :: List<Token>) -> String do
+  if List.length(tokens) == 0 do
+    return "empty"
+  end
+  let first = List.head(tokens)
+  case first.kind do
+    Literal -> "literal:" <> first.text
+    Identifier -> "identifier:" <> first.text
+    _ -> "masked"
+  end
+end
+
+fn stable(token :: Token) -> Bool do
+  token.kind != TokenKind.Span && token.kind != TokenKind.Wildcard
+end
+
+fn routes_for(scope :: String, tokens :: List<Token>) -> List<String> do
+  let prefix = "#{Bytes.length(Bytes.from_utf8(scope))}:#{scope}:"
+  let first = prefix <> "head:" <> first_route(tokens)
+  let length = List.length(tokens)
+  if length < 2 do
+    return [first]
+  end
+  let penultimate = List.get(tokens, length - 2)
+  let last = List.last(tokens)
+  if stable(penultimate) && stable(last) do
+    [first, prefix <> "tail:" <> render([penultimate, last])]
+  else
+    [first]
+  end
+end
+
+fn branch_at(branches :: Map<String, List<Int>>, route :: String) -> List<Int> do
+  if Map.has_key(branches, route) do
+    Map.get(branches, route)
   else
     []
   end
+end
+
+fn candidates(miner :: Miner, routes :: List<String>) -> List<Int> do
+  let first = List.head(routes)
+  let head = branch_at(miner.branches, first)
+  if List.length(routes) == 1 do
+    return head
+  end
+  let tail = List.filter(branch_at(miner.branches, List.last(routes)),
+    fn id -> List.head((Map.get(miner.entries, id)).routes) != first end)
+  head ++ tail
+end
+
+fn prefer(candidate :: Fit, id :: Int, best :: Fit, best_id :: Int) -> Bool do
+  candidate.matches > best.matches
+    || candidate.matches == best.matches
+      && (candidate.wildcards > best.wildcards
+        || candidate.wildcards == best.wildcards && id < best_id)
+end
+
+fn best_match(miner :: Miner,
+  routes :: List<String>,
+  tokens :: List<Token>) -> Option<(Entry, Fit)> do
+  let first = List.head(routes)
+  let ids = candidates(miner, routes)
+  List.reduce(ids,
+    None,
+    fn best, id do
+      let entry = Map.get(miner.entries, id)
+      let template = entry.cluster.tokens
+      case fit(template, tokens, List.head(entry.routes) == first) do
+        None -> best
+        Some(candidate) ->
+          case best do
+            None -> Some((entry, candidate))
+            Some((other, previous)) ->
+              if prefer(candidate, id, previous, other.cluster.id) do
+                Some((entry, candidate))
+              else
+                best
+              end
+          end
+      end
+    end)
+end
+
+fn remove_routes(branches :: Map<String, List<Int>>,
+  routes :: List<String>,
+  id :: Int) -> Map<String, List<Int>> do
+  List.reduce(routes,
+    branches,
+    fn current, route do
+      let kept = List.filter(Map.get(current, route), fn candidate -> candidate != id end)
+      if List.length(kept) == 0 do
+        Map.delete(current, route)
+      else
+        Map.put(current, route, kept)
+      end
+    end)
+end
+
+fn add_routes(branches :: Map<String, List<Int>>,
+  routes :: List<String>,
+  id :: Int) -> Map<String, List<Int>> do
+  List.reduce(routes,
+    branches,
+    fn current, route do Map.put(current, route, List.append(branch_at(current, route), id)) end)
+end
+
+## Restore candidates in creation order so tied scores keep the oldest cluster.
+pub fn restore_cluster(miner :: Miner, scope :: String, tokens :: List<Token>) -> Miner do
+  let id = miner.observation + 1
+  let routes = routes_for(scope, tokens)
   let cluster = Cluster { id: id, count: 1, first_seen_ns: 0, tokens: tokens, samples: [] }
-  let entry = Entry { cluster: cluster, root: root, branch: branch, last_observation: id }
+  let entry = Entry { cluster: cluster, routes: routes, last_observation: id }
   Miner {
-    branches: Map.put(miner.branches, root, Map.put(branches, branch, List.append(ids, id))),
+    branches: add_routes(miner.branches, routes, id),
     entries: Map.put(miner.entries, id, entry),
     observation: id
   }
-end
-
-pub fn cluster_branch(miner :: Miner, cluster :: Cluster) -> String do
-  Map.get(miner.entries, cluster.id).branch
-end
-
-fn branches_at(miner :: Miner, root :: String) -> Map<String, List<Int>> do
-  if Map.has_key(miner.branches, root) do
-    Map.get(miner.branches, root)
-  else
-    Map.new()
-  end
-end
-
-fn first_branch(tokens :: List<Token>) -> String do
-  if List.length(tokens) == 0 do
-    return "*"
-  end
-  let first = List.head(tokens)
-  if first.kind != TokenKind.Literal || Regex.is_match(~r/[0-9]/, first.text) do
-    "*"
-  else
-    "literal:" <> first.text
-  end
-end
-
-fn same_token(left :: Token, right :: Token) -> Bool do
-  left.kind == right.kind && left.text == right.text
-end
-
-fn similarity(template :: List<Token>,
-  incoming :: List<Token>,
-  at :: Int,
-  matches :: Int,
-  wildcards :: Int) -> (Int, Int) do
-  if at == List.length(template) do
-    return (matches, wildcards)
-  end
-  let left = List.get(template, at)
-  let right = List.get(incoming, at)
-  if left.kind == TokenKind.Wildcard do
-    similarity(template, incoming, at + 1, matches, wildcards + 1)
-  else if same_token(left, right) do
-    similarity(template, incoming, at + 1, matches + 1, wildcards)
-  else
-    similarity(template, incoming, at + 1, matches, wildcards)
-  end
-end
-
-fn best_match(miner :: Miner, ids :: List<Int>, tokens :: List<Token>) -> Option<Entry> do
-  let (best_id, matches, _) = List.reduce(ids,
-    (0, -1, -1),
-    fn best, id do
-      let (best_id, best_matches, best_wildcards) = best
-      let entry = Map.get(miner.entries, id)
-      let (matches, wildcards) = similarity(entry.cluster.tokens, tokens, 0, 0, 0)
-      if matches > best_matches
-        || matches == best_matches
-          && (wildcards > best_wildcards || wildcards == best_wildcards && id < best_id) do
-        (id, matches, wildcards)
-      else
-        best
-      end
-    end)
-  # Drain's 0.4 threshold. Equal typed masks are evidence, while learned wildcards are not.
-  if best_id != 0 && matches * 5 >= List.length(tokens) * 2 do
-    Some(Map.get(miner.entries, best_id))
-  else
-    None
-  end
-end
-
-fn generalize(template :: List<Token>, incoming :: List<Token>) -> List<Token> do
-  for index in 0..List.length(template) do
-    let previous = List.get(template, index)
-    if same_token(previous, List.get(incoming, index)) || previous.kind == TokenKind.Wildcard do
-      previous
-    else
-      Token { kind: TokenKind.Wildcard, text: "", space_before: previous.space_before }
-    end
-  end
 end
 
 fn add_sample(samples :: List<String>, body :: String) -> List<String> do
@@ -160,43 +177,18 @@ fn evict_oldest(miner :: Miner) -> Miner do
       end
     end)
   let evicted = Map.get(miner.entries, oldest)
-  let branches = branches_at(miner, evicted.root)
-  let kept = List.filter(Map.get(branches, evicted.branch), fn id -> id != oldest end)
-  let remaining = if List.length(kept) == 0 do
-    Map.delete(branches, evicted.branch)
-  else
-    Map.put(branches, evicted.branch, kept)
-  end
-  let roots = if Map.size(remaining) == 0 do
-    Map.delete(miner.branches, evicted.root)
-  else
-    Map.put(miner.branches, evicted.root, remaining)
-  end
   Miner {
-    branches: roots,
+    branches: remove_routes(miner.branches, evicted.routes, oldest),
     entries: Map.delete(miner.entries, oldest),
     observation: miner.observation
   }
 end
 
 fn create_cluster(miner :: Miner,
-  root :: String,
-  preferred :: String,
+  routes :: List<String>,
   tokens :: List<Token>,
   body :: String,
   seen_ns :: Int) -> (Miner, Cluster) do
-  let branches = branches_at(miner, root)
-  # Reserve one of the 32 children for Drain's fallback route.
-  let branch = if Map.has_key(branches, preferred) || Map.size(Map.delete(branches, "*")) < 31 do
-    preferred
-  else
-    "*"
-  end
-  let ids = if Map.has_key(branches, branch) do
-    Map.get(branches, branch)
-  else
-    []
-  end
   let id = miner.observation
   let cluster = Cluster {
     id: id,
@@ -205,9 +197,13 @@ fn create_cluster(miner :: Miner,
     tokens: tokens,
     samples: add_sample([], body)
   }
-  let entry = Entry { cluster: cluster, root: root, branch: branch, last_observation: id }
-  let roots = Map.put(miner.branches, root, Map.put(branches, branch, List.append(ids, id)))
-  (Miner { branches: roots, entries: Map.put(miner.entries, id, entry), observation: id }, cluster)
+  let entry = Entry { cluster: cluster, routes: routes, last_observation: id }
+  (Miner {
+      branches: add_routes(miner.branches, routes, id),
+      entries: Map.put(miner.entries, id, entry),
+      observation: id
+    },
+    cluster)
 end
 
 fn observe_tokens(miner :: Miner,
@@ -216,44 +212,39 @@ fn observe_tokens(miner :: Miner,
   seen_ns :: Int,
   tokens :: List<Token>,
   retain_all :: Bool) -> (Miner, Cluster) do
-  let root = "#{List.length(tokens)}:#{scope}"
-  let branches = branches_at(miner, root)
-  let preferred = first_branch(tokens)
-  let branch = if Map.has_key(branches, preferred) do
-    preferred
-  else
-    "*"
-  end
-  let ids = if Map.has_key(branches, branch) do
-    Map.get(branches, branch)
-  else
-    []
-  end
-  case best_match(miner, ids, tokens) do
+  let routes = routes_for(scope, tokens)
+  case best_match(miner, routes, tokens) do
     None ->
       let retained = if retain_all do
         miner
       else
         evict_oldest(miner)
       end
-      create_cluster(retained, root, preferred, tokens, body, seen_ns)
-    Some(entry) ->
+      create_cluster(retained, routes, tokens, body, seen_ns)
+    Some((entry, candidate)) ->
       let previous = entry.cluster
       let cluster = Cluster {
         id: previous.id,
         count: previous.count + 1,
         first_seen_ns: previous.first_seen_ns,
-        tokens: generalize(previous.tokens, tokens),
+        tokens: apply_fit(previous.tokens, tokens, candidate),
         samples: add_sample(previous.samples, body)
       }
+      let updated_routes = routes_for(scope, cluster.tokens)
+      let branches = if updated_routes == entry.routes do
+        miner.branches
+      else
+        add_routes(remove_routes(miner.branches, entry.routes, cluster.id),
+          updated_routes,
+          cluster.id)
+      end
       let updated = Entry {
         cluster: cluster,
-        root: entry.root,
-        branch: entry.branch,
+        routes: updated_routes,
         last_observation: miner.observation
       }
       (Miner {
-          branches: miner.branches,
+          branches: branches,
           entries: Map.put(miner.entries, cluster.id, updated),
           observation: miner.observation
         },
@@ -261,10 +252,8 @@ fn observe_tokens(miner :: Miner,
   end
 end
 
-## The registry owns restored patterns and their lifetime. Keep them eligible for matching.
-pub fn observe_restored(miner :: Miner,
-  scope :: String,
-  tokens :: List<Token>) -> (Miner, Cluster) do
+## The registry owns the durable candidates and their retention.
+pub fn observe_restored(miner :: Miner, scope :: String, tokens :: List<Token>) -> (Miner, Cluster) do
   let next = Miner {
     branches: miner.branches,
     entries: miner.entries,
