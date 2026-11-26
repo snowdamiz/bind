@@ -15,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 MIGRATIONS = ROOT / "db/migrations/postgres"
 MIGRATION = "20261126223552_shape_cluster_jobs"
+ROUTES_MIGRATION = "20261126230100_shape_cluster_routes"
 REGISTRY = ROOT / "db/tests/migrations/registry/verify.py"
 POSTGRES = runpy.run_path(str(REGISTRY))["POSTGRES"]
 JOBS_SOURCE = Path(os.environ.get("BIND_MESH_SOURCE", ROOT / "vendor/mesh"))
@@ -58,6 +59,14 @@ class Gate:
         apply = migrate["migrate_postgres"]
         pairs = migrate["postgres_pairs"]()
         url = self.db.url("bind_migrator", "bind_test")
+        apply(url, [pair for pair in pairs if pair[0].filename < f"{ROUTES_MIGRATION}.up.sql"])
+        self.db.query("""
+            INSERT INTO organizations (slug, name) VALUES ('one', 'One');
+            INSERT INTO projects (org_id, slug, name)
+                SELECT id, 'gate-' || i, 'Gate ' || i
+                FROM organizations CROSS JOIN generate_series(1, 7) AS i;
+        """)
+        self.seed_legacy_patterns()
         apply(url, pairs)
         apply(url, pairs)
         assert self.mesh("migrate-jobs", role="bind_migrator") == "migrated"
@@ -69,12 +78,88 @@ class Gate:
                 "-v", "operator=bind_migrator", "-v", "inspector=bind_migrator",
                 "-f", JOBS_SOURCE / "scripts/fixtures/jobs-role-grants.sql",
             ], check=True, timeout=30)
-        self.db.query("""
-            INSERT INTO organizations (slug, name) VALUES ('one', 'One');
-            INSERT INTO projects (org_id, slug, name)
-                SELECT id, 'gate-' || i, 'Gate ' || i
-                FROM organizations CROSS JOIN generate_series(1, 5) AS i;
-        """)
+
+    def seed_legacy_patterns(self):
+        # The original codec stores both identifier values and delimiters as literals.
+        for seq, branch, words in (
+            (101, "literal:worker",
+             ["worker", " stopped", " reason", "=", "lost", " lease", " host", "=", "edge"]),
+            (103, "*", ["req_18452", " worker", " ready"]),
+        ):
+            template = "".join(words)
+            pattern = json.dumps({
+                "kind": "text",
+                "template": template,
+                "tokens": [
+                    {"kind": "literal", "text": word.lstrip(), "space_before": word.startswith(" ")}
+                    for word in words
+                ],
+            })
+            self.db.query(scope(6, f"""
+                INSERT INTO registry_shape_clusters (
+                    project_id, service, signature, pattern, samples, drain_branch, drain_token_count
+                ) VALUES (6, 'compat', 'drain-v1:{seq}', '{pattern}', jsonb_build_array('{template}'),
+                          '{branch}', {len(words)});
+                INSERT INTO registry_shape_observations (project_id, rec_seq, service, signature)
+                VALUES (6, {seq}, 'compat', 'drain-v1:{seq}');
+            """), "bind_loader")
+
+    def spans_across_upgrade_and_restart(self):
+        project, service = 6, "compat"
+
+        def record(seq, body):
+            return self.mesh("record", project=project, service=service, seq=seq, body=body)
+
+        signature = "drain-v1:101"
+        assert record(101, "original receipt after migration") == signature
+        assert record(102, "worker stopped reason=upstream host= delayed host=edge") == signature
+        self.db.run("pg_ctl", "-D", self.db.data, "-l", self.db.work / "postgres.log",
+                    "-w", "-t", "15", "-m", "fast", "restart")
+        assert record(102, "receipt after restarting PostgreSQL") == signature
+        for seq, value in ((104, "timeout"), (105, "another queue failure"), (106, "lost lease")):
+            assert record(seq, f"worker stopped reason={value} host=edge") == signature
+        assert record(107, "worker stopped cause=timeout host=edge") == "drain-v1:107"
+        assert self.db.query("""
+            SELECT record_count, drain_token_count, pattern->>'template', pattern->'tokens'->3->>'kind',
+                   pattern->'tokens'->4->>'kind'
+            FROM registry_shape_clusters WHERE project_id = 6 AND signature = 'drain-v1:101'
+        """) == "5|8|worker stopped reason=<*> host=edge|literal|span"
+        assert self.db.query("""
+            SELECT count(*) FROM registry_shape_observations
+            WHERE project_id = 6 AND service = 'compat' AND signature = 'drain-v1:101'
+        """) == "5"
+        assert self.job_count(6) == "1"
+        assert self.db.query("""
+            SELECT args->>'signature' FROM mesh_jobs.jobs WHERE namespace = 'bind-project-6'
+        """) == signature
+
+        # The old identifier was on the catch-all branch and the changed last
+        # word makes the head route the only route shared with the new input.
+        assert record(108, "req_92abc worker sustained") == "drain-v1:103"
+        assert record(109, "req_87192 worker sustained") == "drain-v1:103"
+        assert self.db.query("""
+            SELECT pattern->'tokens'->0->>'kind', pattern->'tokens'->0->>'text'
+            FROM registry_shape_clusters WHERE project_id = 6 AND signature = 'drain-v1:103'
+        """) == "identifier|req_"
+
+        # The first observation uses both routes. Subsequent leading values
+        # use the tail route, including after the stored head becomes a span.
+        for seq, head in ((110, "red"), (111, "blue"), (112, "green")):
+            assert record(seq, f"{head} worker queue saturated") == "drain-v1:110"
+        assert record(113, "green queue saturated") == "drain-v1:113"
+        assert self.mesh("record", project=6, service="other", seq=115,
+                         body="worker stopped reason=timeout host=edge") == "drain-v1:115"
+        assert self.mesh("record", project=7, service=service, seq=116,
+                         body="worker stopped reason=timeout host=edge") == "drain-v1:116"
+        for seq, identifier, value in ((117, "req_18452", "closed connection"),
+                                       (118, "req_92abc", "upstream connection closed"),
+                                       (119, "req_87192", "retry")):
+            assert record(seq, f"task flush failed for {identifier}: {value}") == "drain-v1:117"
+        assert self.db.query("""
+            SELECT pattern->'tokens'->4->>'kind', pattern->'tokens'->6->>'kind'
+            FROM registry_shape_clusters WHERE project_id = 6 AND signature = 'drain-v1:117'
+        """) == "identifier|span"
+        print("PASS old patterns and receipts survive upgrade, indexed span matching and PostgreSQL restart", flush=True)
 
     def race(self, project, actions):
         # Hold the project fence until every Mesh process is waiting on it.
@@ -272,9 +357,18 @@ class Gate:
     def rollback_migration(self):
         owner = self.db.psql("bind_migrator", "bind_test")
         cluster_count = self.db.query("SELECT count(*) FROM registry_shape_clusters")
+        receipt_count = self.db.query("SELECT count(*) FROM registry_shape_observations")
+        for direction in ("down", "up"):
+            subprocess.run([*owner, "-1", "-f", MIGRATIONS / f"{ROUTES_MIGRATION}.{direction}.sql"],
+                           check=True, timeout=30)
+        assert self.db.query("SELECT count(*) FROM registry_shape_observations") == receipt_count
+        subprocess.run([*owner, "-1", "-f", MIGRATIONS / f"{ROUTES_MIGRATION}.down.sql"],
+                       check=True, timeout=30)
         for direction in ("down", "up"):
             subprocess.run([*owner, "-1", "-f", MIGRATIONS / f"{MIGRATION}.{direction}.sql"],
                            check=True, timeout=30)
+        subprocess.run([*owner, "-1", "-f", MIGRATIONS / f"{ROUTES_MIGRATION}.up.sql"],
+                       check=True, timeout=30)
         assert self.db.query("SELECT to_regclass('public.registry_shape_observations') IS NOT NULL") == "t"
         assert self.db.query("SELECT count(*) FROM registry_shape_clusters") == cluster_count
         print("PASS paired cluster migration rolls back and reapplies", flush=True)
@@ -289,6 +383,7 @@ if __name__ == "__main__":
             print(postgres.run("postgres", "--version").strip(), flush=True)
             gate = Gate(postgres, binary)
             gate.initialize()
+            gate.spans_across_upgrade_and_restart()
             gate.record_threshold_and_replay()
             gate.timed_threshold_and_isolation()
             gate.failure_and_pruning()

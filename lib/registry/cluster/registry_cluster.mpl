@@ -1,5 +1,5 @@
-from Miner import Miner, new_miner, observe_restored, restore_cluster, cluster_branch
-from MinerTokens import Token, TokenKind, render, tokenize
+from Miner import Miner, first_route, new_miner, observe_restored, restore_cluster
+from MinerTokens import Token, TokenKind, classify_identifier, render, tokenize
 from Redact import guard_policy, scrub_scalar
 
 pub struct Observation do
@@ -26,11 +26,13 @@ fn encode_kind(kind :: TokenKind) -> String do
     Number -> "number"
     Uuid -> "uuid"
     Hex -> "hex"
+    Identifier -> "identifier"
     Ip -> "ip"
     Time -> "time"
     Quoted -> "quoted"
     JsonValue -> "json"
     Wildcard -> "wildcard"
+    Span -> "span"
   end
 end
 
@@ -40,11 +42,13 @@ fn decode_kind(name :: String) -> TokenKind!String do
     "number" -> Ok(TokenKind.Number)
     "uuid" -> Ok(TokenKind.Uuid)
     "hex" -> Ok(TokenKind.Hex)
+    "identifier" -> Ok(TokenKind.Identifier)
     "ip" -> Ok(TokenKind.Ip)
     "time" -> Ok(TokenKind.Time)
     "quoted" -> Ok(TokenKind.Quoted)
     "json" -> Ok(TokenKind.JsonValue)
     "wildcard" -> Ok(TokenKind.Wildcard)
+    "span" -> Ok(TokenKind.Span)
     _ -> Err("unknown registry Drain token")
   end
 end
@@ -53,7 +57,7 @@ fn decode_token(value) -> Token!String do
   let kind = decode_kind(Json.as_string(Json.object_get(value, "kind")?)?)?
   let text = Json.as_string(Json.object_get(value, "text")?)?
   let space_before = Json.as_bool(Json.object_get(value, "space_before")?)?
-  Ok(Token { kind: kind, text: text, space_before: space_before })
+  Ok(classify_identifier(Token { kind: kind, text: text, space_before: space_before }))
 end
 
 fn decode_pattern(pattern :: String) -> List<Token>!String do
@@ -144,7 +148,7 @@ fn restore_patterns(rows, index :: Int, miner :: Miner) -> Miner!String do
   end
   let row = List.get(rows, index)
   let tokens = decode_pattern(Map.get(row, "pattern"))?
-  let restored = restore_cluster(miner, "", Map.get(row, "drain_branch"), tokens)
+  let restored = restore_cluster(miner, "", tokens)
   restore_patterns(rows, index + 1, restored)
 end
 
@@ -154,30 +158,33 @@ fn write_observation(conn :: borrow PgConn,
   tokens :: List<Token>) -> String!String do
   let project = "#{observation.project_id}"
   let service_name = observation.service_name
-  let size = "#{List.length(tokens)}"
-  let sql = "SELECT signature, pattern::text, drain_branch FROM public.registry_shape_clusters "
-    <> "WHERE project_id = $1::bigint AND service = $2 AND drain_token_count = $3::integer "
-    <> "AND drain_branch IS NOT NULL ORDER BY first_seen_at, signature"
-  let rows = Pg.query(conn, sql, [project, service_name, size])?
+  let sql = "SELECT signature, pattern::text FROM public.registry_shape_clusters "
+    <> "WHERE project_id = $1::bigint AND service = $2 AND drain_branch IS NOT NULL "
+    <> "AND (drain_head_key = md5(public.registry_drain_head($3::jsonb -> 'tokens' -> 0)) "
+    <> "OR drain_tail_key = md5(public.registry_drain_tail($3::jsonb -> 'tokens'))) "
+    <> "ORDER BY first_seen_at, signature"
+  let rows = Pg.query(conn, sql, [project, service_name, encode_pattern(tokens)])?
   let miner = restore_patterns(rows, 0, new_miner())?
-  let (next, cluster) = observe_restored(miner, "", tokens)
+  let (_, cluster) = observe_restored(miner, "", tokens)
   let pattern = encode_pattern(cluster.tokens)
+  let size = "#{List.length(cluster.tokens)}"
   let signature = if cluster.id > List.length(rows) do
     let seed = "drain-v1:" <> observation.rec_seq
     let _ = Pg.execute(conn,
       "INSERT INTO public.registry_shape_clusters "
         <> "(project_id, service, signature, pattern, samples, drain_branch, drain_token_count) "
         <> "VALUES ($1::bigint, $2, $3, $4::jsonb, jsonb_build_array(left($5, 512)), $6, $7::integer)",
-      [project, service_name, seed, pattern, scrubbed, cluster_branch(next, cluster), size])?
+      [project, service_name, seed, pattern, scrubbed, first_route(tokens), size])?
     seed
   else
     let stored = Map.get(List.get(rows, cluster.id - 1), "signature")
     let _ = Pg.execute(conn,
       "UPDATE public.registry_shape_clusters SET record_count = record_count + 1, "
         <> "last_seen_at = greatest(last_seen_at, statement_timestamp()), pattern = $4::jsonb, "
+        <> "drain_token_count = $6::integer, "
         <> "samples = CASE WHEN jsonb_array_length(samples) < 20 THEN samples || to_jsonb(left($5, 512)) "
         <> "ELSE samples END WHERE project_id = $1::bigint AND service = $2 AND signature = $3",
-      [project, service_name, stored, pattern, scrubbed])?
+      [project, service_name, stored, pattern, scrubbed, size])?
     stored
   end
   let _ = Pg.execute(conn,
