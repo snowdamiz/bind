@@ -1,0 +1,43 @@
+# cargo-deny license policy for Rust native packages under native/ (T0.1.7).
+# Validated against cargo-deny 0.22.1.
+# Bind is a commercial closed-source service; native/ static archives allow only
+# permissive OSI licenses by default. Any crate needing another license must go
+# through an explicit, narrow [[licenses.exceptions]] review.
+
+[graph]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+]
+all-features = true
+
+[licenses]
+confidence-threshold = 0.8
+unused-allowed-license = "allow"
+unused-license-exception = "warn"
+include-dev = true
+include-build = true
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSL-1.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "OpenSSL",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Unlicense",
+    "Zlib",
+]
+exceptions = []
+
+[licenses.private]
+ignore = true

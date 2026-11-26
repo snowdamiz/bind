@@ -1,0 +1,38 @@
+{
+  "description": "Bind license policy for JS/TS dependencies, SPDX headers, and evaluation corpus hygiene (T0.1.7, section 17, risk B9).",
+  "allowedSpdx": [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BlueOak-1.0.0",
+    "BSL-1.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC-BY-4.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "OpenSSL",
+    "Python-2.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Unlicense",
+    "WTFPL",
+    "Zlib"
+  ],
+  "packageOverrides": {},
+  "forbiddenEvalPathTokens": [
+    "loghub",
+    "valb",
+    "matryoshka",
+    "llm-srclog",
+    "llmsrclog",
+    "n8n",
+    "directus",
+    "signal-ios",
+    "element-x-ios",
+    "firefox-ios"
+  ]
+}
