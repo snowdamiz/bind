@@ -2,7 +2,7 @@
 
 - **Check.** The install page updates within 5 seconds of the first record (`docs/plan/21-task-breakdown.md`, T1.8.2).
 - **Verdict.** Pass against the fixture API in Chromium and WebKit. Not yet run against the real `api`, which does not serve the install routes yet.
-- **Commit.** `a1da2bd`, measured 2026-11-26.
+- **Commit.** `419d31a`, measured 2026-11-26.
 - **Machine.** darwin 27.0.0 arm64, Node v26.13.1, Playwright 1.65.1 with Chromium 1255 and WebKit 2388.
 
 ## What the test does
@@ -23,10 +23,10 @@ The time covers the push, the parse, the render and Playwright's polling. It doe
 
 | Engine | Runs | Min | Median | Max | Budget |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Chromium | 10 | 5 ms | 12 ms | 34 ms | 5,000 ms |
-| WebKit | 10 | 5 ms | 17 ms | 41 ms | 5,000 ms |
+| Chromium | 10 | 12 ms | 14 ms | 21 ms | 5,000 ms |
+| WebKit | 10 | 6 ms | 12 ms | 27 ms | 5,000 ms |
 
-Raw values in ms. Chromium: 5, 5, 5, 5, 7, 12, 22, 27, 33, 34. WebKit: 5, 5, 9, 13, 17, 17, 18, 30, 40, 41. An earlier run at `4e96571` had a Chromium maximum of 215 ms.
+Raw values in ms. Chromium: 12, 12, 14, 14, 14, 14, 19, 19, 21, 21. WebKit: 6, 9, 10, 11, 12, 12, 14, 15, 17, 27. Earlier runs had maxima of 34 and 41 ms at `a1da2bd` and 215 ms in Chromium at `4e96571`.
 
 The spread is inferred, not traced. The push likely lands before Playwright's first look in most runs, so the median is the cost of one check. The slow runs would be the ones where the first check came just before the frame, and Playwright waited for its next retry, which comes 100 ms and then 250 ms later. Against the real `api`, the once-per-second progress poll of section 13 adds up to one second before the push. That part is not measured here.
 
@@ -37,8 +37,8 @@ A second test closes the page's live socket through the fixture, sends the recor
 `npm run check` in `web/` runs the typecheck, the unit tests and the end-to-end suite in both engines.
 
 - Typecheck: clean.
-- Unit tests (Vitest): 8 files, 52 tests, all passed.
-- End to end, `npx playwright test --repeat-each=2` at `a1da2bd`: 117 passed, 2 skipped and 1 failed. The skips are the clipboard read-back in WebKit, which cannot read the clipboard from a test. The failure is the known flake below.
+- Unit tests (Vitest): 8 files, 59 tests, all passed.
+- End to end, `npm run check` at `419d31a`: 58 passed, 1 skipped and 1 failed. With `--repeat-each=2` at `a1da2bd`: 117 passed, 2 skipped and 1 failed. The skips are the clipboard read-back in WebKit, which cannot read the clipboard from a test. Each failure is the known flake below.
 - One known flake, outside this change: "the switcher works from the keyboard and gives focus back" in `e2e/project-switcher.spec.ts` fails in some runs at focus after `End`. On the base commit `a36f799` it failed 5 of 20 runs. With this change it failed 2 of 20 in one batch and 7 of 20 in another, which reads as the same flake under different machine load (a guess, not traced). This change does not touch `project-switcher.tsx`, and a separate follow-up owns that focus fix.
 
 ## Accessibility
