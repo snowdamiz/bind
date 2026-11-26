@@ -157,6 +157,20 @@ pub fn active_unit(conn :: borrow PgConn, shard_id :: Int) -> Option<UnitPin>!St
   end
 end
 
+fn segment_specs(lease :: LoaderLease, segments :: List<SegmentInput>) -> String!String do
+  if List.any(segments, fn segment -> segment.key.shard_id != lease.shard_id end) do
+    return Err("load unit contains a segment on a different shard")
+  end
+  encode_json_value(JsonArray(List.map(segments, segment_json)))
+end
+
+fn pin_by_ordinal(conn :: borrow PgConn, shard_id :: Int, first :: String) -> UnitPin!String do
+  let pin = Pg.query(conn,
+    unit_predicate() <> " AND first_ordinal = $2::bigint",
+    ["#{shard_id}", first])?
+  read_pin(conn, UnitRow.from_row(List.head(pin))?)
+end
+
 ## Submit a bounded segment group in discovery order, placing any already
 ## claimed segments first in ordinal order. An active pin must be resumed.
 pub fn pin_unit(conn :: borrow PgConn,
@@ -164,19 +178,37 @@ pub fn pin_unit(conn :: borrow PgConn,
   snapshot_version :: Int,
   retention_days :: Map<Int, Int>,
   segments :: List<SegmentInput>) -> UnitPin!String do
-  if List.any(segments, fn segment -> segment.key.shard_id != lease.shard_id end) do
-    return Err("load unit contains a segment on a different shard")
-  end
   let policy = encode_json_value(retention_json(retention_days))?
-  let specs = encode_json_value(JsonArray(List.map(segments, segment_json)))?
+  let specs = segment_specs(lease, segments)?
   let rows = Pg.query(conn,
     "SELECT public.loader_pin_unit($1::integer, $2::bigint, $3::bigint, $4::jsonb, $5::jsonb) AS first_ordinal",
     ["#{lease.shard_id}", "#{lease.epoch}", "#{snapshot_version}", policy, specs])?
-  let row = List.head(rows)
-  let pin = Pg.query(conn,
-    unit_predicate() <> " AND first_ordinal = $2::bigint",
-    ["#{lease.shard_id}", Map.get(row, "first_ordinal")])?
-  read_pin(conn, UnitRow.from_row(List.head(pin))?)
+  pin_by_ordinal(conn, lease.shard_id, Map.get(List.head(rows), "first_ordinal"))
+end
+
+pub fn pin_claimed_raw_unit(conn :: borrow PgConn,
+  lease :: LoaderLease,
+  segments :: List<SegmentInput>) -> UnitPin!String do
+  let project_ids = Set.from_list(List.flatten(for segment in segments do
+    List.map(segment.decoded.batches, fn batch -> batch.project_id end)
+  end))
+  let projects = encode_json_value(JsonArray(List.map(Set.to_list(project_ids), number)))?
+  let specs = segment_specs(lease, segments)?
+  let rows = Pg.query(conn,
+    "SELECT public.loader_pin_raw_unit($1::integer, $2::bigint, $3::jsonb, $4::jsonb) AS first_ordinal",
+    ["#{lease.shard_id}", "#{lease.epoch}", projects, specs])?
+  pin_by_ordinal(conn, lease.shard_id, Map.get(List.head(rows), "first_ordinal"))
+end
+
+pub fn unit_manifest_prepared(conn :: borrow PgConn, lease :: LoaderLease, first :: Int) -> Bool!String do
+  let rows = Pg.query(conn,
+    "SELECT (drop_counts IS NOT NULL)::text AS prepared FROM public.loader_units "
+      <> "WHERE shard_id = $1::integer AND first_ordinal = $2::bigint AND settled_at IS NULL",
+    ["#{lease.shard_id}", "#{first}"])?
+  case rows do
+    [row] -> Ok(Map.get(row, "prepared") == "true")
+    _ -> Err("load unit disappeared before processing")
+  end
 end
 
 pub fn snapshot_frontier(conn :: borrow PgConn,

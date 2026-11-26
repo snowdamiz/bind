@@ -1,0 +1,12 @@
+[package]
+name = "bind-loadrun"
+version = "0.1.0"
+
+[dependencies]
+bind-loadfinish = { path = "../loadfinish" }
+bind-loadmeta = { path = "../loadmeta" }
+bind-loadplan = { path = "../loadplan" }
+bind-objectstore = { path = "../objectstore" }
+bind-record = { path = "../record" }
+bind-segment = { path = "../segment" }
+bind-streamdiscovery = { path = "../streamdiscovery" }

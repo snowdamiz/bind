@@ -329,7 +329,7 @@ def main():
         for project, output in [(HERE.parent, binary), (HERE / "driver", driver)]:
             subprocess.run([meshc, "build", project, "--output", output], check=True, timeout=120)
 
-        with METADATA["Postgres"](directory) as db, STORE["minio"](directory) as store:
+        with METADATA["Postgres"](directory) as db, STORE["minio"](Path(directory), None) as store:
             db.query("CREATE ROLE bind_gateway LOGIN; CREATE ROLE bind_loader LOGIN", database="postgres")
             db.query("CREATE DATABASE bind_test", database="postgres")
             sql = METADATA["MIGRATIONS"] / f"{METADATA['MIGRATION']}.up.sql"
