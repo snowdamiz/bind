@@ -35,10 +35,18 @@ export LLVM_SYS_211_PREFIX
 
 cd -- "$source_dir"
 host=$(rustc -vV | sed -n 's/^host: //p')
-cargo build --locked --release --target "$host" --target-dir "$target_dir" -p meshc
+cargo_flags=(--locked --release --target "$host" --target-dir "$target_dir")
+
+# Use the release linker for the LLVM archives built with ThinLTO.
+if [[ $host == x86_64-unknown-linux-gnu && -z ${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER:-} &&
+  -x "$LLVM_SYS_211_PREFIX/bin/clang" && -x "$LLVM_SYS_211_PREFIX/bin/ld.lld" ]]; then
+  cargo rustc "${cargo_flags[@]}" -p meshc --bin meshc -- -C "linker=$source_dir/scripts/ci-x86_64-linux-gnu-clang"
+else
+  cargo build "${cargo_flags[@]}" -p meshc
+fi
 
 # Build the runtime archives separately, as Mesh does for its releases.
-cargo build --locked --release --target "$host" --target-dir "$target_dir" -p mesh-rt -p mesh-test-rt
+cargo build "${cargo_flags[@]}" -p mesh-rt -p mesh-test-rt
 
 release="$target_dir/$host/release"
 mkdir -p "$toolchain/bin" "$toolchain/lib"

@@ -30,7 +30,7 @@ permissions:
 jobs:
   toolchain:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -87,6 +87,8 @@ jobs:
           distribution=${archive%.tar.xz}
           tar -I 'xz -T0' -xf "$RUNNER_TEMP/$archive" --strip-components=1 \
             -C "$LLVM_SYS_211_PREFIX" --wildcards "$distribution/bin/llvm-config" \
+            "$distribution/bin/clang" "$distribution/bin/clang-21" \
+            "$distribution/bin/ld.lld" "$distribution/bin/lld" \
             "$distribution/include" "$distribution/lib/libLLVM*" "$distribution/lib/libPolly*"
           rm "$RUNNER_TEMP/$archive"
           llvm_version=$("$LLVM_SYS_211_PREFIX/bin/llvm-config" --version)
