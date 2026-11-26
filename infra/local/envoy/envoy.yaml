@@ -1,21 +1,26 @@
 # Bind local front proxy (native host Mesh upstreams via host.docker.internal).
 # Validated with: envoy --mode validate -c /etc/envoy/envoy.yaml
 #
-# Local development and T1.3.3 OTLP/gRPC bridge contract:
+# Local development, T1.3.3 OTLP/gRPC bridge, and T1.8.2 install-live WS ingress contract:
 # - HTTP/1.1, WebSocket, and HTTP/2 (h2c prior knowledge) on :8080 (published strictly to
 #   127.0.0.1:${BIND_ENVOY_PORT:-8080}).
 # - Admin/readiness on :9901 (published strictly to 127.0.0.1:${BIND_ENVOY_ADMIN_PORT:-9901}).
 # - Proxies public routes to native Mesh services launched by parent scripts/dev-services:
-#     gateway -> host.docker.internal:8081
-#     api     -> host.docker.internal:8082
+#     gateway -> host.docker.internal:${GATEWAY_PORT:-8081}
+#     api     -> host.docker.internal:${API_PORT:-8082}
+#     api_ws  -> host.docker.internal:${BIND_INSTALL_WS_PORT:-8182} (private, opt-in)
 # - Bridges OTLP/gRPC POST /opentelemetry.proto.collector.logs.v1.LogsService/Export to
 #   HTTP/1.1 POST /otlp/v1/logs via envoy.filters.http.grpc_http1_reverse_bridge
 #   (withhold_grpc_frames: true, content_type: application/x-protobuf).
 # - Maps grpc-encoding: gzip to content-encoding: gzip for compressed OTLP/gRPC exports.
+# - Routes exact /v1/projects/{positive project ID}/onboarding/install/live HTTP/1.1
+#   WebSocket upgrades with single exact configured app Origin to bind_api_ws (opt-in via
+#   BIND_INSTALL_WS_PORT + BIND_APP_ORIGIN in infra/local/compose.yml; fail-closed 403
+#   before 101 when unset or when Origin/upgrade/path checks fail).
 # - Enforces Mesh 1 MiB body cap (1,048,576 bytes, including 5-byte gRPC frame on bridged calls),
 #   8 KiB header cap, 100 header cap, 400 shared concurrent gateway requests across HTTP + gRPC,
 #   and HTTP/1.1 max_requests_per_connection=1 (matching Mesh Connection: close until M3).
-# - Keeps /healthz, /readyz, and /metrics loopback-private on 8081..8084.
+# - Keeps /healthz, /readyz, /metrics, and the private WS port off public listeners.
 # - Staging TLS/Cloudflare AOP termination lives in infra/config/ (out of scope for local dev;
 #   TLS + ALPN h2 behavior is verified with ephemeral certs in test_otlp_grpc_bridge.mjs).
 
@@ -51,6 +56,7 @@ static_resources:
                   initial_connection_window_size: 2097152
                 upgrade_configs:
                   - upgrade_type: websocket
+                    enabled: false
                 access_log:
                   - name: envoy.access_loggers.stdout
                     typed_config:
@@ -117,6 +123,94 @@ static_resources:
                             retry_policy:
                               retry_on: "connect-failure"
                               num_retries: 1
+                        # Onboarding install live WebSocket -> private Mesh WS listener (bind_api_ws).
+                        # Opt-in via BIND_INSTALL_WS_PORT + BIND_APP_ORIGIN in infra/local/compose.yml;
+                        # defaults to an unsatisfiable Origin matcher (fail-closed 403 before 101).
+                        - match:
+                            safe_regex:
+                              regex: "^/v1/projects/[1-9][0-9]*/onboarding/install/live$"
+                            headers:
+                              - name: ":path"
+                                string_match:
+                                  safe_regex:
+                                    regex: "^/v1/projects/[1-9][0-9]*/onboarding/install/live$"
+                              - name: ":method"
+                                string_match:
+                                  exact: "GET"
+                              - name: origin
+                                string_match:
+                                  safe_regex: { regex: "a^" } # BIND_APP_ORIGIN_MATCHER
+                              - name: upgrade
+                                string_match:
+                                  exact: "websocket"
+                                  ignore_case: true
+                              - name: connection
+                                string_match:
+                                  safe_regex:
+                                    regex: "(?i)(^|.*,[\\t ]*)upgrade([\\t ]*,.*|$)"
+                              - name: sec-websocket-version
+                                string_match:
+                                  exact: "13"
+                              - name: sec-websocket-key
+                                string_match:
+                                  safe_regex:
+                                    regex: "^.+$"
+                          route:
+                            cluster: bind_api_ws
+                            timeout: 0s
+                            upgrade_configs:
+                              - upgrade_type: websocket
+                                enabled: true
+                          typed_per_filter_config:
+                            envoy.filters.http.buffer:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.buffer.v3.BufferPerRoute
+                              disabled: true
+                            envoy.filters.http.grpc_http1_reverse_bridge:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.grpc_http1_reverse_bridge.v3.FilterConfigPerRoute
+                              disabled: true
+                        # Reject non-upgrade (or HTTP/2) requests to the install live route before upstream.
+                        - match:
+                            safe_regex:
+                              regex: "^/v1/projects/[1-9][0-9]*/onboarding/install/live$"
+                            headers:
+                              - name: ":path"
+                                string_match:
+                                  safe_regex:
+                                    regex: "^/v1/projects/[1-9][0-9]*/onboarding/install/live$"
+                              - name: origin
+                                string_match:
+                                  safe_regex: { regex: "a^" } # BIND_APP_ORIGIN_MATCHER
+                          direct_response:
+                            status: 426
+                          typed_per_filter_config:
+                            envoy.filters.http.grpc_http1_reverse_bridge:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.grpc_http1_reverse_bridge.v3.FilterConfigPerRoute
+                              disabled: true
+                        # Reject missing, null, foreign, repeated, or unconfigured Origin before 101.
+                        - match:
+                            safe_regex:
+                              regex: "^/v1/projects/[1-9][0-9]*/onboarding/install/live$"
+                            headers:
+                              - name: ":path"
+                                string_match:
+                                  safe_regex:
+                                    regex: "^/v1/projects/[1-9][0-9]*/onboarding/install/live$"
+                          direct_response:
+                            status: 403
+                          typed_per_filter_config:
+                            envoy.filters.http.grpc_http1_reverse_bridge:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.grpc_http1_reverse_bridge.v3.FilterConfigPerRoute
+                              disabled: true
+                        # Reject non-matching install live path variants (0, 01, non-digits, trailing /, extra segments, query strings).
+                        - match:
+                            safe_regex:
+                              regex: "^/v1/projects/.*/onboarding/install/live(/.*)?$"
+                          direct_response:
+                            status: 404
+                          typed_per_filter_config:
+                            envoy.filters.http.grpc_http1_reverse_bridge:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.grpc_http1_reverse_bridge.v3.FilterConfigPerRoute
+                              disabled: true
                         # WebSocket live tail & chat -> api (8082)
                         - match:
                             prefix: "/v1/ws"
@@ -252,3 +346,24 @@ static_resources:
                     socket_address:
                       address: host.docker.internal
                       port_value: 8082
+
+    - name: bind_api_ws
+      type: STRICT_DNS
+      dns_lookup_family: V4_ONLY
+      connect_timeout: 2s
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          common_http_protocol_options:
+            max_requests_per_connection: 1
+          explicit_http_config:
+            http_protocol_options: {}
+      load_assignment:
+        cluster_name: bind_api_ws
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: host.docker.internal
+                      port_value: 8182
