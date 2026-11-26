@@ -30,7 +30,7 @@ pub fn logs_project_id(id :: String) -> Option<Int> do
   end
 end
 
-fn visible_project(conn :: borrow PgConn,
+pub fn visible_project(conn :: borrow PgConn,
   session :: AuthenticatedSession,
   project_id :: String) -> Int!String do
   let _ = Pg.query(conn, "SELECT set_config('bind.user_id', $1, true)", [session.user_id])?

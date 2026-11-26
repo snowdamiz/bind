@@ -256,6 +256,22 @@ fn read_position(query :: LogsQuery, order :: LogReadOrder) -> List<Predicate>!S
   end
 end
 
+pub fn scoped_log_request(reader :: ClickHouseLogReader,
+  project :: Int,
+  timeout :: Int,
+  max_response_bytes :: Int) -> Int do
+  Http.build(:post, reader.endpoint)
+    |> Http.header("X-ClickHouse-User", reader.user)
+    |> Http.header("X-ClickHouse-Key", reader.password)
+    |> Http.query("SQL_bind_project", "#{project}")
+    |> Http.query("readonly", "1")
+    |> Http.query("quota_key", "#{project}")
+    |> Http.query("wait_end_of_query", "1")
+    |> Http.timeout(timeout)
+    |> Http.max_redirects(0)
+    |> Http.max_response_bytes(max_response_bytes)
+end
+
 fn request_for(reader :: ClickHouseLogReader,
   project :: Int,
   query :: LogsQuery,
@@ -316,17 +332,7 @@ ORDER BY #{ordering}
 LIMIT {page_size:UInt64}
 FORMAT JSON
 """
-  let request = Http.build(:post, reader.endpoint)
-    |> Http.header("X-ClickHouse-User", reader.user)
-    |> Http.header("X-ClickHouse-Key", reader.password)
-    |> Http.query("SQL_bind_project", "#{project}")
-    |> Http.query("readonly", "1")
-    |> Http.query("quota_key", "#{project}")
-    |> Http.query("wait_end_of_query", "1")
-    |> Http.timeout(timeout)
-    |> Http.max_redirects(0)
-    |> Http.max_response_bytes(8388608)
-    |> Http.body(sql)
+  let request = scoped_log_request(reader, project, timeout, 8_388_608) |> Http.body(sql)
   Ok(List.reduce(parameters,
     request,
     fn handle, parameter -> Http.query(handle, parameter.name, parameter.value) end))
