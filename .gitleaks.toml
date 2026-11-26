@@ -19,7 +19,8 @@ regex = '''\bbind_(?:live|test|pub|sec)_[A-Za-z0-9_-]{24,}\b'''
 keywords = ["bind_live_", "bind_test_", "bind_pub_", "bind_sec_"]
 
 [allowlist]
-description = "Exclude upstream Mesh submodule fixtures and git metadata"
+description = "Exclude upstream Mesh submodule fixtures and local build output"
 paths = [
   '''(^|/)vendor/mesh/''',
+  '''(^|/)\.build/''',
 ]

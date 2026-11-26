@@ -61,7 +61,7 @@ fi
 
 discover_mesh_files() {
   find "$ROOT" \
-    \( -name .git -o -name .mesh -o -name vendor -o -name target -o -name node_modules -o -name .audit -o -name dist -o -name build \) -prune \
+    \( -name .git -o -name .mesh -o -name vendor -o -name target -o -name node_modules -o -name .audit -o -name .build -o -name dist -o -name build \) -prune \
     -o -type f -name '*.mpl' -print | LC_ALL=C sort
 }
 
@@ -112,7 +112,7 @@ if [ "${#MESH_FILES[@]}" -eq 0 ]; then
     echo "FAIL [mesh-fmt-lint]: no Bind-owned .mpl files found under '$ROOT' (--require-files set)" >&2
     exit 1
   fi
-  echo "SKIP [mesh-fmt-lint]: 0 Bind-owned .mpl files found under '$ROOT' (excluded: vendor/, target/, node_modules/, .git/, .mesh/, .audit/, dist/, build/)"
+  echo "SKIP [mesh-fmt-lint]: 0 Bind-owned .mpl files found under '$ROOT'"
   exit 0
 fi
 

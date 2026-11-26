@@ -25,28 +25,9 @@ env:
 jobs:
   mesh-fmt-lint:
     name: Mesh fmt and lint
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          submodules: false
-
-      - name: Check for Bind-owned Mesh sources
-        id: mesh_files
-        run: |
-          count="$(bash scripts/ci/gate-mesh.sh --list-files | wc -l | tr -d ' ')"
-          echo "count=$count" >> "$GITHUB_OUTPUT"
-          echo "Discovered $count Bind-owned .mpl file(s)"
-
-      # Note: The compiler build/cache workflow (T0.1.3) and build image (T0.1.4)
-      # are owned elsewhere. Once integrated, attach the cached meshc binary (or
-      # run this job inside the bind-build image) and expose it via PATH or MESHC_BIN.
-      # When Bind-owned .mpl files exist and meshc is missing, gate-mesh.sh fails closed.
-      - name: Run Mesh fmt --check and lint gate
-        env:
-          MESHC_BIN: ${{ vars.MESHC_BIN }}
-        run: bash scripts/ci/gate-mesh.sh --root .
+    uses: ./.github/workflows/mesh-toolchain.yml
+    with:
+      verify_bind: true
 
   secret-scan:
     name: Secret scanning
