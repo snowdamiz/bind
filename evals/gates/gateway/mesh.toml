@@ -1,0 +1,6 @@
+[package]
+name = "gateway-gate"
+version = "0.1.0"
+
+[dependencies]
+mesh-codec = { path = "../../../native/mesh-codec" }
