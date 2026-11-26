@@ -1,0 +1,6 @@
+[package]
+name = "bind-event-visibility-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-query = { path = "../../.." }
