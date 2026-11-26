@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "./client.ts";
-import { createOnboarding, type OnboardingInput } from "./onboarding.ts";
+import { createOnboarding, fetchInstallInfo, type OnboardingInput } from "./onboarding.ts";
 
 const input: OnboardingInput = {
   org: { name: "Acme", slug: "acme" },
@@ -57,4 +57,29 @@ describe("createOnboarding", () => {
     answer(401, { error: { code: "unauthenticated", message: "Sign in.", fix: "Sign in." } });
     expect(await createOnboarding(input, "csrf_1")).toEqual({ kind: "signed_out" });
   });
+});
+
+const record = (received_at: string) => ({
+  ingest_origin: "https://ingest.example.com",
+  first_record: { received_at, service: "web", env: "production", release: null, severity: 9, body: "hi", shape: { kind: "no_repo" } },
+});
+
+describe("fetchInstallInfo", () => {
+  it.each([
+    ["2026-11-20T09:14:03Z", "2026-11-20T09:14:03.000Z"],
+    ["2026-11-20T09:14:03.123456789Z", "2026-11-20T09:14:03.123Z"],
+    ["2026-11-20T14:44:03.5+05:30", "2026-11-20T09:14:03.500Z"],
+  ])("reads %s as a real instant", async (wire, iso) => {
+    answer(200, record(wire));
+    const info = await fetchInstallInfo("1");
+    expect(info.firstRecord?.received_at.toISOString()).toBe(iso);
+  });
+
+  it.each(["2026-11-20T09:14:03+00", "2026-11-20 09:14:03.123456+00", "2026-11-20T09:14:03", "yesterday"])(
+    "refuses %j, which a browser may not parse, as a contract failure",
+    async (wire) => {
+      answer(200, record(wire));
+      await expect(fetchInstallInfo("1")).rejects.toMatchObject({ reason: { kind: "contract" } });
+    },
+  );
 });

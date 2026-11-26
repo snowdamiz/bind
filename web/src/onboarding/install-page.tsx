@@ -233,7 +233,7 @@ function Received(props: { record: FirstRecord; logsHref: string }) {
         <div class={styles.wide}>
           <dt>Received</dt>
           <dd>
-            <time datetime={props.record.received_at}>{RECEIVED_AT.format(new Date(props.record.received_at))}</time>
+            <time datetime={props.record.received_at.toISOString()}>{RECEIVED_AT.format(props.record.received_at)}</time>
           </dd>
         </div>
       </dl>
