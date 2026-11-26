@@ -1,0 +1,9 @@
+[package]
+name = "bind-loadjanitor"
+version = "0.1.0"
+
+[dependencies]
+bind-loadmeta = { path = "../loadmeta" }
+bind-objectstore = { path = "../objectstore" }
+bind-record = { path = "../record" }
+bind-segment = { path = "../segment" }

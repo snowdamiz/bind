@@ -1,0 +1,12 @@
+[package]
+name = "bind-loadjanitor-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-loadjanitor = { path = "../.." }
+bind-loadfinish = { path = "../../../loadfinish" }
+bind-loadmeta = { path = "../../../loadmeta" }
+bind-loadplan = { path = "../../../loadplan" }
+bind-objectstore = { path = "../../../objectstore" }
+bind-record = { path = "../../../record" }
+bind-segment = { path = "../../../segment" }
