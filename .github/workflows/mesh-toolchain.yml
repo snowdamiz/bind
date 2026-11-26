@@ -1,0 +1,138 @@
+name: Mesh toolchain
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/mesh-toolchain.yml
+      - .gitmodules
+      - scripts/build-mesh
+      - vendor/mesh
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/mesh-toolchain.yml
+      - .gitmodules
+      - scripts/build-mesh
+      - vendor/mesh
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      verify_bind:
+        type: boolean
+        default: false
+      smoke_services:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  toolchain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.0'
+      LLVM_VERSION: '21.1.8'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Verify the Mesh checkout
+        id: mesh
+        run: |
+          entry=$(git ls-tree HEAD -- vendor/mesh)
+          if [[ $entry != '160000 commit '* ]]; then
+            echo '::error::Bind must record vendor/mesh as a Git submodule.'
+            exit 1
+          fi
+          pin=$(git rev-parse HEAD:vendor/mesh)
+          git submodule update --init --depth 1 -- vendor/mesh
+          test "$(git -C vendor/mesh rev-parse HEAD)" = "$pin"
+          status=$(git -C vendor/mesh status --porcelain)
+          test -z "$status"
+          echo "pin=$pin" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        id: toolchain-cache
+        with:
+          path: .build/toolchain
+          key: mesh-ubuntu-24.04-${{ runner.arch }}-${{ steps.mesh.outputs.pin }}-rust-${{ env.RUSTUP_TOOLCHAIN }}-llvm-${{ env.LLVM_VERSION }}-${{ hashFiles('scripts/build-mesh', '.github/workflows/mesh-toolchain.yml') }}
+
+      - name: Build the pinned compiler
+        if: steps.toolchain-cache.outputs.cache-hit != 'true'
+        env:
+          LLVM_SHA256: b3b7f2801d15d50736acea3c73982994d025b01c2f035b91ae3b49d1b575732b
+          MESH_PIN: ${{ steps.mesh.outputs.pin }}
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rust=$(rustc -vV)
+          test "$(sed -n 's/^release: //p' <<< "$rust")" = "$RUSTUP_TOOLCHAIN"
+          host=$(sed -n 's/^host: //p' <<< "$rust")
+          test "$host" = x86_64-unknown-linux-gnu
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev libxml2-dev libzstd-dev zlib1g-dev
+
+          archive="LLVM-$LLVM_VERSION-Linux-X64.tar.xz"
+          curl -fsSL --retry 3 \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$archive" \
+            -o "$RUNNER_TEMP/$archive"
+          printf '%s  %s\n' "$LLVM_SHA256" "$RUNNER_TEMP/$archive" | sha256sum -c -
+          export LLVM_SYS_211_PREFIX="$RUNNER_TEMP/llvm"
+          mkdir -p "$LLVM_SYS_211_PREFIX"
+          distribution=${archive%.tar.xz}
+          tar -I 'xz -T0' -xf "$RUNNER_TEMP/$archive" --strip-components=1 \
+            -C "$LLVM_SYS_211_PREFIX" --wildcards "$distribution/bin/llvm-config" \
+            "$distribution/include" "$distribution/lib/libLLVM*" "$distribution/lib/libPolly*"
+          rm "$RUNNER_TEMP/$archive"
+          llvm_version=$("$LLVM_SYS_211_PREFIX/bin/llvm-config" --version)
+          test "$llvm_version" = "$LLVM_VERSION"
+          scripts/build-mesh
+
+          cd .build/toolchain
+          printf '%s\n' "$MESH_PIN" > mesh-pin.txt
+          bin/meshc --version > meshc-version.txt
+          printf 'Mesh LLVM version: %s\n%s\n' "$llvm_version" "$rust" > build-toolchain.txt
+          sha256sum bin/meshc lib/libmesh_rt.a lib/libmesh_test_rt.a \
+            mesh-pin.txt meshc-version.txt build-toolchain.txt > SHA256SUMS
+
+      - name: Verify and package the toolchain
+        env:
+          MESH_PIN: ${{ steps.mesh.outputs.pin }}
+        run: |
+          (
+            cd .build/toolchain
+            sha256sum -c SHA256SUMS
+            test "$(cat mesh-pin.txt)" = "$MESH_PIN"
+            bin/meshc --version | tee "$RUNNER_TEMP/meshc-version.txt"
+            cmp meshc-version.txt "$RUNNER_TEMP/meshc-version.txt"
+            if ! grep -Fq "$MESH_PIN" meshc-version.txt; then
+              echo '::warning::meshc --version omits the Git pin. The artifact records the verified source commit in mesh-pin.txt.'
+            fi
+          )
+          .build/toolchain/bin/meshc build vendor/mesh/tests/e2e/hello.mpl --output "$RUNNER_TEMP/mesh-hello"
+          test "$("$RUNNER_TEMP/mesh-hello")" = 'Hello, World!'
+          tar -czf "$RUNNER_TEMP/mesh-toolchain-$MESH_PIN-linux-x86_64.tar.gz" -C .build/toolchain \
+            bin lib mesh-pin.txt meshc-version.txt build-toolchain.txt SHA256SUMS
+
+      - name: Check Bind Mesh sources
+        if: inputs.verify_bind
+        run: |
+          export MESHC_BIN="$PWD/.build/toolchain/bin/meshc"
+          bash scripts/ci/gate-mesh.sh --root .
+
+      - name: Build and smoke test the Bind services
+        if: inputs.smoke_services
+        run: |
+          MESHC="$PWD/.build/toolchain/bin/meshc" scripts/build-services
+          services/smoke-health
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/mesh-toolchain-${{ steps.mesh.outputs.pin }}-linux-x86_64.tar.gz
+          if-no-files-found: error
+          archive: false
