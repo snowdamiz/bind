@@ -8,10 +8,6 @@
 
     <storage_configuration>
         <disks>
-            <hot_nvme>
-                <type>local</type>
-                <path>{{ clickhouse_data_dir }}/data/</path>
-            </hot_nvme>
 {% if clickhouse_cold_volume_enabled | bool %}
             <!-- Cold volume on US-jurisdiction R2 with local read cache capped at <=20% NVMe -->
             <r2_cold_raw>
@@ -26,6 +22,13 @@
                 <path>{{ clickhouse_data_dir }}/r2_cache/</path>
                 <max_size>{{ clickhouse_cold_cache_max_size }}</max_size>
             </r2_cold>
+{% else %}
+            <!-- Local cold disk stand-in until T0.3.12 cold volume gate and T0.4.4 R2 credentials are enabled.
+                 Must use a distinct path from <path> (ClickHouse rejects custom disk paths equal to <path>). -->
+            <cold_local>
+                <type>local</type>
+                <path>{{ clickhouse_data_dir }}/disks/cold/</path>
+            </cold_local>
 {% endif %}
         </disks>
 
@@ -33,7 +36,7 @@
             <hot_cold>
                 <volumes>
                     <hot>
-                        <disk>hot_nvme</disk>
+                        <disk>default</disk>
                     </hot>
 {% if clickhouse_cold_volume_enabled | bool %}
                     <cold>
@@ -41,9 +44,8 @@
                         <prefer_not_to_merge>false</prefer_not_to_merge>
                     </cold>
 {% else %}
-                    <!-- Staging fallback until T0.3.12 cold volume gate and T0.4.4 R2 credentials are enabled -->
                     <cold>
-                        <disk>hot_nvme</disk>
+                        <disk>cold_local</disk>
                     </cold>
 {% endif %}
                 </volumes>
