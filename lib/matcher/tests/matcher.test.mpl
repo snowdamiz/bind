@@ -182,6 +182,75 @@ test("redaction tokens match each hole class and retain their source spans") do
   expect_miss(int, "<unknown:stuff>")
 end
 
+test("Word continues past a scrub marker to its lexical or attached boundary") do
+  let word = Step.Wildcard(HoleClass.Word)
+  let trie = Matcher.empty_trie()
+    |> insert(1, [Step.Literal("client "), word])
+    |> insert(2, [Step.Literal("attached "), word, Step.Literal("bar")])
+    |> insert(3, [Step.Literal("status "), Step.Wildcard(HoleClass.Integer), Step.Literal("ok")])
+    |> insert(4, [Step.Literal("route "), word, Step.Literal("foo"), word])
+    |> insert(5, [Step.Literal("route "), word, Step.Literal("bar done")])
+  expect_hit(trie, "client <ip>:8080", 1, ["<ip>:8080"])
+  expect_hit(trie, "client <card>foo", 1, ["<card>foo"])
+  expect_hit(trie, "client <ip>\u{2003}", 1, ["<ip>"])
+  expect_hit(trie, "attached <card>bar", 2, ["<card>"])
+  expect_hit(trie, "attached <card>foobar", 2, ["<card>foo"])
+  expect_hit(trie, "attached <secret:jwt>é😺bar", 2, ["<secret:jwt>é😺"])
+  expect_hit(trie, "status <card>ok", 3, ["<card>"])
+  expect_hit(trie, "status <card>,ok", 3, ["<card>"])
+  expect_hit(trie, "route <card>foobar done", 5, ["<card>foo"])
+  expect_miss(trie, "status <card>bodyok")
+end
+
+test("attached literals can start inside the typed scanner's alphabet") do
+  let trie = Matcher.empty_trie()
+    |> insert(1, [Step.Literal("int "), Step.Wildcard(HoleClass.Integer), Step.Literal("23")])
+    |> insert(2, [Step.Literal("d "), Step.Wildcard(HoleClass.Decimal), Step.Literal(".")])
+    |> insert(3, [Step.Literal("ip "), Step.Wildcard(HoleClass.Ip), Step.Literal(".")])
+    |> insert(4, [Step.Literal("ip "), Step.Wildcard(HoleClass.Ip), Step.Literal(":ok")])
+    |> insert(5, [Step.Literal("hex "), Step.Wildcard(HoleClass.Hex), Step.Literal("end")])
+    |> insert(6, [Step.Literal("hex "), Step.Wildcard(HoleClass.Hex), Step.Literal("x")])
+    |> insert(7, [Step.Literal("d "), Step.Wildcard(HoleClass.Decimal), Step.Literal(".秒")])
+  expect_hit(trie, "int 123", 1, ["1"])
+  expect_hit(trie, "int 1=23", 1, ["1"])
+  expect_hit(trie, "d 42.", 2, ["42"])
+  expect_hit(trie, "d 42..", 2, ["42."])
+  expect_hit(trie, "ip 192.0.2.1.", 3, ["192.0.2.1"])
+  expect_hit(trie, "ip 2001:db8::1:ok", 4, ["2001:db8::1"])
+  expect_hit(trie, "hex 123end", 5, ["123"])
+  expect_hit(trie, "hex 0xAfend", 5, ["0xAf"])
+  expect_hit(trie, "hex 0x", 6, ["0"])
+  expect_hit(trie, "d 42.秒", 7, ["42"])
+  expect_miss(trie, "int 922337203685477580823")
+  expect_miss(trie, "d 1e999.")
+  expect_miss(trie, "ip 999.0.2.1.")
+  expect_miss(trie, "hex 0xend")
+end
+
+test("each attached scalar edge uses its first fitting literal occurrence") do
+  let int = Step.Wildcard(HoleClass.Integer)
+  let word = Step.Wildcard(HoleClass.Word)
+  let early = [int, Step.Literal("3"), word]
+  let late = [int, Step.Literal("4"), word]
+  let more_literals = [int, Step.Literal("4"), word, Step.Literal(" tail")]
+  let trie = Matcher.empty_trie()
+    |> insert(20, early)
+    |> insert(10, late)
+  let reverse = Matcher.empty_trie()
+    |> insert(10, late)
+    |> insert(20, early)
+  expect_hit(trie, "123345", 20, ["12", "345"])
+  expect_hit(reverse, "123345", 20, ["12", "345"])
+  expect_hit(insert(trie, 25, [int, Step.Literal("33"), word]), "123345", 25, ["12", "45"])
+  expect_hit(insert(trie, 30, more_literals), "123345 tail", 30, ["1233", "5"])
+  let first = insert(Matcher.empty_trie(), 40, [int, Step.Literal("3"), int])
+  expect_miss(first, "31233")
+  expect_miss(first, String.repeat("0", 65535) <> "3")
+  expect_hit(first, String.repeat("0", 65534) <> "31", 40, [String.repeat("0", 65534), "1"])
+  let ip = insert(Matcher.empty_trie(), 50, [Step.Wildcard(HoleClass.Ip), Step.Literal("."), word])
+  expect_miss(ip, "192.0.2.1.extra")
+end
+
 test("until tries the earliest complete suffix, permits empty captures, and stops at eight tokens") do
   let trie = Matcher.empty_trie()
     |> insert(5,
