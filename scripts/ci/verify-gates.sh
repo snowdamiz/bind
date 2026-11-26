@@ -1335,6 +1335,12 @@ ln -s "$LIC_SYM_DIR/outside-pkg" "$LIC_SYM_DIR/repo/web/linked-app"
 run_expect_fail "licenses: symlinked directory containing package.json fails closed" \
   "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_SYM_DIR/repo"
 
+LIC_SYM_OUTSIDE="$TMP_DIR/lic-symlink-outside"
+mkdir -p "$LIC_SYM_OUTSIDE/repo/web" "$LIC_SYM_OUTSIDE/outside"
+ln -s "$LIC_SYM_OUTSIDE/outside" "$LIC_SYM_OUTSIDE/repo/web/external"
+run_expect_fail "licenses: do not follow directory links outside the scan root" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_SYM_OUTSIDE/repo"
+
 # 4b6c. Authoritative npm workspace resolution supports brace patterns + active links + removed-member controls
 LIC_BRACE_WS_OK="$TMP_DIR/lic-brace-ws-ok"
 mkdir -p "$LIC_BRACE_WS_OK/web/packages/ui" "$LIC_BRACE_WS_OK/web/packages/core" "$LIC_BRACE_WS_OK/web/shared-lib"

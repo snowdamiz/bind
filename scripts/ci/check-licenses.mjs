@@ -354,28 +354,21 @@ function walkFiles(rootDir, callback, symlinkCallback = null) {
   recurse(rootDir);
 }
 
-function findNpmFilesInSymlinkedDir(dirPath) {
+function findNpmFilesInSymlinkedDir(rootReal, dirPath) {
   const visitedRealDirs = new Set();
   const found = [];
 
   function recurse(currentDir, relPrefix) {
-    let realDir;
-    try {
-      realDir = fs.realpathSync(currentDir);
-    } catch {
-      return;
+    const realDir = fs.realpathSync(currentDir);
+    if (!isInsideDir(rootReal, realDir)) {
+      throw new Error('directory target is outside the scan root');
     }
     if (visitedRealDirs.has(realDir)) {
       return;
     }
     visitedRealDirs.add(realDir);
 
-    let entries;
-    try {
-      entries = fs.readdirSync(currentDir, { withFileTypes: true });
-    } catch {
-      return;
-    }
+    const entries = fs.readdirSync(realDir, { withFileTypes: true });
     entries.sort((a, b) => asciiCompare(a.name, b.name));
     for (const entry of entries) {
       if (EXCLUDED_DIRS.has(entry.name)) {
@@ -1247,7 +1240,13 @@ function checkNpmWorkspaces(
         return;
       }
       if (targetStat.isDirectory()) {
-        const hiddenNpmFiles = findNpmFilesInSymlinkedDir(fullPath);
+        let hiddenNpmFiles;
+        try {
+          hiddenNpmFiles = findNpmFilesInSymlinkedDir(fs.realpathSync(rootDir), fullPath);
+        } catch {
+          failures.push(`[npm] ${relPath} has a directory link outside the scan root or cannot be inspected`);
+          return;
+        }
         for (const nestedRel of hiddenNpmFiles) {
           failures.push(
             `[npm] ${relPath} is a symlinked directory containing ${nestedRel}; symlinked npm package directories are disallowed`
