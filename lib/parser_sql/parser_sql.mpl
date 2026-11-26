@@ -468,9 +468,9 @@ fn compile_time(op :: JsonValue, value :: String, path :: String) -> String!Stri
   end
   case format do
     "unix_s" -> Ok("bps_unix_timestamp(bps_unix_seconds(#{value}))")
-    "unix_ms" -> Ok("bps_unix_timestamp(bps_unix_integral(#{value},0,1))")
-    "unix_us" -> Ok("bps_unix_timestamp(bps_unix_integral(#{value},-3,1000))")
-    "unix_ns" -> Ok("bps_unix_timestamp(bps_unix_integral(#{value},-6,1000000))")
+    "unix_ms" -> Ok("bps_unix_timestamp(bps_to_int(#{value},true))")
+    "unix_us" -> Ok("bps_unix_timestamp(bps_div_time(bps_to_int(#{value},true),1000))")
+    "unix_ns" -> Ok("bps_unix_timestamp(bps_div_time(bps_to_int(#{value},true),1000000))")
     _ ->
       let format_sql = spec_string(path <> ",'format'")
       Ok("bps_parse_time(#{value},#{format_sql},parser_year)")
@@ -537,12 +537,7 @@ fn pipeline(ops :: List<JsonValue>,
   let name = read_string(op, "op")?
   let expr = compile_transform(op, name, value, path, index)?
   let alias = "#{value}_next"
-  let allow_pseudonym = if List.contains(["drop", "mask", "lower"], name) do
-    "true"
-  else
-    "false"
-  end
-  let term = "bps_then(#{value},#{expr},#{allow_pseudonym}) AS #{alias}"
+  let term = "bps_then(#{value},#{expr}) AS #{alias}"
   pipeline(List.tail(ops), path, index + 1, alias, [term] ++ steps, uses_hash || name == "hash")
 end
 
@@ -587,7 +582,7 @@ fn compile_field(value :: JsonValue,
   let finished = "#{start}_result"
   let initial = "bps_redact(#{raw},'#{kind}') AS #{start}"
   let final = "if(#{last}.1 IN ('pseudonym','hashed'),bps_finish_token(#{last},'#{kind}'),"
-    <> "bps_then(#{last},#{converted},false)) AS #{finished}"
+    <> "bps_then(#{last},#{converted})) AS #{finished}"
   let typed_expr = typed_value(kind, finished)
   let field = SqlField {
     name: name,

@@ -125,7 +125,6 @@ def fixture_vectors():
                  {"matched": True, "fields": {"hash": ok("string", f"<user:{tag}>")}},
                  context={"hmac_keys": keys})
 
-    token = "<email:9F2C41D07A3B55E1>"
     hash_user = {"op": "hash", "kind": "user"}
     hash_again = {"op": "hash", "kind": "other"}
     drop = {"op": "drop"}
@@ -135,27 +134,33 @@ def fixture_vectors():
     dropped = {"status": "dropped"}
     args_match = {"kind": "args", "strings": ["", ""]}
     source = {"arg": 0}
-    yield vector("incoming_pseudonym_policy_without_hash_keys", args_match, [
-        field("keep", "string", source, hash_user, lower),
-        field("hide", "string", source, hash_user, mask),
-        field("drop", "string", source, hash_user, drop),
-        field("numeric", "int", source, hash_user),
-    ], {"kind": "args", "strings": ["", ""], "args": [token]}, {"matched": True, "fields": {
-        "keep": ok("string", token.lower()), "hide": redacted, "drop": dropped,
-        "numeric": {"status": "redacted", "token": token},
-    }})
-    yield vector("explicit_transforms_after_hash", args_match, [
-        field("keep", "string", source, hash_user, hash_again),
-        field("hide", "string", source, hash_user, mask),
-        field("drop", "string", source, hash_user, drop),
-        field("mapped", "enum", source, hash_user, {"op": "enum_map", "map": {f"<user:{tag}>": "known"}}),
-    ], {"kind": "args", "strings": ["", ""], "args": ["hello"]}, {"matched": True, "fields": {
-        "keep": ok("string", f"<user:{tag}>"), "hide": redacted, "drop": dropped,
-        "mapped": ok("enum", "known"),
-    }}, context={"hmac_keys": keys})
+    for label, token in (
+        ("final", "<email:9f2c41d07a3b55e1>"),
+        ("inner_edge", f"<email:~{digest.hex()}>"),
+    ):
+        yield vector(f"incoming_{label}_pseudonym_bypasses_transforms", args_match, [
+            field("keep", "string", source, hash_user, lower),
+            field("would_mask", "string", source, hash_user, mask),
+            field("would_drop", "string", source, hash_user, drop),
+            field("numeric", "int", source, hash_user),
+        ], {"kind": "args", "strings": ["", ""], "args": [token]}, {"matched": True, "fields": {
+            "keep": ok("string", token), "would_mask": ok("string", token), "would_drop": ok("string", token),
+            "numeric": {"status": "redacted", "token": token},
+        }}, context={"hmac_keys": keys})
 
     def error(code):
         return {"status": "parse_error", "code": code}
+
+    yield vector("explicit_transforms_after_hash", args_match, [
+        field("keep", "string", source, hash_user, {"op": "cast", "to": "string"}, lower, hash_again),
+        field("hide", "string", source, hash_user, mask),
+        field("drop", "string", source, hash_user, drop),
+        field("mapped", "enum", source, hash_user, {"op": "enum_map", "map": {f"<user:{tag}>": "known"}}),
+        field("ip", "string", source, hash_user, {"op": "mask", "mode": "ip_prefix"}),
+    ], {"kind": "args", "strings": ["", ""], "args": ["hello"]}, {"matched": True, "fields": {
+        "keep": ok("string", f"<user:{tag}>"), "hide": redacted, "drop": dropped,
+        "mapped": ok("enum", "known"), "ip": error("invalid_ip"),
+    }}, context={"hmac_keys": keys})
 
     cast_bool = {"op": "cast", "to": "bool"}
     cast_float = {"op": "cast", "to": "float"}
@@ -189,15 +194,16 @@ def fixture_vectors():
     def parse_time(fmt):
         return {"op": "parse_time", "format": fmt}
 
-    yield vector("fractional_seconds_multiply_then_truncate", text_match("rest"), [
+    yield vector("fractional_seconds_decimal_then_truncate", text_match("rest"), [
         field("raw", "timestamp", hole, parse_time("unix_s")),
         field("float", "timestamp", hole, cast_float, parse_time("unix_s")),
     ], {"kind": "text", "line": "-1.005"}, {"matched": True, "fields": {
-        "raw": ok("timestamp", -1004), "float": ok("timestamp", -1004),
+        "raw": ok("timestamp", -1005), "float": ok("timestamp", -1005),
     }})
     for name, number, expected in (
         ("integral", Decimal("-1500000.0"), [-1500000, -1500, -1]),
         ("fractional", Decimal("-1500000.5"), [None, None, None]),
+        ("overflow", Decimal("9223372036854775808"), [None, None, None]),
     ):
         formats = ("unix_ms", "unix_us", "unix_ns")
         yield vector(f"unix_subsecond_{name}", args_match, [
@@ -303,6 +309,7 @@ def evaluate(url, vector, plan):
         for index, field in enumerate(plan["fields"]):
             status, value, detail = (actual[f"{prefix}{index}"] for prefix in "svd")
             assert status == "ok" or value is None, "non-success field exposed a typed value"
+            assert status in ("parse_error", "redacted") or detail is None, "field exposed unexpected detail"
             entry = {"status": status}
             if status == "ok":
                 kind = field["kind"]
