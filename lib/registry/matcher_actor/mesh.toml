@@ -1,0 +1,8 @@
+[package]
+name = "bind-registry-matcher-actor"
+version = "0.1.0"
+
+[dependencies]
+bind-matcher = { path = "../../matcher" }
+bind-registry-snapshot = { path = "../snapshot" }
+bind-resolution = { path = "../resolution" }
