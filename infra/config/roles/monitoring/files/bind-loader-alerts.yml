@@ -1,0 +1,62 @@
+---
+# Prometheus alerting rules for Bind loader unclaimed segment age (T1.4.4).
+# Contract:
+#   - Metric source: services/loader/README.md (`GET /metrics` -> `public.loader_metrics(shard_id)`)
+#   - Thresholds: docs/plan/06-ingest-storage.md §6 ("An alert fires when the oldest unclaimed
+#     segment is 10 minutes old and pages at 1 hour.")
+#   - Multi-replica / repeated private scrapes: every app host runs a loader unit per shard (§15),
+#     so `max by (shard)` collapses duplicate target observations into one alert identity per shard
+#     without volatile scrape labels (`instance`, `job`).
+#   - Hold duration: `for: 0s` so evaluation does not add an extra hold that shifts the 600s / 3600s
+#     age thresholds already measured in seconds by the gauge.
+groups:
+  - name: bind_loader_unclaimed_segments
+    interval: 15s
+    rules:
+      - alert: BindLoaderOldestUnclaimedSegmentAgeWarning
+        expr: >-
+          max by (shard) (
+            bind_loader_oldest_unclaimed_segment_age_seconds{shard!=""}
+          ) >= 600
+        for: 0s
+        labels:
+          severity: warning
+          service: loader
+          component: ingest
+          alert_group: loader_unclaimed_segments
+          paging: "false"
+          runbook: loader-oldest-unclaimed-segment
+        annotations:
+          summary: >-
+            Loader shard {{ $labels.shard }} oldest unclaimed segment is at least 10 minutes old
+          description: >-
+            Loader shard {{ $labels.shard }} oldest discovered unclaimed segment age is
+            {{ printf "%.3f" $value }}s (warning threshold >= 600s; pages at >= 3600s per section 6).
+            Age is measured from first persisted discovery via public.loader_observe_segments and
+            clears atomically when the segment is claimed.
+          metric: bind_loader_oldest_unclaimed_segment_age_seconds
+          runbook_path: docs/runbooks/loader-oldest-unclaimed-segment.md
+
+      - alert: BindLoaderOldestUnclaimedSegmentAgePage
+        expr: >-
+          max by (shard) (
+            bind_loader_oldest_unclaimed_segment_age_seconds{shard!=""}
+          ) >= 3600
+        for: 0s
+        labels:
+          severity: critical
+          service: loader
+          component: ingest
+          alert_group: loader_unclaimed_segments
+          paging: "true"
+          runbook: loader-oldest-unclaimed-segment
+        annotations:
+          summary: >-
+            Loader shard {{ $labels.shard }} oldest unclaimed segment is at least 1 hour old
+          description: >-
+            Loader shard {{ $labels.shard }} oldest discovered unclaimed segment age is
+            {{ printf "%.3f" $value }}s (page threshold >= 3600s per section 6).
+            Age is measured from first persisted discovery via public.loader_observe_segments and
+            clears atomically when the segment is claimed.
+          metric: bind_loader_oldest_unclaimed_segment_age_seconds
+          runbook_path: docs/runbooks/loader-oldest-unclaimed-segment.md

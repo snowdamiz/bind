@@ -20,3 +20,21 @@
     name: prometheus-node-exporter
     enabled: true
     state: started
+
+- name: Ensure Prometheus alert rule directory exists when rules delivery is enabled
+  ansible.builtin.file:
+    path: "{{ monitoring_prometheus_rules_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: monitoring_prometheus_rules_enabled | bool
+
+- name: Install Bind loader Prometheus alert rules when rules delivery is enabled
+  ansible.builtin.copy:
+    src: bind-loader-alerts.yml
+    dest: "{{ monitoring_prometheus_rules_dir }}/bind-loader-alerts.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  when: monitoring_prometheus_rules_enabled | bool
