@@ -1,0 +1,11 @@
+Subject: Sign in to Bind
+
+Use the link below to sign in to Bind as alex@acme.example:
+
+https://app.bind.example/login/magic?token=example-magic-link-token-0001
+
+This link expires in 15 minutes and can only be used once.
+
+Open it in the same browser where you requested it. If you are on a different device, request a new sign-in link from that device.
+
+If you did not request this email, you can safely ignore it. Questions? Contact support@bind.example.
