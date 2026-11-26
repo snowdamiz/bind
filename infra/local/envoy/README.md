@@ -1,14 +1,20 @@
-# Local Envoy OTLP/gRPC Reverse Bridge (`infra/local/envoy`, T1.3.3)
+# Local Envoy Front Proxy (`infra/local/envoy`, T1.3.3 & T1.8.2)
 
-Local Envoy v1.39.6 front-proxy configuration and isolated end-to-end fixture test for task **T1.3.3** (`docs/plan/06-ingest-storage.md`, `docs/plan/21-task-breakdown.md`).
+Local Envoy v1.39.6 front-proxy configuration, opt-in Compose entrypoint, and isolated end-to-end tests for tasks **T1.3.3** (`docs/plan/06-ingest-storage.md`, `docs/plan/21-task-breakdown.md`) and **T1.8.2** (`docs/gates/install-progress.md`).
 
-## What `envoy.yaml` configures
+## What `envoy.yaml` and `entrypoint.sh` configure
 
 - **HTTP/1.1 + WebSocket + HTTP/2 (`h2c` prior knowledge)** on `:8080` (`codec_type: AUTO`, explicit `http2_protocol_options` with `max_concurrent_streams: 512`), plus admin `/ready` and `/stats` on `:9901`.
+- **Per-route WebSocket opt-in**: `HttpConnectionManager` disables WebSocket upgrades by default (`upgrade_configs: [{ upgrade_type: websocket, enabled: false }]`) and enables them only on explicit WebSocket routes (`/v1/projects/{positive project ID}/onboarding/install/live`, `/v1/ws`, and `/ws/`).
+- **Onboarding install live WebSocket ingress (T1.8.2)**:
+  - Opt-in via `BIND_INSTALL_WS_PORT` + `BIND_APP_ORIGIN` in `infra/local/compose.yml` (rendered by `entrypoint.sh` without mutating the committed `envoy.yaml`). When `BIND_INSTALL_WS_PORT` is unset, `envoy.yaml` keeps an unsatisfiable RE2 `Origin` matcher (`a^`) so `/v1/projects/{id}/onboarding/install/live` fails closed with `403` before `101`.
+  - Routes **only** exact `/v1/projects/[1-9][0-9]*/onboarding/install/live` (no leading zeros, zero, negatives, non-digits, trailing `/`, extra segments, or query strings) over explicit HTTP/1.1 (`explicit_http_config: { http_protocol_options: {} }`) to `bind_api_ws` (`host.docker.internal:${BIND_INSTALL_WS_PORT}`).
+  - Enforces HTTP/1.1 WebSocket upgrade (`GET`, `Upgrade: websocket`, `Connection` token `upgrade`, `Sec-WebSocket-Version: 13`, non-empty `Sec-WebSocket-Key`; non-upgrade HTTP/1.1 and HTTP/2 requests receive `426`) and single exact configured app `Origin` before `101`. Repeated `Origin` headers (same casing or mixed casing), comma-joined values, `null`, missing, empty, or foreign origins are rejected with `403` before `101` so Mesh never sees duplicate headers or emits `101` for rejected upgrades.
+  - Keeps `BIND_INSTALL_WS_PORT` private on the host (never published in `infra/local/compose.yml`) while preserving plain HTTP `GET /v1/projects/{id}/onboarding/install` routing to `bind_api`.
 - **OTLP/gRPC reverse bridge** (`envoy.filters.http.grpc_http1_reverse_bridge`, `content_type: application/x-protobuf`, `withhold_grpc_frames: true`):
   - Bridges `POST /opentelemetry.proto.collector.logs.v1.LogsService/Export` (`application/grpc` and `application/grpc+proto`) to HTTP/1.1 `POST /otlp/v1/logs` on `bind_gateway`.
   - Maps `grpc-encoding: gzip` to `content-encoding: gzip` on the bridged route so compressed OTLP/gRPC exports reach `/otlp/v1/logs` with standard HTTP gzip headers.
-  - Explicitly disables `grpc_http1_reverse_bridge` via `FilterConfigPerRoute` on all non-gRPC routes (`/v1/batch`, `/otlp/v1/logs`, `/v1/ws`, `/ws/`, `/v1/`, `/api/`, `/webhooks/`, and the `404` fallback).
+  - Explicitly disables `grpc_http1_reverse_bridge` via `FilterConfigPerRoute` on all non-gRPC routes.
 - **1 MiB request body limit** (`envoy.filters.http.buffer`, `max_request_bytes: 1048576`):
   - Placed **before** `grpc_http1_reverse_bridge` so oversize gRPC requests (`> 1,048,571` protobuf bytes + `5`-byte gRPC frame) receive a clean `Payload Too Large` reply at Envoy without hitting upstream.
 - **Shared gateway concurrency cap & Mesh HTTP/1.1 contract** (`bind_gateway` cluster):
@@ -26,10 +32,15 @@ docker run --rm \
   envoyproxy/envoy:v1.39.6@sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed \
   --mode validate -c /etc/envoy/envoy.yaml
 
-# 2. Run the isolated end-to-end fixture suite (h2c, TLS+ALPN h2, real OTLP protobuf
-#    request/response framing, gzip, error status mapping, 1 MiB cap, and 400-slot
-#    HTTP+gRPC concurrency intersection)
+# 2. Run the isolated T1.3.3 OTLP/gRPC reverse-bridge fixture suite
 node infra/local/envoy/test_otlp_grpc_bridge.mjs
+
+# 3. Run the focused T1.8.2 local Compose Envoy install-live WebSocket ingress suite
+node infra/local/envoy/test_install_live_ws.mjs
+
+# 4. (Optional, with pinned Mesh toolchain + pg_config) Run end-to-end against real services/api
+MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
+  python3 -B infra/local/envoy/test_install_live_api.py
 ```
 
 ## Upstream contract for T1.3.2 (`POST /otlp/v1/logs`)
