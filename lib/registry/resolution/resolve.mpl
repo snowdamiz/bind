@@ -1,6 +1,6 @@
 from CallsiteRoutes import CallsiteDecision, ServiceCallsites, resolve_callsite
 from Matcher import Capture, Trie, match_body
-from ParserRuntime.Scan import ParserCapture, token_category
+from ParserRuntime.Scan import ParserCapture, RedactionToken, token_category
 from ParserRuntime.Transform import FieldResult, FieldType, ParserContext, Transform, parse_field
 from Record import EdgeCapture, RawRecord, TemplateCapture
 from RecordJson import JsonValue
@@ -55,7 +55,7 @@ fn matches_wire_type(value :: JsonValue, target :: FieldType) -> Bool do
     (_, JsonType) -> true
     (JsonString(_), StringType) -> true
     (JsonString(_), EnumType) -> true
-    (JsonString(text), _) -> token_category(text) != 0
+    (JsonString(text), _) -> token_category(text) != RedactionToken.NoToken
     (JsonNumber(_), IntType) -> true
     (JsonNumber(_), FloatType) -> true
     (JsonNumber(_), TimestampType) -> true
