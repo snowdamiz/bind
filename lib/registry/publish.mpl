@@ -16,7 +16,7 @@ fn check_authority(conn :: borrow PgConn,
   target :: PublishTarget,
   draft :: ParserDraft,
   raw :: String,
-  lock :: Bool) -> Unit!String do
+  lock :: Bool) -> Option<Int>!String do
   let field_lock = if lock do
     "FOR SHARE OF r"
   else
@@ -28,9 +28,14 @@ fn check_authority(conn :: borrow PgConn,
     ""
   end
   let query = """
-SELECT 1
+SELECT coalesce(l.published_snapshot_version::text, '') AS receipt
 FROM public.registry_templates AS t
 JOIN public.registry_event_types AS e ON e.project_id = t.project_id AND e.id = $3
+LEFT JOIN public.registry_parser_specs AS p
+  ON (p.project_id, p.template_id, p.event_type_id, p.version) = (t.project_id, t.id, e.id, $6::bigint)
+  AND p.spec_source COLLATE "C" = $5::text
+LEFT JOIN public.registry_live_versions AS l
+  ON (l.project_id, l.template_id, l.parser_version) = (p.project_id, p.template_id, p.version)
 WHERE t.project_id = $1::bigint AND t.id = $2 AND e.name = $4
   AND (t.event_type_id IS NULL OR t.event_type_id = e.id)
   AND t.status <> 'retired'
@@ -43,7 +48,7 @@ WHERE t.project_id = $1::bigint AND t.id = $2 AND e.name = $4
       SELECT 1 FROM public.registry_fields AS r
       WHERE r.project_id = t.project_id AND r.event_type_id = e.id AND r.id = f->>'id'
         AND r.field_type = f->>'type' AND r.unit IS NOT DISTINCT FROM f->>'unit'
-        AND r.pii_class = coalesce(f->>'pii', 'none')
+        AND (l.published_snapshot_version IS NOT NULL OR r.pii_class = coalesce(f->>'pii', 'none'))
       #{field_lock}
     )
   )
@@ -51,11 +56,25 @@ WHERE t.project_id = $1::bigint AND t.id = $2 AND e.name = $4
 """
   let rows = Pg.query(conn,
     query,
-    ["#{target.project_id}", target.template_id, target.event_type_id, draft.event_name, raw])?
-  if List.length(rows) != 1 do
-    return Err("parser draft differs from the registered template, source, or event schema")
+    [
+      "#{target.project_id}",
+      target.template_id,
+      target.event_type_id,
+      draft.event_name,
+      raw,
+      "#{draft.version}"
+    ])?
+  case rows do
+    [row] ->
+      let receipt = Map.get(row, "receipt")
+      if receipt == "" do
+        Ok(None)
+      else
+        let snapshot = Option.ok_or(String.to_int(receipt), "invalid registry snapshot receipt")?
+        Ok(Some(snapshot))
+      end
+    _ -> Err("parser draft differs from the registered template, source, or event schema")
   end
-  Ok(())
 end
 
 fn store_version(conn :: borrow PgConn,
@@ -66,14 +85,14 @@ fn store_version(conn :: borrow PgConn,
   let version = "#{draft.version}"
   # Serialize bundle construction with other publishes for this project.
   let _ = Pg.query(conn, "SELECT pg_advisory_xact_lock(4708387100000000 + $1::bigint)", [project])?
-  check_authority(conn, target, draft, raw, true)?
+  case check_authority(conn, target, draft, raw, true)? do
+    Some(receipt) -> return Ok(receipt)
+    None -> ()
+  end
   let prior = Pg.query(conn,
     """
-    SELECT p.version::text AS version, (p.spec_source = $3)::text AS same_source,
-      l.published_snapshot_version::text AS snapshot
+    SELECT p.version::text AS version, (p.spec_source COLLATE "C" = $3)::text AS same_source
     FROM public.registry_parser_specs AS p
-    LEFT JOIN public.registry_live_versions AS l
-      ON (l.project_id, l.template_id, l.parser_version) = (p.project_id, p.template_id, p.version)
     WHERE p.project_id = $1::bigint AND p.template_id = $2
     ORDER BY (p.version = $4::bigint) DESC, p.version DESC LIMIT 1
     """,
@@ -82,8 +101,7 @@ fn store_version(conn :: borrow PgConn,
     let previous = Option.ok_or(String.to_int(Map.get(row, "version")),
       "invalid stored parser version")?
     if previous == draft.version && Map.get(row, "same_source") == "true" do
-      return Option.ok_or(String.to_int(Map.get(row, "snapshot")),
-        "parser version is no longer live")
+      return Err("parser version is no longer live")
     end
     if previous >= draft.version do
       return Err("parser version must advance")
@@ -110,17 +128,47 @@ fn store_version(conn :: borrow PgConn,
   end
   let snapshots = Pg.query(conn,
     """
+    WITH live_specs AS (
+      SELECT p.*
+      FROM public.registry_parser_specs AS p
+      WHERE p.project_id = $1::bigint AND (
+        (p.template_id = $2 AND p.version = $3::bigint)
+        OR EXISTS (
+          SELECT 1 FROM public.registry_live_versions AS l
+          WHERE (l.project_id, l.template_id, l.parser_version) = (p.project_id, p.template_id, p.version)
+        )
+      )
+    ), parsers AS (
+      SELECT p.template_id, p.version, coalesce(p.spec_source, p.spec::text) AS source,
+        jsonb_build_object(
+          'template_id', t.id, 'event_type_id', e.id, 'parser_version', p.version,
+          'template_storage_id', t.storage_id::text, 'event_type_storage_id', e.storage_id::text,
+          'fields', coalesce(fields.entries, '[]'::jsonb)
+        ) AS storage,
+        fields.complete
+      FROM live_specs AS p
+      JOIN public.registry_templates AS t
+        ON (t.project_id, t.id, t.event_type_id) = (p.project_id, p.template_id, p.event_type_id)
+      JOIN public.registry_event_types AS e
+        ON (e.project_id, e.id) = (p.project_id, p.event_type_id)
+      CROSS JOIN LATERAL (
+        SELECT jsonb_agg(jsonb_build_object(
+          'field_id', r.id, 'slot', r.slot, 'type', r.field_type, 'pii', r.pii_class
+        ) ORDER BY f.ordinality) AS entries, count(*) = count(r.id) AS complete
+        FROM jsonb_array_elements(p.spec -> 'fields') WITH ORDINALITY AS f(field, ordinality)
+        LEFT JOIN public.registry_fields AS r
+          ON (r.project_id, r.event_type_id, r.id) = (p.project_id, p.event_type_id, f.field ->> 'id')
+      ) AS fields
+    )
     INSERT INTO public.registry_project_snapshots (project_id, bundle)
-    SELECT $1::bigint, jsonb_build_object('specs', jsonb_agg(
-      coalesce(p.spec_source, p.spec::text) ORDER BY p.template_id, p.version))
-    FROM public.registry_parser_specs AS p
-    WHERE p.project_id = $1::bigint AND (
-      (p.template_id = $2 AND p.version = $3::bigint)
-      OR EXISTS (
-        SELECT 1 FROM public.registry_live_versions AS l
-        WHERE (l.project_id, l.template_id, l.parser_version) = (p.project_id, p.template_id, p.version)
+    SELECT $1::bigint, jsonb_build_object(
+      'specs', jsonb_agg(source ORDER BY template_id, version),
+      'storage', jsonb_build_object('version', 1,
+        'parsers', jsonb_agg(storage ORDER BY template_id, version)
       )
     )
+    FROM parsers
+    HAVING bool_and(complete)
     RETURNING snapshot_version::text AS version
     """,
     [project, target.template_id, version])?
@@ -137,6 +185,7 @@ fn store_version(conn :: borrow PgConn,
         return Err("registry did not insert live membership")
       end
       Option.ok_or(String.to_int(receipt), "invalid registry snapshot receipt")
+    [] -> Err("registry snapshot is missing storage metadata for a live parser field")
     _ -> Err("registry did not return one snapshot")
   end
 end
@@ -144,30 +193,6 @@ end
 fn set_project(conn :: borrow PgConn, project :: Int) -> Unit!String do
   let _ = Pg.query(conn, "SELECT set_config('bind.project_id', $1, true)", ["#{project}"])?
   Ok(())
-end
-
-fn replay_receipt(conn :: borrow PgConn,
-  target :: PublishTarget,
-  draft :: ParserDraft,
-  raw :: String) -> Option<Int>!String do
-  let rows = Pg.query(conn,
-    """
-    SELECT l.published_snapshot_version::text AS snapshot
-    FROM public.registry_parser_specs AS p
-    JOIN public.registry_live_versions AS l
-      ON (l.project_id, l.template_id, l.parser_version) = (p.project_id, p.template_id, p.version)
-    WHERE p.project_id = $1::bigint AND p.template_id = $2
-      AND p.version = $3::bigint AND p.spec_source = $4
-    """,
-    ["#{target.project_id}", target.template_id, "#{draft.version}", raw])?
-  case rows do
-    [] -> Ok(None)
-    [row] ->
-      let snapshot = Option.ok_or(String.to_int(Map.get(row, "snapshot")),
-        "invalid registry snapshot receipt")?
-      Ok(Some(snapshot))
-    _ -> Err("duplicate live parser receipt")
-  end
 end
 
 pub fn publish_draft(pool :: PoolHandle,
@@ -188,8 +213,7 @@ pub fn publish_draft(pool :: PoolHandle,
   let previous = Repo.transaction(pool,
     fn(conn :: borrow PgConn) do
       set_project(conn, target.project_id)?
-      check_authority(conn, target, draft, raw, false)?
-      replay_receipt(conn, target, draft, raw)
+      check_authority(conn, target, draft, raw, false)
     end)
   case previous? do
     Some(snapshot) -> Ok(snapshot)
