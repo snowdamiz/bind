@@ -1,0 +1,13 @@
+**
+!scripts/build-mesh
+!vendor/mesh/.cargo/config.toml
+!vendor/mesh/Cargo.lock
+!vendor/mesh/Cargo.toml
+!vendor/mesh/LICENSE
+!vendor/mesh/compiler/**
+!vendor/mesh/scripts/ci-x86_64-linux-gnu-clang
+!vendor/mesh/tools/skill/mesh/**
+**/.audit
+**/.build
+**/.git
+**/target
