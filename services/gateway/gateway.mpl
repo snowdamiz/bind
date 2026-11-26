@@ -92,7 +92,12 @@ fn serve_ingest(config :: IngestConfig, retry_clock :: Fun() -> Int) -> Unit!Str
     config.access_key,
     tls)?
   Process.install_shutdown_signals()
-  let sink = start_grouped_sink_with_clock(store, config.secret, config.gateway_id, shards, registrar, retry_clock)?
+  let sink = start_grouped_sink_with_clock(store,
+    config.secret,
+    config.gateway_id,
+    shards,
+    registrar,
+    retry_clock)?
   let router = HTTP.on_get(HTTP.router(),
     "/healthz",
     fn _ -> HTTP.response(200, json { status: "ok", name: "gateway" }) end)

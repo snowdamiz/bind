@@ -111,7 +111,11 @@ fn timestamp_end(source :: Input, at :: Int) -> Int do
   if !(digit(c) && digit(second) || alpha(c) && alpha(second) && alpha(third)) do
     return at
   end
-  let stop = if at + 64 < source.size do at + 64 else source.size end
+  let stop = if at + 64 < source.size do
+    at + 64
+  else
+    source.size
+  end
   let sample = fragment(source, at, run(source, stop, fn b -> b >= 128 && b <= 191 end))
   let pattern = ~r/\A(\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) {1,2}\d{1,2} \d{2}:\d{2}:\d{2}|\d{1,2}\/[A-Z][a-z]{2}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})(?:\z|[\s,;:\]\)}])/
   case Regex.captures(pattern, sample) do
@@ -122,13 +126,17 @@ end
 
 fn ordinary(source :: Input, at :: Int, gap :: Bool) -> (Token, Int) do
   let end_of_word = word_end(source, at)
-  let stop = if end_of_word == at do at + 1 else end_of_word end
+  let stop = if end_of_word == at do
+    at + 1
+  else
+    end_of_word
+  end
   let value = fragment(source, at, stop)
   if Regex.is_match(~r/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i, value) do
     return (token(Uuid, "", gap), stop)
   end
   if Regex.is_match(~r/\A(?:0x[0-9a-f]+|[0-9a-f]{8,})\z/i, value)
-     && !Regex.is_match(~r/\A\d+\z/, value) do
+    && !Regex.is_match(~r/\A\d+\z/, value) do
     return (token(Hex, "", gap), stop)
   end
   if Regex.is_match(~r/\A[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\z/, value) do
@@ -190,7 +198,11 @@ end
 
 pub fn render(tokens :: List<Token>) -> String do
   let parts = for item in tokens do
-    let prefix = if item.space_before do " " else "" end
+    let prefix = if item.space_before do
+      " "
+    else
+      ""
+    end
     case item.kind do
       Literal -> prefix <> item.text
       _ -> prefix <> "<*>"

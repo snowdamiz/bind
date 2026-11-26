@@ -1,7 +1,12 @@
 from Ingest import DurableReceipt, DurableSink, IngestBatch
 from ObjectStore import ObjectStore
 from Record import RawRecord, encode_record
-from SdkRetryCache import SdkRetryCache, empty_retry_cache, recently_confirmed, remember_confirmation
+from SdkRetryCache import (
+  SdkRetryCache,
+  empty_retry_cache,
+  recently_confirmed,
+  remember_confirmation
+)
 from Segment import SegmentBatch, encode_segment, stream_prefix
 from SigV4 import signing_key
 from StreamFence import AppendOutcome, append_next
@@ -86,7 +91,9 @@ fn finish_permit(budget :: Budget, slot :: Int, stored :: Bool) -> Budget do
   end
 end
 
-fn reserve_permit(budget :: Budget, bytes :: Int, retry_key :: Option<String>) -> (Budget, Admission) do
+fn reserve_permit(budget :: Budget,
+  bytes :: Int,
+  retry_key :: Option<String>) -> (Budget, Admission) do
   let slot = List.head(budget.free)
   let free = List.tail(budget.free)
   let epoch = if List.length(free) == 0 do
@@ -99,7 +106,12 @@ fn reserve_permit(budget :: Budget, bytes :: Int, retry_key :: Option<String>) -
     flush_epoch: budget.flush_epoch,
     receipt: List.get(budget.receipts, slot)
   }
-  let reservation = Reservation { permit: permit, bytes: bytes, state: Waiting, retry_key: retry_key }
+  let reservation = Reservation {
+    permit: permit,
+    bytes: bytes,
+    state: Waiting,
+    retry_key: retry_key
+  }
   let budget = %{budget |
     free: free,
     pending: Map.put(budget.pending, slot, reservation),
@@ -126,7 +138,9 @@ fn finish_write(budget :: Budget, slot :: Int, stored :: Bool) -> Budget do
     None -> budget
     Some(key) ->
       let waiters = Map.get(budget.retry_waiters, key)
-      let budget = List.reduce(waiters, budget, fn current, waiter -> finish_permit(current, waiter, stored) end)
+      let budget = List.reduce(waiters,
+        budget,
+        fn current, waiter -> finish_permit(current, waiter, stored) end)
       let cache = if stored do
         remember_confirmation(budget.retry_cache, key, budget.retry_clock())
       else
@@ -236,7 +250,12 @@ pub fn start_grouped_sink(store :: ObjectStore,
   gateway_id :: String,
   shard_count :: Int,
   registrar :: RegisterStream) -> GroupedSink!String do
-  start_grouped_sink_with_clock(store, secret, gateway_id, shard_count, registrar, fn -> Monotonic.now_nanos() end)
+  start_grouped_sink_with_clock(store,
+    secret,
+    gateway_id,
+    shard_count,
+    registrar,
+    fn -> Monotonic.now_nanos() end)
 end
 
 pub fn start_grouped_sink_with_clock(store :: ObjectStore,
@@ -329,7 +348,9 @@ impl DurableSink for SdkRetrySink do
   end
 end
 
-fn persist(sink :: GroupedSink, batch :: IngestBatch, retry_key :: Option<String>) -> DurableReceipt!String do
+fn persist(sink :: GroupedSink,
+  batch :: IngestBatch,
+  retry_key :: Option<String>) -> DurableReceipt!String do
   if batch.key.project_id < 1
     || batch.key.project_id > 4_294_967_295
     || !Regex.is_match(~r/\A[0-9A-Fa-f-]{36}\z/, batch.batch_id) do

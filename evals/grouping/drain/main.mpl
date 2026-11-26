@@ -17,8 +17,10 @@ fn timestamp_level(body :: String) -> Message do
   case Regex.captures(~r/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z (TRACE|DEBUG|INFO|WARN|ERROR|FATAL) (.*)\z/s,
     body) do
     Some(parts) -> Message {
-      body: List.get(parts, 2), prefix: "<*> " <> List.get(parts, 1) <> " ",
-      suffix: "", json_escape: false
+      body: List.get(parts, 2),
+      prefix: "<*> " <> List.get(parts, 1) <> " ",
+      suffix: "",
+      json_escape: false
     }
     None -> bare(body)
   end
@@ -33,7 +35,8 @@ fn pino_member(key :: String, value :: JsonValue) -> String!String do
 end
 
 fn pino_object(members :: List<(String, JsonValue)>) -> Message!String do
-  let message_positions = for i in 0..List.length(members) when Tuple.first(List.get(members, i)) == "msg" do
+  let message_positions = for i in 0..List.length(members) when Tuple.first(List.get(members,
+    i)) == "msg" do
     i
   end
   if List.length(message_positions) != 1 do
@@ -71,7 +74,10 @@ fn unwrap(body :: String, profile :: String) -> Message!String do
   end
 end
 
-fn evaluate_line(miner :: Miner, line :: String, line_id :: Int, profile :: String) -> Miner!String do
+fn evaluate_line(miner :: Miner,
+  line :: String,
+  line_id :: Int,
+  profile :: String) -> Miner!String do
   let record = Json.parse(line)?
   let body = Json.as_string(Json.object_get(record, "body")?)?
   let seen_ns = case Json.object_get(record, "observed_ts") do

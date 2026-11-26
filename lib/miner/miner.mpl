@@ -34,7 +34,11 @@ pub fn cluster_count(miner :: Miner) -> Int do
 end
 
 fn branches_at(miner :: Miner, root :: String) -> Map<String, List<Int>> do
-  if Map.has_key(miner.branches, root) do Map.get(miner.branches, root) else Map.new() end
+  if Map.has_key(miner.branches, root) do
+    Map.get(miner.branches, root)
+  else
+    Map.new()
+  end
 end
 
 fn first_branch(tokens :: List<Token>) -> String do
@@ -53,7 +57,10 @@ fn same_token(left :: Token, right :: Token) -> Bool do
   left.kind == right.kind && left.text == right.text
 end
 
-fn similarity(template :: List<Token>, incoming :: List<Token>, at :: Int, matches :: Int,
+fn similarity(template :: List<Token>,
+  incoming :: List<Token>,
+  at :: Int,
+  matches :: Int,
   wildcards :: Int) -> (Int, Int) do
   if at == List.length(template) do
     return (matches, wildcards)
@@ -70,17 +77,20 @@ fn similarity(template :: List<Token>, incoming :: List<Token>, at :: Int, match
 end
 
 fn best_match(miner :: Miner, ids :: List<Int>, tokens :: List<Token>) -> Option<Entry> do
-  let (best_id, matches, _) = List.reduce(ids, (0, -1, -1), fn best, id do
-    let (best_id, best_matches, best_wildcards) = best
-    let entry = Map.get(miner.entries, id)
-    let (matches, wildcards) = similarity(entry.cluster.tokens, tokens, 0, 0, 0)
-    if matches > best_matches || matches == best_matches &&
-      (wildcards > best_wildcards || wildcards == best_wildcards && id < best_id) do
-      (id, matches, wildcards)
-    else
-      best
-    end
-  end)
+  let (best_id, matches, _) = List.reduce(ids,
+    (0, -1, -1),
+    fn best, id do
+      let (best_id, best_matches, best_wildcards) = best
+      let entry = Map.get(miner.entries, id)
+      let (matches, wildcards) = similarity(entry.cluster.tokens, tokens, 0, 0, 0)
+      if matches > best_matches
+        || matches == best_matches
+          && (wildcards > best_wildcards || wildcards == best_wildcards && id < best_id) do
+        (id, matches, wildcards)
+      else
+        best
+      end
+    end)
   # Drain's 0.4 threshold. Equal typed masks are evidence, while learned wildcards are not.
   if best_id != 0 && matches * 5 >= List.length(tokens) * 2 do
     Some(Map.get(miner.entries, best_id))
@@ -112,14 +122,17 @@ fn evict_oldest(miner :: Miner) -> Miner do
   if cluster_count(miner) < capacity() do
     return miner
   end
-  let oldest = List.reduce(Map.to_list(miner.entries), miner.observation, fn best, pair do
-    let (id, entry) = pair
-    if best == miner.observation || entry.last_observation < (Map.get(miner.entries, best)).last_observation do
-      id
-    else
-      best
-    end
-  end)
+  let oldest = List.reduce(Map.to_list(miner.entries),
+    miner.observation,
+    fn best, pair do
+      let (id, entry) = pair
+      if best == miner.observation
+        || entry.last_observation < (Map.get(miner.entries, best)).last_observation do
+        id
+      else
+        best
+      end
+    end)
   let evicted = Map.get(miner.entries, oldest)
   let branches = branches_at(miner, evicted.root)
   let kept = List.filter(Map.get(branches, evicted.branch), fn id -> id != oldest end)
@@ -133,11 +146,19 @@ fn evict_oldest(miner :: Miner) -> Miner do
   else
     Map.put(miner.branches, evicted.root, remaining)
   end
-  Miner { branches: roots, entries: Map.delete(miner.entries, oldest), observation: miner.observation }
+  Miner {
+    branches: roots,
+    entries: Map.delete(miner.entries, oldest),
+    observation: miner.observation
+  }
 end
 
-fn create_cluster(miner :: Miner, root :: String, preferred :: String, tokens :: List<Token>,
-  body :: String, seen_ns :: Int) -> (Miner, Cluster) do
+fn create_cluster(miner :: Miner,
+  root :: String,
+  preferred :: String,
+  tokens :: List<Token>,
+  body :: String,
+  seen_ns :: Int) -> (Miner, Cluster) do
   let miner = evict_oldest(miner)
   let branches = branches_at(miner, root)
   # Reserve one of the 32 children for Drain's fallback route.
@@ -146,21 +167,42 @@ fn create_cluster(miner :: Miner, root :: String, preferred :: String, tokens ::
   else
     "*"
   end
-  let ids = if Map.has_key(branches, branch) do Map.get(branches, branch) else [] end
+  let ids = if Map.has_key(branches, branch) do
+    Map.get(branches, branch)
+  else
+    []
+  end
   let id = miner.observation
-  let cluster = Cluster { id: id, count: 1, first_seen_ns: seen_ns, tokens: tokens, samples: add_sample([], body) }
+  let cluster = Cluster {
+    id: id,
+    count: 1,
+    first_seen_ns: seen_ns,
+    tokens: tokens,
+    samples: add_sample([], body)
+  }
   let entry = Entry { cluster: cluster, root: root, branch: branch, last_observation: id }
   let roots = Map.put(miner.branches, root, Map.put(branches, branch, List.append(ids, id)))
   (Miner { branches: roots, entries: Map.put(miner.entries, id, entry), observation: id }, cluster)
 end
 
-fn observe_tokens(miner :: Miner, scope :: String, body :: String, seen_ns :: Int,
+fn observe_tokens(miner :: Miner,
+  scope :: String,
+  body :: String,
+  seen_ns :: Int,
   tokens :: List<Token>) -> (Miner, Cluster) do
   let root = "#{List.length(tokens)}:#{scope}"
   let branches = branches_at(miner, root)
   let preferred = first_branch(tokens)
-  let branch = if Map.has_key(branches, preferred) do preferred else "*" end
-  let ids = if Map.has_key(branches, branch) do Map.get(branches, branch) else [] end
+  let branch = if Map.has_key(branches, preferred) do
+    preferred
+  else
+    "*"
+  end
+  let ids = if Map.has_key(branches, branch) do
+    Map.get(branches, branch)
+  else
+    []
+  end
   case best_match(miner, ids, tokens) do
     None -> create_cluster(miner, root, preferred, tokens, body, seen_ns)
     Some(entry) ->
@@ -173,26 +215,45 @@ fn observe_tokens(miner :: Miner, scope :: String, body :: String, seen_ns :: In
         samples: add_sample(previous.samples, body)
       }
       let updated = Entry {
-        cluster: cluster, root: entry.root, branch: entry.branch, last_observation: miner.observation
+        cluster: cluster,
+        root: entry.root,
+        branch: entry.branch,
+        last_observation: miner.observation
       }
       (Miner {
-        branches: miner.branches,
-        entries: Map.put(miner.entries, cluster.id, updated),
-        observation: miner.observation
-      }, cluster)
+          branches: miner.branches,
+          entries: Map.put(miner.entries, cluster.id, updated),
+          observation: miner.observation
+        },
+        cluster)
   end
 end
 
 # Scope lets a caller keep formatter envelopes separate within the same capacity.
 # Pass scrubbed text and its arrival time. Oversized inputs are singletons with no retained state.
-pub fn observe(miner :: Miner, scope :: String, body :: String, seen_ns :: Int) -> (Miner, Cluster) do
-  let next = Miner { branches: miner.branches, entries: miner.entries, observation: miner.observation + 1 }
-  let masked = if Bytes.length(Bytes.from_utf8(scope)) <= 4096 do tokenize(body) else None end
+pub fn observe(miner :: Miner,
+  scope :: String,
+  body :: String,
+  seen_ns :: Int) -> (Miner, Cluster) do
+  let next = Miner {
+    branches: miner.branches,
+    entries: miner.entries,
+    observation: miner.observation + 1
+  }
+  let masked = if Bytes.length(Bytes.from_utf8(scope)) <= 4096 do
+    tokenize(body)
+  else
+    None
+  end
   case masked do
     Some(tokens) -> observe_tokens(next, scope, body, seen_ns, tokens)
-    None -> (next, Cluster {
-      id: next.observation, count: 1, first_seen_ns: seen_ns,
-      tokens: [Token { kind: TokenKind.Wildcard, text: "", space_before: false }], samples: []
-    })
+    None -> (next,
+      Cluster {
+        id: next.observation,
+        count: 1,
+        first_seen_ns: seen_ns,
+        tokens: [Token { kind: TokenKind.Wildcard, text: "", space_before: false }],
+        samples: []
+      })
   end
 end
