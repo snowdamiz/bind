@@ -81,7 +81,6 @@ ingest_rate_limit_period_seconds             = 10
 ingest_rate_limit_mitigation_timeout_seconds = 10
 
 # Three R2 buckets in the guaranteed `us` jurisdiction (<prefix>-segments, -backups, -exports).
-manage_r2_buckets                  = true
-r2_bucket_prefix                   = "bind-staging"
-r2_location_hint                   = "enam"
-r2_abort_incomplete_multipart_days = 7
+manage_r2_buckets = true
+r2_bucket_prefix  = "bind-staging"
+r2_location_hint  = "enam"
