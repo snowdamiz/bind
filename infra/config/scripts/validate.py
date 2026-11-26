@@ -33,8 +33,10 @@ except ImportError:  # pragma: no cover - ansible-core < 2.19 compatibility
 
 
 CONFIG_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = CONFIG_ROOT.parent.parent
 INVENTORY_PATH = CONFIG_ROOT / "inventories" / "staging" / "hosts.yml"
 ROLES_DIR = CONFIG_ROOT / "roles"
+MONITORING_LOADER_RULES_PATH = REPO_ROOT / "monitoring" / "prometheus" / "rules" / "loader.yml"
 
 # Allowed placeholder public IP ranges (RFC 5737 documentation blocks)
 DOC_NETWORKS = [
@@ -416,6 +418,56 @@ def validate_wireguard(rendered: str) -> None:
     assert "[Interface]" in rendered and "[Peer]" in rendered
 
 
+def validate_monitoring_rules() -> None:
+    monitoring_defaults = load_role_defaults("monitoring")
+    assert monitoring_defaults.get("monitoring_prometheus_rules_enabled") is False, (
+        "monitoring_prometheus_rules_enabled must default to false until an operations host exists"
+    )
+
+    staged_rules = ROLES_DIR / "monitoring" / "files" / "bind-loader-alerts.yml"
+    assert staged_rules.is_file(), f"Missing staged monitoring rules file: {staged_rules}"
+    assert MONITORING_LOADER_RULES_PATH.is_file(), (
+        f"Missing canonical monitoring rules file: {MONITORING_LOADER_RULES_PATH}"
+    )
+    assert staged_rules.read_text() == MONITORING_LOADER_RULES_PATH.read_text(), (
+        "Staged Ansible monitoring rules must match monitoring/prometheus/rules/loader.yml verbatim"
+    )
+
+    doc = yaml.safe_load(staged_rules.read_text())
+    assert isinstance(doc, dict) and "groups" in doc
+    groups = doc["groups"]
+    assert len(groups) == 1
+    group = groups[0]
+    assert group["name"] == "bind_loader_unclaimed_segments"
+    assert group["interval"] == "15s"
+
+    rules = {r["alert"]: r for r in group["rules"]}
+    assert set(rules) == {
+        "BindLoaderOldestUnclaimedSegmentAgeWarning",
+        "BindLoaderOldestUnclaimedSegmentAgePage",
+    }
+
+    expected = {
+        "BindLoaderOldestUnclaimedSegmentAgeWarning": (">= 600", "warning", "false"),
+        "BindLoaderOldestUnclaimedSegmentAgePage": (">= 3600", "critical", "true"),
+    }
+    for alert_name, (threshold, severity, paging) in expected.items():
+        rule = rules[alert_name]
+        expr = " ".join(rule["expr"].split())
+        assert "bind_loader_oldest_unclaimed_segment_age_seconds" in expr
+        assert "max by (shard)" in expr
+        assert expr.endswith(threshold), f"{alert_name}: expected expr ending with {threshold!r}, got {expr!r}"
+        assert rule.get("for") == "0s", f"{alert_name}: must not add extra hold duration"
+        labels = rule["labels"]
+        assert labels["severity"] == severity
+        assert labels["paging"] == paging
+        assert labels["service"] == "loader"
+        assert labels["alert_group"] == "loader_unclaimed_segments"
+        assert labels["runbook"] == "loader-oldest-unclaimed-segment"
+        runbook_rel = rule["annotations"]["runbook_path"]
+        assert (REPO_ROOT / runbook_rel).is_file(), f"{alert_name}: missing runbook {runbook_rel}"
+
+
 def main() -> int:
     loader = DataLoader()
     inventory = InventoryManager(loader=loader, sources=[str(INVENTORY_PATH)])
@@ -454,6 +506,7 @@ def main() -> int:
 
     check_placeholder_addresses(resolved_host_vars)
     check_no_committed_secrets()
+    validate_monitoring_rules()
 
     role_targets = {
         "base": ["staging-app-01", "staging-data-01"],

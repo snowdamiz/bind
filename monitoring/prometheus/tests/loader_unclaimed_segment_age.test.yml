@@ -1,0 +1,396 @@
+---
+rule_files:
+  - ../rules/loader.yml
+
+evaluation_interval: 15s
+
+tests:
+  # 1. Empty observations (no series scraped) produce zero alerts.
+  - name: empty_observations_no_series
+    interval: 15s
+    input_series: []
+    alert_rule_test:
+      - eval_time: 0s
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: BindLoaderOldestUnclaimedSegmentAgePage
+        exp_alerts: []
+
+  # 2. Empty queue (metric reports 0 per services/loader/README.md) and malformed series missing
+  #    the shard label must produce zero alerts.
+  - name: empty_queue_zero_and_missing_shard_label
+    interval: 15s
+    input_series:
+      - series: 'bind_loader_oldest_unclaimed_segment_age_seconds{job="bind-loader",instance="10.20.0.11:8083",shard="0"}'
+        values: "0 0 0 0"
+      - series: 'bind_loader_oldest_unclaimed_segment_age_seconds{job="bind-loader",instance="10.20.0.11:8083"}'
+        values: "4000 4015 4030 4045"
+      - series: 'bind_loader_oldest_unclaimed_segment_age_seconds{job="bind-loader",instance="10.20.0.11:8083",shard=""}'
+        values: "4000 4015 4030 4045"
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts: []
+      - eval_time: 45s
+        alertname: BindLoaderOldestUnclaimedSegmentAgePage
+        exp_alerts: []
+
+  # 3. Near-boundary transitions with zero extra hold duration:
+  #    599 / 599.999 -> silent; 600 -> warn immediately; 3599 / 3599.999 -> warn only;
+  #    3600 -> warn + page immediately; dropping to 700 clears page; dropping to 599 and 0 clears warn.
+  - name: near_boundary_transitions_and_recovery_without_extra_hold
+    interval: 15s
+    input_series:
+      - series: 'bind_loader_oldest_unclaimed_segment_age_seconds{job="bind-loader",instance="10.20.0.11:8083",shard="0"}'
+        # t=0s: 0, t=15s: 599, t=30s: 599.999, t=45s: 600, t=60s: 3599, t=75s: 3599.999,
+        # t=90s: 3600, t=105s: 700, t=120s: 599, t=135s: 0
+        values: "0 599 599.999 600 3599 3599.999 3600 700 599 0"
+    alert_rule_test:
+      - eval_time: 0s
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts: []
+      - eval_time: 15s
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: BindLoaderOldestUnclaimedSegmentAgePage
+        exp_alerts: []
+      # Exact 600s boundary fires warning immediately at t=45s (no extra `for` hold)
+      - eval_time: 45s
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: loader
+              component: ingest
+              alert_group: loader_unclaimed_segments
+              paging: "false"
+              runbook: loader-oldest-unclaimed-segment
+              shard: "0"
+            exp_annotations:
+              summary: Loader shard 0 oldest unclaimed segment is at least 10 minutes old
+              description: >-
+                Loader shard 0 oldest discovered unclaimed segment age is
+                600.000s (warning threshold >= 600s; pages at >= 3600s per section 6).
+                Age is measured from first persisted discovery via public.loader_observe_segments and
+                clears atomically when the segment is claimed.
+              metric: bind_loader_oldest_unclaimed_segment_age_seconds
+              runbook_path: docs/runbooks/loader-oldest-unclaimed-segment.md
+      - eval_time: 45s
+        alertname: BindLoaderOldestUnclaimedSegmentAgePage
+        exp_alerts: []
+      # Just below 3600s (3599.999s): warning remains active and shows 3599.999s, page does not fire
+      - eval_time: 75s
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: loader
+              component: ingest
+              alert_group: loader_unclaimed_segments
+              paging: "false"
+              runbook: loader-oldest-unclaimed-segment
+              shard: "0"
+            exp_annotations:
+              summary: Loader shard 0 oldest unclaimed segment is at least 10 minutes old
+              description: >-
+                Loader shard 0 oldest discovered unclaimed segment age is
+                3599.999s (warning threshold >= 600s; pages at >= 3600s per section 6).
+                Age is measured from first persisted discovery via public.loader_observe_segments and
+                clears atomically when the segment is claimed.
+              metric: bind_loader_oldest_unclaimed_segment_age_seconds
+              runbook_path: docs/runbooks/loader-oldest-unclaimed-segment.md
+      - eval_time: 75s
+        alertname: BindLoaderOldestUnclaimedSegmentAgePage
+        exp_alerts: []
+      # Exact 3600s boundary fires page immediately at t=90s (no extra `for` hold)
+      - eval_time: 90s
+        alertname: BindLoaderOldestUnclaimedSegmentAgePage
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: loader
+              component: ingest
+              alert_group: loader_unclaimed_segments
+              paging: "true"
+              runbook: loader-oldest-unclaimed-segment
+              shard: "0"
+            exp_annotations:
+              summary: Loader shard 0 oldest unclaimed segment is at least 1 hour old
+              description: >-
+                Loader shard 0 oldest discovered unclaimed segment age is
+                3600.000s (page threshold >= 3600s per section 6).
+                Age is measured from first persisted discovery via public.loader_observe_segments and
+                clears atomically when the segment is claimed.
+              metric: bind_loader_oldest_unclaimed_segment_age_seconds
+              runbook_path: docs/runbooks/loader-oldest-unclaimed-segment.md
+      - eval_time: 90s
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: loader
+              component: ingest
+              alert_group: loader_unclaimed_segments
+              paging: "false"
+              runbook: loader-oldest-unclaimed-segment
+              shard: "0"
+            exp_annotations:
+              summary: Loader shard 0 oldest unclaimed segment is at least 10 minutes old
+              description: >-
+                Loader shard 0 oldest discovered unclaimed segment age is
+                3600.000s (warning threshold >= 600s; pages at >= 3600s per section 6).
+                Age is measured from first persisted discovery via public.loader_observe_segments and
+                clears atomically when the segment is claimed.
+              metric: bind_loader_oldest_unclaimed_segment_age_seconds
+              runbook_path: docs/runbooks/loader-oldest-unclaimed-segment.md
+      # Partial recovery to 700s clears page while keeping warning active
+      - eval_time: 105s
+        alertname: BindLoaderOldestUnclaimedSegmentAgePage
+        exp_alerts: []
+      - eval_time: 105s
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: loader
+              component: ingest
+              alert_group: loader_unclaimed_segments
+              paging: "false"
+              runbook: loader-oldest-unclaimed-segment
+              shard: "0"
+            exp_annotations:
+              summary: Loader shard 0 oldest unclaimed segment is at least 10 minutes old
+              description: >-
+                Loader shard 0 oldest discovered unclaimed segment age is
+                700.000s (warning threshold >= 600s; pages at >= 3600s per section 6).
+                Age is measured from first persisted discovery via public.loader_observe_segments and
+                clears atomically when the segment is claimed.
+              metric: bind_loader_oldest_unclaimed_segment_age_seconds
+              runbook_path: docs/runbooks/loader-oldest-unclaimed-segment.md
+      # Recovery below 600s and back to 0 clears both alerts
+      - eval_time: 120s
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts: []
+      - eval_time: 135s
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts: []
+      - eval_time: 135s
+        alertname: BindLoaderOldestUnclaimedSegmentAgePage
+        exp_alerts: []
+
+  # 4. Multi-shard separation: each shard evaluates independently with no cross-shard bleed.
+  - name: shard_separation
+    interval: 15s
+    input_series:
+      - series: 'bind_loader_oldest_unclaimed_segment_age_seconds{job="bind-loader",instance="10.20.0.11:8083",shard="0"}'
+        values: "0 0"
+      - series: 'bind_loader_oldest_unclaimed_segment_age_seconds{job="bind-loader",instance="10.20.0.11:8084",shard="1"}'
+        values: "599 599"
+      - series: 'bind_loader_oldest_unclaimed_segment_age_seconds{job="bind-loader",instance="10.20.0.11:8085",shard="2"}'
+        values: "600 615"
+      - series: 'bind_loader_oldest_unclaimed_segment_age_seconds{job="bind-loader",instance="10.20.0.11:8086",shard="3"}'
+        values: "3600 3615"
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: loader
+              component: ingest
+              alert_group: loader_unclaimed_segments
+              paging: "false"
+              runbook: loader-oldest-unclaimed-segment
+              shard: "2"
+            exp_annotations:
+              summary: Loader shard 2 oldest unclaimed segment is at least 10 minutes old
+              description: >-
+                Loader shard 2 oldest discovered unclaimed segment age is
+                615.000s (warning threshold >= 600s; pages at >= 3600s per section 6).
+                Age is measured from first persisted discovery via public.loader_observe_segments and
+                clears atomically when the segment is claimed.
+              metric: bind_loader_oldest_unclaimed_segment_age_seconds
+              runbook_path: docs/runbooks/loader-oldest-unclaimed-segment.md
+          - exp_labels:
+              severity: warning
+              service: loader
+              component: ingest
+              alert_group: loader_unclaimed_segments
+              paging: "false"
+              runbook: loader-oldest-unclaimed-segment
+              shard: "3"
+            exp_annotations:
+              summary: Loader shard 3 oldest unclaimed segment is at least 10 minutes old
+              description: >-
+                Loader shard 3 oldest discovered unclaimed segment age is
+                3615.000s (warning threshold >= 600s; pages at >= 3600s per section 6).
+                Age is measured from first persisted discovery via public.loader_observe_segments and
+                clears atomically when the segment is claimed.
+              metric: bind_loader_oldest_unclaimed_segment_age_seconds
+              runbook_path: docs/runbooks/loader-oldest-unclaimed-segment.md
+      - eval_time: 15s
+        alertname: BindLoaderOldestUnclaimedSegmentAgePage
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: loader
+              component: ingest
+              alert_group: loader_unclaimed_segments
+              paging: "true"
+              runbook: loader-oldest-unclaimed-segment
+              shard: "3"
+            exp_annotations:
+              summary: Loader shard 3 oldest unclaimed segment is at least 1 hour old
+              description: >-
+                Loader shard 3 oldest discovered unclaimed segment age is
+                3615.000s (page threshold >= 3600s per section 6).
+                Age is measured from first persisted discovery via public.loader_observe_segments and
+                clears atomically when the segment is claimed.
+              metric: bind_loader_oldest_unclaimed_segment_age_seconds
+              runbook_path: docs/runbooks/loader-oldest-unclaimed-segment.md
+
+  # 5. Duplicate target observations across repeated private scrapes (active + standby loader
+  #    replicas on multiple app hosts, overlapping scrape jobs, scrape skew, multi-shard
+  #    duplication, target failover, and all-targets-stale):
+  #    must collapse to exactly ONE alert per shard with stable labels and max observed age.
+  - name: duplicate_target_observations_across_repeated_private_scrapes
+    interval: 15s
+    input_series:
+      # Shard 0: App host 1 (active lease holder, later fails over / goes stale at t=60s)
+      - series: 'bind_loader_oldest_unclaimed_segment_age_seconds{job="bind-loader",instance="10.20.0.11:8083",host="app-01",shard="0"}'
+        values: "590 595 615 3595 stale stale stale"
+      # Shard 0: App host 2 (standby replica scraping same shard from Postgres)
+      - series: 'bind_loader_oldest_unclaimed_segment_age_seconds{job="bind-loader",instance="10.20.0.12:8083",host="app-02",shard="0"}'
+        values: "595 600 625 3600 3615 3630 stale"
+      # Shard 0: Overlapping private scrape job observing same shard
+      - series: 'bind_loader_oldest_unclaimed_segment_age_seconds{job="bind-loader-vrack",instance="10.20.0.13:8083",shard="0"}'
+        values: "592 598 620 3598 3610 3645 stale"
+      # Shard 1: Duplicate targets on two app hosts staying in warning band only
+      - series: 'bind_loader_oldest_unclaimed_segment_age_seconds{job="bind-loader",instance="10.20.0.11:8084",host="app-01",shard="1"}'
+        values: "100 200 605 620 635 650 stale"
+      - series: 'bind_loader_oldest_unclaimed_segment_age_seconds{job="bind-loader",instance="10.20.0.12:8084",host="app-02",shard="1"}'
+        values: "100 200 601 618 640 655 stale"
+    alert_rule_test:
+      # t=0s: all duplicate targets below 600s -> no alerts
+      - eval_time: 0s
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts: []
+      # t=15s: shard 0 scrape skew (595, 600, 598) -> single warning alert at max=600, no instance/job/host labels
+      - eval_time: 15s
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: loader
+              component: ingest
+              alert_group: loader_unclaimed_segments
+              paging: "false"
+              runbook: loader-oldest-unclaimed-segment
+              shard: "0"
+            exp_annotations:
+              summary: Loader shard 0 oldest unclaimed segment is at least 10 minutes old
+              description: >-
+                Loader shard 0 oldest discovered unclaimed segment age is
+                600.000s (warning threshold >= 600s; pages at >= 3600s per section 6).
+                Age is measured from first persisted discovery via public.loader_observe_segments and
+                clears atomically when the segment is claimed.
+              metric: bind_loader_oldest_unclaimed_segment_age_seconds
+              runbook_path: docs/runbooks/loader-oldest-unclaimed-segment.md
+      # t=30s: 3 targets for shard 0 + 2 targets for shard 1 -> exactly 2 alerts (1 per shard)
+      - eval_time: 30s
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: loader
+              component: ingest
+              alert_group: loader_unclaimed_segments
+              paging: "false"
+              runbook: loader-oldest-unclaimed-segment
+              shard: "0"
+            exp_annotations:
+              summary: Loader shard 0 oldest unclaimed segment is at least 10 minutes old
+              description: >-
+                Loader shard 0 oldest discovered unclaimed segment age is
+                625.000s (warning threshold >= 600s; pages at >= 3600s per section 6).
+                Age is measured from first persisted discovery via public.loader_observe_segments and
+                clears atomically when the segment is claimed.
+              metric: bind_loader_oldest_unclaimed_segment_age_seconds
+              runbook_path: docs/runbooks/loader-oldest-unclaimed-segment.md
+          - exp_labels:
+              severity: warning
+              service: loader
+              component: ingest
+              alert_group: loader_unclaimed_segments
+              paging: "false"
+              runbook: loader-oldest-unclaimed-segment
+              shard: "1"
+            exp_annotations:
+              summary: Loader shard 1 oldest unclaimed segment is at least 10 minutes old
+              description: >-
+                Loader shard 1 oldest discovered unclaimed segment age is
+                605.000s (warning threshold >= 600s; pages at >= 3600s per section 6).
+                Age is measured from first persisted discovery via public.loader_observe_segments and
+                clears atomically when the segment is claimed.
+              metric: bind_loader_oldest_unclaimed_segment_age_seconds
+              runbook_path: docs/runbooks/loader-oldest-unclaimed-segment.md
+      - eval_time: 30s
+        alertname: BindLoaderOldestUnclaimedSegmentAgePage
+        exp_alerts: []
+      # t=45s: shard 0 scrape skew across page boundary (3595, 3600, 3598) -> single page alert at max=3600
+      - eval_time: 45s
+        alertname: BindLoaderOldestUnclaimedSegmentAgePage
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: loader
+              component: ingest
+              alert_group: loader_unclaimed_segments
+              paging: "true"
+              runbook: loader-oldest-unclaimed-segment
+              shard: "0"
+            exp_annotations:
+              summary: Loader shard 0 oldest unclaimed segment is at least 1 hour old
+              description: >-
+                Loader shard 0 oldest discovered unclaimed segment age is
+                3600.000s (page threshold >= 3600s per section 6).
+                Age is measured from first persisted discovery via public.loader_observe_segments and
+                clears atomically when the segment is claimed.
+              metric: bind_loader_oldest_unclaimed_segment_age_seconds
+              runbook_path: docs/runbooks/loader-oldest-unclaimed-segment.md
+      # t=75s: app-01 is stale; surviving targets keep identical alert identity on shard 0
+      - eval_time: 75s
+        alertname: BindLoaderOldestUnclaimedSegmentAgePage
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: loader
+              component: ingest
+              alert_group: loader_unclaimed_segments
+              paging: "true"
+              runbook: loader-oldest-unclaimed-segment
+              shard: "0"
+            exp_annotations:
+              summary: Loader shard 0 oldest unclaimed segment is at least 1 hour old
+              description: >-
+                Loader shard 0 oldest discovered unclaimed segment age is
+                3645.000s (page threshold >= 3600s per section 6).
+                Age is measured from first persisted discovery via public.loader_observe_segments and
+                clears atomically when the segment is claimed.
+              metric: bind_loader_oldest_unclaimed_segment_age_seconds
+              runbook_path: docs/runbooks/loader-oldest-unclaimed-segment.md
+      # t=90s: all targets return 503/stale -> empty observation does not keep firing falsely
+      - eval_time: 90s
+        alertname: BindLoaderOldestUnclaimedSegmentAgeWarning
+        exp_alerts: []
+      - eval_time: 90s
+        alertname: BindLoaderOldestUnclaimedSegmentAgePage
+        exp_alerts: []
