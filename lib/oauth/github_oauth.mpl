@@ -1,3 +1,4 @@
+from BrowserHttp import browser_response
 from GithubProvider import (
   GithubOAuth,
   VerifiedGithubIdentity,
@@ -70,7 +71,7 @@ end
 
 fn random_credential() -> Bytes!String do
   case Crypto.random_bytes(32) do
-    Ok(bytes)
+    Ok(bytes) -> Ok(bytes)
     Err(_) -> Err("could not generate OAuth credential")
   end
 end
@@ -117,44 +118,61 @@ fn redirect(location :: String) -> Response do
   HTTP.response_with_headers(303, "", response_headers)
 end
 
-fn success(body :: String, cookie :: String) -> Response do
-  HTTP.response_with_headers(200, body, Map.put(headers(), "Set-Cookie", cookie))
+fn error_body(code :: String, message :: String, fix :: String) -> Json do
+  json { error: json { code: code, message: message, fix: fix } }
 end
 
-fn error_response(status :: Int, code :: String, message :: String, fix :: String) -> Response do
-  HTTP.response_with_headers(status,
-    json { error: json { code: code, message: message, fix: fix } },
-    headers())
+fn success(request :: Request, origin :: String, body :: String, cookie :: String) -> Response do
+  browser_response(request, origin, 200, body, Map.put(headers(), "Set-Cookie", cookie))
 end
 
-fn unavailable() -> Response do
-  error_response(503,
+fn post_error(request :: Request,
+  origin :: String,
+  status :: Int,
+  code :: String,
+  message :: String,
+  fix :: String) -> Response do
+  browser_response(request, origin, status, error_body(code, message, fix), headers())
+end
+
+fn unavailable(request :: Request, origin :: String) -> Response do
+  post_error(request,
+    origin,
+    503,
     "sign_in_unavailable",
     "GitHub sign-in is unavailable.",
     "Try again in a moment.")
 end
 
-fn invalid_sign_in() -> Response do
-  error_response(400,
-    "github_oauth_invalid",
+fn invalid_sign_in_body() -> Json do
+  error_body("github_oauth_invalid",
     "This GitHub sign-in request is invalid or expired.",
     "Start again in the same browser.")
 end
 
-fn rejected_request() -> Response do
-  error_response(403,
+fn invalid_sign_in(request :: Request, origin :: String) -> Response do
+  browser_response(request, origin, 400, invalid_sign_in_body(), headers())
+end
+
+fn rejected_request(request :: Request, origin :: String) -> Response do
+  post_error(request,
+    origin,
+    403,
     "request_rejected",
     "This GitHub sign-in request was rejected.",
     "Start again from the Bind app.")
 end
 
 fn start(pool :: PoolHandle, config :: GithubOAuth, request :: Request) -> Response do
-  if !allowed_post(request, config.app_origin) do
-    return rejected_request()
+  let origin = config.app_origin
+  if !allowed_post(request, origin) do
+    return rejected_request(request, origin)
   end
   let path = case start_return_path(request) do
     Ok(path) -> path
-    Err(_) -> return error_response(400,
+    Err(_) -> return post_error(request,
+      origin,
+      400,
       "invalid_request",
       "A return path is required.",
       "Send return_to as a JSON string.")
@@ -162,28 +180,38 @@ fn start(pool :: PoolHandle, config :: GithubOAuth, request :: Request) -> Respo
   case create_state(pool, path) do
     Ok((state, browser)) ->
       let cookie = "#{cookie_prefix()}#{browser}; Max-Age=600; Path=/; Secure; HttpOnly; SameSite=Lax"
-      success(json { authorization_url: authorization_url(config, state, browser) }, cookie)
-    Err(_) -> unavailable()
+      success(request,
+        origin,
+        json { authorization_url: authorization_url(config, state, browser) },
+        cookie)
+    Err(_) -> unavailable(request, origin)
   end
 end
 
 fn complete_sign_in(config :: GithubOAuth,
   issue_session :: IssueGithubSession,
+  request :: Request,
   cookie :: Option<String>,
   path :: String,
   code :: String,
   verifier :: String) -> Response do
+  let origin = config.app_origin
   case fetch_github_identity(config, code, verifier) do
-    Err(_) -> unavailable()
+    Err(_) -> unavailable(request, origin)
     Ok(None) ->
-      error_response(403,
+      post_error(request,
+        origin,
+        403,
         "github_verified_primary_email_required",
         "GitHub did not provide a verified primary email.",
         "Verify your primary email in GitHub and try again.")
     Ok(Some(identity)) ->
       case issue_session(identity, cookie) do
-        Ok(session_cookie) -> success(json { return_to: local_return_path(path) }, session_cookie)
-        Err(_) -> unavailable()
+        Ok(session_cookie) -> success(request,
+          origin,
+          json { return_to: local_return_path(path) },
+          session_cookie)
+        Err(_) -> unavailable(request, origin)
       end
   end
 end
@@ -194,7 +222,7 @@ fn callback(app_origin :: String, request :: Request) -> Response do
     query_field(request, "state")) do
     (None, Ok(code), Ok(state)) when valid_code(code) && valid_credential(state) ->
       redirect(app_origin <> "/login/github/confirm#code=#{encode_component(code)}&state=#{state}")
-    _ -> invalid_sign_in()
+    _ -> HTTP.response_with_headers(400, invalid_sign_in_body(), headers())
   end
 end
 
@@ -215,13 +243,20 @@ fn confirm(pool :: PoolHandle,
   issue_session :: IssueGithubSession,
   request :: Request) -> Response do
   let cookie = Request.header(request, "Cookie")
+  let origin = config.app_origin
   case confirmation_credentials(request, cookie) do
-    Err(_) -> invalid_sign_in()
+    Err(_) -> invalid_sign_in(request, origin)
     Ok((state_hash, browser_hash, code, verifier)) ->
       case consume_state(pool, state_hash, browser_hash) do
-        Err(_) -> unavailable()
-        Ok(None) -> invalid_sign_in()
-        Ok(Some(path)) -> complete_sign_in(config, issue_session, cookie, path, code, verifier)
+        Err(_) -> unavailable(request, origin)
+        Ok(None) -> invalid_sign_in(request, origin)
+        Ok(Some(path)) -> complete_sign_in(config,
+          issue_session,
+          request,
+          cookie,
+          path,
+          code,
+          verifier)
       end
   end
 end
@@ -236,15 +271,17 @@ pub fn register_github_oauth_routes(router :: Router,
   let callback_handler = fn(request :: Request) -> callback(app_origin, request) end
   let confirm_handler = fn(request :: Request) do
     if !allowed_post(request, app_origin) do
-      return rejected_request()
+      return rejected_request(request, app_origin)
     end
     case allow_confirmation(request) do
       Ok(true) -> confirm(pool, config, issue_session, request)
-      Ok(false) -> error_response(429,
+      Ok(false) -> post_error(request,
+        app_origin,
+        429,
         "sign_in_rate_limited",
         "Too many sign-in attempts.",
         "Try again later.")
-      Err(_) -> unavailable()
+      Err(_) -> unavailable(request, app_origin)
     end
   end
   router

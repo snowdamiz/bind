@@ -1,0 +1,6 @@
+[package]
+name = "bind-api-oauth-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-api = { path = "../.." }
