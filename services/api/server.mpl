@@ -4,6 +4,8 @@ from AuthSession import register_session_auth
 from BrowserHttp import browser_response, browser_error
 from GithubProvider import GithubOAuth
 from Health import serve_health
+from Logs import ClickHouseLogReader
+from LogsRoute import logs_reader_from_environment, register_logs_route
 from MagicLink import MagicLinkConfig
 from Postmark import Postmark
 from ProjectsRoutes import ProjectRoutesConfig, register_project_routes
@@ -103,17 +105,19 @@ fn register_browser_auth(router :: Router,
     |> register_email_auth(config, ip_header)
     |> register_session_auth(config.pool, origin)
     |> register_project_routes(config.pool, projects)
-    |> HTTP.route("/v1/*", fn(request :: Request) -> preflight(request, origin) end)
 end
 
 fn serve_api(config :: MagicLinkConfig,
   github :: Option<GithubOAuth>,
+  logs :: Option<ClickHouseLogReader>,
   port :: Int,
   public_daily_byte_cap :: Int) -> Result<Unit, String> do
   Process.install_shutdown_signals()
   HTTP.router()
     |> HTTP.on_get("/healthz", health)
     |> register_browser_auth(config, github, public_daily_byte_cap)
+    |> register_logs_route(config.pool, config.app_origin, logs)
+    |> HTTP.route("/v1/*", fn(request :: Request) -> preflight(request, config.app_origin) end)
     |> HTTP.serve(port)
   if !Process.shutdown_requested() do
     return Err("HTTP server stopped unexpectedly")
@@ -146,13 +150,19 @@ fn run_auth(database_url :: String, configure :: ConfigureGithub) -> Result<Unit
     return Err("BIND_PUBLIC_DAILY_BYTE_CAP must be positive")
   end
   let github = github_config(app_origin, configure)?
+  let logs = case logs_reader_from_environment() do
+    Ok(reader) -> reader
+    Err(error) ->
+      io_eprintln("api logs: #{error}")
+      None
+  end
   # Pool failures may contain connection details. Only log their category.
   let pool = case Pool.open(database_url, 1, 8, 2000) do
     Ok(handle) -> handle
     Err(_) -> return Err("auth database connection failed")
   end
   let result = case email_config(pool, app_origin) do
-    Ok(config) -> serve_api(config, github, port, public_daily_byte_cap)
+    Ok(config) -> serve_api(config, github, logs, port, public_daily_byte_cap)
     Err(error) -> Err(error)
   end
   Pool.close(pool)
