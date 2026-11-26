@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+mc alias set bind "$MINIO_INTERNAL_URL" "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null
+object="bind/$S3_SEGMENTS_BUCKET/_smoke/$(hostname).json"
+record='{"body":"Bind local storage smoke"}'
+
+trap 'mc rm "$object" >/dev/null 2>&1 || true' EXIT
+printf '%s\n' "$record" | mc pipe "$object"
+test "$(mc cat "$object")" = "$record"
+printf '%s\n' 'MinIO returned the stored fixture record.'
