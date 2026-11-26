@@ -20,6 +20,14 @@ envoy_api_instances:
     http_port: 8092
     ws_port: 8192
 
+# Dedicated loopback-only HTTP proxy for Bind API historical logs reader -> ClickHouse HTTPS
+envoy_clickhouse_logs_loopback_enabled: true
+envoy_clickhouse_logs_loopback_port: "{{ bind_clickhouse_logs_loopback_port }}"
+envoy_clickhouse_logs_upstream_host: "{{ hostvars['staging-data-01'].vrack_ip }}"
+envoy_clickhouse_logs_upstream_port: "{{ bind_clickhouse_https_port }}"
+envoy_clickhouse_logs_upstream_san_type: "IP_ADDRESS"
+envoy_clickhouse_logs_upstream_san: "{{ hostvars['staging-data-01'].vrack_ip }}"
+
 # Bind systemd units are installed and configured here; T0.4.5 deploys release binaries and activates slots.
 bind_services_enable_units: false
 bind_services_shard_count: 1
@@ -39,6 +47,7 @@ bind_services_api_ws_ports:
   a: 8191
   b: 8192
 bind_services_clickhouse_url: "https://{{ hostvars['staging-data-01'].vrack_ip }}:{{ bind_clickhouse_https_port }}"
+bind_services_logs_clickhouse_url: "http://127.0.0.1:{{ bind_clickhouse_logs_loopback_port }}"
 bind_services_postgres_loopback_host: "127.0.0.1"
 bind_services_postgres_loopback_port: "{{ bind_postgres_port }}"
 bind_services_r2_endpoint: "https://placeholder-account-id.us.r2.cloudflarestorage.com"

@@ -13,10 +13,20 @@
     group: "{{ tls_group }}"
     mode: "0750"
 
+- name: Check whether internal CA certificate exists
+  ansible.builtin.stat:
+    path: "{{ tls_ca_cert }}"
+  register: tls_ca_cert_stat
+
 - name: Check whether internal host TLS certificate already exists
   ansible.builtin.stat:
     path: "{{ tls_host_cert }}"
   register: tls_host_cert_stat
+
+- name: Check whether internal host TLS private key already exists
+  ansible.builtin.stat:
+    path: "{{ tls_host_key }}"
+  register: tls_host_key_stat
 
 - name: Generate staging placeholder internal TLS certificate when absent
   ansible.builtin.shell:
@@ -35,6 +45,55 @@
     - tls_generate_staging_placeholders | bool
     - not tls_host_cert_stat.stat.exists
 
+- name: Require shared internal CA and CA-signed host leaf material when placeholders are disabled
+  ansible.builtin.assert:
+    that:
+      - tls_ca_cert_stat.stat.exists
+      - tls_ca_cert_stat.stat.isreg
+      - tls_host_cert_stat.stat.exists
+      - tls_host_cert_stat.stat.isreg
+      - tls_host_key_stat.stat.exists
+      - tls_host_key_stat.stat.isreg
+      - tls_host_cert_stat.stat.checksum != tls_ca_cert_stat.stat.checksum
+    fail_msg: >-
+      Shared internal CA ({{ tls_ca_cert }}) and a distinct CA-signed host leaf certificate/key
+      ({{ tls_host_cert }}, {{ tls_host_key }}) must be provisioned (T0.4.4) before configuring
+      staging or production hosts.
+  when: not (tls_generate_staging_placeholders | bool)
+
+- name: Verify host leaf certificate is signed by the shared internal CA
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - verify
+      - -CAfile
+      - "{{ tls_ca_cert }}"
+      - "{{ tls_host_cert }}"
+  changed_when: false
+  when: not (tls_generate_staging_placeholders | bool)
+
+- name: Inspect host leaf certificate SANs for configured vRack IP
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - x509
+      - -in
+      - "{{ tls_host_cert }}"
+      - -noout
+      - -ext
+      - subjectAltName
+  register: tls_host_cert_san
+  changed_when: false
+  when: not (tls_generate_staging_placeholders | bool)
+
+- name: Assert host leaf certificate carries the configured vRack IP SAN
+  ansible.builtin.assert:
+    that:
+      - tls_host_cert_san.stdout is regex('(^|[,\s])IP Address:' ~ (vrack_ip | regex_escape) ~ '([,\s]|$)')
+    fail_msg: >-
+      {{ tls_host_cert }} must include IP SAN {{ vrack_ip }} for vRack TLS verification.
+  when: not (tls_generate_staging_placeholders | bool)
+
 - name: Enforce permissions on internal TLS certificate files
   ansible.builtin.file:
     path: "{{ item.path }}"
@@ -51,6 +110,18 @@
   ansible.builtin.stat:
     path: "{{ tls_origin_cert }}"
   register: tls_origin_cert_stat
+  when: "'envoy_hosts' in group_names"
+
+- name: Check whether Envoy origin private key exists on envoy_hosts
+  ansible.builtin.stat:
+    path: "{{ tls_origin_key }}"
+  register: tls_origin_key_stat
+  when: "'envoy_hosts' in group_names"
+
+- name: Check whether Cloudflare AOP CA exists on envoy_hosts
+  ansible.builtin.stat:
+    path: "{{ tls_cloudflare_aop_ca }}"
+  register: tls_cloudflare_aop_ca_stat
   when: "'envoy_hosts' in group_names"
 
 - name: Generate staging placeholder origin and AOP CA certs on envoy_hosts when absent
@@ -72,6 +143,22 @@
     - "'envoy_hosts' in group_names"
     - tls_generate_staging_placeholders | bool
     - not tls_origin_cert_stat.stat.exists
+
+- name: Require provisioned Envoy origin TLS files when placeholders are disabled
+  ansible.builtin.assert:
+    that:
+      - tls_origin_cert_stat.stat.exists
+      - tls_origin_cert_stat.stat.isreg
+      - tls_origin_key_stat.stat.exists
+      - tls_origin_key_stat.stat.isreg
+      - (not (envoy_cloudflare_aop_enabled | default(true) | bool)) or tls_cloudflare_aop_ca_stat.stat.exists
+    fail_msg: >-
+      Envoy origin TLS files ({{ tls_origin_cert }}, {{ tls_origin_key }}, and
+      {{ tls_cloudflare_aop_ca }} when AOP is enabled) must be provisioned before
+      configuring envoy_hosts.
+  when:
+    - "'envoy_hosts' in group_names"
+    - not (tls_generate_staging_placeholders | bool)
 
 - name: Enforce permissions on Envoy origin TLS files
   ansible.builtin.file:

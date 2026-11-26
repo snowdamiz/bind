@@ -25,6 +25,7 @@ bind_services_users:
   - bind-worker-sandbox
 
 bind_services_clickhouse_url: ""
+bind_services_logs_clickhouse_url: ""
 bind_services_postgres_loopback_host: "127.0.0.1"
 bind_services_postgres_loopback_port: 5432
 bind_services_r2_endpoint: ""

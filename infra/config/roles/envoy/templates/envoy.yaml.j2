@@ -1,4 +1,6 @@
-# Managed by Ansible (Bind Envoy front proxy, sections 2, 6, 14, and 15)
+{% set clickhouse_upstream_host = envoy_clickhouse_logs_upstream_host if (envoy_clickhouse_logs_upstream_host | length > 0) else hostvars[groups['clickhouse_hosts'][0]].vrack_ip %}
+{% set clickhouse_upstream_san = envoy_clickhouse_logs_upstream_san if (envoy_clickhouse_logs_upstream_san | length > 0) else clickhouse_upstream_host %}
+# Managed by Ansible (Bind Envoy front proxy, sections 2, 6, 9, 14, and 15)
 admin:
   address:
     socket_address:
@@ -198,6 +200,42 @@ static_resources:
                 stat_prefix: postgres_leader
                 cluster: postgres_primary
                 idle_timeout: 3600s
+{% if envoy_clickhouse_logs_loopback_enabled | bool %}
+
+    # Loopback-only HTTP proxy for Bind API dashboard logs reader -> ClickHouse HTTPS over vRack.
+    # The pinned Mesh HTTP client trusts Web PKI only; Envoy verifies the internal CA and expected
+    # server SAN while preserving method, path, query parameters, and ClickHouse read-role headers.
+    - name: clickhouse_logs_loopback
+      address:
+        socket_address:
+          address: 127.0.0.1
+          port_value: {{ envoy_clickhouse_logs_loopback_port | int }}
+      per_connection_buffer_limit_bytes: {{ envoy_max_request_bytes }}
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: clickhouse_logs_loopback
+                request_headers_timeout: 10s
+                stream_idle_timeout: 35s
+                route_config:
+                  name: clickhouse_logs_routes
+                  virtual_hosts:
+                    - name: clickhouse_logs
+                      domains:
+                        - "*"
+                      routes:
+                        - match:
+                            prefix: /
+                          route:
+                            cluster: clickhouse_logs_upstream
+                            timeout: 30s
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+{% endif %}
 
   clusters:
     - name: bind_gateway
@@ -319,6 +357,44 @@ static_resources:
                       address: "{{ hostvars[pg_host].vrack_ip }}"
                       port_value: {{ bind_postgres_port }}
 {% endfor %}
+{% if envoy_clickhouse_logs_loopback_enabled | bool %}
+
+    - name: clickhouse_logs_upstream
+      type: STATIC
+      connect_timeout: 2s
+      lb_policy: ROUND_ROBIN
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config:
+            http_protocol_options: {}
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+{% if envoy_clickhouse_logs_upstream_san_type == 'DNS' %}
+          sni: "{{ clickhouse_upstream_san }}"
+{% endif %}
+          common_tls_context:
+            tls_params:
+              tls_minimum_protocol_version: TLSv1_2
+            validation_context:
+              trusted_ca:
+                filename: "{{ tls_ca_cert }}"
+              match_typed_subject_alt_names:
+                - san_type: {{ envoy_clickhouse_logs_upstream_san_type }}
+                  matcher:
+                    exact: "{{ clickhouse_upstream_san }}"
+      load_assignment:
+        cluster_name: clickhouse_logs_upstream
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: "{{ clickhouse_upstream_host }}"
+                      port_value: {{ envoy_clickhouse_logs_upstream_port | int }}
+{% endif %}
 
     - name: envoy_admin_local
       type: STATIC

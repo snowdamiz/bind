@@ -23,3 +23,10 @@ envoy_api_instances:
   - name: b
     http_port: 8092
     ws_port: 8192
+
+envoy_clickhouse_logs_loopback_enabled: true
+envoy_clickhouse_logs_loopback_port: 18123
+envoy_clickhouse_logs_upstream_host: ""
+envoy_clickhouse_logs_upstream_port: 8443
+envoy_clickhouse_logs_upstream_san_type: "IP_ADDRESS"
+envoy_clickhouse_logs_upstream_san: ""
