@@ -32,3 +32,8 @@ cargo +1.99.0 build --locked -p meshc -p mesh-rt
 The debug build puts `meshc` and `libmesh_rt.a` in `vendor/mesh/target/debug`.
 `meshc --version` prints the package version, `meshc 0.1.8`. Check the source
 SHA with `git submodule status vendor/mesh` from the Bind checkout.
+
+On Apple Silicon with LLVM 21.1.8, this build compiled and ran the upstream
+durable Jobs fixture against disposable PostgreSQL 17.11. The smoke check
+verified migration replay, transactional rollback, enqueue replay, and one
+completed job with one recorded effect.
