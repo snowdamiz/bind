@@ -9,3 +9,4 @@ bind-loadmeta = { path = "../../lib/loadmeta" }
 bind-objectstore = { path = "../../lib/objectstore" }
 bind-streamdiscovery = { path = "../../lib/streamdiscovery" }
 bind-loadrun = { path = "../../lib/loadrun" }
+bind-loader-notify = { path = "notify" }

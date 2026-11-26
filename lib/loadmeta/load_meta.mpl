@@ -90,6 +90,23 @@ pub fn open_streams(conn :: borrow PgConn, shard_id :: Int) -> List<OpenStream>!
   Ok(streams)
 end
 
+pub fn observe_segments(conn :: borrow PgConn,
+  lease :: LoaderLease,
+  key :: StreamKey,
+  positions :: List<Int>) -> Unit!String do
+  if key.shard_id != lease.shard_id do
+    return Err("loader lease and stream are on different shards")
+  end
+  if List.length(positions) == 0 do
+    return Ok(())
+  end
+  let numbers = String.join(List.map(positions, fn(position) -> "#{position}" end), ",")
+  let _ = Pg.query(conn,
+    "SELECT public.loader_observe_segments($1::integer, $2::bigint, $3::text, $4::text, $5::bigint[])",
+    ["#{key.shard_id}", "#{lease.epoch}", key.gateway_id, key.boot_id, "{#{numbers}}"])?
+  Ok(())
+end
+
 pub fn claim_segment(conn :: borrow PgConn,
   lease :: LoaderLease,
   key :: StreamKey,

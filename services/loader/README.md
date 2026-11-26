@@ -28,6 +28,24 @@ With `CREDENTIALS_DIRECTORY` set, the loader reads these credential files from t
 
 ClickHouse credentials belong to the dispatcher. The loopback fixture passes disposable loader credentials through its environment and uses HTTP for MinIO.
 
+## Prometheus metrics
+
+`GET /metrics` uses `public.loader_metrics(shard_id)` to read PostgreSQL when a loader database is configured. It returns HTTP 503 if the read fails. All samples are gauges.
+
+| Metric | Labels | Source |
+| --- | --- | --- |
+| `bind_loader_lag_seconds` | `shard` | Age of the shard's published watermark at scrape time. A shard with no open streams reports zero. |
+| `bind_loader_completed_rows_per_second` | `shard`, `table` (`logs` or `events`) | Committed row counts from load units first finished in the last 60 seconds, divided by 60. Retries retain the first finish time. |
+| `bind_loader_oldest_unclaimed_segment_age_seconds` | `shard` | Age of the oldest verified data slot still awaiting an ordinal. Discovery records the slot through `public.loader_observe_segments`. Claim removes the observation in the same transaction. An empty queue reports zero. |
+
+Use `bind_loader_lag_seconds` for loader lag and `bind_loader_oldest_unclaimed_segment_age_seconds` for the 10-minute and one-hour thresholds. A segment behind a listing gap ages from its first persisted discovery, and an object outside the observed listing has no discovery timestamp yet.
+
+## systemd watchdog
+
+The `Type=notify` unit sets `WatchdogSec=60s`. The loader sends `READY=1` after the first live lease confirmation and `WATCHDOG=1` on succeeding confirmations while systemd enables its watchdog. `public.loader_confirm_lease(shard_id, holder)` reads the remaining time for this process's lease without extending it. The native sender deducts the elapsed PostgreSQL round trip before sending from the loader PID.
+
+`scripts/build-services` prepares the notification archive. For a direct `meshc build services/loader`, first run `services/loader/notify/build.sh` and the usual codec build. Apply the loader discovery, metrics, and lease confirmation migrations before deploying the binary.
+
 ## Local service check
 
 `tests/process.py` provisions disposable PostgreSQL, MinIO, and ClickHouse replicas. It qualifies the fixture target through the dispatcher fixture and sends the same batch through two gateway processes so both copies reach the loader. It checks logs, marks, one ledger charge, and retirement of both streams. It takes the three executables built with the pinned compiler.
@@ -35,5 +53,7 @@ ClickHouse credentials belong to the dispatcher. The loopback fixture passes dis
 ```sh
 uv run --script services/loader/tests/process.py .build/bin/gateway .build/bin/loader .build/bin/dispatcher
 ```
+
+Pass `--outage` to stop the disposable ClickHouse writer while the gateway and loader stay up. The check samples lag during the outage and after settlement resumes. `tests/verify.py` checks the notification datagrams with a local Unix socket, including a delayed confirmation across lease takeover.
 
 The retirement gate also builds the loader and checks the default, the sweep bounds, and restore pause and drain against disposable stores. [Retirement gate](../../lib/loadjanitor/tests/verify.py)

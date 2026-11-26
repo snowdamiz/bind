@@ -1,4 +1,5 @@
 from Health import serve_health
+from LoaderMetrics import render_metrics
 from ShardLoader import ShardConfig, run_shard
 from StreamRegistration import with_stream_registration
 
@@ -58,6 +59,9 @@ fn run(database_url :: String,
   if retire_payloads && database_url == "" do
     return Err("payload retirement requires a loader database credential")
   end
+  if Env.get("NOTIFY_SOCKET", "") != "" && database_url == "" do
+    return Err("systemd readiness requires a loader database credential")
+  end
   Process.install_shutdown_signals()
   if database_url != "" do
     let tls = case Env.get("BIND_OBJECT_STORE_TLS", "true") do
@@ -94,6 +98,13 @@ fn run(database_url :: String,
   let health = fn(_request :: Request) -> HTTP.response(200,
     json { status: "ok", name: "loader" }) end
   let router = HTTP.on_get(HTTP.router(), "/healthz", health)
+  let router = if database_url != "" do
+    HTTP.on_get(router,
+      "/metrics",
+      fn(_request :: Request) -> render_metrics(database_url, shard) end)
+  else
+    router
+  end
   let router = if registration_url != "" do
     with_stream_registration(router, registration_url, token, shard)
   else
@@ -121,6 +132,7 @@ fn main() do
   if database_url == ""
     && registration_url == ""
     && token == ""
+    && Env.get("NOTIFY_SOCKET", "") == ""
     && Env.get("BIND_LOADER_REQUEST_WRITES", "false") == "false"
     && Env.get("BIND_LOADER_RETIRE_PAYLOADS", "false") == "false" do
     serve_health("loader", 8083)

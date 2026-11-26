@@ -5,6 +5,7 @@ from LoadMeta import (
   RetirementProof,
   StreamKey,
   claim_segment,
+  observe_segments,
   open_streams,
   renew_lease,
   retire_stream
@@ -24,6 +25,11 @@ struct ClaimPage do
   sealed :: Bool
 end
 
+struct ListedSlot do
+  number :: Int
+  kind :: String
+end
+
 fn slot_kind(store :: ObjectStore, secret :: borrow SecretBytes, path :: String) -> String!String do
   case head_object_if_present(store, secret, path)? do
     Some(response) ->
@@ -35,29 +41,80 @@ fn slot_kind(store :: ObjectStore, secret :: borrow SecretBytes, path :: String)
   end
 end
 
-fn inspect_page(store :: ObjectStore,
+fn inspect_slot(store :: ObjectStore,
   secret :: borrow SecretBytes,
+  prefix :: String,
+  path :: String) -> ListedSlot!String do
+  let start = String.length(prefix)
+  let number = case String.to_int(String.slice(path, start, start + 19)) do
+    Some(value) -> value
+    None -> return Err("noncontiguous stream listing")
+  end
+  if slot_key(prefix, number)? != path do
+    return Err("noncontiguous stream listing")
+  end
+  let kind = slot_kind(store, secret, path)?
+  Ok(ListedSlot { number: number, kind: kind })
+end
+
+fn inspect_slots(store :: ObjectStore,
+  secret :: borrow SecretBytes,
+  prefix :: String,
+  keys :: List<String>,
+  inspected :: List<Result<ListedSlot, String>>) -> List<Result<ListedSlot, String>> do
+  case keys do
+    [] -> inspected
+    path :: rest ->
+      let slot = inspect_slot(store, secret, prefix, path)
+      let inspected = List.append(inspected, slot)
+      case slot do
+        Ok(value) ->
+          if value.kind == "data" do
+            inspect_slots(store, secret, prefix, rest, inspected)
+          else
+            inspected
+          end
+        Err(_) -> inspected
+      end
+  end
+end
+
+fn inspect_page(conn :: borrow PgConn,
+  store :: ObjectStore,
+  secret :: borrow SecretBytes,
+  lease :: LoaderLease,
+  key :: StreamKey,
   prefix :: String,
   cursor :: Int) -> ClaimPage!String do
   let page :: ListPage = list_objects(store, secret, prefix, Some(slot_key(prefix, cursor)?), 32)?
   if page.truncated && List.length(page.keys) == 0 do
     return Err("truncated stream listing has no slots")
   end
-  let numbers = for (index, path) in List.enumerate(page.keys) do
+  let inspected = inspect_slots(store, secret, prefix, page.keys, [])
+  let observed = List.flat_map(inspected,
+    fn(slot) -> case slot do
+      Ok(value) ->
+        if value.kind == "data" do
+          [value.number]
+        else
+          []
+        end
+      _ -> []
+    end end)
+  observe_segments(conn, lease, key, observed)?
+  let data = for (index, result) in List.enumerate(inspected) do
+    let slot = result?
     let offset = index + 1
-    if cursor > 9223372036854775807 - offset || path != slot_key(prefix, cursor + offset)? do
+    if cursor > 9223372036854775807 - offset || slot.number != cursor + offset do
       return Err("noncontiguous stream listing")
     end
-    cursor + offset
-  end
-  let data = for (path, number) in List.zip(page.keys, numbers) do
-    case slot_kind(store, secret, path)? do
-      "data" -> number
+    case slot.kind do
+      "data" -> slot.number
       "closed" ->
-        if page.truncated || number != List.last(numbers) do
+        if page.truncated || offset != List.length(page.keys) do
           return Err("stream has slots after its close marker")
         end
-        return Ok(ClaimPage { data: List.take(numbers, List.length(numbers) - 1), sealed: true })
+        return Ok(ClaimPage { data: observed, sealed: true })
       _ -> return Err("invalid slot kind after durable claim cursor")
     end
   end
@@ -75,6 +132,7 @@ fn seal_stream(conn :: borrow PgConn,
   renew_lease(conn, lease, ttl_ms)?
   case close_next(store, secret, prefix, stream.loaded_through, lease.holder)? do
     CloseOutcome.DataBeforeClose(_) ->
+      observe_segments(conn, lease, key, [stream.loaded_through + 1])?
       case stream.closed_segment_no do
         Some(_) -> Err("data follows a loaded closed trailer")
         None -> Ok(StreamObservation.Active)
@@ -101,7 +159,7 @@ pub fn discover_stream(conn :: borrow PgConn,
   end
   let key = stream_key(stream.shard_id, stream.gateway_id, stream.boot_id)?
   let prefix = discovery_stream_prefix(key)?
-  let page = inspect_page(store, secret, prefix, stream.claimed_through)?
+  let page = inspect_page(conn, store, secret, lease, key, prefix, stream.claimed_through)?
   if Option.is_some(stream.closed_segment_no) && List.length(page.data) > 0 do
     return Err("data follows a loaded closed trailer")
   end
