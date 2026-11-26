@@ -1,0 +1,11 @@
+DROP FUNCTION public.event_claim_rollup_refresh(bigint, bigint, text, public.event_rollup_minute, bigint);
+DROP FUNCTION public.event_publish_generation(bigint, bigint, jsonb);
+DROP FUNCTION public.event_open_generation(bigint, text, bigint, bigint, uuid, jsonb);
+DROP FUNCTION public.event_check_correction_sources(bigint, bigint);
+DROP FUNCTION public.event_lock_visibility_project(bigint);
+DROP VIEW public.event_published_members, public.event_pending_generations;
+DROP TABLE public.rollup_dirty, public.event_generation_members, public.event_generations;
+DROP SEQUENCE public.rollup_dirty_revision;
+DROP FUNCTION public.event_visibility_project();
+DROP TYPE public.event_correction_member;
+DROP DOMAIN public.event_rollup_minute, public.event_rec_seq;
