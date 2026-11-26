@@ -1,0 +1,6 @@
+---
+wireguard_interface: wg0
+wireguard_listen_port: 51820
+wireguard_private_key_file: "/etc/wireguard/{{ wireguard_interface }}.key"
+wireguard_public_key_file: "/etc/wireguard/{{ wireguard_interface }}.pub"
+wireguard_peers: []

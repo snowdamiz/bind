@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Offline validation suite for Bind Ansible host configuration (T0.4.3).
+
+Renders every Jinja2 template against the fixture staging inventory using
+Ansible's own InventoryManager + VariableManager + Templar (no SSH, no real
+hosts, no provisioning, no network calls) and verifies structural and security
+invariants for Envoy, ClickHouse, PostgreSQL, WireGuard, nftables, LUKS/Tang,
+and systemd units.
+"""
+
+from __future__ import annotations
+
+import configparser
+import ipaddress
+import json
+import re
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import yaml
+from ansible.inventory.manager import InventoryManager
+from ansible.parsing.dataloader import DataLoader
+from ansible.template import Templar
+from ansible.vars.manager import VariableManager
+
+try:
+    from ansible.template import trust_as_template
+except ImportError:  # pragma: no cover - ansible-core < 2.19 compatibility
+
+    def trust_as_template(value):
+        return value
+
+
+CONFIG_ROOT = Path(__file__).resolve().parent.parent
+INVENTORY_PATH = CONFIG_ROOT / "inventories" / "staging" / "hosts.yml"
+ROLES_DIR = CONFIG_ROOT / "roles"
+
+# Allowed placeholder public IP ranges (RFC 5737 documentation blocks)
+DOC_NETWORKS = [
+    ipaddress.ip_network("192.0.2.0/24"),
+    ipaddress.ip_network("198.51.100.0/24"),
+    ipaddress.ip_network("203.0.113.0/24"),
+]
+
+# Simple secret/private-key detector for files committed in infra/config
+SECRET_PATTERNS = [
+    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
+    re.compile(r"(?i)^\s*PrivateKey\s*=\s*[A-Za-z0-9+/=]{40,}\s*$", re.MULTILINE),
+]
+
+
+def trust_recursive(obj):
+    if isinstance(obj, str):
+        return trust_as_template(obj)
+    if isinstance(obj, list):
+        return [trust_recursive(item) for item in obj]
+    if isinstance(obj, dict):
+        return {k: trust_recursive(v) for k, v in obj.items()}
+    return obj
+
+
+def load_role_defaults(role_name: str) -> dict:
+    defaults_file = ROLES_DIR / role_name / "defaults" / "main.yml"
+    if not defaults_file.exists():
+        return {}
+    return trust_recursive(yaml.safe_load(defaults_file.read_text()) or {})
+
+
+def render_template(loader: DataLoader, host_vars: dict, role_name: str, template_path: Path) -> str:
+    merged = {}
+    merged.update(load_role_defaults(role_name))
+    merged.update(host_vars)
+    templar = Templar(loader=loader, variables=merged)
+    return templar.template(trust_as_template(template_path.read_text()), preserve_trailing_newlines=True)
+
+
+def check_placeholder_addresses(all_host_vars: dict[str, dict]) -> None:
+    for host_name, hvars in all_host_vars.items():
+        pub = ipaddress.ip_address(hvars["public_ip"])
+        if not any(pub in net for net in DOC_NETWORKS):
+            raise AssertionError(f"{host_name}: public_ip {pub} is not in RFC 5737 documentation space")
+
+        for field in ("vrack_ip", "wireguard_ip"):
+            addr = ipaddress.ip_address(hvars[field])
+            if not addr.is_private:
+                raise AssertionError(f"{host_name}: {field} {addr} is not RFC 1918 private")
+
+        if hvars.get("ansible_host") != hvars["wireguard_ip"]:
+            raise AssertionError(
+                f"{host_name}: ansible_host ({hvars.get('ansible_host')}) must default to wireguard_ip ({hvars['wireguard_ip']})"
+            )
+
+
+def check_no_committed_secrets() -> None:
+    for path in CONFIG_ROOT.rglob("*"):
+        if not path.is_file() or path.name == "validate.py":
+            continue
+        text = path.read_text(errors="ignore")
+        for pat in SECRET_PATTERNS:
+            if pat.search(text):
+                raise AssertionError(f"Potential secret material matched in {path.relative_to(CONFIG_ROOT)}")
+
+
+def validate_envoy(rendered: str) -> None:
+    doc = yaml.safe_load(rendered)
+    assert isinstance(doc, dict), "envoy.yaml did not parse as a YAML mapping"
+
+    admin_addr = doc["admin"]["address"]["socket_address"]
+    assert admin_addr["address"] == "127.0.0.1", "Envoy admin must bind strictly to 127.0.0.1"
+
+    listeners = {lst["name"]: lst for lst in doc["static_resources"]["listeners"]}
+    assert {"public_https", "vrack_prometheus", "postgres_leader_loopback"} <= set(listeners)
+
+    # Check public HTTPS listener: TLS 1.2+, ALPN h2, Cloudflare AOP mTLS, buffer, gRPC reverse bridge
+    pub_fc = listeners["public_https"]["filter_chains"][0]
+    tls_cfg = pub_fc["transport_socket"]["typed_config"]
+    assert tls_cfg["require_client_certificate"] is True, "Cloudflare AOP require_client_certificate must be enabled"
+    alpn = tls_cfg["common_tls_context"]["alpn_protocols"]
+    assert "h2" in alpn, "ALPN h2 is required for Cloudflare gRPC connections (section 15)"
+
+    hcm = pub_fc["filters"][0]["typed_config"]
+    http_filter_names = [f["name"] for f in hcm["http_filters"]]
+    assert "envoy.filters.http.buffer" in http_filter_names
+    assert "envoy.filters.http.grpc_http1_reverse_bridge" in http_filter_names
+    assert http_filter_names[-1] == "envoy.filters.http.router"
+
+    vhosts = {vh["name"]: vh for vh in hcm["route_config"]["virtual_hosts"]}
+    assert {"bind_ingest", "bind_api", "bind_admin"} <= set(vhosts)
+
+    # Verify /v1/admin is blocked on api.<domain> and allowed on admin.<domain>
+    api_admin_routes = [r for r in vhosts["bind_api"]["routes"] if r["match"].get("prefix") == "/v1/admin"]
+    assert api_admin_routes and api_admin_routes[0]["direct_response"]["status"] == 404
+    ws_routes = [r for r in vhosts["bind_api"]["routes"] if r["match"].get("prefix") == "/v1/ws"]
+    assert len(ws_routes) == 2, "WebSocket route must allow exact app Origin and reject all others"
+    assert ws_routes[1]["direct_response"]["status"] == 403
+
+    # Verify gateway cluster concurrency cap (400) and max_requests_per_connection=1
+    clusters = {c["name"]: c for c in doc["static_resources"]["clusters"]}
+    gw = clusters["bind_gateway"]
+    assert gw["circuit_breakers"]["thresholds"][0]["max_requests"] == 400
+    proto_opts = gw["typed_extension_protocol_options"]["envoy.extensions.upstreams.http.v3.HttpProtocolOptions"]
+    assert proto_opts["common_http_protocol_options"]["max_requests_per_connection"] == 1
+    assert gw["health_checks"][0]["http_health_check"]["path"] == "/readyz"
+
+    # Verify loopback Postgres proxy points to staging-data-01 over vRack
+    pg_ep = clusters["postgres_primary"]["load_assignment"]["endpoints"][0]["lb_endpoints"][0]
+    assert pg_ep["endpoint"]["address"]["socket_address"]["address"] == "10.20.0.12"
+    assert pg_ep["endpoint"]["address"]["socket_address"]["port_value"] == 5432
+
+
+def validate_clickhouse_xml(name: str, rendered: str) -> None:
+    root = ET.fromstring(rendered)
+    assert root.tag == "clickhouse", f"{name}: root XML tag must be <clickhouse>"
+
+    if name == "10-network-tls.xml.j2":
+        assert root.find("https_port").text == "8443"
+        assert root.find("tcp_port_secure").text == "9440"
+        assert root.find("http_port").attrib.get("remove") == "1"
+        assert root.find("tcp_port").attrib.get("remove") == "1"
+    elif name == "20-storage-policy.xml.j2":
+        policy = root.find("./storage_configuration/policies/hot_cold")
+        assert policy is not None, "hot_cold storage policy is required for events DDL"
+        assert policy.find("./volumes/hot") is not None
+        assert policy.find("./volumes/cold") is not None
+    elif name == "40-metrics.xml.j2":
+        assert root.find("custom_settings_prefixes").text == "SQL_"
+        assert root.find("./prometheus/port").text == "9363"
+    elif name == "50-access-profiles.xml.j2":
+        for prof_name in ("bind_chat", "bind_chat_long", "bind_dash", "bind_dash_long"):
+            prof = root.find(f"./profiles/{prof_name}")
+            assert prof is not None, f"Missing ClickHouse profile {prof_name}"
+            assert prof.find("readonly").text == "0", f"{prof_name} must leave readonly=0 in profile (section 9)"
+            assert prof.find("throw_on_unmatched_row_policies").text == "1"
+            assert prof.find("serialize_query_plan").text == "0"
+            assert prof.find("./constraints/throw_on_unmatched_row_policies/const") is not None
+        ops_prof = root.find("./profiles/ops_agent")
+        assert ops_prof is not None and ops_prof.find("readonly").text == "1"
+
+
+def validate_postgres(name: str, rendered: str) -> None:
+    if name == "99-bind.conf.j2":
+        assert "ssl = on" in rendered
+        assert "max_connections = 200" in rendered
+        assert "idle_in_transaction_session_timeout = '10s'" in rendered
+        assert "password_encryption = 'scram-sha-256'" in rendered
+    elif name == "pg_hba.conf.j2":
+        for line in rendered.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            assert not stripped.startswith("host "), f"Plaintext TCP rule forbidden in pg_hba.conf: {stripped}"
+    elif name == "pgbackrest.conf.j2":
+        parser = configparser.ConfigParser()
+        parser.read_string(rendered)
+        assert parser["global"]["repo1-cipher-type"] == "aes-256-cbc"
+        assert parser["global"]["repo1-type"] == "s3"
+    elif name == "patroni.yml.j2":
+        doc = yaml.safe_load(rendered)
+        assert doc["bootstrap"]["dcs"]["synchronous_mode"] is True
+        assert doc["restapi"]["listen"].endswith(":8008")
+    elif name == "init-roles.sql.j2":
+        assert "NOBYPASSRLS" in rendered
+        assert "ALTER ROLE bind_api SET statement_timeout = '5s';" in rendered
+        assert "ALTER ROLE bind_worker SET statement_timeout = '30s';" in rendered
+
+
+def validate_systemd_unit(name: str, rendered: str) -> None:
+    parser = configparser.ConfigParser(strict=False, interpolation=None)
+    parser.read_string(rendered)
+    assert "Unit" in parser
+    if name.endswith(".mount.j2"):
+        assert "Mount" in parser
+        assert parser["Mount"].get("What") == "/dev/mapper/bind-data"
+        assert parser["Mount"].get("Where") == "/srv/bind"
+        assert "_netdev" in parser["Mount"].get("Options", "")
+        return
+    if name.endswith(".timer.j2"):
+        assert "Timer" in parser
+        return
+
+    assert "Service" in parser
+    svc = parser["Service"]
+    if name.startswith("bind-") and name.endswith(".service.j2") and "coredump" not in name:
+        assert svc.get("Restart") == "always", f"{name}: Restart must be always"
+        assert "MemoryMax" in svc, f"{name}: MemoryMax must be set (section 15)"
+        assert svc.get("NoNewPrivileges") == "yes"
+        for line in rendered.splitlines():
+            if line.startswith("Environment="):
+                upper = line.upper()
+                for forbidden in ("PASSWORD", "SECRET", "API_KEY", "TOKEN", "PRIVATE_KEY"):
+                    assert forbidden not in upper, f"{name}: secret-like env var forbidden: {line}"
+    if name == "bind-loader@.service.j2":
+        assert svc.get("WatchdogSec") == "60s", "bind-loader must set WatchdogSec=60s (sections 6 & 15)"
+    if name == "bind-worker-sandbox.service.j2":
+        assert svc.get("User") == "bind-worker-sandbox"
+        assert "BIND_CLICKHOUSE_URL" not in rendered
+        assert "BIND_R2_ENDPOINT" not in rendered
+
+
+def validate_firewall(host_name: str, rendered: str) -> None:
+    assert rendered.count("{") == rendered.count("}"), f"{host_name}: unbalanced braces in nftables.conf"
+    assert "policy drop;" in rendered
+    assert 'iifname "wg0" ip saddr @wg_admin_v4 tcp dport 22 accept' in rendered
+    assert 'iifname "eno1" tcp dport 22 accept' not in rendered, "Public SSH must be closed by default"
+    if host_name == "staging-app-01":
+        assert "ip saddr @cloudflare_v4 tcp dport 443 accept" in rendered
+        assert "ip6 saddr @cloudflare_v6 tcp dport 443 accept" in rendered
+    else:
+        assert "tcp dport 443 accept" not in rendered, "Data host must not expose port 443"
+
+
+def validate_wireguard(rendered: str) -> None:
+    assert "PostUp = /usr/bin/wg set %i private-key /etc/wireguard/wg0.key" in rendered
+    assert "PrivateKey =" not in rendered, "WireGuard config must not embed raw private keys"
+    assert "[Interface]" in rendered and "[Peer]" in rendered
+
+
+def main() -> int:
+    loader = DataLoader()
+    inventory = InventoryManager(loader=loader, sources=[str(INVENTORY_PATH)])
+    variable_manager = VariableManager(loader=loader, inventory=inventory)
+
+    hosts = inventory.get_hosts()
+    assert {h.name for h in hosts} == {"staging-app-01", "staging-data-01"}
+
+    # Build resolved hostvars map (including cross-host hostvars and groups)
+    raw_host_vars: dict[str, dict] = {}
+    groups_map = {g: [h.name for h in inventory.groups[g].get_hosts()] for g in inventory.groups}
+    for host in hosts:
+        hv = variable_manager.get_vars(host=host, include_hostvars=False)
+        hv["inventory_hostname"] = host.name
+        hv["group_names"] = [g.name for g in host.get_groups() if g.name != "all"]
+        hv["groups"] = groups_map
+        raw_host_vars[host.name] = hv
+
+    # Resolve top-level scalar expressions (e.g. ansible_host)
+    resolved_host_vars: dict[str, dict] = {}
+    for host_name, hv in raw_host_vars.items():
+        hv_with_cross = dict(hv)
+        hv_with_cross["hostvars"] = raw_host_vars
+        templar = Templar(loader=loader, variables=hv_with_cross)
+        resolved = {}
+        for k, v in hv.items():
+            if k in ("groups", "hostvars"):
+                resolved[k] = v
+            else:
+                resolved[k] = templar.template(v)
+        resolved["groups"] = groups_map
+        resolved_host_vars[host_name] = resolved
+
+    for host_name in resolved_host_vars:
+        resolved_host_vars[host_name]["hostvars"] = resolved_host_vars
+
+    check_placeholder_addresses(resolved_host_vars)
+    check_no_committed_secrets()
+
+    role_targets = {
+        "base": ["staging-app-01", "staging-data-01"],
+        "wireguard": ["staging-app-01", "staging-data-01"],
+        "firewall": ["staging-app-01", "staging-data-01"],
+        "disk_encryption": ["staging-app-01", "staging-data-01"],
+        "monitoring": ["staging-app-01", "staging-data-01"],
+        "clickhouse": ["staging-data-01"],
+        "postgres": ["staging-data-01"],
+        "envoy": ["staging-app-01"],
+        "bind_services": ["staging-app-01"],
+    }
+
+    rendered_count = 0
+    for role_name, target_hosts in role_targets.items():
+        templates_dir = ROLES_DIR / role_name / "templates"
+        if not templates_dir.exists():
+            continue
+        for tpl in sorted(templates_dir.glob("*.j2")):
+            for host_name in target_hosts:
+                rendered = render_template(loader, resolved_host_vars[host_name], role_name, tpl)
+                rendered_count += 1
+                assert "{{" not in rendered and "{%" not in rendered, (
+                    f"Unrendered Jinja expression in {role_name}/{tpl.name} for {host_name}"
+                )
+
+                if role_name == "envoy" and tpl.name == "envoy.yaml.j2":
+                    validate_envoy(rendered)
+                elif role_name == "clickhouse" and tpl.name.endswith(".xml.j2"):
+                    validate_clickhouse_xml(tpl.name, rendered)
+                elif role_name == "postgres":
+                    validate_postgres(tpl.name, rendered)
+                elif role_name == "firewall" and tpl.name == "nftables.conf.j2":
+                    validate_firewall(host_name, rendered)
+                elif role_name == "wireguard" and tpl.name == "wg0.conf.j2":
+                    validate_wireguard(rendered)
+                elif role_name == "base" and tpl.name == "overrides.json.j2":
+                    parsed = json.loads(rendered)
+                    assert parsed["ingest_pause"] is False
+                elif tpl.name.endswith((".service.j2", ".timer.j2", ".mount.j2")):
+                    validate_systemd_unit(tpl.name, rendered)
+
+    print(
+        f"OK: validated staging fixture inventory (2 hosts), secret hygiene, and {rendered_count} rendered templates."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,7 @@
+---
+- name: Configure LUKS2 data volume encryption and Clevis/Tang NBDE
+  hosts: all
+  become: true
+  roles:
+    - role: disk_encryption
+      tags: [disk_encryption, storage]

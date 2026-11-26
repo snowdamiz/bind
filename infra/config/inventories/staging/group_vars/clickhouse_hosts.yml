@@ -1,0 +1,28 @@
+---
+# ClickHouse 26.3 LTS configuration (docs/plan/06-ingest-storage.md, 09-chat-agent.md, 15-reliability-operations.md)
+clickhouse_version_pin: "26.3.*"
+clickhouse_cluster_name: "bind_staging_01"
+clickhouse_shard_id: "01"
+clickhouse_replica_name: "{{ inventory_hostname }}"
+clickhouse_data_dir: "{{ disk_encryption_mount_point }}/clickhouse"
+
+# Staging runs embedded Keeper on the single data node so ReplicatedMergeTree DDL works unmodified.
+# Multi-node production sets clickhouse_keeper_embedded: false and populates clickhouse_keeper_nodes.
+clickhouse_keeper_embedded: true
+clickhouse_keeper_server_id: 1
+clickhouse_keeper_nodes:
+  - id: 1
+    host: "{{ vrack_ip }}"
+    port: "{{ bind_clickhouse_keeper_tls_port }}"
+    raft_port: "{{ bind_clickhouse_keeper_raft_port }}"
+
+# Cold volume stays hot-only until T0.3.12 cold volume gate and T0.4.4 R2 credentials are enabled.
+# The 'hot_cold' storage policy always exists so the events table DDL applies cleanly.
+clickhouse_cold_volume_enabled: false
+clickhouse_cold_r2_endpoint: "https://placeholder-account-id.us.r2.cloudflarestorage.com/bind-staging-cold/"
+clickhouse_cold_cache_max_size: "100Gi"
+clickhouse_database_name: "bind"
+
+# Apply SQL role/quota bootstrap only when T0.4.4 credential password hashes are present on the host.
+clickhouse_apply_role_bootstrap: false
+clickhouse_role_credentials_dir: "/etc/bind/clickhouse-roles"

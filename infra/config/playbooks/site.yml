@@ -1,0 +1,45 @@
+---
+- name: Configure base OS hardening, WireGuard admin VPN, firewall, LUKS/Tang encryption, TLS, and monitoring
+  hosts: all
+  become: true
+  roles:
+    - role: base
+      tags: [base]
+    - role: wireguard
+      tags: [wireguard, admin]
+    - role: firewall
+      tags: [firewall, admin]
+    - role: disk_encryption
+      tags: [disk_encryption, storage]
+    - role: tls
+      tags: [tls]
+    - role: monitoring
+      tags: [monitoring]
+
+- name: Configure ClickHouse 26.3 LTS and Keeper
+  hosts: clickhouse_hosts
+  become: true
+  roles:
+    - role: clickhouse
+      tags: [clickhouse, databases]
+
+- name: Configure PostgreSQL 18, TLS, roles, and backup/HA templates
+  hosts: postgres_hosts
+  become: true
+  roles:
+    - role: postgres
+      tags: [postgres, databases]
+
+- name: Configure Envoy front proxy and loopback Postgres leader proxy
+  hosts: envoy_hosts
+  become: true
+  roles:
+    - role: envoy
+      tags: [envoy, edge]
+
+- name: Configure Bind Mesh service users and systemd unit scaffolds
+  hosts: app_hosts
+  become: true
+  roles:
+    - role: bind_services
+      tags: [bind_services, edge]

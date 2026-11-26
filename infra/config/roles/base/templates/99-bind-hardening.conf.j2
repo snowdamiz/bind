@@ -1,0 +1,21 @@
+# Managed by Ansible (Bind base role, section 15)
+# Network & socket backlog tuning for Envoy, ClickHouse, and Mesh services
+net.core.somaxconn = 4096
+net.ipv4.tcp_max_syn_backlog = 4096
+net.ipv4.ip_local_port_range = 10240 65535
+net.ipv4.tcp_tw_reuse = 1
+net.ipv4.conf.all.rp_filter = 1
+net.ipv4.conf.default.rp_filter = 1
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+
+# Keep kernel core dumps strictly inside the LUKS-encrypted volume (section 15)
+kernel.core_pattern = {{ base_coredump_dir }}/core.%e.%p.%t
+fs.suid_dumpable = 0
+
+# Database memory behavior
+vm.swappiness = 1
+vm.overcommit_memory = 0

@@ -1,0 +1,6 @@
+---
+- name: Restart clickhouse-server
+  ansible.builtin.systemd_service:
+    name: clickhouse-server
+    state: restarted
+    daemon_reload: true
