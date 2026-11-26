@@ -1,0 +1,8 @@
+[package]
+name = "bind-loader-test-driver"
+version = "0.1.0"
+
+[dependencies]
+bind-loadmeta = { path = "../../../../lib/loadmeta" }
+bind-objectstore = { path = "../../../../lib/objectstore" }
+bind-streamdiscovery = { path = "../../../../lib/streamdiscovery" }
