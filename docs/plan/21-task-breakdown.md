@@ -24,6 +24,8 @@ Each task names its model after its size, as in `(M, Sol)`. Section 18 gives the
 
 A task tagged with two models is two pull requests, split at the directory boundary. The first model named owns the task's check.
 
+When Opus runs out of usage, Gemini 4 Neon at `xhigh` takes new and usage-blocked visual work tagged Opus, including that part's check. Follow the handoff and review rules in [section 18](18-roadmap.md#which-model-does-what).
+
 ### Run everything that is unblocked
 
 The coordinator starts every task whose inputs exist, at once, each as its own subagent in its own worktree. It does not wait for a phase or an epic to finish, and it does not hold a task because a neighbor is still running. A task marked "one task per kind", "per primitive" or "per tool" fans out into that many subagents. Section 18 lists what limits this and how review is assigned.

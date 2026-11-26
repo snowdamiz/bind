@@ -90,13 +90,15 @@ Three models build the product, each on the kind of work the founder assigned it
 | Work | Model and setting | Covers |
 | --- | --- | --- |
 | Mesh | GPT-6.2 Sol, reasoning effort `xhigh` | `services/`, `lib/`, `native/`, Mesh migrations, the Mesh gates, and every fix in `vendor/mesh` |
-| What a person sees or interacts with | Claude Opus 5.5, effort `xhigh` | `web/`, the admin console, and the layout and visual design of the docs site, the pricing page and the security page |
+| What a person sees or interacts with | Claude Opus 5.5, effort `xhigh`. Gemini 4 Neon at `xhigh` while Opus usage is exhausted. | `web/`, the admin console, and the layout and visual design of the docs site, the pricing page and the security page |
 | Everything else | Gemini 4 Neon at `xhigh` | `bind-oss` (SDKs, CLI, spec, TypeScript and Swift runtimes), `infra/`, ClickHouse DDL and roles, `evals/`, benchmarks, runbooks, docs text, and the message templates for email and Slack in `templates/` |
 
 - **The directory decides.** A task's model follows from where its code lives. Section 21 tags every task, so no subagent has to judge it.
+- **Visual work continues when Opus runs out of usage.** Send new visual tasks and unfinished visual tasks blocked by the usage limit to `gemini-4-neon-xhigh`. Preserve any work already done, record the handoff, and keep one active writer per task. Assign new visual tasks to Opus when its usage is available again.
 - **Mesh wins a tie.** A Mesh service that serves a page is Mesh work. The page is visual work. They are two pull requests.
 - **Message text goes to Gemini.** Emails, Slack messages, webhook payload text and CLI output are written by Gemini. Email and Slack messages are template files, and the Mesh code that fills and sends a template is Sol's. Text inside a screen, such as a label or an empty state, is written with the screen, because it lives in the component.
 - **Review comes from the other two.** The model that wrote a change never reviews it. Each pull request is reviewed by the two other families, so every change is read by three models in total.
+- **Start the available review during a usage limit.** For a visual change authored by Neon, start Sol review immediately and queue Opus review until its usage returns.
 - **A model that fails a task twice hands it over.** The task goes to the next family in the order Sol, Opus, Gemini, and the swap is recorded on the task. In the review of this plan, Gemini 4 Neon failed once on a brief that asked it to read the whole plan, and its narrower second run was cancelled before it reported. Briefs for it therefore name only the sections a task needs, which every section being its own file makes possible. It builds 55 of the 188 tasks in section 21 alone, so the coordinator watches its failure rate from the first day.
 
 In Acid, these are the `delegate_task` targets on the machine the plan was written on. Provider instance IDs differ per machine, so the coordinator reads them from `orchestrator_capabilities`.

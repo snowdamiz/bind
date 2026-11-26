@@ -27,14 +27,15 @@ The coordinator maximizes width and never queues work that can start:
 | Kind of work | Model and setting | Owns |
 | --- | --- | --- |
 | Mesh | GPT-6.2 Sol (`reasoningEffort=xhigh`) | `services/`, `lib/`, `native/`, Mesh migrations, Mesh gates, and fixes in `vendor/mesh` |
-| User-facing UI | Claude Opus 5.5 (`effort=xhigh`) | `web/`, admin console, and visual layout of docs, pricing, and security pages |
+| User-facing UI | Claude Opus 5.5 (`effort=xhigh`). Gemini 4 Neon (`gemini-4-neon-xhigh`) while Opus usage is exhausted. | `web/`, admin console, and visual layout of docs, pricing, and security pages |
 | Everything else | Gemini 4 Neon (`xhigh`) | `bind-oss` (SDKs, CLI, spec, TS/Swift runtimes), `infra/`, ClickHouse DDL and roles, `evals/`, benchmarks, runbooks, docs text, and email/Slack copy in `templates/` |
 
 Rules:
 - **Directory decides.** Section 21 tags every task; follow the directory boundary.
-- **Mesh wins a tie.** A Mesh endpoint serving a page is Sol's PR; the page itself is Opus's PR.
-- **Message text belongs to Gemini.** Email, Slack, webhook payload copy, and CLI text live in `templates/` or `bind-oss` and are written by Gemini; the Mesh code that renders and sends them is Sol's. In-screen UI copy lives in the component with Opus.
-- **Cross-family review.** The model family that authored a PR never reviews it. Each PR is reviewed by the other two families.
+- **Opus usage fallback.** Send new visual tasks and unfinished visual tasks blocked by the usage limit to Gemini 4 Neon at `xhigh`. Preserve the work, record the handoff, and keep one active writer per task. Route new visual tasks back to Opus when usage returns.
+- **Mesh wins a tie.** A Mesh endpoint serving a page is Sol's PR. The page follows the visual work assignment.
+- **Message text belongs to Gemini.** Gemini writes email, Slack, webhook payload copy, and CLI text in `templates/` or `bind-oss`. Sol writes the Mesh code that renders and sends them. In-screen UI copy follows the visual work assignment.
+- **Cross-family review.** A PR is reviewed by the two families that did not write it. Start Sol review for Neon-authored visual changes while Opus usage is exhausted, and queue the Opus review.
 - **Handoff on repeat failure.** A model that fails a task twice hands it off to the next family in the order `Sol -> Opus -> Gemini`, recorded on the task. Keep Gemini briefs scoped to only the plan sections required.
 
 ## 4. Track ownership
