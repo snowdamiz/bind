@@ -249,8 +249,10 @@ def main():
         db.query("CREATE DATABASE bind_test OWNER bind_migrator", database="postgres")
         migrate = runpy.run_path(str(ROOT / "scripts/migrate"))
         os.environ["PATH"] = os.pathsep.join([str(db.bin), os.environ.get("PATH", "")])
+        # The rollback check exercises this schema independently of later consumers.
+        pairs = [pair for pair in migrate["postgres_pairs"]() if pair[0].filename <= f"{MIGRATION}.up.sql"]
         for _ in range(2):
-            migrate["migrate_postgres"](db.url("bind_migrator", "bind_test"), migrate["postgres_pairs"]())
+            migrate["migrate_postgres"](db.url("bind_migrator", "bind_test"), pairs)
         LoaderMetadata.db = db
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(LoaderMetadata)
         return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
