@@ -200,7 +200,7 @@ fn tag_category(src :: ScanInput, start :: Int, stop :: Int) -> RedactionToken d
   end
 end
 
-fn token_prefix(src :: ScanInput, at :: Int) -> (Int, RedactionToken) do
+pub fn token_prefix(src :: ScanInput, at :: Int) -> (Int, RedactionToken) do
   if byte(src, at) != 60 || !lower_alpha(byte(src, at + 1)) do
     return (at, NoToken)
   end

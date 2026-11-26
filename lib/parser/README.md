@@ -29,29 +29,33 @@ keys for the two-stage HMAC transform.
   bypass field transforms. A string field preserves a final pseudonym
   unchanged. Other fields report it as redacted.
 - The gateway finalizes inner-edge tags before durable storage. If an
-  inner-edge tag reaches the parser, the field has redacted status and no
-  value. A tag that the parser generates during `hash` continues through
-  later transforms, including explicit `drop` or `mask`. Stage-3
-  integration owns PII-class policy defaults. The parser uses `pii` as the
-  fallback label of an explicit `hash`.
+  inner-edge tag reaches the parser, the field has redacted status with the
+  fixed marker `<redacted>`. A tag that the parser generates during `hash`
+  continues through later transforms, including explicit `drop` or `mask`.
+  Stage-3 integration owns PII-class policy defaults. An explicit `hash`
+  without a label uses the field's PII class, defaulting to `hash` for
+  fields without a class.
 - Both quote styles accept an escaped apostrophe alongside JSON escapes.
   Time holes accept `+0100` and `+01:00` as equivalent UTC offsets.
   `parse_time` with `unix_s` scales decimal seconds to milliseconds and
   truncates sub-millisecond digits toward zero.
 
-## Required compiler options
+## Compiler qualification
 
-Build every binary that links `bind-parser` with `--opt-level 0` until the
-optimizer is qualified. Both the 422-vector corpus and the 456-vector review
-corpus passed at level 0 with `meshc 0.1.8` from Mesh commit
-`61f423a8a32eff8ab929df84c10411b17e5ff088`.
-At level 2 the macOS artifact produced different results in suites 04, 06
-and 07. A separate build at the same pin also aborted in suite 01.
+Run local checks at `--opt-level 0`. Both the 422-vector corpus and the
+456-vector corpus passed at level 0 with `meshc 0.1.8` from Mesh commit
+`61f423a8a32eff8ab929df84c10411b17e5ff088`. At level 2, macOS builds failed
+or aborted on several suites. The affected suites varied by build.
+
+`MESH_GC_STRESS=1` reproduces incorrect results in level 0 builds from the
+same pin. A nested sum can store a live string pointer at an offset the
+collector skips. Registry-backed production parsing requires a compiler
+with the alignment fix and a repeat of the loader checks on that pin.
 
 ## Run the focused checks
 
-Run the tests and build the separate consumer with the compiler from
-[Bind's Mesh pin](../../docs/mesh-pin.md).
+Run the tests and build the separate consumer with the pinned compiler.
+[Mesh source revision](https://github.com/snowdamiz/mesh-lang/tree/61f423a8a32eff8ab929df84c10411b17e5ff088)
 
 ```sh
 meshc test lib/parser
