@@ -27,7 +27,8 @@ version with its live membership and project snapshot. Each bundle has a
 zero and numeric exponent spelling. The `spec` JSONB column supports registry
 constraints and metadata queries. Existing live versions with no
 `spec_source` contribute the stored JSONB text. Repeating the same live
-version and exact source returns its original snapshot.
+version and exact source returns its original snapshot without rerunning
+ClickHouse tests. The replay still checks current registry authority.
 
 ## Verify with disposable databases
 

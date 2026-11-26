@@ -208,7 +208,7 @@ def verify(fixture):
 
     first = fixture.publish(obj, raw=raw, release=RELEASE)
     assert first == 2
-    assert fixture.publish(obj, raw=raw, release=RELEASE) == first
+    assert fixture.publish(obj, raw=raw, release=RELEASE, offline=True) == first
     fixture.refuse(obj, "parser version must advance", raw=" " + raw, release=RELEASE)
     source = db.query("SELECT spec_source FROM registry_parser_specs WHERE template_id = 'tpl_Objects'")
     assert source == raw

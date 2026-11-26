@@ -146,6 +146,30 @@ fn set_project(conn :: borrow PgConn, project :: Int) -> Unit!String do
   Ok(())
 end
 
+fn replay_receipt(conn :: borrow PgConn,
+  target :: PublishTarget,
+  draft :: ParserDraft,
+  raw :: String) -> Option<Int>!String do
+  let rows = Pg.query(conn,
+    """
+    SELECT l.published_snapshot_version::text AS snapshot
+    FROM public.registry_parser_specs AS p
+    JOIN public.registry_live_versions AS l
+      ON (l.project_id, l.template_id, l.parser_version) = (p.project_id, p.template_id, p.version)
+    WHERE p.project_id = $1::bigint AND p.template_id = $2
+      AND p.version = $3::bigint AND p.spec_source = $4
+    """,
+    ["#{target.project_id}", target.template_id, "#{draft.version}", raw])?
+  case rows do
+    [] -> Ok(None)
+    [row] ->
+      let snapshot = Option.ok_or(String.to_int(Map.get(row, "snapshot")),
+        "invalid registry snapshot receipt")?
+      Ok(Some(snapshot))
+    _ -> Err("duplicate live parser receipt")
+  end
+end
+
 pub fn publish_draft(pool :: PoolHandle,
   clickhouse :: PublishClickHouse,
   target :: PublishTarget,
@@ -161,15 +185,20 @@ pub fn publish_draft(pool :: PoolHandle,
     || draft.release_commit != target.release_commit do
     return Err("parser draft differs from the authorized publish target")
   end
-  Repo.transaction(pool,
+  let previous = Repo.transaction(pool,
     fn(conn :: borrow PgConn) do
       set_project(conn, target.project_id)?
-      check_authority(conn, target, draft, raw, false)
-    end)?
-  check_tests(clickhouse, target.project_id, draft, raw, context)?
-  Repo.transaction(pool,
-    fn(conn :: borrow PgConn) do
-      set_project(conn, target.project_id)?
-      store_version(conn, target, draft, raw)
+      check_authority(conn, target, draft, raw, false)?
+      replay_receipt(conn, target, draft, raw)
     end)
+  case previous? do
+    Some(snapshot) -> Ok(snapshot)
+    None ->
+      check_tests(clickhouse, target.project_id, draft, raw, context)?
+      Repo.transaction(pool,
+        fn(conn :: borrow PgConn) do
+          set_project(conn, target.project_id)?
+          store_version(conn, target, draft, raw)
+        end)
+  end
 end
