@@ -1,0 +1,8 @@
+<clickhouse>
+    <users>
+        <default>
+            <!-- Enable SQL-driven access management for local roles and row policies -->
+            <access_management>1</access_management>
+        </default>
+    </users>
+</clickhouse>
