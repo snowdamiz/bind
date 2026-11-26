@@ -23,6 +23,32 @@ fn find_project(conn :: borrow PgConn,
   end
 end
 
+pub fn logs_project_id(id :: String) -> Option<Int> do
+  case String.to_int(id) do
+    Some(value) when value > 0 && value <= 4_294_967_295 && "#{value}" == id -> Some(value)
+    _ -> None
+  end
+end
+
+fn visible_project(conn :: borrow PgConn,
+  session :: AuthenticatedSession,
+  project_id :: String) -> Int!String do
+  let _ = Pg.query(conn, "SELECT set_config('bind.user_id', $1, true)", [session.user_id])?
+  let memberships = Pg.query(conn,
+    "SELECT org_id FROM public.memberships WHERE user_id = $1::uuid ORDER BY org_id",
+    [session.user_id])?
+  find_project(conn, session, project_id, memberships)
+end
+
+pub fn authorize_logs_live(pool :: PoolHandle, token :: String, project_id :: Int) -> Int!String do
+  Repo.transaction(pool,
+    fn(conn :: borrow PgConn) do
+      let _ = Pg.query(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
+      let session = Option.ok_or(authenticate_session(conn, token)?, "unauthenticated")?
+      visible_project(conn, session, "#{project_id}")
+    end)
+end
+
 pub fn authorize_logs(pool :: PoolHandle,
   origin :: String,
   request :: Request,
@@ -38,10 +64,6 @@ pub fn authorize_logs(pool :: PoolHandle,
         Request.header(request, "X-CSRF-Token")) do
         return Err("csrf_mismatch")
       end
-      let _ = Pg.query(conn, "SELECT set_config('bind.user_id', $1, true)", [session.user_id])?
-      let memberships = Pg.query(conn,
-        "SELECT org_id FROM public.memberships WHERE user_id = $1::uuid ORDER BY org_id",
-        [session.user_id])?
-      find_project(conn, session, project_id, memberships)
+      visible_project(conn, session, project_id)
     end)
 end
