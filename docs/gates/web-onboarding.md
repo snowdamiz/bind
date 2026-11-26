@@ -39,7 +39,7 @@ A second test closes the page's live socket through the fixture, sends the recor
 - Typecheck: clean.
 - Unit tests (Vitest): 8 files, 52 tests, all passed.
 - End to end, `npx playwright test --repeat-each=2` at `a1da2bd`: 117 passed, 2 skipped and 1 failed. The skips are the clipboard read-back in WebKit, which cannot read the clipboard from a test. The failure is the known flake below.
-- One known flake, outside this change: "the switcher works from the keyboard and gives focus back" in `e2e/project-switcher.spec.ts` fails in some runs at focus after `End`. On the base commit `a36f799` it failed 5 of 20 runs. With this change it failed 2 of 20. This change does not touch `project-switcher.tsx`, and a separate follow-up owns that focus fix.
+- One known flake, outside this change: "the switcher works from the keyboard and gives focus back" in `e2e/project-switcher.spec.ts` fails in some runs at focus after `End`. On the base commit `a36f799` it failed 5 of 20 runs. With this change it failed 2 of 20 in one batch and 7 of 20 in another, which reads as the same flake under different machine load (a guess, not traced). This change does not touch `project-switcher.tsx`, and a separate follow-up owns that focus fix.
 
 ## Accessibility
 
