@@ -1,0 +1,149 @@
+from Logs import LogComparison, LogCursor, LogDimension, LogFilter, LogsQuery
+
+fn decimal_int(value :: Json) -> Int!String do
+  let text = Json.as_string(value)?
+  case String.to_int(text) do
+    Some(number) when "#{number}" == text -> Ok(number)
+    _ -> Err("Expected a signed 64-bit decimal string.")
+  end
+end
+
+fn decimal_u64(value :: Json) -> U64!String do
+  let text = Json.as_string(value)?
+  let number = U64.parse(text)?
+  if U64.to_string(number) != text do
+    return Err("Expected an unsigned 64-bit decimal string.")
+  end
+  Ok(number)
+end
+
+fn comparison(op :: String) -> LogComparison!String do
+  case op do
+    "eq" -> Ok(LogComparison.Eq)
+    "ne" -> Ok(LogComparison.Ne)
+    "gt" -> Ok(LogComparison.Gt)
+    "gte" -> Ok(LogComparison.Gte)
+    "lt" -> Ok(LogComparison.Lt)
+    "lte" -> Ok(LogComparison.Lte)
+    _ -> Err("Unsupported filter operator.")
+  end
+end
+
+fn values<T>(value :: Json, decode :: Fun(Json) -> Result<T, String>) -> List<T>!String do
+  let size = Json.array_length(value)?
+  if size < 1 || size > 16 do
+    return Err("An in filter requires 1 to 16 values.")
+  end
+  let decoded = for index in 0..size do
+    decode(Json.array_get(value, index)?)?
+  end
+  Ok(decoded)
+end
+
+fn text_filter(dimension :: LogDimension, op :: String, value :: Json) -> LogFilter!String do
+  case op do
+    "exists" -> Ok(LogFilter.TextExists(dimension))
+    "in" -> Ok(LogFilter.TextIn(dimension, values(value, fn item -> Json.as_string(item) end)?))
+    "contains" -> Ok(LogFilter.TextContains(dimension, Json.as_string(value)?))
+    _ -> Ok(LogFilter.TextCompare(dimension, comparison(op)?, Json.as_string(value)?))
+  end
+end
+
+fn filter_value(filter :: Json, op :: String) -> Json!String do
+  if op != "exists" do
+    return Json.object_get(filter, "value")
+  end
+  case Json.object_get(filter, "value") do
+    Err(_) -> Json.parse("null")
+    Ok(value) ->
+      if Json.is_null(value) || Json.as_bool(value) == Ok(true) do
+        Ok(value)
+      else
+        Err("An exists filter accepts an omitted, null, or true value.")
+      end
+  end
+end
+
+fn decode_filter(filter :: Json) -> LogFilter!String do
+  let field = Json.as_string(Json.object_get(filter, "field")?)?
+  let op = Json.as_string(Json.object_get(filter, "op")?)?
+  let value = filter_value(filter, op)?
+  case field do
+    "env" -> text_filter(LogDimension.Env, op, value)
+    "service" -> text_filter(LogDimension.Service, op, value)
+    "release" -> text_filter(LogDimension.Release, op, value)
+    "severity" ->
+      case op do
+        "exists" -> Ok(LogFilter.SeverityExists)
+        "in" -> Ok(LogFilter.SeverityIn(values(value, fn item -> Json.as_int(item) end)?))
+        _ -> Ok(LogFilter.SeverityCompare(comparison(op)?, Json.as_int(value)?))
+      end
+    "template_id" ->
+      case op do
+        "exists" -> Ok(LogFilter.TemplateExists)
+        "in" -> Ok(LogFilter.TemplateIn(values(value, decimal_u64)?))
+        _ -> Ok(LogFilter.TemplateCompare(comparison(op)?, decimal_u64(value)?))
+      end
+    _ -> Err("Unsupported log filter field.")
+  end
+end
+
+fn decode_filters(body :: Json) -> List<LogFilter>!String do
+  case Json.object_get(body, "filters") do
+    Err(_) -> Ok([])
+    Ok(filters) ->
+      let count = Json.array_length(filters)?
+      if count > 16 do
+        return Err("Send at most 16 filters.")
+      end
+      let decoded = for index in 0..count do
+        decode_filter(Json.array_get(filters, index)?)?
+      end
+      Ok(decoded)
+  end
+end
+
+fn decode_cursor(body :: Json) -> Option<LogCursor>!String do
+  case Json.object_get(body, "page_after") do
+    Err(_) -> Ok(None)
+    Ok(cursor) ->
+      if Json.is_null(cursor) do
+        return Ok(None)
+      end
+      Ok(Some(LogCursor {
+        ts_ns: decimal_int(Json.object_get(cursor, "ts_ns")?)?,
+        rec_seq: decimal_u64(Json.object_get(cursor, "rec_seq")?)?
+      }))
+  end
+end
+
+pub fn decode_logs_query(raw :: String) -> LogsQuery!String do
+  let body = Json.parse(raw)?
+  if Json.as_string(Json.object_get(body, "kind")?)? != "logs" do
+    return Err("Use kind logs.")
+  end
+  let from_ns = decimal_int(Json.object_get(body, "from_ns")?)?
+  let until_ns = decimal_int(Json.object_get(body, "until_ns")?)?
+  # Cap each scan at the plan's default logs retention without clipping its bounds.
+  let max_span = 2_592_000_000_000_000
+  if from_ns >= until_ns
+    || (from_ns <= 9_223_372_036_854_775_807 - max_span && until_ns > from_ns + max_span) do
+    return Err("Use a nonempty time range of at most 30 days.")
+  end
+  let text = case Json.object_get(body, "text") do
+    Err(_) -> None
+    Ok(value) -> Some(Json.as_string(value)?)
+  end
+  let limit = case Json.object_get(body, "limit") do
+    Err(_) -> 100
+    Ok(value) -> Json.as_int(value)?
+  end
+  Ok(LogsQuery {
+    from_ns: from_ns,
+    until_ns: until_ns,
+    filters: decode_filters(body)?,
+    text: text,
+    limit: limit,
+    page_after: decode_cursor(body)?
+  })
+end

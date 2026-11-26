@@ -21,6 +21,9 @@ pub type LogFilter do
   SeverityCompare(LogComparison, Int)
   SeverityIn(List<Int>)
   SeverityExists
+  TemplateCompare(LogComparison, U64)
+  TemplateIn(List<U64>)
+  TemplateExists
 end
 
 pub struct LogCursor do
@@ -52,6 +55,11 @@ end
 pub struct LogsPage do
   rows :: List<LogRow>
   next_cursor :: Option<LogCursor>
+end
+
+pub type LogQueryError do
+  InvalidLogQuery(String)
+  LogReadUnavailable(String)
 end
 
 # Set from service configuration with the ClickHouse read-role login.
@@ -132,6 +140,10 @@ fn severity_expression(name :: String) -> String do
   "{#{name}:UInt8}"
 end
 
+fn template_expression(name :: String) -> String do
+  "{#{name}:UInt64}"
+end
+
 fn compare(column :: String,
   comparison :: LogComparison,
   expression :: String,
@@ -179,6 +191,19 @@ fn compile_filter(entry :: (Int, LogFilter)) -> Predicate!String do
       Ok(render_in("severity", severity_expression, name, encoded))
     LogFilter.SeverityExists ->
       Ok(Predicate { sql: "isNotNull(severity)", parameters: [] })
+    LogFilter.TemplateCompare(comparison, id) ->
+      Ok(compare("template_id",
+        comparison,
+        template_expression(name),
+        bind(name, U64.to_string(id))))
+    LogFilter.TemplateIn(ids) ->
+      if List.length(ids) == 0 || List.length(ids) > 16 do
+        return Err("log IN filter requires 1 to 16 values")
+      end
+      let encoded = List.map(ids, fn id -> U64.to_string(id) end)
+      Ok(render_in("template_id", template_expression, name, encoded))
+    LogFilter.TemplateExists ->
+      Ok(Predicate { sql: "template_id != 0", parameters: [] })
   end
 end
 
@@ -328,16 +353,12 @@ fn decode_page(body :: String, limit :: Int) -> LogsPage!String do
   Ok(LogsPage { rows: rows, next_cursor: next_cursor })
 end
 
-# authenticated_project_id comes from the caller's authorization check.
-pub fn query_logs(reader :: ClickHouseLogReader,
-  authenticated_project_id :: Int,
-  query :: LogsQuery) -> LogsPage!String do
-  let request = request_for(reader, authenticated_project_id, query)?
+fn fetch_logs(request :: Int, limit :: Int) -> LogsPage!String do
   case Http.send(request) do
     Ok(response) ->
       if response.status == 200 do
-        case decode_page(response.body, query.limit) do
-          Ok(page)
+        case decode_page(response.body, limit) do
+          Ok(page) -> Ok(page)
           Err(_) -> Err("invalid ClickHouse log response")
         end
       else
@@ -345,4 +366,23 @@ pub fn query_logs(reader :: ClickHouseLogReader,
       end
     Err(_) -> Err("ClickHouse log transport failed")
   end
+end
+
+# authenticated_project_id comes from the caller's authorization check.
+pub fn read_logs(reader :: ClickHouseLogReader,
+  authenticated_project_id :: Int,
+  query :: LogsQuery) -> Result<LogsPage, LogQueryError> do
+  let request = case request_for(reader, authenticated_project_id, query) do
+    Ok(value) -> value
+    Err(error) -> return Err(LogQueryError.InvalidLogQuery(error))
+  end
+  Result.map_err(fetch_logs(request, query.limit),
+    fn error -> LogQueryError.LogReadUnavailable(error) end)
+end
+
+pub fn query_logs(reader :: ClickHouseLogReader,
+  authenticated_project_id :: Int,
+  query :: LogsQuery) -> LogsPage!String do
+  let request = request_for(reader, authenticated_project_id, query)?
+  fetch_logs(request, query.limit)
 end

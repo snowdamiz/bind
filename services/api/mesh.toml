@@ -8,3 +8,4 @@ bind-magiclink = { path = "../../lib/magiclink" }
 bind-session = { path = "../../lib/session" }
 bind-projects = { path = "../../lib/projects" }
 bind-oauth = { path = "../../lib/oauth" }
+bind-query = { path = "../../lib/query" }
