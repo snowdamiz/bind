@@ -1,4 +1,25 @@
-# Publish a parser draft
+# Parser registry
+
+## Assign a storage slot
+
+Before publishing a new field, call `registry_assign_field_slot` as `bind_api`
+or `bind_worker` inside the authorized project transaction. Pass the stable
+project, event type and field IDs, name, type, and declared field metadata.
+The function chooses the first available slot for the type and persists it
+on the field. Pass `p_entity_slot` as `actor` or `account` when the caller
+has classified a string field with a registered entity of that kind.
+
+The returned row has `slot`, `overflow`, and `created`. A retry with the
+same field ID and storage identity returns the original slot with `created`
+false. Renames use the existing field ID. Retired fields keep their slot
+reservation. The registry reports `overflow` when the field uses `extra`.
+The PostgreSQL registry stores JSON fields in `extra`.
+
+```sh
+PG_BINDIR=/path/to/postgres/bin python3 -B db/tests/migrations/registry/verify_slots.py
+```
+
+## Validate and publish
 
 `Publish.publish_draft` takes ParserSpec JSON and returns the committed registry
 snapshot version. Bind `PublishTarget` to the authorized project, template, event
