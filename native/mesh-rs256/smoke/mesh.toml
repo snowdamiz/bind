@@ -1,0 +1,7 @@
+[package]
+name = "mesh-rs256-smoke"
+version = "0.1.0"
+
+[dependencies]
+mesh-rs256 = { path = ".." }
+mesh-codec = { path = "../../mesh-codec" }
