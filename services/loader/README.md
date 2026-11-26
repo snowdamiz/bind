@@ -51,6 +51,7 @@ The `Type=notify` unit sets `WatchdogSec=60s`. The loader sends `READY=1` after 
 `tests/process.py` provisions disposable PostgreSQL, MinIO, and ClickHouse replicas. It qualifies the fixture target through the dispatcher fixture and sends the same batch through two gateway processes so both copies reach the loader. It checks logs, marks, one ledger charge, and retirement of both streams. It takes the three executables built with the pinned compiler.
 
 ```sh
+meshc build lib/loadwrite --output .build/bin/dispatcher
 uv run --script services/loader/tests/process.py .build/bin/gateway .build/bin/loader .build/bin/dispatcher
 ```
 
