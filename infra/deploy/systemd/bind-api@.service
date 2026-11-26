@@ -1,0 +1,33 @@
+# Reference systemd unit contract for Bind API (dual-slot: bind-api@a, bind-api@b).
+# Installed and populated with host-specific credentials by host configuration (T0.4.3 / T0.4.4).
+# Reverse proxy (Envoy) routing and upstream config are outside infra/deploy/ scope.
+
+[Unit]
+Description=Bind API (slot %i)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=bind-api
+Group=bind-api
+WorkingDirectory=/opt/bind
+# Non-secret per-slot runtime config only (e.g. BIND_LISTEN_ADDR=127.0.0.1:18090 for @a, :18091 for @b).
+# Secrets MUST be delivered as systemd credentials ($CREDENTIALS_DIRECTORY), never in EnvironmentFile (§14).
+EnvironmentFile=/etc/bind/api-%i.conf
+Environment=MESH_SCHEDULER_MAX_WORKERS=128
+ExecStart=/opt/bind/slots/api-%i/api
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Restart=always
+RestartSec=2
+MemoryMax=4G
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,1714 @@
+#!/usr/bin/env python3
+"""Node-local serialized Bind release installer, unit switcher, watcher, and rollback tool.
+
+Runs directly on each target Bind host (invoked over SSH by `bind-deploy` or locally in
+disposable test environments). Uses Python 3 standard library only.
+
+Implements section 15 (`docs/plan/15-reliability-operations.md`) host-side deploy semantics:
+  - Node-local exclusive POSIX file lock (`fcntl.flock`) serializing all mutating actions.
+  - Safe tarball extraction, SHA-256 verification against SHA256SUMS + release.json, and
+    atomic install into `<root_dir>/releases/<release_id>/`.
+  - Dual-slot blue/green rollout for `gateway` and `api` (`bind-<svc>@a` / `bind-<svc>@b`),
+    starting the idle slot, verifying `/healthz` + `/readyz` == 200, then draining the old
+    slot with SIGTERM (`systemctl stop`).
+  - Clean drain/stop-flip-start rollout for single-active services (`loader`, `worker`,
+    `worker-sandbox`).
+  - Post-switch host watch window checking systemd unit liveness, restart counts, PID
+    stability, `/healthz`, `/readyz`, and Prometheus `/metrics` (5xx error rate and accept
+    latency P99).
+  - Automatic rollback of all services switched on the host on any readiness or watch
+    failure, followed by explicit post-rollback verification and JSONL audit logging.
+
+Exit codes:
+  0  - Success
+  1  - General error (validation, corrupted upload, missing release, etc.)
+  2  - Deploy failed and automatically rolled back cleanly (verified healthy)
+  3  - CRITICAL: deploy failed AND rollback verification failed (page on-call)
+  75 - Node-local deploy lock busy (timed out waiting for exclusive lock)
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import errno
+import fcntl
+import hashlib
+import json
+import math
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+EXIT_OK = 0
+EXIT_ERROR = 1
+EXIT_ROLLED_BACK = 2
+EXIT_ROLLBACK_FAILED = 3
+EXIT_LOCK_BUSY = 75
+
+RELEASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+SERVICE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$")
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def validate_release_id(release_id: str) -> str:
+    if not isinstance(release_id, str) or not RELEASE_ID_RE.match(release_id):
+        raise ValueError(f"Invalid release_id {release_id!r}; must match {RELEASE_ID_RE.pattern}")
+    return release_id
+
+
+def validate_service_name(name: str) -> str:
+    if not isinstance(name, str) or not SERVICE_NAME_RE.match(name):
+        raise ValueError(f"Invalid service name {name!r}")
+    return name
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def fsync_dir(path: Path) -> None:
+    try:
+        fd = os.open(str(path), os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def atomic_write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.parent / f".{path.name}.tmp.{os.getpid()}.{secrets.token_hex(4)}"
+    payload = json.dumps(data, indent=2, sort_keys=True) + "\n"
+    try:
+        with tmp_path.open("w", encoding="utf-8") as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+        fsync_dir(path.parent)
+    finally:
+        if tmp_path.exists():
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+
+
+def atomic_symlink(target: Path, link_path: Path) -> None:
+    link_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_link = link_path.parent / f".{link_path.name}.tmp.{os.getpid()}.{secrets.token_hex(4)}"
+    try:
+        os.symlink(str(target), str(tmp_link))
+        os.replace(tmp_link, link_path)
+        fsync_dir(link_path.parent)
+    finally:
+        if tmp_link.is_symlink() or tmp_link.exists():
+            with contextlib.suppress(OSError):
+                tmp_link.unlink()
+
+
+def append_jsonl(path: Path, record: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(record, sort_keys=True) + "\n"
+    with path.open("a", encoding="utf-8") as f:
+        f.write(line)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+class LockBusyError(RuntimeError):
+    def __init__(self, message: str, holder: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.holder = holder
+
+
+@contextlib.contextmanager
+def node_deploy_lock(
+    state_dir: Path,
+    operation: str,
+    release_id: str | None = None,
+    timeout_seconds: float = 300.0,
+    poll_interval: float = 0.05,
+) -> Iterator[dict[str, Any]]:
+    """Acquire an exclusive node-local POSIX flock so concurrent deploys never interleave."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = state_dir / "deploy.lock"
+    info_path = state_dir / "deploy.lock.info"
+
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o644)
+    deadline = time.monotonic() + max(0.0, timeout_seconds)
+    acquired = False
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquired = True
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                    raise
+                if time.monotonic() >= deadline:
+                    holder: dict[str, Any] | None = None
+                    if info_path.exists():
+                        with contextlib.suppress(Exception):
+                            holder = json.loads(info_path.read_text(encoding="utf-8"))
+                    raise LockBusyError(
+                        f"Timed out after {timeout_seconds:.1f}s waiting for node deploy lock {lock_path}",
+                        holder=holder,
+                    )
+                time.sleep(min(poll_interval, max(0.01, deadline - time.monotonic())))
+
+        holder_info = {
+            "pid": os.getpid(),
+            "hostname": socket.gethostname(),
+            "operation": operation,
+            "release_id": release_id,
+            "acquired_at": utc_now_iso(),
+        }
+        atomic_write_json(info_path, holder_info)
+        yield holder_info
+    finally:
+        if acquired:
+            with contextlib.suppress(OSError):
+                if info_path.exists():
+                    info_path.unlink()
+            with contextlib.suppress(OSError):
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def parse_sha256sums(path: Path) -> dict[str, str]:
+    sums: dict[str, str] = {}
+    for line_no, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            raise ValueError(f"Malformed SHA256SUMS line {line_no}: {raw_line!r}")
+        digest, name = parts[0].lower(), parts[1].strip()
+        if name.startswith("*"):
+            name = name[1:]
+        if not SHA256_RE.match(digest):
+            raise ValueError(f"Invalid SHA-256 digest on line {line_no}: {digest!r}")
+        if "/" in name or "\\" in name or name in (".", ".."):
+            raise ValueError(f"Unsafe artifact filename in SHA256SUMS line {line_no}: {name!r}")
+        sums[name] = digest
+    if not sums:
+        raise ValueError("SHA256SUMS contains no entries")
+    return sums
+
+
+def verify_release_dir(release_dir: Path, expected_release_id: str | None = None) -> dict[str, Any]:
+    """Verify release.json, SHA256SUMS, and on-disk SHA-256 of every binary in a release directory."""
+    if not release_dir.is_dir():
+        raise FileNotFoundError(f"Release directory does not exist: {release_dir}")
+
+    manifest_path = release_dir / "release.json"
+    sums_path = release_dir / "SHA256SUMS"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"Missing release.json in {release_dir}")
+    if not sums_path.is_file():
+        raise FileNotFoundError(f"Missing SHA256SUMS in {release_dir}")
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    rel_id = validate_release_id(manifest.get("release_id", ""))
+    if expected_release_id is not None and rel_id != expected_release_id:
+        raise ValueError(
+            f"Manifest release_id {rel_id!r} does not match expected {expected_release_id!r}"
+        )
+
+    sums = parse_sha256sums(sums_path)
+    artifacts = manifest.get("artifacts")
+    if not isinstance(artifacts, dict) or not artifacts:
+        raise ValueError("release.json has empty or invalid 'artifacts' map")
+
+    if set(sums.keys()) != set(artifacts.keys()):
+        raise ValueError(
+            f"SHA256SUMS keys {sorted(sums.keys())} differ from release.json artifacts {sorted(artifacts.keys())}"
+        )
+
+    verified_hashes: dict[str, str] = {}
+    for name, meta in sorted(artifacts.items()):
+        if "/" in name or "\\" in name or name in (".", ".."):
+            raise ValueError(f"Unsafe artifact name in release.json: {name!r}")
+        expected_hash = str(meta.get("sha256", "")).lower()
+        if not SHA256_RE.match(expected_hash):
+            raise ValueError(f"Invalid sha256 in release.json for {name!r}")
+        if sums[name] != expected_hash:
+            raise ValueError(
+                f"Hash mismatch between SHA256SUMS and release.json for {name!r}: {sums[name]} != {expected_hash}"
+            )
+        artifact_path = release_dir / name
+        if not artifact_path.is_file() or artifact_path.is_symlink():
+            raise FileNotFoundError(f"Missing or non-regular artifact file: {artifact_path}")
+        actual_hash = sha256_file(artifact_path)
+        if actual_hash != expected_hash:
+            raise ValueError(
+                f"SHA-256 verification failed for {artifact_path}: expected {expected_hash}, got {actual_hash}"
+            )
+        verified_hashes[name] = actual_hash
+
+    return {
+        "release_id": rel_id,
+        "git_sha": manifest.get("git_sha"),
+        "mesh_commit": manifest.get("mesh_commit"),
+        "target": manifest.get("target"),
+        "built_at": manifest.get("built_at"),
+        "artifacts": verified_hashes,
+        "manifest": manifest,
+    }
+
+
+def safe_extract_tarball(tar_path: Path, dest_dir: Path) -> None:
+    """Extract a release tarball safely: regular files only, no symlinks, no path traversal."""
+    dest_resolved = dest_dir.resolve()
+    with tarfile.open(tar_path, "r:*") as tf:
+        members = tf.getmembers()
+        if not members:
+            raise ValueError("Release tarball is empty")
+        if len(members) > 128:
+            raise ValueError(f"Release tarball has too many entries ({len(members)})")
+        for member in members:
+            if member.isdir():
+                # Allow top-level '.' only if present
+                clean = Path(member.name)
+                if clean.is_absolute() or ".." in clean.parts:
+                    raise ValueError(f"Unsafe directory entry in tarball: {member.name!r}")
+                continue
+            if not member.isfile():
+                raise ValueError(
+                    f"Unsupported non-regular entry in release tarball: {member.name!r} (type={member.type!r})"
+                )
+            rel = Path(member.name)
+            if rel.is_absolute() or ".." in rel.parts or len(rel.parts) != 1:
+                raise ValueError(
+                    f"Unsafe or nested path in release tarball (expected flat layout): {member.name!r}"
+                )
+            out_path = (dest_resolved / rel.name).resolve()
+            if out_path.parent != dest_resolved:
+                raise ValueError(f"Path traversal blocked for {member.name!r}")
+            src = tf.extractfile(member)
+            if src is None:
+                raise ValueError(f"Could not extract {member.name!r}")
+            with src, out_path.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+                dst.flush()
+                os.fsync(dst.fileno())
+            mode = 0o644 if rel.name in ("release.json", "SHA256SUMS") else 0o755
+            os.chmod(out_path, mode)
+
+
+def install_release(
+    root_dir: Path,
+    release_id: str,
+    tarball_path: Path,
+    lock_timeout_seconds: float = 300.0,
+) -> dict[str, Any]:
+    """Install and verify a release tarball atomically under the node-local deploy lock."""
+    validate_release_id(release_id)
+    releases_dir = root_dir / "releases"
+    state_dir = root_dir / "state"
+    releases_dir.mkdir(parents=True, exist_ok=True)
+    state_dir.mkdir(parents=True, exist_ok=True)
+
+    with node_deploy_lock(
+        state_dir=state_dir,
+        operation="install",
+        release_id=release_id,
+        timeout_seconds=lock_timeout_seconds,
+    ):
+        final_dir = releases_dir / release_id
+        staging_dir = releases_dir / f".staging-{release_id}-{os.getpid()}-{secrets.token_hex(4)}"
+        staging_dir.mkdir(mode=0o755, parents=False, exist_ok=False)
+        try:
+            safe_extract_tarball(tarball_path, staging_dir)
+            verified = verify_release_dir(staging_dir, expected_release_id=release_id)
+            fsync_dir(staging_dir)
+
+            if final_dir.exists():
+                existing = verify_release_dir(final_dir, expected_release_id=release_id)
+                if existing["artifacts"] != verified["artifacts"]:
+                    raise ValueError(
+                        f"Release {release_id!r} already exists on host with DIFFERENT artifact hashes"
+                    )
+                shutil.rmtree(staging_dir)
+                already_installed = True
+            else:
+                os.replace(staging_dir, final_dir)
+                fsync_dir(releases_dir)
+                already_installed = False
+
+            result = {
+                "ok": True,
+                "action": "install",
+                "release_id": release_id,
+                "release_dir": str(final_dir),
+                "already_installed": already_installed,
+                "mesh_commit": verified["mesh_commit"],
+                "git_sha": verified["git_sha"],
+                "artifacts": verified["artifacts"],
+                "verified_at": utc_now_iso(),
+            }
+            append_jsonl(
+                state_dir / "deploy-log.jsonl",
+                {
+                    "timestamp": utc_now_iso(),
+                    "action": "install",
+                    "outcome": "succeeded",
+                    "release_id": release_id,
+                    "already_installed": already_installed,
+                    "mesh_commit": verified["mesh_commit"],
+                    "artifacts": verified["artifacts"],
+                },
+            )
+            return result
+        except Exception as exc:
+            append_jsonl(
+                state_dir / "deploy-log.jsonl",
+                {
+                    "timestamp": utc_now_iso(),
+                    "action": "install",
+                    "outcome": "failed",
+                    "release_id": release_id,
+                    "error": str(exc),
+                },
+            )
+            raise
+        finally:
+            if staging_dir.exists():
+                with contextlib.suppress(OSError):
+                    shutil.rmtree(staging_dir)
+
+
+# ---------------------------------------------------------------------------
+# Systemd & HTTP health/metrics probing
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class UnitStatus:
+    unit: str
+    active_state: str
+    sub_state: str
+    n_restarts: int
+    main_pid: int
+    exec_main_status: int
+
+    @property
+    def is_active(self) -> bool:
+        return self.active_state == "active"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "unit": self.unit,
+            "active_state": self.active_state,
+            "sub_state": self.sub_state,
+            "n_restarts": self.n_restarts,
+            "main_pid": self.main_pid,
+            "exec_main_status": self.exec_main_status,
+        }
+
+
+class SystemdClient:
+    def __init__(self, systemctl_bin: str = "systemctl") -> None:
+        self.systemctl_bin = systemctl_bin
+
+    def _run(self, args: list[str], timeout: float = 30.0) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [self.systemctl_bin, *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+
+    def show(self, unit: str) -> UnitStatus:
+        proc = self._run(
+            [
+                "show",
+                "-p",
+                "ActiveState",
+                "-p",
+                "SubState",
+                "-p",
+                "NRestarts",
+                "-p",
+                "MainPID",
+                "-p",
+                "ExecMainStatus",
+                unit,
+            ],
+            timeout=10.0,
+        )
+        props: dict[str, str] = {}
+        for line in proc.stdout.splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                props[k.strip()] = v.strip()
+
+        def _as_int(key: str) -> int:
+            try:
+                return int(props.get(key, "0"))
+            except ValueError:
+                return 0
+
+        return UnitStatus(
+            unit=unit,
+            active_state=props.get("ActiveState", "unknown"),
+            sub_state=props.get("SubState", "unknown"),
+            n_restarts=_as_int("NRestarts"),
+            main_pid=_as_int("MainPID"),
+            exec_main_status=_as_int("ExecMainStatus"),
+        )
+
+    def is_active(self, unit: str) -> bool:
+        proc = self._run(["is-active", unit], timeout=10.0)
+        return proc.returncode == 0 and proc.stdout.strip() == "active"
+
+    def reset_failed(self, unit: str) -> None:
+        # Clear any prior StartLimitBurst / failed state before starting a fresh release (§15).
+        self._run(["reset-failed", unit], timeout=10.0)
+
+    def start(self, unit: str, timeout: float = 30.0) -> None:
+        self.reset_failed(unit)
+        proc = self._run(["start", unit], timeout=timeout)
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"systemctl start {unit} failed (rc={proc.returncode}): {(proc.stderr or proc.stdout).strip()}"
+            )
+
+    def stop(self, unit: str, timeout: float = 45.0) -> None:
+        proc = self._run(["stop", unit], timeout=timeout)
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"systemctl stop {unit} failed (rc={proc.returncode}): {(proc.stderr or proc.stdout).strip()}"
+            )
+
+
+_NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def http_get(url: str, timeout: float = 3.0) -> tuple[int, str, str | None]:
+    """Perform a direct HTTP GET (bypassing proxy env vars) and return (status_code, body, error_message)."""
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with _NO_PROXY_OPENER.open(req, timeout=timeout) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            return resp.status, body, None
+    except urllib.error.HTTPError as exc:
+        body = ""
+        with contextlib.suppress(Exception):
+            body = exc.read().decode("utf-8", errors="replace")
+        return exc.code, body, f"HTTP {exc.code}"
+    except Exception as exc:
+        return 0, "", str(exc)
+
+
+# ---------------------------------------------------------------------------
+# Prometheus text exposition parser for watch-window SLO evaluation (§15)
+# ---------------------------------------------------------------------------
+
+PROM_LINE_RE = re.compile(
+    r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{([^}]*)\})?\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)(?:\s+\d+)?$"
+)
+PROM_LABEL_RE = re.compile(r'([a-zA-Z_][a-zA-Z0-9_]*)="((?:\\.|[^"\\])*)"')
+
+
+def parse_prometheus_text(text: str) -> list[tuple[str, dict[str, str], float]]:
+    samples: list[tuple[str, dict[str, str], float]] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = PROM_LINE_RE.match(line)
+        if not m:
+            continue
+        name, raw_labels, raw_val = m.group(1), m.group(2), m.group(3)
+        try:
+            val = float(raw_val)
+        except ValueError:
+            continue
+        if math.isnan(val):
+            continue
+        labels: dict[str, str] = {}
+        if raw_labels:
+            for lm in PROM_LABEL_RE.finditer(raw_labels):
+                labels[lm.group(1)] = lm.group(2).replace('\\"', '"').replace("\\\\", "\\")
+        samples.append((name, labels, val))
+    return samples
+
+
+@dataclass
+class MetricsSnapshot:
+    total_requests: float = 0.0
+    error_5xx_requests: float = 0.0
+    has_request_metrics: bool = False
+    latency_buckets: dict[float, float] = field(default_factory=dict)
+    has_latency_metrics: bool = False
+
+
+def extract_metrics_snapshot(
+    text: str,
+    http_requests_metrics: tuple[str, ...] = ("bind_http_requests_total", "http_requests_total"),
+    latency_bucket_metrics: tuple[str, ...] = (
+        "bind_accept_latency_seconds_bucket",
+        "bind_http_request_duration_seconds_bucket",
+    ),
+) -> MetricsSnapshot:
+    snap = MetricsSnapshot()
+    samples = parse_prometheus_text(text)
+
+    # Pick first matching request metric name present
+    chosen_req: str | None = None
+    for candidate in http_requests_metrics:
+        if any(name == candidate for name, _, _ in samples):
+            chosen_req = candidate
+            break
+
+    if chosen_req is not None:
+        snap.has_request_metrics = True
+        for name, labels, val in samples:
+            if name != chosen_req:
+                continue
+            snap.total_requests += val
+            status = labels.get("status", labels.get("code", ""))
+            if status.startswith("5"):
+                snap.error_5xx_requests += val
+
+    chosen_lat: str | None = None
+    for candidate in latency_bucket_metrics:
+        if any(name == candidate for name, _, _ in samples):
+            chosen_lat = candidate
+            break
+
+    if chosen_lat is not None:
+        snap.has_latency_metrics = True
+        for name, labels, val in samples:
+            if name != chosen_lat:
+                continue
+            le_raw = labels.get("le")
+            if le_raw is None:
+                continue
+            le = math.inf if le_raw == "+Inf" else float(le_raw)
+            snap.latency_buckets[le] = snap.latency_buckets.get(le, 0.0) + val
+
+    return snap
+
+
+def compute_histogram_quantile(
+    q: float,
+    baseline_buckets: dict[float, float],
+    current_buckets: dict[float, float],
+) -> tuple[float | None, float]:
+    """Compute Prometheus-style histogram_quantile over delta buckets. Returns (quantile, total_count)."""
+    all_les = sorted(set(baseline_buckets.keys()) | set(current_buckets.keys()))
+    if not all_les:
+        return None, 0.0
+
+    deltas: list[tuple[float, float]] = []
+    for le in all_les:
+        delta = max(0.0, current_buckets.get(le, 0.0) - baseline_buckets.get(le, 0.0))
+        deltas.append((le, delta))
+
+    # Ensure monotonic cumulative counts
+    monotonic: list[tuple[float, float]] = []
+    running_max = 0.0
+    for le, cnt in deltas:
+        running_max = max(running_max, cnt)
+        monotonic.append((le, running_max))
+
+    total = monotonic[-1][1]
+    if total <= 0.0:
+        return None, 0.0
+
+    rank = q * total
+    prev_le = 0.0
+    prev_cnt = 0.0
+    for le, cnt in monotonic:
+        if cnt >= rank:
+            if math.isinf(le):
+                # Observation fell in +Inf bucket; return the highest finite upper bound
+                return prev_le, total
+            if cnt == prev_cnt:
+                return le, total
+            fraction = (rank - prev_cnt) / (cnt - prev_cnt)
+            return prev_le + (le - prev_le) * fraction, total
+        prev_le = le
+        prev_cnt = cnt
+    return prev_le, total
+
+
+# ---------------------------------------------------------------------------
+# Node state & service switching / watching / rollback
+# ---------------------------------------------------------------------------
+
+
+def load_state(state_dir: Path) -> dict[str, Any]:
+    state_path = state_dir / "state.json"
+    if not state_path.exists():
+        return {"schema_version": 1, "current_release": None, "previous_release": None, "services": {}}
+    data = json.loads(state_path.read_text(encoding="utf-8"))
+    data.setdefault("schema_version", 1)
+    data.setdefault("services", {})
+    return data
+
+
+def save_state(state_dir: Path, state: dict[str, Any]) -> None:
+    atomic_write_json(state_dir / "state.json", state)
+
+
+def read_symlink_release_id(link_path: Path, releases_dir: Path) -> str | None:
+    if not link_path.is_symlink():
+        return None
+    try:
+        resolved = link_path.resolve(strict=False)
+        rel_root = releases_dir.resolve(strict=False)
+        if resolved.parent == rel_root and RELEASE_ID_RE.match(resolved.name):
+            return resolved.name
+    except OSError:
+        return None
+    return None
+
+
+def service_unit_name(svc: dict[str, Any], slot: str | None = None) -> str:
+    strategy = svc["strategy"]
+    if strategy == "dual_slot":
+        assert slot in ("a", "b")
+        return svc["unit_template"].format(slot=slot)
+    return svc["unit"]
+
+
+def service_slot_link(root_dir: Path, svc: dict[str, Any], slot: str | None = None) -> Path:
+    slots_dir = root_dir / "slots"
+    if svc["strategy"] == "dual_slot":
+        assert slot in ("a", "b")
+        slot_prefix = svc.get("slot_name") or svc["name"]
+        return slots_dir / f"{slot_prefix}-{slot}"
+    slot_name = svc.get("slot_name") or svc["name"]
+    return slots_dir / slot_name
+
+
+def service_endpoints(svc: dict[str, Any], slot: str | None = None) -> dict[str, str | None]:
+    if svc["strategy"] == "dual_slot":
+        assert slot in ("a", "b")
+        cfg = svc["slots"][slot]
+        return {
+            "health_url": cfg.get("health_url"),
+            "ready_url": cfg.get("ready_url"),
+            "metrics_url": cfg.get("metrics_url"),
+        }
+    return {
+        "health_url": svc.get("health_url"),
+        "ready_url": svc.get("ready_url"),
+        "metrics_url": svc.get("metrics_url"),
+    }
+
+
+def wait_for_unit_ready(
+    systemd: SystemdClient,
+    unit: str,
+    endpoints: dict[str, str | None],
+    startup_timeout: float,
+    poll_interval: float,
+    consecutive_successes: int,
+    http_timeout: float,
+    pre_start_restarts: int,
+    was_active_before: bool,
+) -> tuple[bool, UnitStatus, str | None]:
+    """Poll systemd state + /healthz + /readyz until consecutive_successes pass or timeout/crash."""
+    deadline = time.monotonic() + max(0.5, startup_timeout)
+    streak = 0
+    observed_pid = 0
+    last_error = "readiness timeout"
+    last_status = systemd.show(unit)
+
+    while True:
+        status = systemd.show(unit)
+        last_status = status
+
+        if status.active_state == "failed":
+            return False, status, f"unit {unit} entered failed state (ExecMainStatus={status.exec_main_status})"
+
+        expected_restarts = pre_start_restarts if was_active_before else 0
+        if status.n_restarts > expected_restarts:
+            return (
+                False,
+                status,
+                f"unit {unit} restarted during startup (NRestarts={status.n_restarts} > {expected_restarts})",
+            )
+
+        if status.is_active:
+            if observed_pid == 0 and status.main_pid > 0:
+                observed_pid = status.main_pid
+            elif observed_pid > 0 and status.main_pid > 0 and status.main_pid != observed_pid:
+                return (
+                    False,
+                    status,
+                    f"unit {unit} MainPID changed during startup ({observed_pid} -> {status.main_pid})",
+                )
+
+            ok_http = True
+            for label in ("health_url", "ready_url"):
+                url = endpoints.get(label)
+                if not url:
+                    continue
+                code, _, err = http_get(url, timeout=http_timeout)
+                if code != 200:
+                    ok_http = False
+                    last_error = f"{label} ({url}) returned status={code} err={err}"
+                    break
+
+            if ok_http:
+                streak += 1
+                if streak >= consecutive_successes:
+                    return True, status, None
+            else:
+                streak = 0
+        else:
+            streak = 0
+            last_error = f"unit {unit} state is {status.active_state}/{status.sub_state}"
+
+        if time.monotonic() >= deadline:
+            return False, last_status, f"timed out after {startup_timeout:.1f}s: {last_error}"
+
+        time.sleep(min(poll_interval, max(0.02, deadline - time.monotonic())))
+
+
+@dataclass
+class SwitchRecord:
+    service: dict[str, Any]
+    strategy: str
+    new_unit: str
+    new_slot: str | None
+    old_unit: str | None
+    old_slot: str | None
+    old_stopped: bool
+    prev_release: str | None
+    prev_new_slot_target: str | None
+    baseline_status: UnitStatus | None = None
+    baseline_metrics: MetricsSnapshot | None = None
+    endpoints: dict[str, str | None] = field(default_factory=dict)
+
+
+def rollback_switched_services(
+    root_dir: Path,
+    state_dir: Path,
+    systemd: SystemdClient,
+    records: list[SwitchRecord],
+    state: dict[str, Any],
+    startup_timeout: float,
+    poll_interval: float,
+    http_timeout: float,
+    drain_timeout: float,
+) -> tuple[bool, list[dict[str, Any]]]:
+    """Roll back all services modified in the current transaction (reverse order) and verify health."""
+    releases_dir = root_dir / "releases"
+    rollback_results: list[dict[str, Any]] = []
+    all_ok = True
+
+    for rec in reversed(records):
+        svc = rec.service
+        svc_name = svc["name"]
+        entry: dict[str, Any] = {
+            "service": svc_name,
+            "strategy": rec.strategy,
+            "rolled_back_to": rec.prev_release,
+            "ok": False,
+        }
+        try:
+            if rec.prev_release is None:
+                # Cold start: no prior release existed, just stop the broken unit
+                with contextlib.suppress(Exception):
+                    systemd.stop(rec.new_unit, timeout=drain_timeout + 15.0)
+                if rec.strategy == "dual_slot":
+                    link = service_slot_link(root_dir, svc, rec.new_slot)
+                    if rec.prev_new_slot_target:
+                        atomic_symlink(releases_dir / rec.prev_new_slot_target, link)
+                    elif link.is_symlink():
+                        link.unlink()
+                else:
+                    link = service_slot_link(root_dir, svc)
+                    if link.is_symlink():
+                        link.unlink()
+                state["services"].pop(svc_name, None)
+                save_state(state_dir, state)
+                entry["ok"] = True
+                entry["detail"] = "stopped cold-start failed unit (no previous release)"
+                rollback_results.append(entry)
+                continue
+
+            # Verify previous release integrity before activating it
+            prev_dir = releases_dir / rec.prev_release
+            verify_release_dir(prev_dir, expected_release_id=rec.prev_release)
+
+            if rec.strategy == "dual_slot":
+                assert rec.old_slot in ("a", "b") and rec.old_unit is not None
+                old_link = service_slot_link(root_dir, svc, rec.old_slot)
+                new_link = service_slot_link(root_dir, svc, rec.new_slot)
+                old_endpoints = service_endpoints(svc, rec.old_slot)
+
+                if not rec.old_stopped:
+                    # Old slot was never stopped! Stop broken new slot and verify old slot is healthy.
+                    with contextlib.suppress(Exception):
+                        systemd.stop(rec.new_unit, timeout=drain_timeout + 15.0)
+                    if rec.prev_new_slot_target and (releases_dir / rec.prev_new_slot_target).is_dir():
+                        atomic_symlink(releases_dir / rec.prev_new_slot_target, new_link)
+                    old_status = systemd.show(rec.old_unit)
+                    ok, verified_status, err = wait_for_unit_ready(
+                        systemd=systemd,
+                        unit=rec.old_unit,
+                        endpoints=old_endpoints,
+                        startup_timeout=startup_timeout,
+                        poll_interval=poll_interval,
+                        consecutive_successes=1,
+                        http_timeout=http_timeout,
+                        pre_start_restarts=old_status.n_restarts,
+                        was_active_before=True,
+                    )
+                    if not ok:
+                        raise RuntimeError(f"Old slot {rec.old_unit} unhealthy during rollback: {err}")
+                    entry["verified_status"] = verified_status.to_dict()
+                else:
+                    # Old slot was drained; bring old slot back on prev_release, verify, then stop broken slot.
+                    atomic_symlink(prev_dir, old_link)
+                    pre_old = systemd.show(rec.old_unit)
+                    systemd.start(rec.old_unit, timeout=30.0)
+                    ok, verified_status, err = wait_for_unit_ready(
+                        systemd=systemd,
+                        unit=rec.old_unit,
+                        endpoints=old_endpoints,
+                        startup_timeout=startup_timeout,
+                        poll_interval=poll_interval,
+                        consecutive_successes=2,
+                        http_timeout=http_timeout,
+                        pre_start_restarts=pre_old.n_restarts,
+                        was_active_before=pre_old.is_active,
+                    )
+                    if not ok:
+                        raise RuntimeError(f"Restored slot {rec.old_unit} failed health check: {err}")
+                    systemd.stop(rec.new_unit, timeout=drain_timeout + 15.0)
+                    entry["verified_status"] = verified_status.to_dict()
+
+                state["services"][svc_name] = {
+                    "strategy": "dual_slot",
+                    "active_slot": rec.old_slot,
+                    "active_unit": rec.old_unit,
+                    "release_id": rec.prev_release,
+                    "updated_at": utc_now_iso(),
+                }
+                save_state(state_dir, state)
+                entry["active_slot"] = rec.old_slot
+                entry["active_unit"] = rec.old_unit
+                entry["ok"] = True
+            else:
+                # stop_start
+                link = service_slot_link(root_dir, svc)
+                endpoints = service_endpoints(svc)
+                with contextlib.suppress(Exception):
+                    systemd.stop(rec.new_unit, timeout=drain_timeout + 15.0)
+                atomic_symlink(prev_dir, link)
+                pre_stat = systemd.show(rec.new_unit)
+                systemd.start(rec.new_unit, timeout=30.0)
+                ok, verified_status, err = wait_for_unit_ready(
+                    systemd=systemd,
+                    unit=rec.new_unit,
+                    endpoints=endpoints,
+                    startup_timeout=startup_timeout,
+                    poll_interval=poll_interval,
+                    consecutive_successes=2,
+                    http_timeout=http_timeout,
+                    pre_start_restarts=pre_stat.n_restarts,
+                    was_active_before=pre_stat.is_active,
+                )
+                if not ok:
+                    raise RuntimeError(f"Restored unit {rec.new_unit} failed health check: {err}")
+                state["services"][svc_name] = {
+                    "strategy": "stop_start",
+                    "active_unit": rec.new_unit,
+                    "release_id": rec.prev_release,
+                    "updated_at": utc_now_iso(),
+                }
+                save_state(state_dir, state)
+                entry["active_unit"] = rec.new_unit
+                entry["verified_status"] = verified_status.to_dict()
+                entry["ok"] = True
+        except Exception as exc:
+            all_ok = False
+            entry["ok"] = False
+            entry["error"] = str(exc)
+
+        rollback_results.append(entry)
+
+    return all_ok, rollback_results
+
+
+def watch_switched_services(
+    systemd: SystemdClient,
+    records: list[SwitchRecord],
+    watch_cfg: dict[str, Any],
+    http_timeout: float,
+) -> tuple[bool, dict[str, Any]]:
+    """Observe all switched services for watch_seconds checking liveness, restarts, /healthz, /readyz, /metrics."""
+    watch_seconds = float(watch_cfg.get("seconds", 300.0))
+    interval = float(watch_cfg.get("interval_seconds", 5.0))
+    max_restarts = int(watch_cfg.get("max_restarts", 0))
+    max_error_rate = float(watch_cfg.get("max_error_rate", 0.05))
+    min_error_samples = float(watch_cfg.get("min_error_rate_samples", 10))
+    max_p99_seconds = float(watch_cfg.get("max_p99_latency_seconds", 1.0))
+    min_latency_samples = float(watch_cfg.get("min_latency_samples", 10))
+
+    # Capture initial /metrics baselines
+    for rec in records:
+        metrics_url = rec.endpoints.get("metrics_url")
+        if metrics_url:
+            code, body, err = http_get(metrics_url, timeout=http_timeout)
+            if code == 200:
+                rec.baseline_metrics = extract_metrics_snapshot(body)
+            else:
+                return False, {
+                    "reason": f"Initial /metrics fetch failed for {rec.service['name']} ({metrics_url}): status={code} err={err}",
+                    "service": rec.service["name"],
+                    "checks_completed": 0,
+                }
+
+    started = time.monotonic()
+    deadline = started + max(0.0, watch_seconds)
+    checks = 0
+    last_metrics_summary: dict[str, Any] = {}
+
+    if watch_seconds <= 0:
+        return True, {"watch_seconds": 0.0, "checks_completed": 0, "metrics": last_metrics_summary}
+
+    while True:
+        checks += 1
+        for rec in records:
+            svc_name = rec.service["name"]
+            unit = rec.new_unit
+            base = rec.baseline_status
+            assert base is not None
+
+            status = systemd.show(unit)
+            if not status.is_active:
+                return False, {
+                    "reason": f"Unit {unit} is no longer active during watch ({status.active_state}/{status.sub_state})",
+                    "service": svc_name,
+                    "unit": unit,
+                    "unit_status": status.to_dict(),
+                    "checks_completed": checks,
+                    "elapsed_seconds": round(time.monotonic() - started, 3),
+                }
+
+            restarts_delta = status.n_restarts - base.n_restarts
+            if restarts_delta > max_restarts:
+                return False, {
+                    "reason": f"Unit {unit} restarted during watch (delta={restarts_delta} > max={max_restarts})",
+                    "service": svc_name,
+                    "unit": unit,
+                    "unit_status": status.to_dict(),
+                    "checks_completed": checks,
+                    "elapsed_seconds": round(time.monotonic() - started, 3),
+                }
+
+            if max_restarts == 0 and base.main_pid > 0 and status.main_pid != base.main_pid:
+                return False, {
+                    "reason": f"Unit {unit} MainPID changed during watch ({base.main_pid} -> {status.main_pid})",
+                    "service": svc_name,
+                    "unit": unit,
+                    "unit_status": status.to_dict(),
+                    "checks_completed": checks,
+                    "elapsed_seconds": round(time.monotonic() - started, 3),
+                }
+
+            for label in ("health_url", "ready_url"):
+                url = rec.endpoints.get(label)
+                if not url:
+                    continue
+                code, _, err = http_get(url, timeout=http_timeout)
+                if code != 200:
+                    return False, {
+                        "reason": f"{svc_name} {label} ({url}) failed during watch: status={code} err={err}",
+                        "service": svc_name,
+                        "unit": unit,
+                        "checks_completed": checks,
+                        "elapsed_seconds": round(time.monotonic() - started, 3),
+                    }
+
+            metrics_url = rec.endpoints.get("metrics_url")
+            if metrics_url:
+                code, body, err = http_get(metrics_url, timeout=http_timeout)
+                if code != 200:
+                    return False, {
+                        "reason": f"{svc_name} metrics_url ({metrics_url}) failed during watch: status={code} err={err}",
+                        "service": svc_name,
+                        "unit": unit,
+                        "checks_completed": checks,
+                        "elapsed_seconds": round(time.monotonic() - started, 3),
+                    }
+                cur = extract_metrics_snapshot(body)
+                base_m = rec.baseline_metrics or MetricsSnapshot()
+                svc_summary: dict[str, Any] = {}
+
+                if cur.has_request_metrics:
+                    delta_total = max(0.0, cur.total_requests - base_m.total_requests)
+                    delta_5xx = max(0.0, cur.error_5xx_requests - base_m.error_5xx_requests)
+                    err_rate = (delta_5xx / delta_total) if delta_total > 0 else 0.0
+                    svc_summary["requests_delta"] = delta_total
+                    svc_summary["errors_5xx_delta"] = delta_5xx
+                    svc_summary["error_rate"] = round(err_rate, 6)
+                    if delta_total >= min_error_samples and err_rate > max_error_rate:
+                        return False, {
+                            "reason": (
+                                f"{svc_name} 5xx error rate {err_rate:.4f} exceeded threshold "
+                                f"{max_error_rate:.4f} ({delta_5xx:.0f}/{delta_total:.0f})"
+                            ),
+                            "service": svc_name,
+                            "unit": unit,
+                            "metrics": svc_summary,
+                            "checks_completed": checks,
+                            "elapsed_seconds": round(time.monotonic() - started, 3),
+                        }
+
+                if cur.has_latency_metrics:
+                    p99, lat_count = compute_histogram_quantile(
+                        0.99, base_m.latency_buckets, cur.latency_buckets
+                    )
+                    svc_summary["latency_samples_delta"] = lat_count
+                    svc_summary["p99_latency_seconds"] = round(p99, 6) if p99 is not None else None
+                    if p99 is not None and lat_count >= min_latency_samples and p99 > max_p99_seconds:
+                        return False, {
+                            "reason": (
+                                f"{svc_name} accept latency P99 {p99:.4f}s exceeded threshold "
+                                f"{max_p99_seconds:.4f}s (samples={lat_count:.0f})"
+                            ),
+                            "service": svc_name,
+                            "unit": unit,
+                            "metrics": svc_summary,
+                            "checks_completed": checks,
+                            "elapsed_seconds": round(time.monotonic() - started, 3),
+                        }
+
+                last_metrics_summary[svc_name] = svc_summary
+
+        now = time.monotonic()
+        if now >= deadline:
+            return True, {
+                "watch_seconds": round(now - started, 3),
+                "checks_completed": checks,
+                "metrics": last_metrics_summary,
+            }
+        time.sleep(min(interval, max(0.02, deadline - now)))
+
+
+def prune_old_releases(root_dir: Path, state: dict[str, Any], keep_releases: int) -> list[str]:
+    """Delete unreferenced old release directories beyond keep_releases, never removing active/previous."""
+    if keep_releases < 2:
+        keep_releases = 2
+    releases_dir = root_dir / "releases"
+    slots_dir = root_dir / "slots"
+    if not releases_dir.is_dir():
+        return []
+
+    protected: set[str] = set()
+    if state.get("current_release"):
+        protected.add(str(state["current_release"]))
+    if state.get("previous_release"):
+        protected.add(str(state["previous_release"]))
+    for svc_state in state.get("services", {}).values():
+        if svc_state.get("release_id"):
+            protected.add(str(svc_state["release_id"]))
+    if slots_dir.is_dir():
+        for link in slots_dir.iterdir():
+            rel = read_symlink_release_id(link, releases_dir)
+            if rel:
+                protected.add(rel)
+
+    candidates = [
+        p
+        for p in releases_dir.iterdir()
+        if p.is_dir() and not p.name.startswith(".") and RELEASE_ID_RE.match(p.name)
+    ]
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+
+    pruned: list[str] = []
+    kept = 0
+    for cand in candidates:
+        if cand.name in protected or kept < keep_releases:
+            kept += 1
+            continue
+        shutil.rmtree(cand)
+        pruned.append(cand.name)
+    return pruned
+
+
+def apply_release(
+    root_dir: Path,
+    systemd: SystemdClient,
+    spec: dict[str, Any],
+    action: str = "apply",
+) -> tuple[int, dict[str, Any]]:
+    """Switch units to a target release, health-check, watch, and auto-rollback on failure."""
+    releases_dir = root_dir / "releases"
+    state_dir = root_dir / "state"
+    lock_timeout = float(spec.get("lock_timeout_seconds", 300.0))
+    startup_timeout = float(spec.get("startup_timeout_seconds", 30.0))
+    poll_interval = float(spec.get("readiness_poll_interval_seconds", 0.25))
+    consecutive_ok = int(spec.get("readiness_consecutive_successes", 2))
+    http_timeout = float(spec.get("http_timeout_seconds", 3.0))
+    drain_timeout = float(spec.get("drain_timeout_seconds", 30.0))
+    keep_releases = int(spec.get("keep_releases", 5))
+    watch_cfg = dict(spec.get("watch") or {})
+    services: list[dict[str, Any]] = list(spec.get("services") or [])
+
+    if not services:
+        raise ValueError("Deploy spec must define at least one service")
+
+    requested_release = spec.get("release_id")
+
+    with node_deploy_lock(
+        state_dir=state_dir,
+        operation=action,
+        release_id=requested_release,
+        timeout_seconds=lock_timeout,
+    ):
+        state = load_state(state_dir)
+        prior_host_release = state.get("current_release")
+        prior_host_previous = state.get("previous_release")
+
+        if action == "rollback" and not requested_release:
+            if not prior_host_previous:
+                raise ValueError("Cannot roll back: no previous_release recorded on host")
+            target_release = validate_release_id(str(prior_host_previous))
+        else:
+            target_release = validate_release_id(str(requested_release))
+
+        target_dir = releases_dir / target_release
+        verified = verify_release_dir(target_dir, expected_release_id=target_release)
+
+        # Ensure every required binary for this host exists in the verified release
+        for svc in services:
+            validate_service_name(svc["name"])
+            binary_name = svc["binary"]
+            if binary_name not in verified["artifacts"]:
+                raise FileNotFoundError(
+                    f"Service {svc['name']!r} requires binary {binary_name!r}, not present in release {target_release!r}"
+                )
+
+        switched: list[SwitchRecord] = []
+        switch_failure_reason: str | None = None
+        watch_report: dict[str, Any] = {}
+
+        try:
+            for svc in services:
+                svc_name = svc["name"]
+                strategy = svc["strategy"]
+                if strategy == "dual_slot":
+                    unit_a = service_unit_name(svc, "a")
+                    unit_b = service_unit_name(svc, "b")
+                    a_active = systemd.is_active(unit_a)
+                    b_active = systemd.is_active(unit_b)
+                    persisted_slot = state.get("services", {}).get(svc_name, {}).get("active_slot")
+
+                    if a_active and b_active:
+                        # Abnormal dual-active state: treat persisted slot (or 'a') as old, stop the stray slot
+                        old_slot = persisted_slot if persisted_slot in ("a", "b") else "a"
+                        new_slot = "b" if old_slot == "a" else "a"
+                        systemd.stop(service_unit_name(svc, new_slot), timeout=drain_timeout + 15.0)
+                    elif a_active:
+                        old_slot, new_slot = "a", "b"
+                    elif b_active:
+                        old_slot, new_slot = "b", "a"
+                    else:
+                        old_slot, new_slot = None, "a"
+
+                    old_unit = service_unit_name(svc, old_slot) if old_slot else None
+                    new_unit = service_unit_name(svc, new_slot)
+                    old_link = service_slot_link(root_dir, svc, old_slot) if old_slot else None
+                    new_link = service_slot_link(root_dir, svc, new_slot)
+
+                    prev_rel = (
+                        read_symlink_release_id(old_link, releases_dir)
+                        if old_link is not None
+                        else state.get("services", {}).get(svc_name, {}).get("release_id")
+                    )
+                    prev_new_slot_target = read_symlink_release_id(new_link, releases_dir)
+                    new_endpoints = service_endpoints(svc, new_slot)
+
+                    rec = SwitchRecord(
+                        service=svc,
+                        strategy="dual_slot",
+                        new_unit=new_unit,
+                        new_slot=new_slot,
+                        old_unit=old_unit,
+                        old_slot=old_slot,
+                        old_stopped=False,
+                        prev_release=prev_rel,
+                        prev_new_slot_target=prev_new_slot_target,
+                        endpoints=new_endpoints,
+                    )
+                    switched.append(rec)
+
+                    atomic_symlink(target_dir, new_link)
+                    pre_stat = systemd.show(new_unit)
+                    systemd.start(new_unit, timeout=30.0)
+                    ok, ready_stat, err = wait_for_unit_ready(
+                        systemd=systemd,
+                        unit=new_unit,
+                        endpoints=new_endpoints,
+                        startup_timeout=startup_timeout,
+                        poll_interval=poll_interval,
+                        consecutive_successes=consecutive_ok,
+                        http_timeout=http_timeout,
+                        pre_start_restarts=pre_stat.n_restarts,
+                        was_active_before=pre_stat.is_active,
+                    )
+                    if not ok:
+                        switch_failure_reason = f"{svc_name} ({new_unit}) failed readiness: {err}"
+                        break
+
+                    rec.baseline_status = ready_stat
+                    state["services"][svc_name] = {
+                        "strategy": "dual_slot",
+                        "active_slot": new_slot,
+                        "active_unit": new_unit,
+                        "release_id": target_release,
+                        "updated_at": utc_now_iso(),
+                    }
+                    save_state(state_dir, state)
+
+                    if old_unit is not None:
+                        systemd.stop(old_unit, timeout=drain_timeout + 15.0)
+                        rec.old_stopped = True
+
+                elif strategy == "stop_start":
+                    unit = service_unit_name(svc)
+                    link = service_slot_link(root_dir, svc)
+                    was_active = systemd.is_active(unit)
+                    prev_rel = read_symlink_release_id(link, releases_dir) or state.get("services", {}).get(
+                        svc_name, {}
+                    ).get("release_id")
+                    endpoints = service_endpoints(svc)
+
+                    rec = SwitchRecord(
+                        service=svc,
+                        strategy="stop_start",
+                        new_unit=unit,
+                        new_slot=None,
+                        old_unit=unit if was_active else None,
+                        old_slot=None,
+                        old_stopped=was_active,
+                        prev_release=prev_rel,
+                        prev_new_slot_target=prev_rel,
+                        endpoints=endpoints,
+                    )
+                    switched.append(rec)
+
+                    if was_active:
+                        systemd.stop(unit, timeout=drain_timeout + 15.0)
+                    atomic_symlink(target_dir, link)
+                    pre_stat = systemd.show(unit)
+                    systemd.start(unit, timeout=30.0)
+                    ok, ready_stat, err = wait_for_unit_ready(
+                        systemd=systemd,
+                        unit=unit,
+                        endpoints=endpoints,
+                        startup_timeout=startup_timeout,
+                        poll_interval=poll_interval,
+                        consecutive_successes=consecutive_ok,
+                        http_timeout=http_timeout,
+                        pre_start_restarts=pre_stat.n_restarts,
+                        was_active_before=pre_stat.is_active,
+                    )
+                    if not ok:
+                        switch_failure_reason = f"{svc_name} ({unit}) failed readiness: {err}"
+                        break
+
+                    rec.baseline_status = ready_stat
+                    state["services"][svc_name] = {
+                        "strategy": "stop_start",
+                        "active_unit": unit,
+                        "release_id": target_release,
+                        "updated_at": utc_now_iso(),
+                    }
+                    save_state(state_dir, state)
+                else:
+                    raise ValueError(f"Unknown service strategy {strategy!r} for {svc_name!r}")
+
+            if switch_failure_reason is None:
+                watch_ok, watch_report = watch_switched_services(
+                    systemd=systemd,
+                    records=switched,
+                    watch_cfg=watch_cfg,
+                    http_timeout=http_timeout,
+                )
+                if not watch_ok:
+                    switch_failure_reason = f"Watch window failed: {watch_report.get('reason')}"
+
+        except Exception as exc:
+            switch_failure_reason = f"Unexpected deploy error: {exc}"
+
+        if switch_failure_reason is not None:
+            # Automatic rollback (for apply; for explicit rollback we still report failure cleanly)
+            if action == "apply":
+                rb_ok, rb_details = rollback_switched_services(
+                    root_dir=root_dir,
+                    state_dir=state_dir,
+                    systemd=systemd,
+                    records=switched,
+                    state=state,
+                    startup_timeout=startup_timeout,
+                    poll_interval=poll_interval,
+                    http_timeout=http_timeout,
+                    drain_timeout=drain_timeout,
+                )
+                state["current_release"] = prior_host_release
+                state["previous_release"] = prior_host_previous
+                state["last_failed_release"] = target_release
+                state["updated_at"] = utc_now_iso()
+                save_state(state_dir, state)
+
+                outcome = "rolled_back" if rb_ok else "rollback_failed"
+                exit_code = EXIT_ROLLED_BACK if rb_ok else EXIT_ROLLBACK_FAILED
+                result = {
+                    "ok": False,
+                    "action": action,
+                    "outcome": outcome,
+                    "release_id": target_release,
+                    "restored_release_id": prior_host_release,
+                    "reason": switch_failure_reason,
+                    "watch": watch_report,
+                    "rollback_verified": rb_ok,
+                    "rollback_details": rb_details,
+                    "artifacts": verified["artifacts"],
+                    "timestamp": utc_now_iso(),
+                }
+                append_jsonl(state_dir / "deploy-log.jsonl", result)
+                return exit_code, result
+
+            # Explicit rollback failed
+            result = {
+                "ok": False,
+                "action": action,
+                "outcome": "rollback_failed",
+                "release_id": target_release,
+                "reason": switch_failure_reason,
+                "watch": watch_report,
+                "timestamp": utc_now_iso(),
+            }
+            append_jsonl(state_dir / "deploy-log.jsonl", result)
+            return EXIT_ROLLBACK_FAILED, result
+
+        # Success! Update host-level current / previous release pointers
+        if prior_host_release and prior_host_release != target_release:
+            state["previous_release"] = prior_host_release
+        state["current_release"] = target_release
+        state["mesh_commit"] = verified["mesh_commit"]
+        state["updated_at"] = utc_now_iso()
+        save_state(state_dir, state)
+
+        pruned = prune_old_releases(root_dir, state, keep_releases=keep_releases)
+
+        result = {
+            "ok": True,
+            "action": action,
+            "outcome": "succeeded",
+            "release_id": target_release,
+            "previous_release_id": state.get("previous_release"),
+            "mesh_commit": verified["mesh_commit"],
+            "artifacts": verified["artifacts"],
+            "services": [
+                {
+                    "name": r.service["name"],
+                    "strategy": r.strategy,
+                    "active_unit": r.new_unit,
+                    "active_slot": r.new_slot,
+                    "previous_release": r.prev_release,
+                    "main_pid": r.baseline_status.main_pid if r.baseline_status else 0,
+                }
+                for r in switched
+            ],
+            "watch": watch_report,
+            "pruned_releases": pruned,
+            "timestamp": utc_now_iso(),
+        }
+        append_jsonl(state_dir / "deploy-log.jsonl", result)
+        return EXIT_OK, result
+
+
+def inspect_host(
+    root_dir: Path,
+    systemd: SystemdClient,
+    spec: dict[str, Any],
+    verify_mode: bool = False,
+) -> tuple[int, dict[str, Any]]:
+    releases_dir = root_dir / "releases"
+    state_dir = root_dir / "state"
+    http_timeout = float(spec.get("http_timeout_seconds", 3.0))
+    services: list[dict[str, Any]] = list(spec.get("services") or [])
+
+    state = load_state(state_dir)
+    current_rel = state.get("current_release")
+    problems: list[str] = []
+
+    release_verification: dict[str, Any] | None = None
+    if current_rel:
+        try:
+            verified = verify_release_dir(releases_dir / current_rel, expected_release_id=current_rel)
+            release_verification = {
+                "ok": True,
+                "release_id": current_rel,
+                "mesh_commit": verified["mesh_commit"],
+                "artifacts": verified["artifacts"],
+            }
+        except Exception as exc:
+            release_verification = {"ok": False, "release_id": current_rel, "error": str(exc)}
+            problems.append(f"current release {current_rel!r} hash verification failed: {exc}")
+    elif verify_mode:
+        problems.append("no current_release recorded on host")
+
+    available_releases: list[str] = []
+    if releases_dir.is_dir():
+        available_releases = sorted(
+            p.name
+            for p in releases_dir.iterdir()
+            if p.is_dir() and not p.name.startswith(".") and RELEASE_ID_RE.match(p.name)
+        )
+
+    service_reports: list[dict[str, Any]] = []
+    for svc in services:
+        svc_name = svc["name"]
+        strategy = svc["strategy"]
+        if strategy == "dual_slot":
+            slot_states = {}
+            active_slots = []
+            for slot in ("a", "b"):
+                unit = service_unit_name(svc, slot)
+                stat = systemd.show(unit)
+                link = service_slot_link(root_dir, svc, slot)
+                rel = read_symlink_release_id(link, releases_dir)
+                ep = service_endpoints(svc, slot)
+                health = None
+                ready = None
+                if stat.is_active:
+                    active_slots.append(slot)
+                    if ep["health_url"]:
+                        code, _, err = http_get(ep["health_url"], timeout=http_timeout)
+                        health = {"status": code, "error": err}
+                        if code != 200:
+                            problems.append(f"{svc_name}@{slot} healthz failed ({code}: {err})")
+                    if ep["ready_url"]:
+                        code, _, err = http_get(ep["ready_url"], timeout=http_timeout)
+                        ready = {"status": code, "error": err}
+                        if code != 200:
+                            problems.append(f"{svc_name}@{slot} readyz failed ({code}: {err})")
+                slot_states[slot] = {
+                    "unit": unit,
+                    "release_id": rel,
+                    "status": stat.to_dict(),
+                    "healthz": health,
+                    "readyz": ready,
+                }
+            if len(active_slots) != 1:
+                problems.append(f"{svc_name} expected exactly 1 active slot, found {active_slots}")
+            elif current_rel and slot_states[active_slots[0]]["release_id"] != current_rel:
+                problems.append(
+                    f"{svc_name}@{active_slots[0]} symlink release {slot_states[active_slots[0]]['release_id']!r} "
+                    f"!= current_release {current_rel!r}"
+                )
+            service_reports.append(
+                {"name": svc_name, "strategy": strategy, "active_slots": active_slots, "slots": slot_states}
+            )
+        else:
+            unit = service_unit_name(svc)
+            stat = systemd.show(unit)
+            link = service_slot_link(root_dir, svc)
+            rel = read_symlink_release_id(link, releases_dir)
+            ep = service_endpoints(svc)
+            health = None
+            ready = None
+            if not stat.is_active:
+                problems.append(f"{svc_name} ({unit}) is not active ({stat.active_state})")
+            else:
+                if ep["health_url"]:
+                    code, _, err = http_get(ep["health_url"], timeout=http_timeout)
+                    health = {"status": code, "error": err}
+                    if code != 200:
+                        problems.append(f"{svc_name} healthz failed ({code}: {err})")
+                if ep["ready_url"]:
+                    code, _, err = http_get(ep["ready_url"], timeout=http_timeout)
+                    ready = {"status": code, "error": err}
+                    if code != 200:
+                        problems.append(f"{svc_name} readyz failed ({code}: {err})")
+            if current_rel and rel != current_rel:
+                problems.append(f"{svc_name} symlink release {rel!r} != current_release {current_rel!r}")
+            service_reports.append(
+                {
+                    "name": svc_name,
+                    "strategy": strategy,
+                    "unit": unit,
+                    "release_id": rel,
+                    "status": stat.to_dict(),
+                    "healthz": health,
+                    "readyz": ready,
+                }
+            )
+
+    recent_log: list[dict[str, Any]] = []
+    log_path = state_dir / "deploy-log.jsonl"
+    if log_path.is_file():
+        lines = log_path.read_text(encoding="utf-8").splitlines()[-10:]
+        for line in lines:
+            with contextlib.suppress(Exception):
+                recent_log.append(json.loads(line))
+
+    ok = len(problems) == 0 if verify_mode else True
+    report = {
+        "ok": ok,
+        "action": "verify" if verify_mode else "status",
+        "current_release": current_rel,
+        "previous_release": state.get("previous_release"),
+        "available_releases": available_releases,
+        "release_verification": release_verification,
+        "services": service_reports,
+        "problems": problems,
+        "recent_deploy_log": recent_log,
+        "timestamp": utc_now_iso(),
+    }
+    return (EXIT_OK if ok else EXIT_ERROR), report
+
+
+# ---------------------------------------------------------------------------
+# CLI entrypoint
+# ---------------------------------------------------------------------------
+
+
+def read_spec(spec_file: str | None) -> dict[str, Any]:
+    if spec_file and spec_file != "-":
+        raw = Path(spec_file).read_text(encoding="utf-8")
+    else:
+        raw = sys.stdin.read()
+    if not raw.strip():
+        return {}
+    return json.loads(raw)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Bind node-local serialized deploy executor")
+    parser.add_argument("--root-dir", default="/opt/bind", help="Bind installation root directory")
+    parser.add_argument(
+        "--systemctl-bin",
+        default=os.environ.get("BIND_SYSTEMCTL_BIN", "systemctl"),
+        help="Path to systemctl executable",
+    )
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_install = sub.add_parser("install", help="Verify and atomically install a release tarball")
+    p_install.add_argument("--release-id", required=True)
+    p_install.add_argument("--tarball", required=True, help="Path to .tar.gz or '-' to read from stdin")
+    p_install.add_argument("--lock-timeout", type=float, default=300.0)
+
+    for cmd_name in ("apply", "rollback", "status", "verify"):
+        p_cmd = sub.add_parser(cmd_name)
+        p_cmd.add_argument("--spec-file", default="-", help="JSON spec file path or '-' for stdin")
+
+    args = parser.parse_args(argv)
+    root_dir = Path(args.root_dir)
+    systemd = SystemdClient(args.systemctl_bin)
+
+    try:
+        if args.command == "install":
+            if args.tarball == "-":
+                releases_dir = root_dir / "releases"
+                releases_dir.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(
+                    prefix=".upload-", suffix=".tar.gz", dir=str(releases_dir), delete=False
+                ) as tmp:
+                    tmp_tar = Path(tmp.name)
+                    shutil.copyfileobj(sys.stdin.buffer, tmp)
+                    tmp.flush()
+                    os.fsync(tmp.fileno())
+                try:
+                    result = install_release(
+                        root_dir=root_dir,
+                        release_id=args.release_id,
+                        tarball_path=tmp_tar,
+                        lock_timeout_seconds=args.lock_timeout,
+                    )
+                finally:
+                    with contextlib.suppress(OSError):
+                        tmp_tar.unlink()
+            else:
+                result = install_release(
+                    root_dir=root_dir,
+                    release_id=args.release_id,
+                    tarball_path=Path(args.tarball),
+                    lock_timeout_seconds=args.lock_timeout,
+                )
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return EXIT_OK
+
+        spec = read_spec(args.spec_file)
+        if args.command in ("apply", "rollback"):
+            code, result = apply_release(root_dir=root_dir, systemd=systemd, spec=spec, action=args.command)
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return code
+        if args.command == "status":
+            code, result = inspect_host(root_dir=root_dir, systemd=systemd, spec=spec, verify_mode=False)
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return code
+        if args.command == "verify":
+            code, result = inspect_host(root_dir=root_dir, systemd=systemd, spec=spec, verify_mode=True)
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return code
+
+        raise ValueError(f"Unknown command: {args.command}")
+    except LockBusyError as exc:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": str(exc),
+                    "error_code": "LOCK_BUSY",
+                    "lock_holder": exc.holder,
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
+        return EXIT_LOCK_BUSY
+    except Exception as exc:
+        print(
+            json.dumps(
+                {"ok": False, "error": str(exc), "error_type": type(exc).__name__},
+                indent=2,
+                sort_keys=True,
+            )
+        )
+        return EXIT_ERROR
+
+
+if __name__ == "__main__":
+    sys.exit(main())

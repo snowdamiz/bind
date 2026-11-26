@@ -1,0 +1,32 @@
+# Reference systemd unit contract for Bind trusted Worker (`bind-worker.service`).
+# On SIGTERM the worker stops claiming jobs; running attempts finish or hit timeout (§15).
+
+[Unit]
+Description=Bind Worker (trusted queues)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=bind-worker
+Group=bind-worker
+WorkingDirectory=/opt/bind
+# Non-secret runtime config only (e.g. BIND_LISTEN_ADDR=127.0.0.1:18110, BIND_WORKER_ROLE=trusted).
+# Secrets MUST be delivered as systemd credentials ($CREDENTIALS_DIRECTORY), never in EnvironmentFile (§14).
+EnvironmentFile=/etc/bind/worker.conf
+Environment=MESH_SCHEDULER_MAX_WORKERS=48
+ExecStart=/opt/bind/slots/worker/worker
+KillSignal=SIGTERM
+TimeoutStopSec=90
+Restart=always
+RestartSec=2
+MemoryMax=4G
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

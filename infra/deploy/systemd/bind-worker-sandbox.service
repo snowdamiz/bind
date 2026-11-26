@@ -1,0 +1,33 @@
+# Reference systemd unit contract for Bind sandboxed Worker (`bind-worker-sandbox.service`).
+# Runs the same `worker` binary under an isolated Unix user with no GitHub App private key,
+# no ClickHouse credential, and no OpenRouter key (§14).
+
+[Unit]
+Description=Bind Worker (sandboxed repo fetch & call-site index queues)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=bind-worker-sandbox
+Group=bind-worker-sandbox
+WorkingDirectory=/opt/bind
+# Non-secret runtime config only (e.g. BIND_LISTEN_ADDR=127.0.0.1:18111, BIND_WORKER_ROLE=sandbox).
+# Secrets MUST be delivered as systemd credentials ($CREDENTIALS_DIRECTORY), never in EnvironmentFile (§14).
+EnvironmentFile=/etc/bind/worker-sandbox.conf
+Environment=MESH_SCHEDULER_MAX_WORKERS=32
+ExecStart=/opt/bind/slots/worker-sandbox/worker
+KillSignal=SIGTERM
+TimeoutStopSec=90
+Restart=always
+RestartSec=2
+MemoryMax=4G
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
