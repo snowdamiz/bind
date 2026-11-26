@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the terminal fence against a new loopback-only MinIO container."""
+"""Run the terminal fence against a new loopback-only MinIO instance."""
 
 import argparse
 from contextlib import contextmanager
@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
 import secrets
+import socket
 import subprocess
 import sys
 import tempfile
@@ -48,22 +49,67 @@ def exchange(host, method, path, headers=None, body=None):
 
 
 @contextmanager
-def minio(directory):
+def docker_minio(credentials):
     name = "bind-stream-fence-" + secrets.token_hex(8)
-    access_key, secret = secrets.token_hex(12), secrets.token_hex(24)
-    docker_env = dict(os.environ, MINIO_ROOT_USER=access_key, MINIO_ROOT_PASSWORD=secret)
     try:
         subprocess.run([
             "docker", "run", "--detach", "--rm", "--name", name,
             "--publish", "127.0.0.1::9000", "--tmpfs", "/data:rw,mode=1777",
             "--env", "MINIO_ROOT_USER", "--env", "MINIO_ROOT_PASSWORD",
             "--env", "MINIO_BROWSER=off", IMAGE, "server", "/data",
-        ], env=docker_env, check=True, stdout=subprocess.DEVNULL, timeout=60)
+        ], env=os.environ | credentials, check=True, stdout=subprocess.DEVNULL, timeout=60)
         host = subprocess.check_output(
             ["docker", "port", name, "9000/tcp"], text=True, timeout=10,
         ).strip()
         if not host.startswith("127.0.0.1:") or not host.removeprefix("127.0.0.1:").isdigit():
             raise RuntimeError(f"MinIO must use a single IPv4 loopback port, got {host!r}")
+        yield host
+    finally:
+        prior_error = sys.exc_info()[0] is not None
+        try:
+            cleanup = subprocess.run(
+                ["docker", "rm", "--force", name], capture_output=True, text=True, timeout=15,
+            )
+            if cleanup.returncode and "No such container" not in cleanup.stderr:
+                raise RuntimeError(cleanup.stderr.strip())
+        except (RuntimeError, subprocess.TimeoutExpired) as error:
+            message = f"could not remove disposable MinIO container {name}: {error}"
+            if not prior_error:
+                raise RuntimeError(message) from error
+            print(message, file=sys.stderr)
+
+
+@contextmanager
+def local_minio(binary, directory, credentials):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        host = f"127.0.0.1:{listener.getsockname()[1]}"
+    data, certs = directory / "minio", directory / "certs"
+    data.mkdir()
+    certs.mkdir()
+    with subprocess.Popen([
+        str(binary.resolve()), "server", "--address", host, "--console-address", "127.0.0.1:0",
+        "--certs-dir", str(certs), "--quiet", str(data),
+    ], env=credentials | {"PATH": os.defpath, "MINIO_BROWSER": "off", "MINIO_UPDATE": "off"},
+       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as server:
+        try:
+            yield host
+        finally:
+            if server.poll() is None:
+                server.terminate()
+                try:
+                    server.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+                    server.wait()
+
+
+@contextmanager
+def minio(directory, binary):
+    access_key, secret = secrets.token_hex(12), secrets.token_hex(24)
+    credentials = {"MINIO_ROOT_USER": access_key, "MINIO_ROOT_PASSWORD": secret}
+    endpoint = docker_minio(credentials) if binary is None else local_minio(binary, directory, credentials)
+    with endpoint as host:
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             try:
@@ -93,19 +139,6 @@ def minio(directory):
 
         aws("create-bucket")
         yield host, access_key, secret, aws
-    finally:
-        prior_error = sys.exc_info()[0] is not None
-        try:
-            cleanup = subprocess.run(
-                ["docker", "rm", "--force", name], capture_output=True, text=True, timeout=15,
-            )
-            if cleanup.returncode and "No such container" not in cleanup.stderr:
-                raise RuntimeError(cleanup.stderr.strip())
-        except (RuntimeError, subprocess.TimeoutExpired) as error:
-            message = f"could not remove disposable MinIO container {name}: {error}"
-            if not prior_error:
-                raise RuntimeError(message) from error
-            print(message, file=sys.stderr)
 
 
 @contextmanager
@@ -149,8 +182,8 @@ def drop_put(target, key, kind="data", *, commit_first=False):
         )
 
 
-def exercise(binary, directory):
-    with minio(directory) as (host, access_key, secret, aws):
+def exercise(binary, directory, minio_binary):
+    with minio(directory, minio_binary) as (host, access_key, secret, aws):
         def check(expected, operation, prefix, cursor, *args, endpoint=host):
             result = subprocess.run(
                 [str(binary), operation, prefix, str(cursor), *args],
@@ -260,6 +293,7 @@ def exercise(binary, directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--meshc", default="meshc", help="existing Mesh compiler executable")
+    parser.add_argument("--minio", type=Path, help="local MinIO executable instead of the pinned Docker image")
     args = parser.parse_args()
     check_model()
     build = ROOT / ".build" / "stream-fence"
@@ -268,7 +302,7 @@ def main():
         directory = Path(temp)
         binary = directory / "worker"
         subprocess.run([args.meshc, "build", str(HERE), "-o", str(binary)], cwd=ROOT, check=True, timeout=120)
-        exercise(binary, directory)
+        exercise(binary, directory, args.minio)
     print("PASS disposable MinIO stream fence; live R2 was not exercised")
 
 

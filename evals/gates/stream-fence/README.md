@@ -57,7 +57,7 @@ fails the step and leaves progress pending.
 
 ## Run locally
 
-Use Python 3.10+, Docker, AWS CLI v2, and an existing Bind Mesh toolchain.
+Use Python 3.10+, AWS CLI v2, and an existing Bind Mesh toolchain.
 
 ```sh
 export MESH_RT_LIB_PATH=/path/to/.build/local-mesh/libmesh_rt.a
@@ -68,8 +68,9 @@ The model explores one contested slot with the original PUT, retry, and close
 pending. Its controls show data arriving after a negative read or marker
 deletion, and a writer advancing by trusting a conflict alone.
 
-The integration gate starts a pinned MinIO container on loopback with random
-credentials and disposable data. A loopback forwarder captures a real signed
+The integration gate starts a pinned Docker image or an executable supplied
+with `--minio /path/to/minio`. Both run on loopback with random credentials
+and disposable data. A loopback forwarder captures a real signed
 Mesh PUT, drops the client connection, and submits the same request to MinIO
 at the selected point. The gate covers loader-first and retry-first commits,
 lost acknowledgements, wrong IDs and digests, mismatched body bytes, and the
