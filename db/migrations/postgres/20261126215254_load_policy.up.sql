@@ -1,4 +1,4 @@
--- Provision as the loader metadata schema owner after load_finish.
+-- Install after the load-finish migration.
 -- The registry/policy publisher inserts a complete immutable snapshot in one row.
 CREATE TABLE public.loader_raw_snapshots (
     version bigint PRIMARY KEY CHECK (version >= 0),

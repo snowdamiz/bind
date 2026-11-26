@@ -4,7 +4,7 @@
 
 ## PostgreSQL inputs
 
-The loader schema owner applies [the load policy SQL](sql/20261126215254_load_policy.sql) after the load-finish migration. This file lives with the loader. The repository migration runner scans `db/migrations/postgres`.
+The PostgreSQL migration runner applies [the load policy migration](../../db/migrations/postgres/20261126215254_load_policy.up.sql) after the load-finish migration.
 
 Each row in `loader_raw_snapshots` is an immutable published version. The greatest version is the current snapshot. Its `projects` object maps project IDs to `registry_empty` and `logs_retention_days`. The registry and retention publisher must supply the complete version in one insert. The loader pins the version and the relevant projects' retention with the unit and the shard's qualified target. A project with a populated registry requires a parser path before its unit can be pinned.
 

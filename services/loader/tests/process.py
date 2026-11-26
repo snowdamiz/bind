@@ -39,7 +39,7 @@ def configure(fixture):
             VALUES ('server01', sha256(convert_to(%s, 'UTF8')), 1, 'server', 1);
     """, (INGEST.SERVER_KEY,))
     fixture.execute((WRITE["MIGRATIONS"] / "20261126202202_load_finish.up.sql").read_text())
-    fixture.execute((LOADER / "sql/20261126215254_load_policy.sql").read_text())
+    fixture.execute((WRITE["MIGRATIONS"] / "20261126215254_load_policy.up.sql").read_text())
     fixture.execute("""
         INSERT INTO public.loader_raw_snapshots VALUES (%s, %s);
     """, (SNAPSHOT, Jsonb({"1": {"registry_empty": True, "logs_retention_days": RETENTION}})))
