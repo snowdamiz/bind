@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Run the registry cluster package and pinned Mesh Jobs on disposable PostgreSQL."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+import time
+
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[3]
+MIGRATIONS = ROOT / "db/migrations/postgres"
+MIGRATION = "20261126223552_shape_cluster_jobs"
+REGISTRY = ROOT / "db/tests/migrations/registry/verify.py"
+POSTGRES = runpy.run_path(str(REGISTRY))["POSTGRES"]
+JOBS_SOURCE = Path(os.environ.get("BIND_MESH_SOURCE", ROOT / "vendor/mesh"))
+SCRUB_FIXTURE = "alice@example.com"
+
+
+def scope(project, sql):
+    return f"SET LOCAL bind.project_id = '{project}'; {sql}"
+
+
+class Gate:
+    def __init__(self, db, binary):
+        self.db = db
+        self.binary = binary
+
+    def mesh(self, action, *, project=1, seq=1, body="", service="loader-proof",
+             role="bind_loader", fails=None):
+        env = {
+            **os.environ,
+            "BIND_CLUSTER_DATABASE_URL": self.db.url(role, "bind_test"),
+            "BIND_CLUSTER_ACTION": action,
+            "BIND_CLUSTER_PROJECT": str(project),
+            "BIND_CLUSTER_REC_SEQ": str(seq),
+            "BIND_CLUSTER_BODY": body,
+            "BIND_CLUSTER_SERVICE": service,
+        }
+        proc = subprocess.run([self.binary], env=env, capture_output=True, text=True, timeout=20)
+        if fails:
+            assert proc.returncode and fails in proc.stderr, proc
+        else:
+            assert proc.returncode == 0, proc.stderr
+        return proc.stdout.strip()
+
+    def initialize(self):
+        for role in ("bind_migrator", "bind_api", "bind_gateway", "bind_loader",
+                     "bind_load_dispatcher", "bind_worker", "bind_worker_sandbox"):
+            self.db.query(f"CREATE ROLE {role} LOGIN NOBYPASSRLS", database="postgres")
+        self.db.query("CREATE DATABASE bind_test OWNER bind_migrator", database="postgres")
+        os.environ["PATH"] = os.pathsep.join((str(self.db.bin), os.environ["PATH"]))
+        migrate = runpy.run_path(str(ROOT / "scripts/migrate"))
+        apply = migrate["migrate_postgres"]
+        pairs = migrate["postgres_pairs"]()
+        url = self.db.url("bind_migrator", "bind_test")
+        apply(url, pairs)
+        apply(url, pairs)
+        assert self.mesh("migrate-jobs", role="bind_migrator") == "migrated"
+        assert self.mesh("migrate-jobs", role="bind_migrator") == "migrated"
+        for producer in ("bind_loader", "bind_worker"):
+            subprocess.run([
+                *self.db.psql("bind_migrator", "bind_test"),
+                "-v", f"producer={producer}", "-v", "worker=bind_worker",
+                "-v", "operator=bind_migrator", "-v", "inspector=bind_migrator",
+                "-f", JOBS_SOURCE / "scripts/fixtures/jobs-role-grants.sql",
+            ], check=True, timeout=30)
+        self.db.query("""
+            INSERT INTO organizations (slug, name) VALUES ('one', 'One');
+            INSERT INTO projects (org_id, slug, name)
+                SELECT id, 'gate-' || i, 'Gate ' || i
+                FROM organizations CROSS JOIN generate_series(1, 5) AS i;
+        """)
+
+    def race(self, project, actions):
+        # Hold the project fence until every Mesh process is waiting on it.
+        psql = self.db.psql("bind_test_admin", "bind_test")
+        with subprocess.Popen(psql, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as lock:
+            lock.stdin.write(
+                f"BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('bind.registry.shape:{project}', 0));\n"
+                "\\echo LOCKED\n"
+            )
+            lock.stdin.flush()
+            for line in lock.stdout:
+                if line.strip() == "LOCKED":
+                    break
+            else:
+                raise AssertionError("fixture could not hold the project lock")
+            try:
+                with ThreadPoolExecutor(max_workers=len(actions)) as executor:
+                    futures = [executor.submit(self.mesh, action, project=project, **kwargs)
+                               for action, kwargs in actions]
+                    try:
+                        stop = time.monotonic() + 8
+                        while time.monotonic() < stop:
+                            count = self.db.query("""
+                                SELECT count(*) FROM pg_stat_activity
+                                WHERE wait_event = 'advisory' AND query LIKE 'SELECT pg_advisory_xact_lock%'
+                            """)
+                            if int(count) == len(actions):
+                                break
+                            if any(future.done() for future in futures):
+                                raise AssertionError("a concurrent Mesh call bypassed the project fence")
+                            time.sleep(0.01)
+                        else:
+                            raise AssertionError("concurrent Mesh calls did not reach PostgreSQL")
+                    finally:
+                        lock.stdin.write("COMMIT;\n\\q\n")
+                        lock.stdin.flush()
+                    assert lock.wait(timeout=5) == 0
+                    return [future.result() for future in futures]
+            finally:
+                if lock.poll() is None:
+                    lock.kill()
+
+    def job_count(self, project):
+        return self.db.query(
+            f"SELECT count(*) FROM mesh_jobs.jobs WHERE namespace = 'bind-project-{project}'")
+
+    def record_threshold_and_replay(self):
+        def body(n, status="failed"):
+            return f"dispatch task {n} {status} contact={SCRUB_FIXTURE}"
+
+        first = self.mesh("record", seq=1, body=body(42))
+        assert first == "drain-v1:1"
+        initial_time = json.loads(self.db.query(
+            "SELECT to_json(first_seen_at) FROM registry_shape_clusters WHERE project_id = 1"))
+        for seq in range(2, 5):
+            assert self.mesh("record", seq=seq, body=body(seq, "queued")) == first
+        assert self.job_count(1) == "0"
+        actions = [("record", {"seq": seq, "body": body(seq)}) for seq in (5, 5, 6, 7)]
+        assert self.race(1, actions) == [first] * len(actions)
+        for seq in range(8, 27):
+            assert self.mesh("record", seq=seq, body=body(seq)) == first
+
+        row = self.db.query("""
+            SELECT row_to_json(c) FROM registry_shape_clusters c WHERE project_id = 1
+        """)
+        cluster = json.loads(row)
+        assert cluster["record_count"] == 26 and len(cluster["samples"]) == 20, cluster
+        assert SCRUB_FIXTURE not in row and "email" in cluster["samples"][0], row
+        assert cluster["first_seen_at"] == initial_time
+        assert cluster["last_seen_at"] > cluster["first_seen_at"]
+        assert cluster["pattern"]["template"] == "dispatch task <*> <*> contact=<email>", cluster
+        assert self.db.query("SELECT count(*) FROM registry_shape_observations WHERE project_id = 1") == "26"
+        assert self.job_count(1) == "1"
+        assert self.db.query("""
+            SELECT worker, queue, version, timeout_ms, max_attempts, args->>'service_name',
+                args->>'signature' FROM mesh_jobs.jobs WHERE namespace = 'bind-project-1'
+        """) == f"structure.new-shape|structure|1|150000|4|loader-proof|{first}"
+        assert self.db.query("""
+            SELECT count(*) FROM mesh_jobs.receipts WHERE namespace = 'bind-project-1'
+        """) == "1"
+        assert self.mesh("record", seq=3, body="record replay from a restarted process") == first
+        self.mesh("record", seq=3, body=body(3), service="other", fails="replay changed service")
+        assert self.mesh("due") == "0"
+        cold = self.race(1, [
+            ("record", {"seq": 28, "service": "cold", "body": body(1)}),
+            ("record", {"seq": 29, "service": "cold", "body": body(1, "queued")}),
+        ])
+        assert cold[0] == cold[1] and cold[0] != first, cold
+        assert self.db.query("""
+            SELECT record_count FROM registry_shape_clusters WHERE project_id = 1 AND service = 'cold'
+        """) == "2"
+        print("PASS same Drain cluster across fresh workers, threshold race, replay and 20 scrubbed samples", flush=True)
+
+    def timed_threshold_and_isolation(self):
+        one = self.mesh("record", project=2, seq=1, body="dispatch task 42 failed")
+        assert one == "drain-v1:1"
+        assert self.mesh("record", project=2, seq=18446744073709551615, body="dispatch task 7 queued") == one
+        assert self.mesh("record", project=2, seq=27, body="received signal") == "drain-v1:27"
+        assert self.mesh("due", project=2) == "0"
+        self.db.query("""
+            UPDATE registry_shape_clusters SET first_seen_at = statement_timestamp() - interval '56 seconds'
+            WHERE project_id = 2 AND signature = 'drain-v1:1';
+            UPDATE registry_shape_clusters SET first_seen_at = statement_timestamp() - interval '1 day'
+            WHERE project_id = 2 AND signature = 'drain-v1:27';
+        """)
+        assert self.mesh("due", project=2) == "0"
+        time.sleep(4.1)
+        assert sorted(self.race(2, [("due", {}), ("due", {"role": "bind_worker"})])) == ["0", "1"]
+        assert self.job_count(2) == "1"
+        assert self.db.query("SELECT args->>'project_id', args->>'signature' FROM mesh_jobs.jobs "
+                             "WHERE namespace = 'bind-project-2'") == "2|drain-v1:1"
+        replay = "SELECT count(*) FROM registry_shape_observations"
+        rows = "SELECT count(*) FROM registry_shape_clusters"
+        assert self.db.query(scope(2, replay), "bind_loader") == "3"
+        assert self.db.query(scope(2, rows), "bind_worker") == "2"
+        assert self.db.query(replay, "bind_loader") == "0"
+        assert self.db.query(rows, "bind_worker") == "0"
+        self.db.query(scope(2, """
+            INSERT INTO registry_shape_observations VALUES (1, 90, 'loader-proof', 'drain-v1:1')
+        """), "bind_loader", error="42501")
+        assert self.db.query(scope(2, """
+            UPDATE registry_shape_clusters SET enqueued_at = NULL WHERE project_id = 1 RETURNING signature
+        """), "bind_loader") == ""
+        assert self.job_count(1) == "1"
+        print("PASS two persisted records age into eligibility, one-off stays unqueued, service RLS isolates tenants",
+              flush=True)
+
+    def failure_and_pruning(self):
+        args = {"project": 3, "body": "receive delivery message 42"}
+        for seq in range(1, 5):
+            assert self.mesh("record", seq=seq, **args) == "drain-v1:1"
+        self.db.query("""
+            CREATE FUNCTION fail_shape_job_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION 'injected cluster job commit failure';
+            END;
+            $$;
+            CREATE CONSTRAINT TRIGGER fail_shape_job_commit AFTER INSERT ON mesh_jobs.jobs
+                DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.namespace = 'bind-project-3')
+                EXECUTE FUNCTION fail_shape_job_commit();
+        """)
+        self.mesh("record", seq=5, **args, fails="injected cluster job commit failure")
+        assert self.db.query("""
+            SELECT record_count, jsonb_array_length(samples), enqueued_at IS NULL
+            FROM registry_shape_clusters WHERE project_id = 3
+        """) == "4|4|t"
+        assert self.db.query("SELECT count(*) FROM registry_shape_observations WHERE project_id = 3") == "4"
+        assert self.job_count(3) == "0"
+        assert self.db.query("SELECT count(*) FROM mesh_jobs.receipts "
+                             "WHERE namespace = 'bind-project-3'") == "0"
+        self.db.query("DROP TRIGGER fail_shape_job_commit ON mesh_jobs.jobs; DROP FUNCTION fail_shape_job_commit()")
+        assert self.mesh("record", seq=5, **args) == "drain-v1:1"
+        assert self.job_count(3) == "1"
+        self.db.query("DELETE FROM mesh_jobs.jobs WHERE namespace = 'bind-project-3'; "
+                      "DELETE FROM mesh_jobs.receipts WHERE namespace = 'bind-project-3'")
+        assert self.mesh("record", seq=5, **args) == "drain-v1:1"
+        assert self.mesh("record", seq=6, **args) == "drain-v1:1"
+        assert self.mesh("due", project=3) == "0" and self.job_count(3) == "0"
+        print("PASS commit failure rolls back observation, admission and Jobs receipt; retry and prune remain idempotent",
+              flush=True)
+
+    def caps(self):
+        self.db.query("""
+            INSERT INTO registry_shape_clusters (project_id, service, signature, pattern, record_count, enqueued_at)
+            SELECT 4, 'quota-history', i::text, '{}'::jsonb, 5, statement_timestamp()
+            FROM generate_series(1, 59) AS i
+            UNION ALL
+            SELECT 5, 'quota-history', i::text, '{}'::jsonb, 5, statement_timestamp() - interval '2 hours'
+            FROM generate_series(1, 499) AS i;
+        """)
+        body = "receive delivery message 42"
+        for project in (4, 5):
+            for seq in range(1, 9):
+                service = "one" if seq <= 4 else "two"
+                self.mesh("record", project=project, seq=seq, body=body, service=service)
+            self.race(project, [
+                ("record", {"seq": 9, "body": body, "service": "one"}),
+                ("record", {"seq": 10, "body": body, "service": "two"}),
+            ])
+            assert self.job_count(project) == "1"
+            assert self.mesh("due", project=project) == "0"
+            assert self.db.query(f"""
+                SELECT count(*) FROM registry_shape_clusters
+                WHERE project_id = {project} AND enqueued_at IS NOT NULL
+            """) == ("60" if project == 4 else "500")
+            age = "2 hours" if project == 4 else "25 hours"
+            self.db.query(f"""
+                UPDATE registry_shape_clusters SET enqueued_at = statement_timestamp() - interval '{age}'
+                WHERE project_id = {project} AND service = 'quota-history'
+            """)
+            assert self.mesh("due", project=project) == "1"
+            assert self.job_count(project) == "2"
+        print("PASS concurrent services share hourly and daily caps and can admit after the windows roll", flush=True)
+
+    def rollback_migration(self):
+        owner = self.db.psql("bind_migrator", "bind_test")
+        cluster_count = self.db.query("SELECT count(*) FROM registry_shape_clusters")
+        for direction in ("down", "up"):
+            subprocess.run([*owner, "-1", "-f", MIGRATIONS / f"{MIGRATION}.{direction}.sql"],
+                           check=True, timeout=30)
+        assert self.db.query("SELECT to_regclass('public.registry_shape_observations') IS NOT NULL") == "t"
+        assert self.db.query("SELECT count(*) FROM registry_shape_clusters") == cluster_count
+        print("PASS paired cluster migration rolls back and reapplies", flush=True)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="bind-shape-clusters-") as tmp:
+        binary = Path(tmp) / "cluster-gate"
+        subprocess.run([os.environ.get("MESHC_BIN", "meshc"), "build", HERE / "driver", "--output", binary],
+                       check=True, timeout=120)
+        with POSTGRES(tmp) as postgres:
+            print(postgres.run("postgres", "--version").strip(), flush=True)
+            gate = Gate(postgres, binary)
+            gate.initialize()
+            gate.record_threshold_and_replay()
+            gate.timed_threshold_and_isolation()
+            gate.failure_and_pruning()
+            gate.caps()
+            gate.rollback_migration()

@@ -24,7 +24,8 @@ def verify(db):
 
     os.environ["PATH"] = os.pathsep.join((str(db.bin), os.environ["PATH"]))
     migrate = runpy.run_path(str(ROOT / "scripts/migrate"))
-    pairs = migrate["postgres_pairs"]()
+    # This gate rolls back the base registry in isolation. Dependent migrations have their own gates.
+    pairs = [pair for pair in migrate["postgres_pairs"]() if pair[0].filename <= f"{REGISTRY}.up.sql"]
     url = db.url("bind_migrator", "bind_test")
     migrate["migrate_postgres"](url, pairs)
     migrate["migrate_postgres"](url, pairs)
