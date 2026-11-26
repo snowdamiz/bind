@@ -1,4 +1,4 @@
-import { createSignal, createUniqueId, For } from "solid-js";
+import { createMemo, createSignal, createUniqueId, For } from "solid-js";
 import { useLocation } from "@solidjs/router";
 import checkIcon from "lucide-static/icons/check.svg?raw";
 import chevronsIcon from "lucide-static/icons/chevrons-up-down.svg?raw";
@@ -18,9 +18,7 @@ export function ProjectSwitcher(props: { session: Session; current: Project | un
   const items = () => (panel ? Array.from(panel.querySelectorAll<HTMLAnchorElement>(ITEM_SELECTOR)) : []);
 
   function onToggle(event: ToggleEvent) {
-    const isOpen = event.newState === "open";
-    setOpen(isOpen);
-    if (isOpen) (panel?.querySelector<HTMLAnchorElement>(`${ITEM_SELECTOR}[aria-current]`) ?? items()[0])?.focus();
+    setOpen(event.newState === "open");
   }
 
   function onKeyDown(event: KeyboardEvent) {
@@ -35,6 +33,11 @@ export function ProjectSwitcher(props: { session: Session; current: Project | un
 
   const isCurrent = (project: Project) =>
     props.current?.org.slug === project.org.slug && props.current.slug === project.slug;
+
+  const firstFocus = createMemo(() => {
+    const projects = props.session.orgs.flatMap((org) => org.projects);
+    return projects.find(isCurrent) ?? projects[0];
+  });
 
   return (
     <div class={styles.switcher}>
@@ -79,6 +82,7 @@ export function ProjectSwitcher(props: { session: Session; current: Project | un
                           class={styles.item}
                           href={switchProjectPath(location.pathname, project)}
                           aria-current={isCurrent(project) ? "true" : undefined}
+                          autofocus={project === firstFocus()}
                           onClick={() => panel?.hidePopover()}
                         >
                           <span class={styles.itemName}>{project.name}</span>
