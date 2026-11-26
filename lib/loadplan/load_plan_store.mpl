@@ -200,7 +200,9 @@ pub fn pin_claimed_raw_unit(conn :: borrow PgConn,
   pin_by_ordinal(conn, lease.shard_id, Map.get(List.head(rows), "first_ordinal"))
 end
 
-pub fn unit_manifest_prepared(conn :: borrow PgConn, lease :: LoaderLease, first :: Int) -> Bool!String do
+pub fn unit_manifest_prepared(conn :: borrow PgConn,
+  lease :: LoaderLease,
+  first :: Int) -> Bool!String do
   let rows = Pg.query(conn,
     "SELECT (drop_counts IS NOT NULL)::text AS prepared FROM public.loader_units "
       <> "WHERE shard_id = $1::integer AND first_ordinal = $2::bigint AND settled_at IS NULL",

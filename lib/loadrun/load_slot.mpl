@@ -16,7 +16,8 @@ fn get_claimed_segment(store :: ObjectStore,
   let declared = Map.get(response.headers, "x-amz-meta-bind-sha256")
   let write_id = Map.get(response.headers, "x-amz-meta-write-id")
   if Map.get(response.headers, "x-amz-meta-bind-slot") != "data"
-    || write_id == "" || String.length(write_id) > 128
+    || write_id == ""
+    || String.length(write_id) > 128
     || uri_encode(write_id, false) != write_id
     || declared != Crypto.sha256_hex(response.body_bytes) do
     return Err("claimed slot has invalid data metadata or SHA-256")
@@ -39,11 +40,12 @@ fn claim_segment_input(store :: ObjectStore,
 end
 
 fn needs_quarantine(segment :: DecodedSegment) -> Bool do
-  List.any(segment.batches, fn batch ->
-    List.any(batch.records, fn record -> case record.disposition do
-      BadRecord(_, _) -> true
-      _ -> false
-    end end) end)
+  List.any(segment.batches,
+    fn batch -> List.any(batch.records,
+      fn record -> case record.disposition do
+        BadRecord(_, _) -> true
+        _ -> false
+      end end) end)
 end
 
 fn collect_claimed_slots(conn :: borrow PgConn,
@@ -79,8 +81,15 @@ fn collect_claimed_slots(conn :: borrow PgConn,
       if count + segment.decoded.rows > 100000 do
         return Ok(List.reverse(collected))
       end
-      collect_claimed_slots(conn, store, secret, lease, ttl_ms, rest, deadline_ns,
-        count + segment.decoded.rows, [segment] ++ collected)
+      collect_claimed_slots(conn,
+        store,
+        secret,
+        lease,
+        ttl_ms,
+        rest,
+        deadline_ns,
+        count + segment.decoded.rows,
+        [segment] ++ collected)
   end
 end
 
@@ -90,7 +99,15 @@ pub fn read_unpinned_slots(conn :: borrow PgConn,
   lease :: LoaderLease,
   ttl_ms :: Int,
   claims :: List<SegmentClaim>) -> List<SegmentInput>!String do
-  collect_claimed_slots(conn, store, secret, lease, ttl_ms, claims, Monotonic.now_nanos() + 2000000000, 0, [])
+  collect_claimed_slots(conn,
+    store,
+    secret,
+    lease,
+    ttl_ms,
+    claims,
+    Monotonic.now_nanos() + 2000000000,
+    0,
+    [])
 end
 
 pub fn read_pinned_slots(conn :: borrow PgConn,
@@ -101,13 +118,15 @@ pub fn read_pinned_slots(conn :: borrow PgConn,
   members :: List<PinnedSegment>) -> List<SegmentInput>!String do
   let segments = for member in members do
     renew_lease(conn, lease, ttl_ms)?
-    claim_segment_input(store, secret, SegmentClaim {
-      shard_id: member.shard_id,
-      gateway_id: member.gateway_id,
-      boot_id: member.boot_id,
-      segment_no: member.segment_no,
-      ordinal: member.ordinal
-    })?
+    claim_segment_input(store,
+      secret,
+      SegmentClaim {
+        shard_id: member.shard_id,
+        gateway_id: member.gateway_id,
+        boot_id: member.boot_id,
+        segment_no: member.segment_no,
+        ordinal: member.ordinal
+      })?
   end
   Ok(segments)
 end

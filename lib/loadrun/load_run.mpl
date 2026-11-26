@@ -1,7 +1,13 @@
 from LoadFinish import finish_unit
 from LoadMeta import LoaderLease, pending_segments, renew_lease
 from LoadPlan import SelectedUnit, UnitInputs, UnitPin, WriteTarget, bind_inputs, plan_unit
-from LoadPlanStore import active_unit, pin_claimed_raw_unit, prepare_unit, select_batches, unit_manifest_prepared
+from LoadPlanStore import (
+  active_unit,
+  pin_claimed_raw_unit,
+  prepare_unit,
+  select_batches,
+  unit_manifest_prepared
+)
 from LoadSlot import read_pinned_slots, read_unpinned_slots
 from ObjectStore import ObjectStore
 from RawLog import project_raw_log
@@ -30,7 +36,10 @@ end
 
 fn unit_target(pin :: UnitPin) -> WriteTarget!String do
   case pin.target_incarnation do
-    Some(incarnation) -> Ok(WriteTarget { first_ordinal: pin.first_ordinal, incarnation: incarnation })
+    Some(incarnation) -> Ok(WriteTarget {
+      first_ordinal: pin.first_ordinal,
+      incarnation: incarnation
+    })
     None -> Err("active load unit has no pinned target")
   end
 end
@@ -39,17 +48,19 @@ fn prepare_selected_unit(conn :: borrow PgConn,
   lease :: LoaderLease,
   target :: WriteTarget,
   selected :: SelectedUnit) -> Unit!String do
-  Pg.transaction(conn, fn(tx :: borrow PgConn) do
-    let deleted = locked_deleted_projects(tx, selected.pin)?
-    let plan = plan_unit(selected, fn(_snapshot, _ordinal, _index, record :: RawRecord) do
-      if Set.contains(deleted, record.project_id) do
-        Ok(DeletedRecord)
-      else
-        project_raw_log(record)
-      end
-    end)?
-    prepare_unit(tx, lease, target, plan)
-  end)
+  Pg.transaction(conn,
+    fn(tx :: borrow PgConn) do
+      let deleted = locked_deleted_projects(tx, selected.pin)?
+      let plan = plan_unit(selected,
+        fn(_snapshot, _ordinal, _index, record :: RawRecord) do
+          if Set.contains(deleted, record.project_id) do
+            Ok(DeletedRecord)
+          else
+            project_raw_log(record)
+          end
+        end)?
+      prepare_unit(tx, lease, target, plan)
+    end)
 end
 
 fn request_loaded_unit(conn :: borrow PgConn, lease :: LoaderLease) -> Bool!String do
@@ -66,16 +77,20 @@ fn finish_marked_unit(conn :: borrow PgConn,
   lease :: LoaderLease,
   target :: WriteTarget,
   inputs :: UnitInputs) -> Unit!String do
-  Pg.transaction(conn, fn(tx :: borrow PgConn) do
-    # Keep the qualification and lease locks through the first ledger charge.
-    if !request_loaded_unit(tx, lease)? do
-      return Ok(())
-    end
-    let deleted = locked_deleted_projects(tx, inputs.pin)?
-    let _ = finish_unit(tx, lease, target, inputs,
-      fn(_ordinal, _index, record :: RawRecord) -> Ok(Set.contains(deleted, record.project_id)) end)?
-    Ok(())
-  end)
+  Pg.transaction(conn,
+    fn(tx :: borrow PgConn) do # Keep the qualification and lease locks through the first ledger charge.
+      if !request_loaded_unit(tx, lease)? do
+        return Ok(())
+      end
+      let deleted = locked_deleted_projects(tx, inputs.pin)?
+      let _ = finish_unit(tx,
+        lease,
+        target,
+        inputs,
+        fn(_ordinal, _index, record :: RawRecord) -> Ok(Set.contains(deleted,
+          record.project_id)) end)?
+      Ok(())
+    end)
 end
 
 fn prepare_pinned_inputs(conn :: borrow PgConn,

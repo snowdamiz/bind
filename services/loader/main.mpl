@@ -61,8 +61,12 @@ fn run(database_url :: String,
     if !tls && (credential_dir != "" || !String.starts_with(host, "127.0.0.1:")) do
       return Err("object-store discovery requires TLS outside loopback fixtures")
     end
-    let access = loader_credential(credential_dir, "r2_segments_access_key_id", "BIND_OBJECT_STORE_ACCESS_KEY")
-    let secret = loader_credential(credential_dir, "r2_segments_secret_access_key", "BIND_OBJECT_STORE_SECRET_KEY")
+    let access = loader_credential(credential_dir,
+      "r2_segments_access_key_id",
+      "BIND_OBJECT_STORE_ACCESS_KEY")
+    let secret = loader_credential(credential_dir,
+      "r2_segments_secret_access_key",
+      "BIND_OBJECT_STORE_SECRET_KEY")
     if access == "" || secret == "" do
       return Err("object-store discovery requires its access and signing credentials")
     end
@@ -96,11 +100,18 @@ end
 
 fn main() do
   let credential_dir = Env.get("CREDENTIALS_DIRECTORY", "")
-  let database_url = loader_credential(credential_dir, "loader_database_url", "BIND_LOADER_DATABASE_URL")
-  let registration_url = loader_credential(credential_dir, "stream_register_database_url",
+  let database_url = loader_credential(credential_dir,
+    "loader_database_url",
+    "BIND_LOADER_DATABASE_URL")
+  let registration_url = loader_credential(credential_dir,
+    "stream_register_database_url",
     "BIND_STREAM_REGISTER_DATABASE_URL")
-  let token = loader_credential(credential_dir, "stream_register_token", "BIND_STREAM_REGISTER_TOKEN")
-  if database_url == "" && registration_url == "" && token == ""
+  let token = loader_credential(credential_dir,
+    "stream_register_token",
+    "BIND_STREAM_REGISTER_TOKEN")
+  if database_url == ""
+    && registration_url == ""
+    && token == ""
     && Env.get("BIND_LOADER_REQUEST_WRITES", "false") == "false" do
     serve_health("loader", 8083)
   else
