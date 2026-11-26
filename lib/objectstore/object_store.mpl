@@ -1,6 +1,11 @@
 from SigV4 import (
-  QueryParameter, SignedRequest, SigningHeader, SigningScope,
-  sign_request, sign_request_with_headers, uri_encode
+  QueryParameter,
+  SignedRequest,
+  SigningHeader,
+  SigningScope,
+  sign_request,
+  sign_request_with_headers,
+  uri_encode
 )
 from Listing import ListPage, parse_list_page
 
@@ -129,7 +134,8 @@ fn valid_metadata(headers :: List<SigningHeader>, names :: List<String>) -> Bool
         && header.name != "x-amz-meta-"
         && header.name == String.to_lower(header.name)
         && uri_encode(header.name, false) == header.name
-        && header.value != "" && uri_encode(header.value, false) == header.value
+        && header.value != ""
+        && uri_encode(header.value, false) == header.value
         && !List.contains(names, header.name)
         && valid_metadata(rest, List.append(names, header.name))
   end
@@ -160,13 +166,19 @@ pub fn put_object_conditionally(store :: ObjectStore,
   let headers = [conditional] ++ metadata
   let path = object_path(store, key)?
   let signed = sign_request_with_headers(store.scope,
-    signing_key, "PUT", path, [], body, amz_timestamp(), headers)?
+    signing_key,
+    "PUT",
+    path,
+    [],
+    body,
+    amz_timestamp(),
+    headers)?
   let request = Http.build(:put, "#{store.origin}#{signed.target}")
     |> request_headers(store.scope.host, signed, 65536)
     |> Http.body_bytes(body)
-  let request = List.reduce(headers, request, fn handle, header ->
-    Http.header(handle, header.name, header.value)
-  end)
+  let request = List.reduce(headers,
+    request,
+    fn handle, header -> Http.header(handle, header.name, header.value) end)
   case Http.send_with(store.client, request) do
     Ok(response) ->
       case response.status do
@@ -184,7 +196,13 @@ fn read_if_present(store :: ObjectStore,
   method :: String,
   response_limit :: Int) -> Result<Option<HttpResponse>, String> do
   let path = object_path(store, key)?
-  let signed = sign_request(store.scope, signing_key, method, path, [], Bytes.empty(), amz_timestamp())?
+  let signed = sign_request(store.scope,
+    signing_key,
+    method,
+    path,
+    [],
+    Bytes.empty(),
+    amz_timestamp())?
   let request = if method == "HEAD" do
     Http.build(:head, "#{store.origin}#{signed.target}")
   else

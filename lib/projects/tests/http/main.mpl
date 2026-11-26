@@ -6,16 +6,17 @@ fn session(pool :: PoolHandle, request :: Request) -> Response do
   case read_session_cookie(Request.header(request, "Cookie")) do
     None -> HTTP.response(401, "{}")
     Some(token) ->
-      let result = Repo.transaction(pool, fn(conn :: borrow PgConn) do
-        let found = authenticate_session(conn, token)?
-        let session = Option.ok_or(found, "authentication_required")?
-        let orgs = list_session_orgs(conn, session)?
-        Ok(json {
-          user: json { id: session.user_id, name: None, email: "fixture@example.test" },
-          orgs: orgs,
-          csrf_token: session.csrf_token
-        })
-      end)
+      let result = Repo.transaction(pool,
+        fn(conn :: borrow PgConn) do
+          let found = authenticate_session(conn, token)?
+          let session = Option.ok_or(found, "authentication_required")?
+          let orgs = list_session_orgs(conn, session)?
+          Ok(json {
+            user: json { id: session.user_id, name: None, email: "fixture@example.test" },
+            orgs: orgs,
+            csrf_token: session.csrf_token
+          })
+        end)
       case result do
         Ok(body) -> HTTP.response(200, Json.encode(body))
         Err("authentication_required") -> HTTP.response(401, "{}")
@@ -27,7 +28,9 @@ fn session(pool :: PoolHandle, request :: Request) -> Response do
 end
 
 fn no_store(_request :: Request, status :: Int, body :: String) -> Response do
-  HTTP.response_with_headers(status, body, %{"Cache-Control" => "no-store", "Referrer-Policy" => "no-referrer"})
+  HTTP.response_with_headers(status,
+    body,
+    %{"Cache-Control" => "no-store", "Referrer-Policy" => "no-referrer"})
 end
 
 fn main() do

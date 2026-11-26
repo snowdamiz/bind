@@ -10,7 +10,7 @@ end
 
 fn secure_random(size :: Int) -> Bytes!String do
   case Crypto.random_bytes(size) do
-    Ok(value) -> Ok(value)
+    Ok(value)
     Err(_) -> Err("key_entropy_unavailable")
   end
 end
@@ -45,7 +45,11 @@ fn encode_secret(bytes :: List<Int>, remaining :: Int, suffix :: String) -> Stri
 end
 
 pub fn mint_ingest_key(key_type :: String) -> IngestKeyMaterial!String do
-  let prefix = if key_type == "public" do "bpk_" else "bsk_" end
+  let prefix = if key_type == "public" do
+    "bpk_"
+  else
+    "bsk_"
+  end
   let id = random_id("")?
   let bytes = secure_random(32)?
   # Forty-three base62 digits cover the full 256-bit range, including leading zeroes.

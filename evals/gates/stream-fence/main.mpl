@@ -1,7 +1,22 @@
 from Listing import ListPage
-from ObjectStore import ObjectStore, close_store, get_object_if_present, head_object_if_present, list_objects, open_store
+from ObjectStore import (
+  ObjectStore,
+  close_store,
+  get_object_if_present,
+  head_object_if_present,
+  list_objects,
+  open_store
+)
 from SigV4 import signing_key
-from StreamFence import AppendOutcome, CloseOutcome, Retirement, append_next, close_next, retire_settled_slot, slot_key
+from StreamFence import (
+  AppendOutcome,
+  CloseOutcome,
+  Retirement,
+  append_next,
+  close_next,
+  retire_settled_slot,
+  slot_key
+)
 
 fn command(store :: ObjectStore,
   key :: borrow SecretBytes,
@@ -55,8 +70,11 @@ fn run() -> Result<String, String> do
         Some(index) -> index
         None -> return Err("invalid gate cursor")
       end
-      let store = open_store(Env.get("BIND_FENCE_HOST", ""), "bind-stream-fence", "us-east-1",
-        Env.get("BIND_FENCE_ACCESS_KEY", ""), false)?
+      let store = open_store(Env.get("BIND_FENCE_HOST", ""),
+        "bind-stream-fence",
+        "us-east-1",
+        Env.get("BIND_FENCE_ACCESS_KEY", ""),
+        false)?
       let secret = case signing_key(Env.get("BIND_FENCE_SECRET", "")) do
         Ok(secret) -> secret
         Err(_) -> return Err("failed to initialize signing key")

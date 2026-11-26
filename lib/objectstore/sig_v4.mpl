@@ -124,13 +124,15 @@ pub fn sign_request_with_headers(scope :: SigningScope,
   let query = canonical_query(parameters)
   let payload_hash = Crypto.sha256_hex(payload)
   let headers = List.concat([
-    SigningHeader { name: "host", value: scope.host },
-    SigningHeader { name: "x-amz-content-sha256", value: payload_hash },
-    SigningHeader { name: "x-amz-date", value: timestamp }
-  ], extra_headers)
+      SigningHeader { name: "host", value: scope.host },
+      SigningHeader { name: "x-amz-content-sha256", value: payload_hash },
+      SigningHeader { name: "x-amz-date", value: timestamp }
+    ],
+    extra_headers)
   let sorted = List.sort(headers, fn left, right -> compare_text(left.name, right.name) end)
   let signed_headers = String.join(List.map(sorted, fn header -> header.name end), ";")
-  let headers = String.join(List.map(sorted, fn header -> "#{header.name}:#{header.value}\n" end), "")
+  let headers = String.join(List.map(sorted, fn header -> "#{header.name}:#{header.value}\n" end),
+    "")
   let canonical = "#{method}\n#{uri}\n#{query}\n#{headers}\n#{signed_headers}\n#{payload_hash}"
   let credential_scope = "#{date}/#{scope.region}/s3/aws4_request"
   let canonical_hash = Crypto.sha256_hex(Bytes.from_utf8(canonical))

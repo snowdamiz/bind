@@ -1,7 +1,12 @@
 from Listing import ListPage
 from ObjectStore import (
-  ConditionalPut, ObjectStore, WriteCondition, get_object_if_present,
-  head_object_if_present, list_objects, put_object_conditionally
+  ConditionalPut,
+  ObjectStore,
+  WriteCondition,
+  get_object_if_present,
+  head_object_if_present,
+  list_objects,
+  put_object_conditionally
 )
 from SigV4 import SigningHeader, uri_encode
 
@@ -107,7 +112,12 @@ pub fn append_next(store :: ObjectStore,
   let key = slot_key(prefix, index)?
   let digest = Crypto.sha256_hex(body)
   let metadata = signed_metadata("data", write_id, digest)
-  case put_object_conditionally(store, signing_key, key, body, WriteCondition.CreateOnly, metadata)? do
+  case put_object_conditionally(store,
+    signing_key,
+    key,
+    body,
+    WriteCondition.CreateOnly,
+    metadata)? do
     ConditionalPut.Stored -> Ok(AppendOutcome.Appended(index))
     ConditionalPut.PreconditionFailed ->
       case get_object_if_present(store, signing_key, key, Bytes.length(body) + 65536)? do
@@ -138,7 +148,12 @@ pub fn close_next(store :: ObjectStore,
   let key = slot_key(prefix, next_index(last_settled)?)?
   let body = Bytes.empty()
   let metadata = signed_metadata("closed", write_id, Crypto.sha256_hex(body))
-  let outcome = put_object_conditionally(store, signing_key, key, body, WriteCondition.CreateOnly, metadata)?
+  let outcome = put_object_conditionally(store,
+    signing_key,
+    key,
+    body,
+    WriteCondition.CreateOnly,
+    metadata)?
   case outcome do
     ConditionalPut.Stored -> ()
     ConditionalPut.PreconditionFailed ->
