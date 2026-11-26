@@ -192,12 +192,47 @@ pub fn retire_settled_slot(store :: ObjectStore,
       if actual.kind != "data" do
         return Ok(Retirement.MarkerRetained)
       end
-      let body = Bytes.empty()
-      let metadata = signed_metadata("retired", actual.write_id, Crypto.sha256_hex(body))
-      let condition = WriteCondition.MatchETag(required_header(response, "etag")?)
-      case put_object_conditionally(store, signing_key, key, body, condition, metadata)? do
-        ConditionalPut.Stored -> Ok(Retirement.PayloadRetired)
-        ConditionalPut.PreconditionFailed -> Err("settled slot changed during retirement")
-      end
+      replace_payload(store, signing_key, key, actual, required_header(response, "etag")?)
   end
+end
+
+fn replace_payload(store :: ObjectStore,
+  signing_key :: borrow SecretBytes,
+  key :: String,
+  actual :: SlotMetadata,
+  etag :: String) -> Result<Retirement, String> do
+  let body = Bytes.empty()
+  let metadata = signed_metadata("retired", actual.write_id, Crypto.sha256_hex(body))
+  case put_object_conditionally(store,
+    signing_key,
+    key,
+    body,
+    WriteCondition.MatchETag(etag),
+    metadata)? do
+    ConditionalPut.Stored -> Ok(Retirement.PayloadRetired)
+    ConditionalPut.PreconditionFailed -> Err("settled slot changed during retirement")
+  end
+end
+
+## The caller verified this GET against the pinned digest before admission.
+## Only its ETag can authorize the replacement.
+pub fn retire_verified_settled_slot(store :: ObjectStore,
+  signing_key :: borrow SecretBytes,
+  prefix :: String,
+  index :: Int,
+  expected_response :: HttpResponse) -> Result<Retirement, String> do
+  if index < 1
+    || expected_response.status != 200
+    || Bytes.length(expected_response.body_bytes) == 0 do
+    return Err("retirement requires a successful data GET")
+  end
+  let actual = slot_metadata(expected_response)?
+  if actual.kind != "data" || actual.digest != Crypto.sha256_hex(expected_response.body_bytes) do
+    return Err("retirement GET does not match its data identity")
+  end
+  replace_payload(store,
+    signing_key,
+    slot_key(prefix, index)?,
+    actual,
+    required_header(expected_response, "etag")?)
 end
