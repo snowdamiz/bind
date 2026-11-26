@@ -1,0 +1,371 @@
+{
+  "repo_id": "github.com/bind/shop-node",
+  "commit_sha": "9f3c2ab14e7809d2c5a6b8f0123456789abcdef0",
+  "service": "shop-node",
+  "callsites": [
+    {
+      "site_id": "1001",
+      "path": "src/orders/checkout.ts",
+      "line": 142,
+      "end_line": 142,
+      "column": 5,
+      "symbol": "CheckoutService.completeCheckout",
+      "language": "ts",
+      "logger": "@bind/node.info",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 9,
+      "kind": "args",
+      "skeleton": [
+        { "lit": "order " },
+        { "hole": 0 },
+        { "lit": " paid " },
+        { "hole": 1 },
+        { "lit": " in " },
+        { "hole": 2 },
+        { "lit": "ms" }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "order.id",
+          "name_hint": "order_id",
+          "type_hint": "string",
+          "class_hint": "word",
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 1,
+          "expr": "cents",
+          "name_hint": "amount_cents",
+          "type_hint": "int",
+          "class_hint": "int",
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 2,
+          "expr": "ms",
+          "name_hint": "duration_ms",
+          "type_hint": "int",
+          "class_hint": "int",
+          "origin": "interpolation",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "full",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "1002",
+      "path": "src/orders/checkout.ts",
+      "line": 88,
+      "end_line": 91,
+      "column": 5,
+      "symbol": "CheckoutService.startCheckout",
+      "language": "ts",
+      "logger": "pino.info",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 9,
+      "kind": "object",
+      "skeleton": [
+        { "lit": "checkout started for " },
+        { "hole": 0 },
+        { "lit": " total=" },
+        { "hole": 1 }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "user.id",
+          "name_hint": "user_id",
+          "type_hint": "string",
+          "class_hint": "word",
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 1,
+          "expr": "amountUsd",
+          "name_hint": "amount_usd",
+          "type_hint": "float",
+          "class_hint": "float",
+          "origin": "interpolation",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [
+        { "key": "orderId", "expr": "order.id", "type_hint": "string" },
+        { "key": "currency", "expr": "order.currency", "type_hint": "string" }
+      ],
+      "completeness": "full",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "1003",
+      "path": "src/payments/stripe.ts",
+      "line": 205,
+      "end_line": 205,
+      "column": 7,
+      "symbol": "StripeClient.capture",
+      "language": "ts",
+      "logger": "winston.error",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 17,
+      "kind": "text",
+      "skeleton": [
+        { "lit": "payment capture failed for " },
+        { "hole": 0 },
+        { "lit": ": " },
+        { "hole": 1 }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "order.id",
+          "name_hint": "order_id",
+          "type_hint": "string",
+          "class_hint": "word",
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 1,
+          "expr": "err.message",
+          "name_hint": "error_message",
+          "type_hint": "string",
+          "class_hint": "rest",
+          "origin": "opaque",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "partial",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "1004",
+      "path": "src/http/middleware.ts",
+      "line": 47,
+      "end_line": 47,
+      "column": 5,
+      "symbol": "accessLog",
+      "language": "ts",
+      "logger": "console.log",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 9,
+      "kind": "text",
+      "skeleton": [
+        { "lit": "http " },
+        { "hole": 0 },
+        { "lit": " " },
+        { "hole": 1 },
+        { "lit": " status=" },
+        { "hole": 2 },
+        { "lit": " ip=" },
+        { "hole": 3 },
+        { "lit": " req=" },
+        { "hole": 4 }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "req.method",
+          "name_hint": "http_method",
+          "type_hint": "string",
+          "class_hint": "word",
+          "origin": "format_arg",
+          "privacy": null
+        },
+        {
+          "n": 1,
+          "expr": "req.path",
+          "name_hint": "url_path",
+          "type_hint": "string",
+          "class_hint": "word",
+          "origin": "format_arg",
+          "privacy": null
+        },
+        {
+          "n": 2,
+          "expr": "res.statusCode",
+          "name_hint": "http_status",
+          "type_hint": "int",
+          "class_hint": "int",
+          "origin": "format_arg",
+          "privacy": null
+        },
+        {
+          "n": 3,
+          "expr": "req.ip",
+          "name_hint": "client_ip",
+          "type_hint": "string",
+          "class_hint": "ip",
+          "origin": "format_arg",
+          "privacy": null
+        },
+        {
+          "n": 4,
+          "expr": "req.id",
+          "name_hint": "request_id",
+          "type_hint": "string",
+          "class_hint": "uuid",
+          "origin": "format_arg",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "full",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "1005",
+      "path": "src/webhooks/handler.ts",
+      "line": 64,
+      "end_line": 64,
+      "column": 5,
+      "symbol": "WebhookHandler.dispatch",
+      "language": "ts",
+      "logger": "pino.info",
+      "sink_chain": ["ShopLogger.info"],
+      "recognized_by": "wrapper",
+      "level": 9,
+      "kind": "text",
+      "skeleton": [
+        { "lit": "[shop] webhook " },
+        { "hole": 0 },
+        { "lit": " payload=" },
+        { "hole": 1 }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "deliveryId",
+          "name_hint": "delivery_id",
+          "type_hint": "string",
+          "class_hint": "uuid",
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 1,
+          "expr": "JSON.stringify(payload)",
+          "name_hint": "payload",
+          "type_hint": "json",
+          "class_hint": "json",
+          "origin": "opaque",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "partial",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "1006",
+      "path": "src/coupons/validate.ts",
+      "line": 31,
+      "end_line": 31,
+      "column": 5,
+      "symbol": "validateCoupon",
+      "language": "ts",
+      "logger": "winston.warn",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 13,
+      "kind": "text",
+      "skeleton": [
+        { "lit": "coupon " },
+        { "hole": 0 },
+        { "lit": " rejected for " },
+        { "hole": 1 },
+        { "lit": " reason=" },
+        { "hole": 2 },
+        { "lit": " at " },
+        { "hole": 3 }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "couponLabel",
+          "name_hint": "coupon_label",
+          "type_hint": "string",
+          "class_hint": "quoted",
+          "origin": "concat",
+          "privacy": null
+        },
+        {
+          "n": 1,
+          "expr": "user.id",
+          "name_hint": "user_id",
+          "type_hint": "string",
+          "class_hint": "word",
+          "origin": "concat",
+          "privacy": null
+        },
+        {
+          "n": 2,
+          "expr": "reason",
+          "name_hint": "reason",
+          "type_hint": "string",
+          "class_hint": "until",
+          "origin": "concat",
+          "privacy": null
+        },
+        {
+          "n": 3,
+          "expr": "checkedAt",
+          "name_hint": "checked_at",
+          "type_hint": "timestamp",
+          "class_hint": "time",
+          "origin": "concat",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "full",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "1007",
+      "path": "src/errors/catchall.ts",
+      "line": 19,
+      "end_line": 19,
+      "column": 3,
+      "symbol": "handleUnhandledError",
+      "language": "ts",
+      "logger": "winston.error",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 17,
+      "kind": "text",
+      "skeleton": [{ "hole": 0 }],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "err.message",
+          "name_hint": "error_message",
+          "type_hint": "string",
+          "class_hint": "rest",
+          "origin": "opaque",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "opaque",
+      "flags": [],
+      "extractor_version": 1
+    }
+  ]
+}

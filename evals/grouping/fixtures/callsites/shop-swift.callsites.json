@@ -1,0 +1,253 @@
+{
+  "repo_id": "github.com/bind/shop-swift",
+  "commit_sha": "4a1d7c08e2f391b65d4e8a7c09b12f34e56a789b",
+  "service": "shop-swift",
+  "callsites": [
+    {
+      "site_id": "2001",
+      "path": "Sources/ShopApp/CartViewModel.swift",
+      "line": 74,
+      "end_line": 74,
+      "column": 9,
+      "symbol": "CartViewModel.updateItem",
+      "language": "swift",
+      "logger": "Bind.log.info",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 9,
+      "kind": "args",
+      "skeleton": [
+        { "lit": "cart updated user=" },
+        { "hole": 0 },
+        { "lit": " qty=" },
+        { "hole": 1 },
+        { "lit": " total=" },
+        { "hole": 2 }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "userId",
+          "name_hint": "user_id",
+          "type_hint": "string",
+          "class_hint": "word",
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 1,
+          "expr": "itemCount",
+          "name_hint": "item_count",
+          "type_hint": "int",
+          "class_hint": "int",
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 2,
+          "expr": "totalUsd",
+          "name_hint": "total_usd",
+          "type_hint": "float",
+          "class_hint": "float",
+          "origin": "interpolation",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "full",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "2002",
+      "path": "Sources/ShopApp/SessionStore.swift",
+      "line": 112,
+      "end_line": 112,
+      "column": 9,
+      "symbol": "SessionStore.restore",
+      "language": "swift",
+      "logger": "os.Logger.info",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 9,
+      "kind": "text",
+      "skeleton": [
+        { "lit": "session restored for " },
+        { "hole": 0 },
+        { "lit": " at " },
+        { "hole": 1 }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "user.email",
+          "name_hint": "email",
+          "type_hint": "string",
+          "class_hint": "word",
+          "origin": "interpolation",
+          "privacy": "private"
+        },
+        {
+          "n": 1,
+          "expr": "restoredAt",
+          "name_hint": "restored_at",
+          "type_hint": "timestamp",
+          "class_hint": "time",
+          "origin": "interpolation",
+          "privacy": "public"
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "full",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "2003",
+      "path": "Sources/ShopServer/Routes.swift",
+      "line": 53,
+      "end_line": 56,
+      "column": 9,
+      "symbol": "Routes.completeOrder",
+      "language": "swift",
+      "logger": "swift-log.info",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 9,
+      "kind": "text",
+      "skeleton": [
+        { "lit": "vapor request " },
+        { "hole": 0 },
+        { "lit": " finished in " },
+        { "hole": 1 },
+        { "lit": "ms" }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "req.id",
+          "name_hint": "request_id",
+          "type_hint": "string",
+          "class_hint": "uuid",
+          "origin": "interpolation",
+          "privacy": null
+        },
+        {
+          "n": 1,
+          "expr": "elapsedMs",
+          "name_hint": "duration_ms",
+          "type_hint": "int",
+          "class_hint": "int",
+          "origin": "interpolation",
+          "privacy": null
+        }
+      ],
+      "payload_keys": [
+        { "key": "order_id", "expr": "order.id", "type_hint": "string" }
+      ],
+      "completeness": "full",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "2004",
+      "path": "Sources/ShopApp/SyncEngine.swift",
+      "line": 188,
+      "end_line": 188,
+      "column": 9,
+      "symbol": "SyncEngine.finishBatch",
+      "language": "swift",
+      "logger": "os_log",
+      "sink_chain": [],
+      "recognized_by": "bound",
+      "level": 9,
+      "kind": "text",
+      "skeleton": [
+        { "lit": "sync digest " },
+        { "hole": 0 },
+        { "lit": " completed in " },
+        { "hole": 1 },
+        { "lit": "s" }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "batchDigest",
+          "name_hint": "digest",
+          "type_hint": "string",
+          "class_hint": "hex",
+          "origin": "format_arg",
+          "privacy": "public"
+        },
+        {
+          "n": 1,
+          "expr": "elapsedSeconds",
+          "name_hint": "elapsed_sec",
+          "type_hint": "float",
+          "class_hint": "float",
+          "origin": "format_arg",
+          "privacy": "public"
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "full",
+      "flags": [],
+      "extractor_version": 1
+    },
+    {
+      "site_id": "2005",
+      "path": "Sources/ShopApp/CheckoutFlow.swift",
+      "line": 221,
+      "end_line": 221,
+      "column": 13,
+      "symbol": "CheckoutFlow.retry",
+      "language": "swift",
+      "logger": "os.Logger.warning",
+      "sink_chain": ["AppLog.warn"],
+      "recognized_by": "declared",
+      "level": 13,
+      "kind": "text",
+      "skeleton": [
+        { "lit": "[app] retry attempt=" },
+        { "hole": 0 },
+        { "lit": " order=" },
+        { "hole": 1 },
+        { "lit": " reason=" },
+        { "hole": 2 }
+      ],
+      "holes": [
+        {
+          "n": 0,
+          "expr": "attempt",
+          "name_hint": "attempt",
+          "type_hint": "int",
+          "class_hint": "int",
+          "origin": "interpolation",
+          "privacy": "public"
+        },
+        {
+          "n": 1,
+          "expr": "order.id",
+          "name_hint": "order_id",
+          "type_hint": "string",
+          "class_hint": "word",
+          "origin": "interpolation",
+          "privacy": "public"
+        },
+        {
+          "n": 2,
+          "expr": "error.localizedDescription",
+          "name_hint": "reason",
+          "type_hint": "string",
+          "class_hint": "rest",
+          "origin": "opaque",
+          "privacy": "public"
+        }
+      ],
+      "payload_keys": [],
+      "completeness": "partial",
+      "flags": [],
+      "extractor_version": 1
+    }
+  ]
+}

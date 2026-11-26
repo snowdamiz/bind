@@ -1,0 +1,10 @@
+{"line_id":0,"cluster_id":"c1","template":"order <*> paid <*>"}
+{"line_id":1,"cluster_id":"c1","template":"order <*> paid <*>"}
+{"line_id":2,"cluster_id":"c1","template":"order <*> paid <*>"}
+{"line_id":3,"cluster_id":"c1","template":"order <*> paid <*>"}
+{"line_id":4,"cluster_id":"c2","template":"user usr_1 signed in from <*>"}
+{"line_id":5,"cluster_id":"c2","template":"user usr_1 signed in from <*>"}
+{"line_id":6,"cluster_id":"c3a","template":"payment failed: <*> <*>"}
+{"line_id":7,"cluster_id":"c3b","template":"payment failed: timeout <*>"}
+{"line_id":8,"cluster_id":"c45","template":"cache <*> <*>"}
+{"line_id":9,"cluster_id":"c45","template":"cache <*> <*>"}
