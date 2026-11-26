@@ -604,7 +604,7 @@ fn parse_text_field(text :: String,
   structured :: Bool) -> FieldResult do
   case token_category(text) do
     MaskMarker -> Redacted(text)
-    InnerEdgeTag -> Redacted(text)
+    InnerEdgeTag -> Redacted("<redacted>")
     PseudonymTag -> token_field(text, target)
     NoToken ->
       let value = StringValue(text)

@@ -211,9 +211,10 @@ test("only a complete recognized captured value is a redaction token") do
     TextInput("<email:9F2C41D07A3B55E1>"),
     """{"matched":true,"fields":{"value":{"status":"redacted","token":"<email:9F2C41D07A3B55E1>"}}}"""))
   let inner = "<email:~" <> String.repeat("a", 64) <> ">"
-  verify(check(simple_text_spec("word"),
-    TextInput(inner),
-    """{"matched":true,"fields":{"value":{"status":"redacted","token":"#{inner}"}}}"""))
+  let hidden = """{"matched":true,"fields":{"value":{"status":"redacted","token":"<redacted>"}}}"""
+  verify(check(simple_text_spec("word"), TextInput(inner), hidden))
+  verify(check(simple_text_spec("quoted"), TextInput("\"" <> inner <> "\""), hidden))
+  verify(check(simple_text_spec("quoted"), TextInput("\"" <> tag <> "\""), expected_text(tag)))
 end
 
 test("fixed syntax consumes delimiters inside UUIDs and timestamps") do
