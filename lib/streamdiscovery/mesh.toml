@@ -1,0 +1,7 @@
+[package]
+name = "bind-streamdiscovery"
+version = "0.1.0"
+
+[dependencies]
+bind-loadmeta = { path = "../loadmeta" }
+bind-objectstore = { path = "../objectstore" }
