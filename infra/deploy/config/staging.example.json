@@ -1,0 +1,192 @@
+{
+  "environment": "staging",
+  "build": {
+    "bin_dir": ".build/bin",
+    "out_dir": ".build/releases",
+    "services": ["gateway", "loader", "api", "worker"],
+    "target": "x86_64-unknown-linux-gnu",
+    "command": null
+  },
+  "migrations": {
+    "mode": "none",
+    "command": null,
+    "host": "staging-core-1",
+    "timeout_seconds": 300
+  },
+  "watch": {
+    "seconds": 300,
+    "interval_seconds": 5,
+    "max_restarts": 0,
+    "max_error_rate": 0.05,
+    "min_error_rate_samples": 10,
+    "max_p99_latency_seconds": 1.0,
+    "min_latency_samples": 10
+  },
+  "startup_timeout_seconds": 30,
+  "readiness_poll_interval_seconds": 0.5,
+  "readiness_consecutive_successes": 2,
+  "http_timeout_seconds": 3,
+  "drain_timeout_seconds": 30,
+  "keep_releases": 5,
+  "lock_timeout_seconds": 300,
+  "hosts": [
+    {
+      "name": "staging-core-1",
+      "transport": "ssh",
+      "root_dir": "/opt/bind",
+      "systemctl_bin": "systemctl",
+      "ssh": {
+        "host": "10.200.0.11",
+        "user": "deploy",
+        "port": 22,
+        "use_sudo": true,
+        "python_bin": "python3",
+        "connect_timeout_seconds": 15,
+        "extra_args": ["-o", "StrictHostKeyChecking=yes"]
+      },
+      "services": [
+        {
+          "name": "gateway",
+          "binary": "gateway",
+          "strategy": "dual_slot",
+          "unit_template": "bind-gateway@{slot}.service",
+          "slots": {
+            "a": {
+              "health_url": "http://127.0.0.1:18080/healthz",
+              "ready_url": "http://127.0.0.1:18080/readyz",
+              "metrics_url": "http://127.0.0.1:18080/metrics"
+            },
+            "b": {
+              "health_url": "http://127.0.0.1:18081/healthz",
+              "ready_url": "http://127.0.0.1:18081/readyz",
+              "metrics_url": "http://127.0.0.1:18081/metrics"
+            }
+          }
+        },
+        {
+          "name": "api",
+          "binary": "api",
+          "strategy": "dual_slot",
+          "unit_template": "bind-api@{slot}.service",
+          "slots": {
+            "a": {
+              "health_url": "http://127.0.0.1:18090/healthz",
+              "ready_url": "http://127.0.0.1:18090/readyz",
+              "metrics_url": "http://127.0.0.1:18090/metrics"
+            },
+            "b": {
+              "health_url": "http://127.0.0.1:18091/healthz",
+              "ready_url": "http://127.0.0.1:18091/readyz",
+              "metrics_url": "http://127.0.0.1:18091/metrics"
+            }
+          }
+        },
+        {
+          "name": "loader-0",
+          "binary": "loader",
+          "strategy": "stop_start",
+          "unit": "bind-loader@0.service",
+          "health_url": "http://127.0.0.1:18100/healthz",
+          "ready_url": "http://127.0.0.1:18100/readyz",
+          "metrics_url": "http://127.0.0.1:18100/metrics"
+        },
+        {
+          "name": "worker",
+          "binary": "worker",
+          "strategy": "stop_start",
+          "unit": "bind-worker.service",
+          "health_url": "http://127.0.0.1:18110/healthz",
+          "ready_url": "http://127.0.0.1:18110/readyz",
+          "metrics_url": "http://127.0.0.1:18110/metrics"
+        },
+        {
+          "name": "worker-sandbox",
+          "binary": "worker",
+          "strategy": "stop_start",
+          "unit": "bind-worker-sandbox.service",
+          "health_url": "http://127.0.0.1:18111/healthz",
+          "ready_url": "http://127.0.0.1:18111/readyz"
+        }
+      ]
+    },
+    {
+      "name": "staging-core-2",
+      "transport": "ssh",
+      "root_dir": "/opt/bind",
+      "systemctl_bin": "systemctl",
+      "ssh": {
+        "host": "10.200.0.12",
+        "user": "deploy",
+        "port": 22,
+        "use_sudo": true,
+        "python_bin": "python3",
+        "connect_timeout_seconds": 15,
+        "extra_args": ["-o", "StrictHostKeyChecking=yes"]
+      },
+      "services": [
+        {
+          "name": "gateway",
+          "binary": "gateway",
+          "strategy": "dual_slot",
+          "unit_template": "bind-gateway@{slot}.service",
+          "slots": {
+            "a": {
+              "health_url": "http://127.0.0.1:18080/healthz",
+              "ready_url": "http://127.0.0.1:18080/readyz",
+              "metrics_url": "http://127.0.0.1:18080/metrics"
+            },
+            "b": {
+              "health_url": "http://127.0.0.1:18081/healthz",
+              "ready_url": "http://127.0.0.1:18081/readyz",
+              "metrics_url": "http://127.0.0.1:18081/metrics"
+            }
+          }
+        },
+        {
+          "name": "api",
+          "binary": "api",
+          "strategy": "dual_slot",
+          "unit_template": "bind-api@{slot}.service",
+          "slots": {
+            "a": {
+              "health_url": "http://127.0.0.1:18090/healthz",
+              "ready_url": "http://127.0.0.1:18090/readyz",
+              "metrics_url": "http://127.0.0.1:18090/metrics"
+            },
+            "b": {
+              "health_url": "http://127.0.0.1:18091/healthz",
+              "ready_url": "http://127.0.0.1:18091/readyz",
+              "metrics_url": "http://127.0.0.1:18091/metrics"
+            }
+          }
+        },
+        {
+          "name": "loader-0",
+          "binary": "loader",
+          "strategy": "stop_start",
+          "unit": "bind-loader@0.service",
+          "health_url": "http://127.0.0.1:18100/healthz",
+          "ready_url": "http://127.0.0.1:18100/readyz",
+          "metrics_url": "http://127.0.0.1:18100/metrics"
+        },
+        {
+          "name": "worker",
+          "binary": "worker",
+          "strategy": "stop_start",
+          "unit": "bind-worker.service",
+          "health_url": "http://127.0.0.1:18110/healthz",
+          "ready_url": "http://127.0.0.1:18110/readyz",
+          "metrics_url": "http://127.0.0.1:18110/metrics"
+        },
+        {
+          "name": "worker-sandbox",
+          "binary": "worker",
+          "strategy": "stop_start",
+          "unit": "bind-worker-sandbox.service",
+          "health_url": "http://127.0.0.1:18111/healthz",
+          "ready_url": "http://127.0.0.1:18111/readyz"
+        }
+      ]
+    }
+  ]
+}
