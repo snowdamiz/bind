@@ -1,17 +1,7 @@
 import * as v from "valibot";
 import type { LogFilter } from "../logs/filters.ts";
 import { apiSocketUrl, ApiFailure, readBody, readError, send, unexpectedStatus, type ApiErrorBody, type ApiPath } from "./client.ts";
-
-const U64_MAX = 18_446_744_073_709_551_615n;
-const I64_MAX = 9_223_372_036_854_775_807n;
-
-function decimal(max: bigint, what: string) {
-  return v.pipe(
-    v.string(),
-    v.regex(/^(0|[1-9]\d{0,19})$/, `must be a decimal string`),
-    v.check((text) => BigInt(text) <= max, `must fit in ${what}`),
-  );
-}
+import { decimal, I64_MAX, U64_MAX } from "./wire.ts";
 
 const TimestampNs = decimal(I64_MAX, "Int64");
 const U64 = decimal(U64_MAX, "UInt64");

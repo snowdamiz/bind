@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { apiSocketUrl, readBody, readError, send, unexpectedStatus, type ApiErrorBody, type ApiPath } from "./client.ts";
+import { Instant } from "./wire.ts";
 
 export type OnboardingInput = {
   org: { name: string; slug: string };
@@ -52,18 +53,6 @@ const Shape = v.variant("kind", [
   v.object({ kind: v.literal("unmatched") }),
   v.object({ kind: v.literal("no_repo") }),
 ]);
-
-const RFC3339 = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/;
-
-const Instant = v.pipe(
-  v.string(),
-  v.regex(RFC3339, "must be an RFC 3339 time such as 2026-11-26T15:20:01.123Z"),
-  v.transform((text) => {
-    const [, date, time, fraction = "", zone] = RFC3339.exec(text) ?? [];
-    return new Date(`${date}T${time}.${fraction.padEnd(3, "0").slice(0, 3)}${zone}`);
-  }),
-  v.check((date) => !Number.isNaN(date.getTime()), "must be a real date"),
-);
 
 const FirstRecord = v.object({
   received_at: Instant,

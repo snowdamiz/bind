@@ -1,5 +1,6 @@
-import { createMemo } from "solid-js";
+import { createMemo, onSettled, useContext } from "solid-js";
 import { ApiFailure } from "../api/client.ts";
+import { SessionContext } from "../session/session.tsx";
 import { Button } from "../ui/button.tsx";
 import { CenteredCard } from "../ui/centered-card.tsx";
 import { Notice } from "../ui/notice.tsx";
@@ -48,6 +49,30 @@ export function FailureScreen(props: { error: unknown; onRetry: () => void }) {
         </div>
       </div>
     </CenteredCard>
+  );
+}
+
+// A failed load inside the project shell. A 401 means the session ended, so the session reloads and the shell sends the
+// user to sign in.
+export function LoadFailure(props: { error: unknown; onRetry: () => void }) {
+  const { reload } = useContext(SessionContext);
+  const explanation = createMemo(() => explainFailure(props.error));
+  onSettled(() => {
+    if (props.error instanceof ApiFailure && props.error.reason.kind === "status" && props.error.reason.status === 401) {
+      void reload().catch(() => undefined);
+    }
+  });
+  return (
+    <div class={styles.inline}>
+      <Notice tone="danger" title={explanation().title}>
+        {explanation().detail}
+      </Notice>
+      <div>
+        <Button variant="primary" onClick={() => props.onRetry()}>
+          Try again
+        </Button>
+      </div>
+    </div>
   );
 }
 
