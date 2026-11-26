@@ -46,3 +46,16 @@ export async function signInWithEmail(page: Page, request: APIRequestContext, em
 export function snippet(page: Page, label: string) {
   return page.getByRole("figure").filter({ has: page.getByRole("button", { name: `Copy ${label}` }) }).locator("pre");
 }
+
+// A new organization and project of its own, so tests that write log lines never share data.
+export async function isolatedProject(page: Page, request: APIRequestContext, label: string): Promise<{ key: string; logsPath: string }> {
+  const account = freshAccount(label);
+  await signInWithEmail(page, request, account.email);
+  await expect(page).toHaveURL("/new");
+  await page.getByLabel("Project name").fill("Storefront");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page).toHaveURL(`/${account.orgSlug}/storefront/onboarding/install`);
+  const key = /bsk_[0-9A-Za-z]{8}_[0-9A-Za-z]+/.exec((await snippet(page, "environment variable").textContent()) ?? "")?.[0];
+  expect(key, "the install page shows a server key").toBeTruthy();
+  return { key: key!, logsPath: `/${account.orgSlug}/storefront/logs` };
+}

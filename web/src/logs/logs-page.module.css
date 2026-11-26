@@ -1,0 +1,161 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  height: calc(100dvh - 2 * var(--space-8));
+  min-height: 32rem;
+}
+
+.header {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.header h1 {
+  font-size: var(--text-2xl);
+}
+
+.eyebrow {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  min-height: 0;
+}
+
+.withDetail {
+  grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
+}
+
+.listPane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 0;
+}
+
+.center {
+  display: grid;
+  flex: 1;
+  place-items: center;
+}
+
+.failure {
+  display: grid;
+  max-width: 40rem;
+  gap: var(--space-3);
+}
+
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  min-height: var(--control-height-sm);
+  font-size: var(--text-sm);
+}
+
+.counts {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.live {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.liveDot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--radius-full);
+  background: var(--color-text-faint);
+}
+
+.liveOn {
+  color: var(--color-text);
+}
+
+.liveOn .liveDot {
+  background: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-info-surface);
+}
+
+.liveBad {
+  color: var(--color-danger);
+}
+
+.liveBad .liveDot {
+  background: var(--color-danger);
+}
+
+.received {
+  color: var(--color-text-muted);
+}
+
+.empty {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  justify-items: center;
+  gap: var(--space-2);
+  padding: var(--space-12) var(--space-6);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  text-align: center;
+}
+
+.emptyIcon {
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-bottom: var(--space-1);
+  color: var(--color-text-faint);
+}
+
+.emptyTitle {
+  font-weight: var(--weight-medium);
+}
+
+.emptyText {
+  max-width: 32rem;
+  color: var(--color-text-muted);
+}
+
+.emptyActions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+@media (max-width: 64rem) {
+  .withDetail {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(14rem, 1fr) minmax(12rem, 45%);
+  }
+}
+
+/* The page scrolls here, so the list keeps a height of its own and stays virtual. */
+@media (max-width: 48rem) {
+  .page {
+    height: auto;
+  }
+
+  .withDetail {
+    grid-template-rows: auto auto;
+  }
+
+  .listPane {
+    height: max(24rem, 70dvh);
+  }
+}
