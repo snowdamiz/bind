@@ -1,0 +1,7 @@
+[package]
+name = "bind-dashboard-first-events-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-dashboard-first-events = { path = "../.." }
+bind-dashboard-runs = { path = "../../../runs" }

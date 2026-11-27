@@ -1,0 +1,6 @@
+[package]
+name = "bind-dashboard-first-events"
+version = "0.1.0"
+
+[dependencies]
+bind-dashboard-runs = { path = "../runs" }
