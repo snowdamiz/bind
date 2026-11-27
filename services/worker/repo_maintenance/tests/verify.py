@@ -2,11 +2,13 @@
 """Exercise the compiled maintenance paths using a private tree, fake time, and disposable PG."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+import fcntl
 from itertools import count
 import os
 from pathlib import Path
 import runpy
 import select
+import shutil
 import subprocess
 import tempfile
 import time
@@ -53,6 +55,16 @@ def checkout(root, repo, sha, mtime_ns):
     (path / "file").write_text("checkout content")
     os.utime(path, ns=(mtime_ns, mtime_ns))
     return path
+
+
+@contextmanager
+def locked_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
 
 
 def verify_sweep(bin_path, work):
@@ -102,6 +114,102 @@ def verify_sweep(bin_path, work):
     run(args, expected="REMOVED 1")
     assert not abandoned.exists()
     print("PASS checkout sweep, strict 24h cutoff, active lease, and symlink boundaries", flush=True)
+
+
+def verify_eviction(bin_path, work):
+    root = work / "eviction"
+    root.mkdir(mode=0o700)
+    repo = "9007199254740992"
+    max_repo = "9223372036854775807"
+    now = NOW * 1_000_000
+    fresh = checkout(root, repo, "a" * 40, now)
+    active = checkout(root, repo, "b" * 40, now)
+    unrelated = checkout(root, "9007199254740993", fresh.name, now)
+    highest = checkout(root, max_repo, fresh.name, now)
+    outside = checkout(work / "outside-eviction", repo, fresh.name, now)
+    ignored = checkout(root, repo, ".stage-a", now)
+    (fresh / "nested").mkdir()
+    (fresh / "nested" / "link").symlink_to(outside, target_is_directory=True)
+    os.link(outside / "file", fresh / "hard-link")
+    args = [bin_path, "evict", root]
+    invalid = "invalid checkout repository ID"
+    failed = "checkout eviction could not complete"
+    for value in ("", "0", "+1", "-1", "01", f"0{repo}", f" {repo}", f"{repo}\n",
+                  f"../{repo}", f"{repo}/.", "１", "9223372036854775808", "9" * 30):
+        run([*args, value], expected=invalid, error=True)
+    run([bin_path, "evict-nul", root, repo], expected=invalid, error=True)
+    assert all(path.is_dir() for path in [fresh, active, unrelated, highest, outside, ignored])
+
+    alias = work / "eviction-alias"
+    alias.symlink_to(root, target_is_directory=True)
+    run([bin_path, "evict", alias, repo], expected=failed, error=True)
+    ancestor_alias = work / "ancestor-alias"
+    ancestor_alias.symlink_to(work, target_is_directory=True)
+    run([bin_path, "evict", ancestor_alias / root.name, repo], expected=failed, error=True)
+    (root / "2").symlink_to(outside.parent, target_is_directory=True)
+    run([*args, "2"], expected=failed, error=True)
+    assert (root / "2").is_symlink()
+    run([*args, "3"], expected="EVICTED")
+
+    with locked_directory(root):
+        run([*args, repo], expected="RETRY")
+        run([bin_path, "sweep", root, str(NOW)], expected="checkout sweep already running", error=True)
+        assert fresh.is_dir() and active.is_dir()
+    with held([bin_path, "hold", root, repo, active.name], None, f"HELD {active}") as reader:
+        run([*args, repo], expected="RETRY")
+        assert active.is_dir()
+        release(reader, "READ checkout content")
+    run([*args, repo], expected="EVICTED")
+    run([*args, repo], expected="EVICTED")
+    assert not fresh.exists() and not active.exists()
+    assert all((path / "file").read_text() == "checkout content"
+               for path in [unrelated, highest, outside, ignored])
+    run([*args, max_repo], expected="EVICTED")
+    assert not highest.exists() and unrelated.is_dir()
+
+    live = checkout(root, repo, "c" * 40, now)
+    tomb = checkout(root, repo, ".expired-" + live.name, now)
+    with locked_directory(tomb):
+        run([*args, repo], expected="RETRY")
+        assert live.is_dir() and tomb.is_dir()
+    run([*args, repo], expected="EVICTED")
+    assert not live.exists() and not tomb.exists()
+
+    live = checkout(root, repo, "d" * 40, now)
+    blocked = live / "blocked"
+    blocked.mkdir()
+    (blocked / "file").write_text("unfinished")
+    blocked.chmod(0o500)
+    tomb = live.with_name(".expired-" + live.name)
+    try:
+        run([*args, repo], expected=failed, error=True)
+        assert not live.exists() and (tomb / "blocked" / "file").is_file()
+        run([bin_path, "hold", root, repo, live.name], expected="MISS")
+    finally:
+        (tomb / "blocked" if tomb.exists() else blocked).chmod(0o700)
+    run([*args, repo], expected="EVICTED")
+    assert not tomb.exists()
+
+    live = checkout(root, repo, "e" * 40, now)
+    linked_names = [live.with_name("f" * 40), live.with_name(".expired-" + live.name)]
+    for link in linked_names:
+        link.symlink_to(outside, target_is_directory=True)
+    with locked_directory(live):
+        run([*args, repo], expected="RETRY")
+    run([*args, repo], expected=failed, error=True)
+    assert live.is_dir() and all(link.is_symlink() for link in linked_names)
+    for link in linked_names:
+        link.unlink()
+    upper = checkout(root, repo, "A" * 40, now)
+    run([*args, repo], expected=failed, error=True)
+    assert upper.is_dir()
+    shutil.rmtree(upper)
+    run([*args, repo], expected="EVICTED")
+    assert not live.exists()
+    assert all((path / "file").read_text() == "checkout content"
+               for path in [unrelated, outside, ignored])
+    print("PASS immediate exact-repo eviction, durable retry signals, tombstone replay, and no-follow boundaries",
+          flush=True)
 
 
 def verify_budget(bin_path, work, db):
@@ -208,12 +316,15 @@ def main():
     with tempfile.TemporaryDirectory(prefix="bind-repo-maintenance-") as temp:
         work = Path(temp).resolve()
         compiler = os.environ.get("MESHC", "meshc")
+        package = work / "repo_maintenance"
+        shutil.copytree(HERE.parent, package, ignore=shutil.ignore_patterns(".build", "mesh.lock", "__pycache__"))
         binary = work / "fixture"
-        subprocess.run([HERE.parent / "build-native.sh"], check=True, timeout=30)
-        subprocess.run([compiler, "build", HERE, "--output", binary], check=True, timeout=60)
+        subprocess.run([package / "build-native.sh"], check=True, timeout=30)
+        subprocess.run([compiler, "build", package / "tests", "--output", binary], check=True, timeout=60)
         verify_sweep(binary, work)
+        verify_eviction(binary, work)
         sweep = work / "repo-sweep"
-        subprocess.run([compiler, "build", HERE.parent / "sweep", "--output", sweep], check=True, timeout=60)
+        subprocess.run([compiler, "build", package / "sweep", "--output", sweep], check=True, timeout=60)
         root = work / "scheduled"
         root.mkdir(mode=0o700)
         old = checkout(root, 1, "a" * 40, time.time_ns() - 90_000_000_000_000)

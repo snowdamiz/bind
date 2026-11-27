@@ -1,4 +1,21 @@
-from Bindings.CheckoutFs import lease, release, sweep
+from Bindings.CheckoutFs import evict, lease, release, sweep
+
+pub type CheckoutEviction do
+  CheckoutEvictionComplete
+  CheckoutEvictionRetry
+end
+
+# The lifecycle caller must prove the persisted repository ID has no active
+# tenant links and hold the publication fence through this call. Keep the
+# cleanup obligation pending on Retry or Err and recheck authority on replay.
+pub fn evict_repository_checkouts(root :: String, repository_id :: String) -> CheckoutEviction!String do
+  case evict(Bytes.from_utf8(root), Bytes.from_utf8(repository_id)) do
+    0 -> Ok(CheckoutEvictionComplete)
+    -2 -> Ok(CheckoutEvictionRetry)
+    -3 -> Err("invalid checkout repository ID")
+    _ -> Err("checkout eviction could not complete")
+  end
+end
 
 pub fn expire_checkouts(root :: String, now_ms :: Int) -> Int!String do
   if now_ms < 86400000 do
