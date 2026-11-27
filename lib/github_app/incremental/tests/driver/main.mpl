@@ -8,8 +8,10 @@ from IncrementalCheckout import (
   RepositoryTransport,
   advance_checkout,
   open_archive_checkout,
-  read_checkout_file
+  read_checkout_file,
+  read_verified_checkout_file
 )
+from TreeGate import tree_case
 
 fn loopback(repository :: RepositoryScope,
   target :: String,
@@ -106,9 +108,29 @@ fn verify() -> String!String do
   let mode = Env.get("BIND_INCREMENTAL_CASE", "")
   let base = commit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
   let head = commit("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+  if String.starts_with(mode, "tree-") do
+    let pinned = if mode == "tree-invalid-sha" do commit("refs/heads/main") else head end
+    case tree_case(mode, pinned, loopback) do
+      Ok(message) -> return Ok(message)
+      Err(reason) -> return Ok("error #{reason}")
+    end
+  end
   let parent = open_archive_checkout(Env.get("BIND_INCREMENTAL_CACHE", ""),
     base,
     Some("fixture-project-a"))?
+  if mode == "verified-cache" do
+    let bytes = read_verified_checkout_file(parent, "src/edit.ts",
+      "90be1f3056c4f471f977a28497b8d4b392c55a02", 7, read_without_http)?
+    return Bytes.to_utf8(bytes)
+  end
+  if String.starts_with(mode, "verified-") do
+    let size = if mode == "verified-wrong-size" do 8 else 7 end
+    case read_verified_checkout_file(parent, "src/edit.ts",
+      "7663aa741bec2b1328630882586fb7a2cbc8a255", size, loopback) do
+      Ok(bytes) -> return Bytes.to_utf8(bytes)
+      Err(reason) -> return Ok("error #{reason}")
+    end
+  end
   if mode == "three-fetch" do
     return primary_update(parent, head)
   end

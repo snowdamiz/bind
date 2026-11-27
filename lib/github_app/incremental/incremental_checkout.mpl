@@ -1,5 +1,5 @@
 from CheckoutPath import encode_contents_path, retained_path, valid_relative_path
-from GitBlob import valid_git_sha
+from GitBlob import matches_git_blob, valid_git_sha
 from GithubContents import Contents, verify_contents
 
 pub struct RepositoryScope do
@@ -46,7 +46,7 @@ struct FileChange do
   new_blob :: Option<(String, String)>
 end
 
-fn valid_commit(commit :: CheckoutCommit) -> Bool do
+pub fn valid_commit(commit :: CheckoutCommit) -> Bool do
   commit.repository.installation_id > 0
     && commit.repository.repository_id > 0
     && valid_git_sha(commit.sha)
@@ -308,5 +308,30 @@ pub fn read_checkout_file(checkout :: Checkout,
     FileBytes(bytes) -> Ok(Some(bytes))
     Omitted -> Ok(None)
     IdentityMismatch -> Err("contents response does not match the requested checkout file")
+  end
+end
+
+## Read a file selected by the commit inventory. The caller holds a checkout
+## lease while reading a local archive and supplies the expected Git identity.
+pub fn read_verified_checkout_file(checkout :: Checkout, path :: String,
+  blob_sha :: String, size :: Int, transport :: RepositoryTransport) -> Bytes!String do
+  if !valid_commit(checkout.commit) || !retained_path(path)
+    || !valid_git_sha(blob_sha) || size < 0 || size > 1048576 do
+    return Err("invalid verified checkout file identity")
+  end
+  let cached = case overlay_entry(checkout.overlays, path) do
+    Some(entry) -> entry
+    None -> read_archive_file(checkout.archive_root, path)
+  end
+  case cached do
+    Some(bytes) when Bytes.length(bytes) == size ->
+      if matches_git_blob(bytes, blob_sha) do
+        return Ok(bytes)
+      end
+    _ -> ()
+  end
+  case fetch_contents(checkout.commit, path, Some(blob_sha), transport)? do
+    FileBytes(bytes) when Bytes.length(bytes) == size -> Ok(bytes)
+    _ -> Err("contents response does not match the commit inventory")
   end
 end

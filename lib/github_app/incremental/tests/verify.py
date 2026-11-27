@@ -85,7 +85,7 @@ def run_gate(binary, cache):
         def do_GET(self):
             requests.append(self.path)
             status, payload = replies.get(self.path, (418, {}))
-            body = json.dumps(payload).encode()
+            body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -121,6 +121,17 @@ def run_gate(binary, cache):
             assert requests == list(fixtures), (mode, requests, list(fixtures))
 
         try:
+            verify_git_trees(run)
+            verified_path = f"{REPOSITORY}/contents/src/edit.ts?ref={BASE}"
+            exact_file = contents("src/edit.ts", b"edited\n")
+            run("verified-cache", "before", {})
+            run("verified-fetch", "edited", {verified_path: (200, exact_file)})
+            mismatch = "error contents response does not match the commit inventory"
+            run("verified-wrong-size", mismatch, {verified_path: (200, exact_file)})
+            run("verified-wrong-blob", mismatch, {
+                verified_path: (200, contents("src/edit.ts", b"forged!", sha=exact_file["sha"])),
+            })
+            print("PASS inventory-bound cache reuse, commit-pinned recovery and exact blob and size checks")
             assert blob_sha(FILES["src/sp ace?#%é.swift"]) == "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
             assert blob_sha(FILES["src/renamed.mjs"]) == "6eb4cdc2c67e98e0a3f54f27fe4a7478a3c76ed4"
             files = [
@@ -204,6 +215,61 @@ def run_gate(binary, cache):
         finally:
             server.shutdown()
             thread.join()
+
+
+def verify_git_trees(run):
+    root_sha, child_sha = "d" * 40, "e" * 40
+    commit_route = f"{REPOSITORY}/git/commits/{HEAD}"
+    root_route = f"{REPOSITORY}/git/trees/{root_sha}"
+    recursive = root_route + "?recursive=1"
+    child_route = f"{REPOSITORY}/git/trees/{child_sha}"
+    commit = {commit_route: (200, {"sha": HEAD, "tree": {"sha": root_sha, "url": "https://ignored.invalid/"}})}
+    source = {"path": "src", "type": "tree", "mode": "040000", "sha": child_sha}
+    blob = {"path": "café.ts", "type": "blob", "mode": "100755", "size": 2, "sha": blob_sha(b"ok")}
+    linked = dict(blob, path="linked.ts", mode="120000")
+    submodule = dict(source, path="vendor", type="commit", mode="160000")
+
+    def tree(rows, truncated=False, sha=root_sha):
+        return {"sha": sha, "truncated": truncated, "tree": rows}
+
+    file_result = f"src/café.ts file 2 {blob['sha']}"
+    run("tree-recursive", f"linked.ts symlink {linked['sha']}\nsrc directory {child_sha}\n"
+        f"{file_result}\nvendor submodule {child_sha}", {
+            **commit,
+            recursive: (200, tree([submodule, dict(blob, path="src/café.ts"), linked, source])),
+        })
+    run("tree-walk", file_result, {
+        **commit,
+        recursive: (200, tree([dict(blob, path="partial.ts")], truncated=True)),
+        root_route: (200, tree([source])),
+        child_route: (200, tree([blob], sha=child_sha)),
+    })
+    run("tree-direct", "truncated", {**commit, root_route: (200, tree([blob], truncated=True))})
+    run("tree-direct", "", {**commit, root_route: (200, tree([]))})
+    run("tree-invalid-sha", "error invalid GitHub tree commit", {})
+    run("tree-recursive", "error GitHub commit SHA does not match the request", {
+        commit_route: (200, {"sha": BASE, "tree": {"sha": root_sha}}),
+    })
+    for payload, error in [
+        (tree([blob], sha=child_sha), "GitHub tree SHA does not match the request"),
+        (tree([blob], truncated=0), "invalid GitHub tree truncation flag"),
+        (tree([blob, blob]), "duplicate GitHub tree entry path"),
+        (tree([dict(blob, path="nested/missing.ts")]), "GitHub tree entry has no parent directory"),
+        (tree([dict(blob, path="../outside.ts")]), "invalid GitHub tree entry path"),
+        (tree([dict(blob, mode="160000")]), "unsupported GitHub tree entry mode"),
+        (tree([dict(blob, size=2.0)]), "invalid GitHub tree file size"),
+        (tree([dict(blob, size=2**63)]), "invalid GitHub tree file size"),
+        (f'{{"sha":"{root_sha}","truncated":true,"truncated":false,"tree":[]}}'.encode(),
+         "missing or duplicate GitHub tree field truncated"),
+    ]:
+        run("tree-recursive", f"error {error}", {**commit, recursive: (200, payload)})
+    run("tree-direct", "error invalid GitHub tree entry path", {
+        **commit, root_route: (200, tree([dict(blob, path="src/child.ts")])),
+    })
+    run("tree-recursive", "error GitHub tree read returned HTTP 429", {**commit, recursive: (429, {})})
+    files = [dict(blob, path=f"entry-{i}.ts") for i in range(10000)]
+    run("tree-count", "10000", {**commit, recursive: (200, tree(files))})
+    print("PASS pinned commit tree, recursive truncation fallback, exact nested paths and malformed reply rejection")
 
 
 def verify_blob_identity(run, files, primary, cache):
