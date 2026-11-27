@@ -5,6 +5,7 @@ from QueryRelation import (
   QueryWindow,
   RelationSource,
   ResolvedReadField,
+  ScopedRelation,
   compile_relation
 )
 from Kinds.Scalar.Expressions import (
@@ -170,7 +171,8 @@ end
 
 ## The scope carries one authorization and visibility decision for both periods.
 ## Only this compiler's generated aliases can appear outside the scoped relation.
-pub fn compile_scalar(scope :: ScalarScope, query :: ScalarQuery) -> ScalarStatement!String do
+pub fn compile_scalar_relation(scope :: ScalarScope,
+  query :: ScalarQuery) -> ScopedRelation!String do
   let indices = measure_indices(query.measures)?
   let field_ids = List.map(scope.fields, fn field -> field.field_id end)
   if Set.size(Set.from_list(field_ids)) != List.length(field_ids) do
@@ -202,7 +204,6 @@ FROM (
   FROM (#{relation.sql}) AS scoped
   WHERE #{filters.sql}
 ) AS measures
-FORMAT JSONCompactEachRow
 """
   let parameters = relation.parameters
     ++ split_parameters
@@ -216,10 +217,19 @@ FORMAT JSONCompactEachRow
       + Bytes.length(Bytes.from_utf8(binding.name))
       + Bytes.length(Bytes.from_utf8(binding.value))
       + 2 end)
-  if parameter_bytes > 12288 || Bytes.length(Bytes.from_utf8(sql)) > 196608 do
+  if parameter_bytes > 12288 || Bytes.length(Bytes.from_utf8(sql)) + 26 > 196608 do
     return Err("scalar query exceeds its ClickHouse statement budget")
   end
-  Ok(ScalarStatement { project_id: relation.project_id, sql: sql, parameters: parameters })
+  Ok(ScopedRelation { project_id: relation.project_id, sql: sql, parameters: parameters })
+end
+
+pub fn compile_scalar(scope :: ScalarScope, query :: ScalarQuery) -> ScalarStatement!String do
+  let relation = compile_scalar_relation(scope, query)?
+  Ok(ScalarStatement {
+    project_id: relation.project_id,
+    sql: relation.sql <> "\nFORMAT JSONCompactEachRow",
+    parameters: relation.parameters
+  })
 end
 
 fn decode_cells(row :: Json,

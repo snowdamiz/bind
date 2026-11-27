@@ -5,6 +5,8 @@ pub type ScalarColumn do
   Service
   Release
   Severity
+  Event
+  Template
   Field(String)
 end
 
@@ -79,6 +81,7 @@ type ColumnType do
   BoolColumn
   TimestampColumn
   JsonColumn
+  IdentityColumn
 end
 
 struct Projection do
@@ -103,6 +106,8 @@ fn resolve_column(fields :: List<ResolvedReadField>, column :: ScalarColumn) -> 
     ScalarColumn.Service -> Ok(Projection { sql: "service", kind: BytesColumn })
     ScalarColumn.Release -> Ok(Projection { sql: "release", kind: BytesColumn })
     ScalarColumn.Severity -> Ok(Projection { sql: "severity", kind: SeverityColumn })
+    ScalarColumn.Event -> Ok(Projection { sql: "event_id", kind: IdentityColumn })
+    ScalarColumn.Template -> Ok(Projection { sql: "template_id", kind: IdentityColumn })
     ScalarColumn.Field(id) ->
       case List.find(List.enumerate(fields),
         fn((_, field) :: (Int, ResolvedReadField)) -> field.field_id == id end) do

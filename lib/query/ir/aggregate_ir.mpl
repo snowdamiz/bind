@@ -28,7 +28,13 @@ type IrMeasure do
   Formula(String, List<SeriesFormulaTerm>)
 end
 
-pub struct SeriesIr do
+pub type AggregateKind do
+  Series
+  Scalar
+end
+
+pub struct AggregateIr do
+  kind :: AggregateKind
   catalog_request :: CatalogRequest
   groups :: List<SeriesColumn>
   group_names :: List<String>
@@ -43,13 +49,13 @@ fn closed(value :: JsonValue, allowed :: List<String>) -> Unit!String do
     JsonObject(entries) ->
       let keys = List.map(entries, fn((key, _)) -> key end)
       if Set.size(Set.from_list(keys)) != List.length(keys) do
-        return Err("The series object contains a duplicate member.")
+        return Err("The query object contains a duplicate member.")
       end
       if !List.all(keys, fn key -> List.contains(allowed, key) end) do
-        return Err("The series object contains an unexpected member.")
+        return Err("The query object contains an unexpected member.")
       end
       Ok(())
-    _ -> Err("Expected a series object.")
+    _ -> Err("Expected a query object.")
   end
 end
 
@@ -58,16 +64,16 @@ fn member(value :: JsonValue, key :: String) -> JsonValue!String do
     JsonObject(entries) ->
       case List.find(entries, fn((name, _)) -> name == key end) do
         Some((_, child)) -> Ok(child)
-        None -> Err("Missing series member #{key}.")
+        None -> Err("Missing query member #{key}.")
       end
-    _ -> Err("Expected a series object.")
+    _ -> Err("Expected a query object.")
   end
 end
 
 fn string(value :: JsonValue) -> String!String do
   case value do
     JsonString(text) -> Ok(text)
-    _ -> Err("Expected a string in the series query.")
+    _ -> Err("Expected a string in the query.")
   end
 end
 
@@ -83,7 +89,7 @@ fn array(value :: JsonValue, minimum :: Int, maximum :: Int) -> List<JsonValue>!
         return Err("Expected an array with #{minimum} to #{maximum} entries.")
       end
       Ok(items)
-    _ -> Err("Expected a series array.")
+    _ -> Err("Expected a query array.")
   end
 end
 
@@ -100,7 +106,7 @@ end
 fn event_id(value :: JsonValue) -> String!String do
   let id = string(value)?
   if !Regex.is_match(~r/\Aevt_[A-Za-z0-9]{4,64}\z/, id) do
-    return Err("Use a registry event ID in the series source.")
+    return Err("Use a registry event ID in the query source.")
   end
   Ok(id)
 end
@@ -116,16 +122,16 @@ fn source_events(source :: JsonValue) -> List<String>!String do
         event_id(value)?
       end
       if Set.size(Set.from_list(ids)) != List.length(ids) do
-        return Err("Series event IDs must be unique.")
+        return Err("Query event IDs must be unique.")
       end
       Ok(ids)
     (Err(_), Err(_), Ok(scope)) ->
       closed(source, ["scope"])?
       if string(scope)? != "project" do
-        return Err("Use project for a project-wide series source.")
+        return Err("Use project for a project-wide query source.")
       end
       Ok([])
-    _ -> Err("Use one series source: event, events, or project scope.")
+    _ -> Err("Use one query source: event, events, or project scope.")
   end
 end
 
@@ -141,7 +147,7 @@ fn column(name :: String, event_source :: Bool) -> SeriesColumn!String do
       if event_source && Regex.is_match(~r/\Afld_[A-Za-z0-9]{4,64}\z/, name) do
         return Ok(SeriesColumn.Field(name))
       end
-      Err("Unsupported series column for this source.")
+      Err("Unsupported query column for this source.")
   end
 end
 
@@ -153,7 +159,7 @@ fn comparison(op :: String) -> SeriesComparison!String do
     "gte" -> Ok(SeriesComparison.Gte)
     "lt" -> Ok(SeriesComparison.Lt)
     "lte" -> Ok(SeriesComparison.Lte)
-    _ -> Err("Unsupported series filter operator.")
+    _ -> Err("Unsupported filter operator.")
   end
 end
 
@@ -162,20 +168,20 @@ fn filter_operand(ref :: SeriesColumn, input :: JsonValue, ordered :: Bool) -> J
     JsonString(_) -> ()
     JsonNumber(_) -> ()
     JsonBool(_) when !ordered -> ()
-    _ -> return Err("Series field filters require scalar operands of the appropriate type.")
+    _ -> return Err("Field filters require scalar operands of the appropriate type.")
   end
   let value = Json.parse(encode_json_value(input)?)?
   case ref do
     SeriesColumn.Severity ->
       let level = Json.as_int(value)?
       if level < 0 || level > 255 do
-        return Err("Series severity must be between 0 and 255.")
+        return Err("Severity must be between 0 and 255.")
       end
     SeriesColumn.Field(_) -> ()
     _ ->
       let text = Json.as_string(value)?
       if Bytes.length(Bytes.from_utf8(text)) > 256 do
-        return Err("Series text filter values may contain at most 256 bytes.")
+        return Err("Text filter values may contain at most 256 bytes.")
       end
   end
   Ok(value)
@@ -186,8 +192,8 @@ fn decode_filter(value :: JsonValue, event_source :: Bool) -> IrFilter!String do
   let field = string_member(value, "field")?
   let ref = column(field, event_source)?
   case ref do
-    SeriesColumn.Event -> return Err("Event is not a series filter field.")
-    SeriesColumn.Template -> return Err("Template is not a series filter field.")
+    SeriesColumn.Event -> return Err("Event is not a filter field.")
+    SeriesColumn.Template -> return Err("Template is not a filter field.")
     _ -> ()
   end
   let op = string_member(value, "op")?
@@ -196,7 +202,7 @@ fn decode_filter(value :: JsonValue, event_source :: Bool) -> IrFilter!String do
       Ok(JsonNull) -> return Ok(IrFilter.Exists(ref))
       Ok(JsonBool(true)) -> return Ok(IrFilter.Exists(ref))
       Err(_) -> return Ok(IrFilter.Exists(ref))
-      _ -> return Err("Series exists accepts an omitted, null, or true value.")
+      _ -> return Err("Exists accepts an omitted, null, or true value.")
     end
   end
   let rhs = member(value, "value")?
@@ -213,7 +219,7 @@ fn decode_filter(value :: JsonValue, event_source :: Bool) -> IrFilter!String do
       let text = string(rhs)?
       if (String.starts_with(field, "fld_") && text == "")
         || Bytes.length(Bytes.from_utf8(text)) > 256 do
-        return Err("Invalid series contains value.")
+        return Err("Invalid contains value.")
       end
       Ok(IrFilter.Contains(ref, text))
     _ ->
@@ -235,14 +241,14 @@ fn aggregation(name :: String) -> SeriesAggregation!String do
     "p90" -> Ok(SeriesAggregation.P90)
     "p95" -> Ok(SeriesAggregation.P95)
     "p99" -> Ok(SeriesAggregation.P99)
-    _ -> Err("Unsupported series aggregation.")
+    _ -> Err("Unsupported aggregation.")
   end
 end
 
 fn decode_measure(value :: JsonValue, event_source :: Bool) -> IrMeasure!String do
   let name = string_member(value, "name")?
   if !Regex.is_match(~r/\A[a-z][a-z0-9_]{0,63}\z/, name) do
-    return Err("Use a snake-case series measure name.")
+    return Err("Use a snake-case measure name.")
   end
   case member(value, "formula") do
     Ok(formula) ->
@@ -259,11 +265,11 @@ fn decode_measure(value :: JsonValue, event_source :: Bool) -> IrMeasure!String 
   case (agg, field) do
     (SeriesAggregation.Count, None) -> ()
     (SeriesAggregation.Rate, None) -> ()
-    (SeriesAggregation.Count, Some(_)) -> return Err("Series count takes no field.")
-    (SeriesAggregation.Rate, Some(_)) -> return Err("Series rate takes no field.")
+    (SeriesAggregation.Count, Some(_)) -> return Err("Count takes no field.")
+    (SeriesAggregation.Rate, Some(_)) -> return Err("Rate takes no field.")
     (SeriesAggregation.CountDistinct, Some(_)) -> ()
     (_, Some(SeriesColumn.Field(_))) -> ()
-    _ -> return Err("The series aggregation requires a registry field.")
+    _ -> return Err("The aggregation requires a registry field.")
   end
   let where_filters = for item in optional_array(value, "where", 1, 16)? do
     decode_filter(item, event_source)?
@@ -307,19 +313,25 @@ fn measure_name(measure :: IrMeasure) -> String do
   end
 end
 
-pub fn measure_names(ir :: SeriesIr) -> List<String> do
+pub fn measure_names(ir :: AggregateIr) -> List<String> do
   List.map(ir.measures, measure_name)
 end
 
-pub fn decode_series_ir(body :: String, now_ns :: Int) -> SeriesIr!String do
+pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String do
   let value = parse_json_value(body)?
-  closed(value, ["kind", "source", "filters", "group_by", "measures", "time", "limit"])?
-  if string_member(value, "kind")? != "series" do
-    return Err("Use kind series.")
-  end
-  case member(value, "limit") do
-    Ok(_) -> return Err("Series group limits are unavailable in this compiler.")
-    Err(_) -> ()
+  let common = ["kind", "source", "filters", "measures", "time"]
+  let kind = case string_member(value, "kind")? do
+    "series" ->
+      closed(value, common ++ ["group_by", "limit"])?
+      case member(value, "limit") do
+        Ok(_) -> return Err("Series group limits are unavailable in this compiler.")
+        Err(_) -> ()
+      end
+      AggregateKind.Series
+    "scalar" ->
+      closed(value, common)?
+      AggregateKind.Scalar
+    _ -> return Err("Use kind scalar or series.")
   end
   let events = source_events(member(value, "source")?)?
   let event_source = List.length(events) > 0
@@ -339,10 +351,22 @@ pub fn decode_series_ir(body :: String, now_ns :: Int) -> SeriesIr!String do
     decode_measure(item, event_source)?
   end
   if Set.size(Set.from_list(List.map(measures, measure_name))) != List.length(measures) do
-    return Err("Series measure names must be unique.")
+    return Err("Measure names must be unique.")
   end
-  let time = member(value, "time")?
-  closed(time, ["range", "from", "until", "from_ns", "until_ns", "interval", "compare"])?
+  let time_keys = ["range", "from", "until", "from_ns", "until_ns", "compare"]
+  let time = case kind do
+    AggregateKind.Series ->
+      let time = member(value, "time")?
+      closed(time, time_keys ++ ["interval"])?
+      time
+    AggregateKind.Scalar ->
+      case member(value, "time") do
+        Ok(time) ->
+          closed(time, time_keys)?
+          time
+        Err(_) -> JsonObject([("range", JsonString("30d"))])
+      end
+  end
   let timing = decode_query_time(Json.parse(encode_json_value(time)?)?, now_ns)?
   let refs = group_columns
     ++ List.map(filters, filter_column)
@@ -356,10 +380,11 @@ pub fn decode_series_ir(body :: String, now_ns :: Int) -> SeriesIr!String do
       1
     end end)
   if List.length(fields) > 32 do
-    return Err("Series queries accept at most 32 registry fields.")
+    return Err("Queries accept at most 32 registry fields.")
   end
   let relative = Result.is_ok(member(time, "range"))
-  Ok(SeriesIr {
+  Ok(AggregateIr {
+    kind: kind,
     catalog_request: CatalogRequest { events: events, templates: [], fields: fields, entities: [] },
     groups: group_columns,
     group_names: groups,
@@ -375,7 +400,7 @@ fn filter_type(ref :: SeriesColumn, fields :: List<ResolvedReadField>) -> ReadFi
     SeriesColumn.Field(id) ->
       case List.find(fields, fn field -> field.field_id == id end) do
         Some(field) -> Ok(field.field_type)
-        None -> Err("Series filter needs an approved registry field.")
+        None -> Err("The filter needs an approved registry field.")
       end
     SeriesColumn.Severity -> Ok(ReadFieldType.IntegerField)
     _ -> Ok(ReadFieldType.TextField)
@@ -392,7 +417,7 @@ fn literal(kind :: ReadFieldType, value :: Json) -> SeriesValue!String do
     ReadFieldType.TimestampField ->
       let ns = parse_rfc3339_ns(Json.as_string(value)?)?
       if ns % 1_000_000 != 0 do
-        return Err("Series timestamp filters use millisecond precision.")
+        return Err("Timestamp filters use millisecond precision.")
       end
       Ok(SeriesValue.TimestampMs(ns / 1_000_000))
   end
@@ -406,7 +431,7 @@ fn resolve_filter(filter :: IrFilter, fields :: List<ResolvedReadField>) -> Seri
       case kind do
         ReadFieldType.TextField -> Ok(SeriesFilter.Contains(ref, text))
         ReadFieldType.JsonField -> Ok(SeriesFilter.Contains(ref, text))
-        _ -> Err("Series contains requires a text or JSON field.")
+        _ -> Err("Contains requires a text or JSON field.")
       end
     IrFilter.Compare(ref, op, rhs) -> Ok(SeriesFilter.Compare(ref,
       op,
@@ -420,9 +445,8 @@ fn resolve_filter(filter :: IrFilter, fields :: List<ResolvedReadField>) -> Seri
   end
 end
 
-pub fn resolve_series_ir(ir :: SeriesIr,
-  fields :: List<ResolvedReadField>,
-  time :: QueryTime) -> SeriesQuery!String do
+pub fn resolve_aggregate_inputs(ir :: AggregateIr,
+  fields :: List<ResolvedReadField>) -> (List<SeriesFilter>, List<SeriesMeasure>)!String do
   let filters = for filter in ir.filters do
     resolve_filter(filter, fields)?
   end
@@ -436,6 +460,13 @@ pub fn resolve_series_ir(ir :: SeriesIr,
       IrMeasure.Formula(name, terms) -> SeriesMeasure.Formula(name, terms)
     end
   end
+  Ok((filters, measures))
+end
+
+pub fn resolve_series_ir(ir :: AggregateIr,
+  fields :: List<ResolvedReadField>,
+  time :: QueryTime) -> SeriesQuery!String do
+  let (filters, measures) = resolve_aggregate_inputs(ir, fields)?
   let interval = case time.interval_seconds do
     Some(seconds) -> SeriesInterval.Seconds(seconds)
     None -> SeriesInterval.Auto

@@ -1,6 +1,6 @@
 from BrowserHttp import browser_error, browser_post_rejection, browser_response
-from DashboardQuery.Execution import DashboardQueryError, run_series
-from Ir.Series.SeriesIr import decode_series_ir
+from DashboardQuery.Execution import DashboardQueryError, run_dashboard_query
+from Ir.AggregateIr import decode_aggregate_ir
 from LogsAccess import logs_project_id, visible_project_scope
 from QueryExecution import QueryExecutor
 from Session import allow_session_mutation, authenticate_session, read_session_cookie
@@ -40,7 +40,7 @@ fn invalid(request :: Request, origin :: String, message :: String) -> Response 
     origin,
     400,
     "invalid_dashboard_query",
-    "The series query is invalid.",
+    "The dashboard query is invalid.",
     message)
 end
 
@@ -93,11 +93,11 @@ fn respond(request :: Request,
       origin,
       413,
       "dashboard_query_too_large",
-      "The series query body is larger than 64 KiB.",
+      "The dashboard query body is larger than 64 KiB.",
       "Send fewer or shorter filter values.")
   end
   let now_ms = DateTime.to_unix_ms(DateTime.utc_now())
-  let ir = case decode_series_ir(Request.body(request), now_ms * 1_000_000) do
+  let ir = case decode_aggregate_ir(Request.body(request), now_ms * 1_000_000) do
     Ok(ir) -> ir
     Err(error) -> return invalid(request, origin, error)
   end
@@ -105,7 +105,7 @@ fn respond(request :: Request,
     Some(engine) -> engine
     None -> return unavailable(request, origin)
   end
-  case run_series(engine, pool, org, project, ir, now_ms) do
+  case run_dashboard_query(engine, pool, org, project, ir, now_ms) do
     Ok(body) -> browser_response(request, origin, 200, body, %{})
     Err(DashboardQueryError.InvalidQuery(error)) -> invalid(request, origin, error)
     Err(DashboardQueryError.QueryUnavailable) -> unavailable(request, origin)

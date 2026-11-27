@@ -80,7 +80,8 @@ def seed_events(ch, ids, current, previous):
                     severity=17, env="production", service="checkout", i01=price) | changes
 
     rows = [row(1, 999), row(1, 999, parser_version=2, gen=published, i02=42), row(2, 15),
-            row(3, 999), row(4, 999, parser_version=2, gen=pending, i02=999), row(5, 999, env="staging"),
+            row(3, 999), row(4, 999, parser_version=2, gen=pending, i02=999),
+            row(5, 9007199254740995, env="staging"),
             row(6, 999, project_id=int(FOREIGN)), row(7, 10, at=previous, severity=9),
             row(8, 77, at=current - timedelta(days=66))]
     ch.execute("INSERT INTO bind.events FORMAT JSONEachRow\n" + "\n".join(map(json.dumps, rows)), user="logs_seed")
@@ -102,6 +103,8 @@ def verify(port, cookie, csrf, sql, ch, logs_base, current, cold_query):
     path = f"/v1/projects/{PROJECT}/dashboard/query"
     fixture = ROOT / "lib/query/schema/fixtures/valid/query-section7-series.json"
     query = json.loads(fixture.read_text())
+    scalar = json.loads(fixture.with_name("query-01-scalar.json").read_text())
+    scalar["measures"] += [{"name": "errors", "agg": "count", "where": [{"field": "severity", "op": "gte", "value": 17}]}]
 
     def post(body=query, route=path, **options):
         return call(port, "POST", route, body, **({"cookie": cookie, "csrf": csrf} | options))
@@ -128,6 +131,9 @@ def verify(port, cookie, csrf, sql, ch, logs_base, current, cold_query):
         query | {"measures": [{"name": "revenue", "agg": "sum", "field": "fld_Retired"}]},
         query | {"measures": [{"name": "revenue", "agg": "sum", "field": "fld_Foreign"}]},
         query | {"measures": [{"name": "bad", "formula": "(orders / 2"}]},
+        scalar | {"group_by": []},
+        scalar | {"time": scalar["time"] | {"interval": "auto"}},
+        scalar | {"measures": [{"name": "old", "agg": "sum", "field": "fld_Retired"}]},
     ):
         try:
             status(post(bad), 400, "invalid_dashboard_query")
@@ -182,6 +188,33 @@ def verify(port, cookie, csrf, sql, ch, logs_base, current, cold_query):
     assert [int(row["m0"]) for row in project_series["rows"]] == [3], project_series
     print("PASS bounded raw Logs source for project-wide series")
 
+    _, first_scalar = status(post(scalar), 200)
+    assert first_scalar["current"] == {"revenue": "57", "orders": "2", "aov": "28.5", "errors": "2"}, first_scalar
+    assert first_scalar["previous"] == {"revenue": "10", "orders": "1", "aov": "10", "errors": "0"}, first_scalar
+    remaining_ms = first_scalar["expires_at_ms"] - time.time_ns() // 1_000_000
+    if remaining_ms < 1000:
+        time.sleep(max(0, remaining_ms) / 1000 + 0.05)
+        _, first_scalar = status(post(scalar), 200)
+    reads_before_hit = select_count()
+    _, cached_scalar = status(post(scalar), 200)
+    assert cached_scalar["cache_hit"] and cached_scalar["current"] == first_scalar["current"], cached_scalar
+    assert cached_scalar["queried_at_ms"] == first_scalar["queried_at_ms"] and select_count() == reads_before_hit
+
+    wide = deepcopy(scalar)
+    wide.pop("time")
+    wide["filters"] = [{"field": PRICE, "op": "eq", "value": 9007199254740995}]
+    wide["measures"] = [scalar["measures"][0]]
+    _, exact = status(post(wide), 200)
+    assert exact["current"] == {"revenue": "9007199254740995"} and exact["previous"] is None, exact
+
+    project_scalar = project_query | {
+        "kind": "scalar", "time": {"from_ns": str(logs_base + 1), "until_ns": str(logs_base + 3)},
+        "measures": project_query["measures"] + [{"name": "templates", "agg": "count_distinct", "field": "template"}],
+    }
+    _, project_values = status(post(project_scalar), 200)
+    assert project_values["current"] == {"total": "3", "templates": "2"}, project_values
+    print("PASS scalar periods, measure-local filters, cached results, project Log counts and exact large integers")
+
     logs_query = {"kind": "logs", "from_ns": str(logs_base + 1), "until_ns": str(logs_base + 3), "limit": 1}
     logs_route = f"/v1/projects/{PROJECT}/logs/query"
     _, logs = status(post(logs_query, route=logs_route), 200)
@@ -194,13 +227,18 @@ def verify(port, cookie, csrf, sql, ch, logs_base, current, cold_query):
     assert append_deletion(sql, 2, "record_ids", [2]) == "2"
     _, after = status(post(), 200)
     assert not after["cache_hit"] and int(after["rows"][0]["m1"]) == 1, after
+    _, scalar_after = status(post(scalar), 200)
+    assert not scalar_after["cache_hit"] and scalar_after["current"]["revenue"] == "42", scalar_after
     reads_before_pending = select_count()
     assert append_deletion(sql, 3, "actor", value_digest="a" * 64) == "3"
     status(post(), 503, "dashboard_query_unavailable")
+    status(post(scalar), 503, "dashboard_query_unavailable")
     assert select_count() == reads_before_pending
     assert append_deletion(sql, 4, "project") == "4"
     _, deleted = status(post(), 200)
     assert not deleted["cache_hit"] and deleted["rows"] == [] and deleted["sample"] == [], deleted
+    _, scalar_deleted = status(post(scalar), 200)
+    assert scalar_deleted["current"] == {"revenue": None, "orders": "0", "aov": None, "errors": "0"}, scalar_deleted
     ch.execute("SYSTEM FLUSH LOGS")
     roles = ch.execute("SELECT DISTINCT initial_user, Settings['readonly'] FROM system.query_log "
                        "WHERE type = 'QueryFinish' AND query_kind = 'Select' "

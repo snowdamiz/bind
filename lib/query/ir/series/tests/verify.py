@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 EXAMPLE = HERE.parents[2] / "schema/fixtures/valid/query-section7-series.json"
+SCALAR = EXAMPLE.with_name("query-01-scalar.json")
 
 
 def main():
@@ -30,6 +31,16 @@ def main():
         query = json.loads(EXAMPLE.read_text())
         decode(EXAMPLE.read_text(), "revenue,orders,aov")
         count = [{"name": "total", "agg": "count"}]
+        decode(SCALAR.read_text(), "revenue,orders,aov")
+        scalar = {"kind": "scalar", "source": {"scope": "project"}, "measures": count}
+        decode(json.dumps(scalar), "total")
+        for bad in (
+            scalar | {"time": {"range": "7d", "interval": "auto"}},
+            scalar | {"group_by": []},
+            scalar | {"limit": 1},
+            scalar | {"time": None},
+        ):
+            decode(json.dumps(bad))
         project = query | {"source": {"scope": "project"}, "measures": count, "group_by": ["event", "template"]}
         decode(json.dumps(project), "total")
         multi = query | {"source": {"events": [query["source"]["event"], "evt_Second"]}, "measures": count}
@@ -62,7 +73,7 @@ def main():
         nested["measures"][-1]["agg"] = "count"
         decode(json.dumps(nested))
         decode('{"kind":')
-    print("PASS closed series IR, exact time variants, project and event sources, formulas and malformed rejection")
+    print("PASS closed scalar and series IR, exact time variants, project and event sources, formulas and malformed rejection")
 
 
 if __name__ == "__main__":

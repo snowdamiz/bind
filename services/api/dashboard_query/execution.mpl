@@ -1,10 +1,20 @@
 from Catalog.QueryCatalog import read_query_catalog, relation_fields
 from DeletionJournal import read_project_deletions
-from EventVisibility import read_event_visibility
-from Ir.Series.SeriesIr import SeriesIr, measure_names, resolve_series_ir
+from EventVisibility import EventDeletionJournal, read_event_visibility
+from Ir.AggregateIr import AggregateIr, AggregateKind, measure_names, resolve_series_ir
+from Ir.ScalarIr import resolve_scalar_ir
+from Kinds.Scalar.Scalar import ScalarScope, compile_scalar_relation
 from Kinds.Series.Series import SeriesInterval, compile_series
-from QueryExecution import QueryExecutor, QueryScope, ScopedQuery, execute, query_bucket
-from QueryRelation import QueryWindow, RelationSource, ScopedRelation
+from QueryExecution import (
+  QueryBucket,
+  QueryExecutor,
+  QueryResult,
+  QueryScope,
+  ScopedQuery,
+  execute,
+  query_bucket
+)
+from QueryRelation import QueryWindow, RelationSource, ResolvedReadField, ScopedRelation
 from QueryTime import QueryTime
 
 pub type DashboardQueryError do
@@ -58,81 +68,104 @@ fn registry_version(pool :: PoolHandle, org_id :: String, project_id :: Int) -> 
     end)
 end
 
-pub fn run_series(executor :: QueryExecutor,
-  pool :: PoolHandle,
-  org_id :: String,
-  project_id :: Int,
-  ir :: SeriesIr,
-  now_ms :: Int) -> Result<String, DashboardQueryError> do
-  let version = unavailable(registry_version(pool, org_id, project_id))?
-  let catalog = Result.map_err(read_query_catalog(pool, org_id, project_id, ir.catalog_request),
-    catalog_error)?
-  let fields = invalid(relation_fields(catalog))?
-  let source = if List.length(catalog.event_ids) == 0 do
-    RelationSource.LogRows
-  else
-    let visibility = unavailable(read_event_visibility(pool, org_id, project_id))?
-    RelationSource.EventRows(visibility, catalog.event_ids)
+struct PreparedQuery do
+  query :: ScopedQuery
+  interval_seconds :: Option<Int>
+end
+
+fn align_window(window :: QueryWindow,
+  bucket :: QueryBucket,
+  relative :: Bool,
+  now_ms :: Int) -> QueryWindow!String do
+  if !relative do
+    return Ok(window)
   end
-  let deletion = unavailable(read_project_deletions(pool, org_id, project_id))?
-  let time :: QueryTime = ir.timing
-  let query = invalid(resolve_series_ir(ir, fields, time))?
-  let initial = invalid(compile_series(project_id, source, deletion.journal, fields, query))?
-  let bucket = unavailable(query_bucket(now_ms, initial.interval_seconds * 1000))?
-  let (series, window) = if ir.relative do
-    let shift_ns = (now_ms - bucket.start_ms) * 1_000_000
-    let window :: QueryWindow = time.window
-    let anchored = %{window |
-      from_ns: window.from_ns - shift_ns,
-      until_ns: window.until_ns - shift_ns
-    }
-    let stable = %{query |
-      window: anchored,
-      interval: SeriesInterval.Seconds(initial.interval_seconds)
-    }
-    let compiled = invalid(compile_series(project_id, source, deletion.journal, fields, stable))?
-    (compiled, anchored)
-  else
-    (initial, time.window)
+  let shift_ns = (now_ms - bucket.start_ms) * 1_000_000
+  if window.from_ns < -9_223_372_036_854_775_808 + shift_ns do
+    return Err("Aligned query time starts outside the nanosecond range.")
   end
-  let oldest = if time.compare_previous do
+  Ok(%{window | from_ns: window.from_ns - shift_ns, until_ns: window.until_ns - shift_ns})
+end
+
+fn oldest_scan(window :: QueryWindow, compare_previous :: Bool) -> Int do
+  if compare_previous do
     window.from_ns - (window.until_ns - window.from_ns)
   else
     window.from_ns
+  end
+end
+
+fn prepare_series(ir :: AggregateIr,
+  source :: RelationSource,
+  journal :: EventDeletionJournal,
+  fields :: List<ResolvedReadField>,
+  now_ms :: Int) -> Result<PreparedQuery, DashboardQueryError> do
+  let time :: QueryTime = ir.timing
+  let query = invalid(resolve_series_ir(ir, fields, time))?
+  let initial = invalid(compile_series(journal.project_id, source, journal, fields, query))?
+  let bucket = unavailable(query_bucket(now_ms, initial.interval_seconds * 1000))?
+  let window = invalid(align_window(time.window, bucket, ir.relative, now_ms))?
+  let series = if ir.relative do
+    let stable = %{query |
+      window: window,
+      interval: SeriesInterval.Seconds(initial.interval_seconds)
+    }
+    invalid(compile_series(journal.project_id, source, journal, fields, stable))?
+  else
+    initial
   end
   let statement = ScopedRelation {
     project_id: series.project_id,
     sql: series.sql,
     parameters: series.parameters
   }
-  let scope = QueryScope {
-    project_id: project_id,
-    registry_snapshot: version,
-    deletion_epoch: deletion.epoch
+  let from_ns = oldest_scan(window, time.compare_previous)
+  Ok(PreparedQuery {
+    query: ScopedQuery { statement: statement, from_ns: from_ns, bucket: Some(bucket) },
+    interval_seconds: Some(series.interval_seconds)
+  })
+end
+
+fn prepare_scalar(ir :: AggregateIr,
+  source :: RelationSource,
+  journal :: EventDeletionJournal,
+  fields :: List<ResolvedReadField>,
+  now_ms :: Int) -> Result<PreparedQuery, DashboardQueryError> do
+  let bucket = unavailable(query_bucket(now_ms, 30_000))?
+  let time :: QueryTime = ir.timing
+  let window = invalid(align_window(time.window, bucket, ir.relative, now_ms))?
+  let query = invalid(resolve_scalar_ir(ir, fields))?
+  let scope = ScalarScope {
+    project_id: journal.project_id,
+    window: window,
+    source: source,
+    journal: journal,
+    fields: fields
   }
-  let result = unavailable(execute(executor,
-    scope,
-    ScopedQuery { statement: statement, from_ns: oldest, bucket: Some(bucket) }))?
-  let data = unavailable(Json.parse(result.body))?
-  let rows = unavailable(Json.object_get(data, "data"))?
+  let statement = invalid(compile_scalar_relation(scope, query))?
+  let from_ns = oldest_scan(window, time.compare_previous)
+  Ok(PreparedQuery {
+    query: ScopedQuery { statement: statement, from_ns: from_ns, bucket: Some(bucket) },
+    interval_seconds: None
+  })
+end
+
+fn series_response(ir :: AggregateIr,
+  interval :: Int,
+  rows :: Json,
+  result :: QueryResult) -> String!String do
   let size = if result.rows < 5 do
     result.rows
   else
     5
   end
   let sample = for index in 0..size do
-    unavailable(Json.array_get(rows, index))?
+    Json.array_get(rows, index)?
   end
   let encoded_sample = "[" <> String.join(List.map(sample, Json.encode), ",") <> "]"
-  let sample_json = unavailable(Json.parse(encoded_sample))?
-  let latest_version = unavailable(registry_version(pool, org_id, project_id))?
-  let latest_deletion = unavailable(read_project_deletions(pool, org_id, project_id))?
-  if latest_version != version || latest_deletion.epoch != deletion.epoch do
-    return Err(DashboardQueryError.QueryUnavailable)
-  end
+  let sample_json = Json.parse(encoded_sample)?
   let measure_keys = measure_names(ir)
   let group_keys = ir.group_names
-  let interval = series.interval_seconds
   Ok(Json.encode(json {
     interval_seconds: interval,
     measures: measure_keys,
@@ -145,4 +178,81 @@ pub fn run_series(executor :: QueryExecutor,
     age_ms: result.age_ms,
     expires_at_ms: result.expires_at_ms
   }))
+end
+
+fn scalar_values(row :: Json, names :: List<String>, prefix :: String) -> Json!String do
+  let entries = for (index, name) in List.enumerate(names) do
+    let cell = Json.object_get(row, "#{prefix}#{index}")?
+    let value = if Json.is_null(cell) do
+      "null"
+    else
+      Json.encode_string(Json.as_string(cell)?)
+    end
+    "#{Json.encode_string(name)}:#{value}"
+  end
+  Json.parse("{" <> String.join(entries, ",") <> "}")
+end
+
+fn scalar_response(ir :: AggregateIr, rows :: Json, result :: QueryResult) -> String!String do
+  if result.rows != 1 do
+    return Err("Expected one scalar result row.")
+  end
+  let row = Json.array_get(rows, 0)?
+  let names = measure_names(ir)
+  let current = scalar_values(row, names, "m")?
+  let time :: QueryTime = ir.timing
+  let previous = if time.compare_previous do
+    scalar_values(row, names, "pm")?
+  else
+    Json.parse("null")?
+  end
+  Ok(Json.encode(json {
+    current: current,
+    previous: previous,
+    cache_hit: result.cache_hit,
+    queried_at_ms: result.queried_at_ms,
+    age_ms: result.age_ms,
+    expires_at_ms: result.expires_at_ms
+  }))
+end
+
+pub fn run_dashboard_query(executor :: QueryExecutor,
+  pool :: PoolHandle,
+  org_id :: String,
+  project_id :: Int,
+  ir :: AggregateIr,
+  now_ms :: Int) -> Result<String, DashboardQueryError> do
+  let version = unavailable(registry_version(pool, org_id, project_id))?
+  let catalog = Result.map_err(read_query_catalog(pool, org_id, project_id, ir.catalog_request),
+    catalog_error)?
+  let fields = invalid(relation_fields(catalog))?
+  let source = if List.length(catalog.event_ids) == 0 do
+    RelationSource.LogRows
+  else
+    let visibility = unavailable(read_event_visibility(pool, org_id, project_id))?
+    RelationSource.EventRows(visibility, catalog.event_ids)
+  end
+  let deletion = unavailable(read_project_deletions(pool, org_id, project_id))?
+  let prepared = case ir.kind do
+    AggregateKind.Series -> prepare_series(ir, source, deletion.journal, fields, now_ms)?
+    AggregateKind.Scalar -> prepare_scalar(ir, source, deletion.journal, fields, now_ms)?
+  end
+  let scope = QueryScope {
+    project_id: project_id,
+    registry_snapshot: version,
+    deletion_epoch: deletion.epoch
+  }
+  let result = unavailable(execute(executor, scope, prepared.query))?
+  let data = unavailable(Json.parse(result.body))?
+  let rows = unavailable(Json.object_get(data, "data"))?
+  let response = case prepared.interval_seconds do
+    Some(interval) -> unavailable(series_response(ir, interval, rows, result))?
+    None -> unavailable(scalar_response(ir, rows, result))?
+  end
+  let latest_version = unavailable(registry_version(pool, org_id, project_id))?
+  let latest_deletion = unavailable(read_project_deletions(pool, org_id, project_id))?
+  if latest_version != version || latest_deletion.epoch != deletion.epoch do
+    return Err(DashboardQueryError.QueryUnavailable)
+  end
+  Ok(response)
 end
