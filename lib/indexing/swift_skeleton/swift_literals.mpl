@@ -1,9 +1,16 @@
-from SwiftFacts import Syntax, SourceSpan, Argument, json_items, decode_span, decode_arguments
+from SwiftFacts import (
+  SwiftSyntax,
+  SourceSpan,
+  SwiftArgument,
+  json_items,
+  decode_span,
+  decode_arguments
+)
 
 pub struct Interpolation do
   span :: SourceSpan
   source :: String
-  arguments :: List<Argument>
+  arguments :: List<SwiftArgument>
 end
 
 pub type LiteralPiece do
@@ -11,7 +18,7 @@ pub type LiteralPiece do
   Embedded(Interpolation)
 end
 
-struct Layout do
+struct SwiftLiteralLayout do
   first :: Int
   last :: Int
   indent :: Option<String>
@@ -22,7 +29,7 @@ fn slice(raw :: Bytes, first :: Int, end_byte :: Int) -> String!String do
   Bytes.to_utf8(Bytes.slice(raw, first, end_byte - first)?)
 end
 
-fn layout(value :: Syntax, raw :: Bytes) -> Layout!String do
+fn layout(value :: SwiftSyntax, raw :: Bytes) -> SwiftLiteralLayout!String do
   let opening = Option.ok_or(Regex.captures(~r/\A([#]*)(\x22{3}|\x22)/, value.text),
     "invalid Swift string delimiter")?
   let hashes = List.get(opening, 1)
@@ -37,7 +44,12 @@ fn layout(value :: Syntax, raw :: Bytes) -> Layout!String do
     <> hashes
     <> "(?:u\\{[0-9a-fA-F]{1,8}\\}|[ \\t]*\\n|[\\s\\S])?)")?
   if quotes == "\"" do
-    return Ok(Layout { first: opening_size, last: close, indent: None, escapes: escapes })
+    return Ok(SwiftLiteralLayout {
+      first: opening_size,
+      last: close,
+      indent: None,
+      escapes: escapes
+    })
   end
   let body = slice(raw, opening_size, close)?
   let leading = Option.ok_or(Regex.captures(~r/\A(?:\r\n|\n|\r)/, body),
@@ -46,7 +58,7 @@ fn layout(value :: Syntax, raw :: Bytes) -> Layout!String do
     "missing Swift closing newline")?
   let first = opening_size + String.length(List.get(leading, 0))
   let last = close - String.length(List.get(trailing, 0))
-  Ok(Layout {
+  Ok(SwiftLiteralLayout {
     first: first,
     last: (if first > last do
       first
@@ -127,7 +139,7 @@ fn decode_escape(token :: String, multiline :: Bool) -> String!String do
 end
 
 fn cook(raw :: Bytes,
-  bounds :: Layout,
+  bounds :: SwiftLiteralLayout,
   start :: Int,
   stop :: Int,
   ends_at_hole :: Bool) -> String!String do
@@ -153,7 +165,7 @@ fn cook(raw :: Bytes,
   Ok(String.join(chunks, ""))
 end
 
-pub fn literal_pieces(value :: Syntax) -> List<LiteralPiece>!String do
+pub fn literal_pieces(value :: SwiftSyntax) -> List<LiteralPiece>!String do
   let shape = Option.ok_or(value.swift, "Swift literal syntax is absent")?
   if Json.as_string(Json.object_get(shape, "shape")?)? != "string" do
     return Err("expected Swift literal syntax")
@@ -190,7 +202,7 @@ pub fn literal_pieces(value :: Syntax) -> List<LiteralPiece>!String do
   Ok(List.flatten(pieces) ++ [Text(cook(raw, bounds, last, bounds.last, false)?)])
 end
 
-pub fn static_string(value :: Syntax) -> String!String do
+pub fn static_string(value :: SwiftSyntax) -> String!String do
   case literal_pieces(value)? do
     [Text(text)] -> Ok(text)
     _ -> Err("expected a static Swift string literal")

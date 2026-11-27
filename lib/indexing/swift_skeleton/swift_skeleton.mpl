@@ -1,8 +1,8 @@
 from SwiftFacts import (
-  FileFacts,
-  Syntax,
+  SwiftFileFacts,
+  SwiftSyntax,
   SourceSpan,
-  Call,
+  SwiftCall,
   argument_at,
   nested_call,
   json_items,
@@ -19,7 +19,7 @@ pub type MessageStyle do
   OsLogPrintf
 end
 
-pub type Segment do
+pub type SwiftSegment do
   Lit(String)
   HoleRef(Int)
 end deriving(Eq, Debug)
@@ -30,7 +30,7 @@ pub type Completeness do
   Opaque
 end deriving(Eq, Debug)
 
-pub struct Hole do
+pub struct SwiftHole do
   n :: Int
   expr :: String
   span :: SourceSpan
@@ -42,7 +42,7 @@ pub struct Hole do
   may_mask :: Bool
 end
 
-pub struct PayloadKey do
+pub struct SwiftPayloadKey do
   key :: String
   key_span :: SourceSpan
   expr :: String
@@ -50,25 +50,25 @@ pub struct PayloadKey do
   type_hint :: Option<String>
 end
 
-pub struct Skeleton do
+pub struct SwiftMessageSkeleton do
   call_span :: SourceSpan
   message_span :: SourceSpan
   message_expr :: String
-  segments :: List<Segment>
-  holes :: List<Hole>
-  payload_keys :: List<PayloadKey>
+  segments :: List<SwiftSegment>
+  holes :: List<SwiftHole>
+  payload_keys :: List<SwiftPayloadKey>
   completeness :: Completeness
 end
 
 pub struct WrapperFrame do
   before :: List<Part>
   suffix :: List<Part>
-  parameter :: Hole
+  parameter :: SwiftHole
 end
 
 pub type Part do
   Fixed(String)
-  Read(Hole)
+  Read(SwiftHole)
 end
 
 fn hint(kind :: String) -> Option<String> do
@@ -81,18 +81,18 @@ fn hint(kind :: String) -> Option<String> do
   end
 end
 
-fn make_hole(value :: Syntax,
+fn make_hole(value :: SwiftSyntax,
   origin :: String,
   type_hint :: Option<String>,
   class_hint :: Option<String>,
   privacy :: Option<String>,
-  may_mask :: Bool) -> Hole do
+  may_mask :: Bool) -> SwiftHole do
   let name = if value.kind == "simple_identifier" do
     Some(value.text)
   else
     None
   end
-  Hole {
+  SwiftHole {
     n: 0,
     expr: value.text,
     span: value.span,
@@ -105,7 +105,7 @@ fn make_hole(value :: Syntax,
   }
 end
 
-fn standard_string(facts :: FileFacts, site :: Call) -> Bool do
+fn standard_string(facts :: SwiftFileFacts, site :: SwiftCall) -> Bool do
   case site.callee.text do
     "String" -> !facts.shadows_string
     "Swift.String" -> !facts.shadows_swift
@@ -113,7 +113,7 @@ fn standard_string(facts :: FileFacts, site :: Call) -> Bool do
   end
 end
 
-fn default_description(facts :: FileFacts, value :: Syntax) -> Bool do
+fn default_description(facts :: SwiftFileFacts, value :: SwiftSyntax) -> Bool do
   if value.kind == "dictionary_literal" || value.kind == "array_literal" do
     return true
   end
@@ -127,14 +127,14 @@ fn default_description(facts :: FileFacts, value :: Syntax) -> Bool do
   end
 end
 
-fn unknown_rendering(facts :: FileFacts, value :: Syntax) -> Bool do
+fn unknown_rendering(facts :: SwiftFileFacts, value :: SwiftSyntax) -> Bool do
   default_description(facts, value)
     || List.contains(["call_expression", "constructor_expression", "macro_invocation"], value.kind)
     || Regex.is_match(~r/(?:\A|\.)(?:error|err)(?:\.(?:message|localizedDescription))?\z|\blocalizedDescription\z/i,
       value.text)
 end
 
-fn interpolation(facts :: FileFacts, item :: Interpolation, os_logger :: Bool) -> Part do
+fn interpolation(facts :: SwiftFileFacts, item :: Interpolation, os_logger :: Bool) -> Part do
   let privacy_args = List.filter(item.arguments, fn arg -> arg.label == "privacy" end)
   let privacy = case privacy_args do
     [arg] when os_logger -> Some(arg.value.text)
@@ -160,12 +160,12 @@ fn interpolation(facts :: FileFacts, item :: Interpolation, os_logger :: Bool) -
         && (Option.is_some(privacy) || type_hint == None || type_hint == Some("string"))
       Read(make_hole(value, origin, type_hint, class_hint, privacy, may_mask))
     _ ->
-      let value = Syntax { kind: "", text: item.source, span: item.span, swift: None }
+      let value = SwiftSyntax { kind: "", text: item.source, span: item.span, swift: None }
       Read(make_hole(value, "opaque", None, None, privacy, os_logger && privacy != Some(".public")))
   end
 end
 
-fn opaque_part(facts :: FileFacts, message :: Syntax, style :: MessageStyle) -> Part do
+fn opaque_part(facts :: SwiftFileFacts, message :: SwiftSyntax, style :: MessageStyle) -> Part do
   let class_hint = if default_description(facts, message) do
     Some("rest")
   else
@@ -174,8 +174,8 @@ fn opaque_part(facts :: FileFacts, message :: Syntax, style :: MessageStyle) -> 
   Read(make_hole(message, "opaque", None, class_hint, None, style == OsLogger))
 end
 
-fn reconstruct_literal(facts :: FileFacts,
-  message :: Syntax,
+fn reconstruct_literal(facts :: SwiftFileFacts,
+  message :: SwiftSyntax,
   style :: MessageStyle) -> List<Part>!String do
   let pieces = literal_pieces(message)?
   Ok(List.map(pieces,
@@ -187,7 +187,7 @@ fn reconstruct_literal(facts :: FileFacts,
     end))
 end
 
-fn format_hole(conversion :: Conversion, value :: Syntax, os_log :: Bool) -> Part do
+fn format_hole(conversion :: Conversion, value :: SwiftSyntax, os_log :: Bool) -> Part do
   let (type_hint, class_hint) = case conversion.code do
     "d" | "u" | "i" -> (Some("int"), Some("int"))
     "f" | "e" | "g" -> (Some("float"), Some("float"))
@@ -207,8 +207,8 @@ fn is_format_hole(piece :: FormatPiece) -> Bool do
   end
 end
 
-fn format_expression(pattern :: Syntax,
-  values :: List<Syntax>,
+fn format_expression(pattern :: SwiftSyntax,
+  values :: List<SwiftSyntax>,
   os_log :: Bool) -> List<Part>!String do
   let pieces = format_pieces(static_string(pattern)?, os_log)?
   let conversions = for (index, piece) in List.enumerate(pieces) when is_format_hole(piece) do
@@ -243,9 +243,9 @@ fn format_expression(pattern :: Syntax,
   Ok(parts)
 end
 
-fn formatted_call(site :: Call,
+fn formatted_call(site :: SwiftCall,
   message_index :: Int,
-  pattern :: Syntax,
+  pattern :: SwiftSyntax,
   os_log :: Bool,
   control_labels :: List<String>) -> List<Part>!String do
   let args = List.drop(site.arguments, message_index + 1)
@@ -256,7 +256,8 @@ fn formatted_call(site :: Call,
   format_expression(pattern, values, os_log)
 end
 
-fn referenced_value(message :: Syntax, resolved_constant :: Option<Syntax>) -> Syntax do
+fn referenced_value(message :: SwiftSyntax,
+  resolved_constant :: Option<SwiftSyntax>) -> SwiftSyntax do
   case resolved_constant do
     Some(value) when message.kind == "simple_identifier"
       || message.kind == "navigation_expression" ->
@@ -265,12 +266,12 @@ fn referenced_value(message :: Syntax, resolved_constant :: Option<Syntax>) -> S
   end
 end
 
-fn message_parts(facts :: FileFacts,
-  site :: Call,
+fn message_parts(facts :: SwiftFileFacts,
+  site :: SwiftCall,
   message_index :: Int,
-  message :: Syntax,
+  message :: SwiftSyntax,
   style :: MessageStyle,
-  resolved_constant :: Option<Syntax>) -> List<Part>!String do
+  resolved_constant :: Option<SwiftSyntax>) -> List<Part>!String do
   let value = referenced_value(message, resolved_constant)
   if style == OsLogPrintf || style == Printf do
     let os_log = style == OsLogPrintf
@@ -300,7 +301,7 @@ fn message_parts(facts :: FileFacts,
   end
 end
 
-fn metadata(site :: Call, style :: MessageStyle) -> List<PayloadKey>!String do
+fn metadata(site :: SwiftCall, style :: MessageStyle) -> List<SwiftPayloadKey>!String do
   if style != SwiftLog do
     return Ok([])
   end
@@ -322,7 +323,7 @@ fn metadata(site :: Call, style :: MessageStyle) -> List<PayloadKey>!String do
     case static_string(key) do
       Ok(name) ->
         [
-          PayloadKey {
+          SwiftPayloadKey {
             key: name,
             key_span: key.span,
             expr: value.text,
@@ -350,7 +351,7 @@ fn is_literal(part :: Part) -> Bool do
   end
 end
 
-fn number_hole(hole :: Hole, index :: Int, next :: Option<Part>) -> Hole do
+fn number_hole(hole :: SwiftHole, index :: Int, next :: Option<Part>) -> SwiftHole do
   let class_hint = if hole.class_hint == Some("rest") || hole.class_hint == Some("until") do
     case next do
       Some(Fixed(_)) -> Some("until")
@@ -360,7 +361,7 @@ fn number_hole(hole :: Hole, index :: Int, next :: Option<Part>) -> Hole do
   else
     hole.class_hint
   end
-  Hole {
+  SwiftHole {
     n: index,
     expr: hole.expr,
     span: hole.span,
@@ -373,7 +374,7 @@ fn number_hole(hole :: Hole, index :: Int, next :: Option<Part>) -> Hole do
   }
 end
 
-fn literal_run(parts :: List<Part>, start :: Int, stop :: Int) -> List<Segment> do
+fn literal_run(parts :: List<Part>, start :: Int, stop :: Int) -> List<SwiftSegment> do
   let text = String.join(for index in start..stop do
       case List.get(parts, index) do
         Fixed(value) -> value
@@ -403,9 +404,9 @@ fn masking_hole(part :: Part) -> Bool do
 end
 
 fn compile(site :: SourceSpan,
-  message :: Syntax,
+  message :: SwiftSyntax,
   input :: List<Part>,
-  keys :: List<PayloadKey>) -> Skeleton do
+  keys :: List<SwiftPayloadKey>) -> SwiftMessageSkeleton do
   let visible = List.filter(input, fn part -> nonempty(part) end)
   let unknown = List.any(visible, fn part -> opaque_hole(part) end)
   let literal = List.any(visible, fn part -> is_literal(part) end)
@@ -452,7 +453,7 @@ fn compile(site :: SourceSpan,
   else
     Opaque
   end
-  Skeleton {
+  SwiftMessageSkeleton {
     call_span: site,
     message_span: message.span,
     message_expr: message.text,
@@ -467,11 +468,11 @@ fn compile(site :: SourceSpan,
   }
 end
 
-pub fn reconstruct(facts :: FileFacts,
+pub fn reconstruct_swift(facts :: SwiftFileFacts,
   site_index :: Int,
   message_index :: Int,
   style :: MessageStyle,
-  resolved_constant :: Option<Syntax>) -> Skeleton!String do
+  resolved_constant :: Option<SwiftSyntax>) -> SwiftMessageSkeleton!String do
   if site_index < 0 || site_index >= List.length(facts.calls) do
     return Err("Swift call is absent")
   end
@@ -488,7 +489,7 @@ pub fn reconstruct(facts :: FileFacts,
   Ok(compile(site.span, message, parts, keys))
 end
 
-fn as_parts(skeleton :: Skeleton) -> List<Part> do
+fn as_parts(skeleton :: SwiftMessageSkeleton) -> List<Part> do
   List.map(skeleton.segments,
     fn segment do
       case segment do
@@ -498,7 +499,8 @@ fn as_parts(skeleton :: Skeleton) -> List<Part> do
     end)
 end
 
-pub fn wrapper_frame(skeleton :: Skeleton, parameter_use :: SourceSpan) -> WrapperFrame!String do
+pub fn wrapper_frame(skeleton :: SwiftMessageSkeleton,
+  parameter_use :: SourceSpan) -> WrapperFrame!String do
   let references = List.filter(skeleton.holes, fn hole -> hole.span == parameter_use end)
   case references do
     [parameter] when Option.is_some(parameter.name_hint) ->
@@ -520,8 +522,9 @@ pub fn wrapper_frame(skeleton :: Skeleton, parameter_use :: SourceSpan) -> Wrapp
   end
 end
 
-pub fn apply_frame(skeleton :: Skeleton, frame :: WrapperFrame) -> Skeleton do
-  let source = Syntax {
+pub fn apply_frame(skeleton :: SwiftMessageSkeleton,
+  frame :: WrapperFrame) -> SwiftMessageSkeleton do
+  let source = SwiftSyntax {
     kind: "",
     text: skeleton.message_expr,
     span: skeleton.message_span,
