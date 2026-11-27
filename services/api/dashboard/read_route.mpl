@@ -6,6 +6,7 @@ type DashboardRead do
   Head
   EditorCatalog
   Changelog(String)
+  Suggestions
 end
 
 fn head_json(conn :: borrow PgConn, project :: String, user_id :: String) -> String!String do
@@ -87,6 +88,29 @@ fn response_body(row :: Map<String, String>) -> String!String do
     return Err("dashboard_read_budget_exceeded")
   end
   Ok(body)
+end
+
+fn suggestions_json(conn :: borrow PgConn, project :: String, user_id :: String) -> String!String do
+  let rows = Pg.query(conn,
+    """
+    WITH inbox AS (SELECT public.dashboard_read_suggestions($1::bigint, $2::uuid) AS offers)
+    SELECT CASE WHEN offers IS NOT NULL THEN jsonb_build_object('suggestions', (
+      SELECT coalesce(jsonb_agg(jsonb_build_object(
+        'id', offer->'id', 'reason', offer->'reason', 'score', offer->'score',
+        'expected_revision', offer->'expected_revision',
+        'expires_at', to_char((offer->>'expires_at')::timestamptz AT TIME ZONE 'UTC',
+                              'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+        'operation_count', jsonb_array_length(offer #> '{patch,ops}')
+      ) ORDER BY position), '[]'::jsonb)
+      FROM jsonb_array_elements(offers) WITH ORDINALITY AS stored(offer, position)
+    ))::text END AS body FROM inbox
+    """,
+    [project, user_id])?
+  case rows do
+    [row] when Map.get(row, "body") != "" -> response_body(row)
+    [_] -> Err("dashboard_edit_denied")
+    _ -> Err("dashboard_read_unavailable")
+  end
 end
 
 fn changelog_bound(request :: Request) -> String do
@@ -180,6 +204,7 @@ fn load_dashboard(pool :: PoolHandle,
                 Head -> head_json(conn, "#{project}", session.user_id)
                 EditorCatalog -> editor_catalog_json(conn, "#{project}", session.user_id)
                 Changelog(before) -> changelog_json(conn, "#{project}", before, session.user_id)
+                Suggestions -> suggestions_json(conn, "#{project}", session.user_id)
               end
             "project_deleted" -> Err("project_not_found")
             _ -> Err("dashboard_read_unavailable")
@@ -264,5 +289,10 @@ pub fn register_dashboard_read_routes(router :: Router,
     |> HTTP.on_get("/v1/projects/:project_id/dashboard/catalog",
       fn(request :: Request) -> respond(request, pool, origin, EditorCatalog) end)
     |> HTTP.on_get("/v1/projects/:project_id/dashboard/changelog",
-      fn(request :: Request) -> respond(request, pool, origin, Changelog(changelog_bound(request))) end)
+      fn(request :: Request) -> respond(request,
+        pool,
+        origin,
+        Changelog(changelog_bound(request))) end)
+    |> HTTP.on_get("/v1/projects/:project_id/dashboard/suggestions",
+      fn(request :: Request) -> respond(request, pool, origin, Suggestions) end)
 end

@@ -7,7 +7,7 @@ The [Mesh package](../../services/worker/dashboard/suggestions/dashboard_suggest
 - `dismiss_dashboard_suggestion` closes the offer and suppresses its candidate keys for 90 days. The ranking load stage can use `read_dashboard_candidate_suppressions` before scoring. Publication checks the same dismissal records before staging new offers.
 - `accept_dashboard_suggestion` is the final database operation for a server-validated patch. The caller loads the stored patch, applies it to the expected revision, and checks the complete result through the existing dashboard validation path. Pass that validated snapshot, the generated changelog changes, and the registry and deletion epochs from validation. Postgres rechecks editor membership, the offer's state and expiry, and the authority epochs, then creates one immutable user revision and records the acceptance together. A retry by that editor returns the saved revision.
 
-The publication and ranking callers, HTTP routes, and inbox UI are still integration work. User deletions and reverted additions or renames need their own suppression producers. The acceptance authority rejects offers whose head changed while an editor was reviewing the patch. The gate exercises the database and Mesh store using synthetic validated snapshots.
+The publication and ranking callers still need to use this store. User deletions and reverted additions or renames need their own suppression producers. The acceptance authority rejects offers whose head changed while an editor was reviewing the patch. The gate exercises the database and Mesh store using synthetic validated snapshots.
 
 ## Native gate
 
@@ -18,3 +18,15 @@ MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
 ```
 
 The gate passed on PostgreSQL 17.11 and Mesh `61f423a8a32eff8ab929df84c10411b17e5ff088`. It applies, rolls back, and reapplies the migration in a disposable cluster. It checks lease fencing, rollback of standalone offers, unchanged head in suggest-only mode, scoped editor access, the ten-offer cap, expiry, and concurrent dismissal. It also checks concurrent acceptance, stale head and registry refusals, deletion-epoch invalidation, and the effective head of a run that publishes automatic changes. [Gate fixture](../../services/worker/dashboard/suggestions/tests/verify.py)
+
+## Suggestions inbox
+
+The project’s **Suggestions** navigation opens the inbox. `GET /v1/projects/:project_id/dashboard/suggestions` returns open offers to editors with reason, score, change count, expiry in UTC, and expected revision. The stored patch and candidate keys stay server-side. `POST /v1/projects/:project_id/dashboard/suggestions/:suggestion/dismiss` accepts `{}` and requires the current session, app origin, and CSRF token. A retry returns the same `dismissed` receipt.
+
+The real API gate covers foreign projects and IDs, viewer and CSRF refusals, expiry, duplicate dismissal, and a project tombstone. Chromium and WebKit traversed the built app from the project dashboard, dismissed an offer using the keyboard, and verified focus and the refreshed inbox. PostgreSQL recorded each dismissal and candidate suppression while the dashboard head stayed empty. Acceptance in the browser still depends on materializing and validating the stored patch. [Browser test](../../web/fixture/dashboard-suggestions.live.spec.ts)
+
+```sh
+MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
+  PG_BINDIR=/path/to/postgresql/bin \
+  python3 -B services/api/dashboard/suggestions/verify.py --browser
+```

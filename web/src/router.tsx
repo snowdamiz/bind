@@ -8,6 +8,7 @@ import { Login } from "./pages/login.tsx";
 import { NewProject } from "./pages/new.tsx";
 import { NotFound } from "./pages/not-found.tsx";
 import { ChangelogPage } from "./dashboard/changelog/changelog-page.tsx";
+import { DashboardSuggestionsPage } from "./dashboard/suggestions/suggestions-page.tsx";
 import { LogsPage } from "./logs/logs-page.tsx";
 import { InstallPage } from "./onboarding/install-page.tsx";
 import { RegistryPage } from "./registry/registry-page.tsx";
@@ -51,6 +52,7 @@ export const Router = createRouter({
         { path: "/alerts/rules/:rule/edit", component: () => <AlertRulePage edit /> },
         { path: "/alerts/incidents", component: AlertHistoryPage },
         { path: "/alerts/incidents/:incident", component: AlertIncidentPage },
+        { path: "/suggestions", component: DashboardSuggestionsPage },
         { path: "/changelog", component: ChangelogPage },
         { path: "/registry", component: RegistryPage },
         { path: "/registry/templates/:template", component: TemplatePage },

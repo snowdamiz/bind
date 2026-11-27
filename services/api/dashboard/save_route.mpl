@@ -36,6 +36,12 @@ struct SaveBasis do
   deletion :: Int
 end
 
+type DashboardWrite do
+  SaveDashboard
+  RevertRevision
+  DismissSuggestion
+end
+
 fn decimal_revision(text :: String) -> Option<Int> do
   let number = Option.unwrap_or(String.to_int(text), 0)
   if number > 0 && "#{number}" == text do
@@ -118,6 +124,24 @@ fn capture_basis(conn :: borrow PgConn,
   end
 end
 
+fn request_editor(conn :: borrow PgConn,
+  request :: Request,
+  origin :: String,
+  token :: String,
+  requested :: String) -> (VisibleProject, String)!String do
+  let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
+  let session = Option.ok_or(authenticate_session(conn, token)?, "unauthenticated")?
+  if !allow_session_mutation(session,
+    origin,
+    Request.header(request, "Origin"),
+    Request.header(request, "Content-Type"),
+    Request.header(request, "X-CSRF-Token")) do
+    return Err("csrf_mismatch")
+  end
+  let project = require_editor(conn, session, requested)?
+  Ok((project, session.user_id))
+end
+
 fn open_save(pool :: PoolHandle,
   request :: Request,
   origin :: String,
@@ -125,17 +149,8 @@ fn open_save(pool :: PoolHandle,
   requested :: String) -> SaveBasis!String do
   Repo.transaction(pool,
     fn(conn :: borrow PgConn) do
-      let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
-      let session = Option.ok_or(authenticate_session(conn, token)?, "unauthenticated")?
-      if !allow_session_mutation(session,
-        origin,
-        Request.header(request, "Origin"),
-        Request.header(request, "Content-Type"),
-        Request.header(request, "X-CSRF-Token")) do
-        return Err("csrf_mismatch")
-      end
-      let project = require_editor(conn, session, requested)?
-      capture_basis(conn, project, session.user_id)
+      let (project, user) = request_editor(conn, request, origin, token, requested)?
+      capture_basis(conn, project, user)
     end)
 end
 
@@ -209,6 +224,18 @@ fn failure(request :: Request, origin :: String, reason :: String) -> Response d
       reason,
       "The project was not found.",
       "Open a project listed in your session.")
+    "invalid_suggestion_request" -> (400,
+      reason,
+      "The dismissal request is invalid.",
+      "Send an empty JSON object.")
+    "suggestion_not_found" -> (404,
+      reason,
+      "The suggestion was not found.",
+      "Open the current suggestions inbox.")
+    "suggestion_not_open" -> (409,
+      reason,
+      "This suggestion is no longer open.",
+      "Refresh the suggestions inbox.")
     "invalid_dashboard_save" -> (400,
       reason,
       "The dashboard save request is invalid.",
@@ -357,7 +384,7 @@ fn respond(request :: Request,
   pool :: PoolHandle,
   origin :: String,
   executor :: Option<QueryExecutor>,
-  run_revert :: Bool,
+  write :: DashboardWrite,
   ip_header :: String) -> Response do
   case browser_post_rejection(request, origin) do
     Some(rejection) -> return rejection
@@ -371,22 +398,68 @@ fn respond(request :: Request,
   if logs_project_id(requested) == None do
     return failure(request, origin, "project_not_found")
   end
-  let basis = case open_save(pool, request, origin, token, requested) do
-    Ok(basis) -> basis
-    Err(reason) -> return failure(request, origin, reason)
-  end
-  let result = if run_revert do
-    revert(request, pool, executor, token, basis, ip_header)
-  else
-    save(request, pool, executor, token, basis)
-  end
-  case result do
-    Ok(revision) -> browser_response(request,
+  case write_dashboard(request, pool, origin, executor, write, ip_header, token, requested) do
+    Ok(body) -> browser_response(request,
       origin,
       200,
-      json { revision: "#{revision}" },
+      body,
       %{"Content-Type" => "application/json"})
     Err(reason) -> failure(request, origin, reason)
+  end
+end
+
+fn dismiss_suggestion(request :: Request,
+  pool :: PoolHandle,
+  origin :: String,
+  token :: String,
+  requested :: String) -> Json!String do
+  Repo.transaction(pool,
+    fn(conn :: borrow PgConn) do
+      let (project, user) = request_editor(conn, request, origin, token, requested)?
+      let suggestion = Option.unwrap_or(Request.param(request, "suggestion"), "")
+      if !Regex.is_match(~r/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/, suggestion) do
+        return Err("suggestion_not_found")
+      end
+      if Bytes.length(Request.body_bytes(request)) > 64 do
+        return Err("invalid_suggestion_request")
+      end
+      case parse_json_value(Request.body(request)) do
+        Ok(JsonObject([])) -> ()
+        _ -> return Err("invalid_suggestion_request")
+      end
+      let rows = Pg.query(conn,
+        "SELECT public.dashboard_dismiss_suggestion($1::bigint, $2::uuid, $3::uuid) AS status",
+        ["#{project.id}", user, suggestion])?
+      case rows do
+        [row] ->
+          case Map.get(row, "status") do
+            "dismissed" -> Ok(json { status: "dismissed" })
+            "not_open" -> Err("suggestion_not_open")
+            "not_found" -> Err("suggestion_not_found")
+            _ -> Err("dashboard_save_unavailable")
+          end
+        _ -> Err("dashboard_save_unavailable")
+      end
+    end)
+end
+
+fn write_dashboard(request :: Request,
+  pool :: PoolHandle,
+  origin :: String,
+  executor :: Option<QueryExecutor>,
+  write :: DashboardWrite,
+  ip_header :: String,
+  token :: String,
+  requested :: String) -> Json!String do
+  case write do
+    DismissSuggestion -> dismiss_suggestion(request, pool, origin, token, requested)
+    _ ->
+      let basis = open_save(pool, request, origin, token, requested)?
+      let revision = case write do
+        RevertRevision -> revert(request, pool, executor, token, basis, ip_header)?
+        _ -> save(request, pool, executor, token, basis)?
+      end
+      Ok(json { revision: "#{revision}" })
   end
 end
 
@@ -397,7 +470,24 @@ pub fn register_dashboard_write_routes(router :: Router,
   let ip_header = Env.get("BIND_AUTH_CLIENT_IP_HEADER", "")
   router
     |> HTTP.on_post("/v1/projects/:project_id/dashboard",
-      fn(request :: Request) -> respond(request, pool, origin, executor, false, ip_header) end)
+      fn(request :: Request) -> respond(request,
+        pool,
+        origin,
+        executor,
+        SaveDashboard,
+        ip_header) end)
     |> HTTP.on_post("/v1/projects/:project_id/dashboard/changelog/:revision/revert",
-      fn(request :: Request) -> respond(request, pool, origin, executor, true, ip_header) end)
+      fn(request :: Request) -> respond(request,
+        pool,
+        origin,
+        executor,
+        RevertRevision,
+        ip_header) end)
+    |> HTTP.on_post("/v1/projects/:project_id/dashboard/suggestions/:suggestion/dismiss",
+      fn(request :: Request) -> respond(request,
+        pool,
+        origin,
+        executor,
+        DismissSuggestion,
+        ip_header) end)
 end
