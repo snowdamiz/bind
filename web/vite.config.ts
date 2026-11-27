@@ -44,7 +44,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [solid(), useFixture && fixtureApi()],
-    build: { target: "es2023" },
+    build: { target: "es2023", ...(useFixture ? { rollupOptions: { input: ["index.html", "fixture/charts.html"] } } : {}) },
     server: { proxy },
     preview: { proxy, headers },
     test: {
