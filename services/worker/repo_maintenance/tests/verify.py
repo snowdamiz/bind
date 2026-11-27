@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Exercise the compiled maintenance paths using a private tree, fake time, and disposable PG."""
+import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+from http.client import HTTPConnection
 import fcntl
 from itertools import count
 import os
@@ -9,6 +11,7 @@ from pathlib import Path
 import runpy
 import select
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -31,7 +34,7 @@ def held(args, env, expected):
             if not select.select([proc.stdout], [], [], 10)[0]:
                 raise AssertionError(f"fixture never reached {expected}")
             line = proc.stdout.readline().strip()
-            assert line == expected, (line, expected)
+            assert line == expected, (line, expected, proc.stderr.read() if proc.poll() is not None else "")
             yield proc
         finally:
             if proc.poll() is None:
@@ -312,12 +315,82 @@ def verify_budget(bin_path, work, db):
     assert db.query("SELECT to_regclass('public.github_budget') IS NULL") == "t"
 
 
+@contextmanager
+def worker_process(binary, role, root):
+    with socket.socket() as reserved:
+        reserved.bind(("127.0.0.1", 0))
+        port = reserved.getsockname()[1]
+    env = {key: value for key, value in os.environ.items() if not key.startswith("BIND_")}
+    env.update(BIND_WORKER_ROLE=role, BIND_SANDBOX_CHECKOUT_DIR=str(root), HTTP_PORT=str(port))
+    with subprocess.Popen([binary], env=env, text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        try:
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and proc.poll() is None:
+                conn = HTTPConnection("127.0.0.1", port, timeout=1)
+                try:
+                    conn.request("GET", "/healthz")
+                    with conn.getresponse() as response:
+                        assert response.status == 200
+                        assert response.read() == b'{"status":"ok","name":"worker"}'
+                    break
+                except OSError:
+                    time.sleep(0.05)
+                finally:
+                    conn.close()
+            else:
+                raise AssertionError("checkout sweep worker did not become healthy")
+            yield proc
+            proc.terminate()
+            stdout, stderr = proc.communicate(timeout=5)
+            assert proc.returncode == 0, (stdout, stderr)
+            if role != "sandbox":
+                assert "repo.sweep" not in stdout + stderr
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+
+
+def verify_sandbox_worker(worker, fixture, work):
+    root = work / "sandbox-checkouts"
+    root.mkdir(mode=0o700)
+    now = time.time_ns()
+    expired = now - 90_000_000_000_000
+    old = checkout(root, 1, "a" * 40, expired)
+    fresh = checkout(root, 1, "b" * 40, now)
+    leased = checkout(root, 2, "c" * 40, expired)
+
+    with worker_process(worker, "trusted", root):
+        assert old.is_dir()
+    with held([fixture, "hold", root, "2", leased.name], None, f"HELD {leased}") as reader:
+        with worker_process(worker, "sandbox", root) as sandbox:
+            assert select.select([sandbox.stdout], [], [], 10)[0], "missing startup sweep"
+            assert sandbox.stdout.readline().strip() == "repo.sweep removed 1 checkouts"
+            assert not old.exists() and fresh.is_dir() and leased.is_dir()
+        release(reader, "READ checkout content")
+    with worker_process(worker, "sandbox", root) as sandbox:
+        assert select.select([sandbox.stdout], [], [], 10)[0], "missing restart sweep"
+        assert sandbox.stdout.readline().strip() == "repo.sweep removed 1 checkouts"
+        assert fresh.is_dir() and not leased.exists()
+    print("PASS deployed sandbox startup and restart sweep, active lease protection, and clean shutdown", flush=True)
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--worker", action="store_true", help="also verify the deployed sandbox worker entrypoint")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="bind-repo-maintenance-") as temp:
         work = Path(temp).resolve()
         compiler = os.environ.get("MESHC", "meshc")
-        package = work / "repo_maintenance"
-        shutil.copytree(HERE.parent, package, ignore=shutil.ignore_patterns(".build", "mesh.lock", "__pycache__"))
+        ignore = shutil.ignore_patterns(".build", ".mesh", "mesh.lock", "__pycache__")
+        if args.worker:
+            for tree in ("lib", "services/worker"):
+                shutil.copytree(ROOT / tree, work / tree, ignore=ignore)
+            package = work / "services/worker/repo_maintenance"
+        else:
+            package = work / "repo_maintenance"
+            shutil.copytree(HERE.parent, package, ignore=ignore)
         binary = work / "fixture"
         subprocess.run([package / "build-native.sh"], check=True, timeout=30)
         subprocess.run([compiler, "build", package / "tests", "--output", binary], check=True, timeout=60)
@@ -330,7 +403,13 @@ def main():
         old = checkout(root, 1, "a" * 40, time.time_ns() - 90_000_000_000_000)
         with held([sweep, "--hourly", root], None, "repo.sweep removed 1 checkouts") as launched:
             assert launched.poll() is None and not old.exists()
+            launched.terminate()
+            assert launched.wait(timeout=5) == 0
         print("PASS worker-local hourly runner's initial sweep", flush=True)
+        if args.worker:
+            worker = work / "worker"
+            subprocess.run([compiler, "build", package.parent, "--output", worker], check=True, timeout=120)
+            verify_sandbox_worker(worker, binary, work)
         with POSTGRES(work) as db:
             verify_budget(binary, work, db)
 

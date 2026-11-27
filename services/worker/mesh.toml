@@ -5,6 +5,7 @@ version = "0.1.0"
 [dependencies]
 bind-alert-email-drain = { path = "notifications/drain" }
 bind-health = { path = "../../lib/health" }
+bind-repo-maintenance = { path = "repo_maintenance" }
 bind-app-profile = { path = "dashboard/app_profile" }
 bind-dashboard-worker = { path = "dashboard" }
 bind-dashboard-run-jobs = { path = "dashboard/jobs" }

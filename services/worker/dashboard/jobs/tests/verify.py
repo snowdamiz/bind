@@ -31,8 +31,9 @@ class Provider(COORDINATOR["Provider"]):
 
 def build(work, provider_port):
     for tree in ("lib", "services/worker"):
-        shutil.copytree(ROOT / tree, work / tree, ignore=shutil.ignore_patterns(".mesh", "build", "__pycache__"))
+        shutil.copytree(ROOT / tree, work / tree, ignore=shutil.ignore_patterns(".build", ".mesh", "build", "__pycache__"))
     worker = work / "services/worker"
+    subprocess.run([worker / "repo_maintenance/build-native.sh"], check=True, timeout=30)
     dashboard = worker / "dashboard"
 
     def compile_to(package, name):

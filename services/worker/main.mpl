@@ -1,5 +1,6 @@
 from AlertEmailService import start_alert_email_service
 from AppProfile import profile_database_url, start_app_profile_runner
+from CheckoutSweep import start_checkout_sweep
 from DashboardRunService import start_dashboard_run_service
 from FieldStatsService import start_field_stats_service
 from Health import serve_health
@@ -34,7 +35,15 @@ fn stop_runners(runners :: List<(PoolHandle, Int)>) -> Unit!String do
 end
 
 fn serve_worker() -> Unit!String do
-  if Env.get("BIND_WORKER_ROLE", "") != "trusted" do
+  let role = Env.get("BIND_WORKER_ROLE", "")
+  if role != "trusted" do
+    let root = Env.get("BIND_SANDBOX_CHECKOUT_DIR", "")
+    if role == "sandbox" && root != "" do
+      let sweep = start_checkout_sweep(root)
+      serve_health("worker", 8084)
+      let _ = Result.map_err(Job.await(sweep), fn _ -> "checkout sweep shutdown failed" end)?
+      return Ok(())
+    end
     serve_health("worker", 8084)
     return Ok(())
   end
@@ -62,7 +71,8 @@ fn serve_worker() -> Unit!String do
                 Some(poller) -> Job.await(poller)
                 None -> Ok(())
               end
-              Result.map_err(stop_runners(runners ++ dashboard), fn _ -> "Jobs runner shutdown failed" end)?
+              Result.map_err(stop_runners(runners ++ dashboard),
+                fn _ -> "Jobs runner shutdown failed" end)?
               Result.map_err(wake, fn _ -> "dashboard first-events wake shutdown failed" end)
           end
       end

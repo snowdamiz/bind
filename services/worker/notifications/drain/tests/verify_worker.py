@@ -201,7 +201,8 @@ def main():
         work = Path(directory)
         for tree in (ROOT / "services/worker", ROOT / "lib"):
             shutil.copytree(tree, work / tree.relative_to(ROOT),
-                            ignore=shutil.ignore_patterns(".mesh", "build", "__pycache__"))
+                            ignore=shutil.ignore_patterns(".build", ".mesh", "build", "__pycache__"))
+        subprocess.run([work / "services/worker/repo_maintenance/build-native.sh"], check=True, timeout=30)
         binary, fixture = work / "worker", work / "fixture"
         for package, executable in ((work / "services/worker", binary),
                                     (work / DRAIN.relative_to(ROOT) / "tests/mesh", fixture)):

@@ -8,11 +8,11 @@ services/worker/repo_maintenance/build-native.sh
 meshc build services/worker/repo_maintenance/sweep --output .build/repo-sweep
 ```
 
-Run `.build/repo-sweep --hourly /absolute/path/to/checkouts` on each worker
-that owns a checkout cache. It sweeps immediately and every hour afterwards.
-Omit `--hourly` when running the one-shot command from a host scheduler.
-The worker health executable and deployment configuration have no launcher
-for this process yet.
+The deployed sandbox worker sweeps its configured `BIND_SANDBOX_CHECKOUT_DIR`
+at startup and then hourly. The sandbox service sets this to its encrypted,
+worker-owned mount directory. `scripts/build-services` builds the filesystem
+binding before linking the worker. The standalone `repo-sweep` command runs
+the same sweep and accepts `--hourly` for independent use. [Sandbox gate](../../../docs/gates/github-checkout-sweep.md)
 
 The root must exist and be owned by the worker UID. Use a real absolute path
 with no symlink components. Publish completed checkouts at

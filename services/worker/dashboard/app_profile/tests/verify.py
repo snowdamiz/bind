@@ -48,11 +48,10 @@ def sql_literal(value):
 
 
 def build(work, port):
-    for name in ("lib/health", "lib/llm", "lib/record", "lib/redact", "lib/query",
-                 "lib/github_app/incremental", "services/worker/dashboard"):
-        shutil.copytree(ROOT / name, work / name, ignore=shutil.ignore_patterns(".mesh", "__pycache__"))
-    for name in ("main.mpl", "mesh.toml"):
-        shutil.copy2(ROOT / "services/worker" / name, work / "services/worker" / name)
+    for tree in ("lib", "services/worker"):
+        shutil.copytree(ROOT / tree, work / tree,
+                        ignore=shutil.ignore_patterns(".build", ".mesh", "build", "__pycache__"))
+    subprocess.run([work / "services/worker/repo_maintenance/build-native.sh"], check=True, timeout=30)
     client = work / "lib/llm/client/llm_client.mpl"
     source = client.read_text()
     endpoint = "https://us.openrouter.ai/api/v1/chat/completions"
