@@ -21,10 +21,13 @@ read-only transaction. The live queries run after that transaction ends.
   exclusions cannot be applied. The pending store checks and locks the
   original explicit channel selection during publication.
 
-The caller passes the prepared value to `confirm_action` with the original
-action key and current session. The store checks the stamp and current
-authority again, then writes the effect and receipt together. The WebSocket
-caller owns lookup, session and Origin checks, and final publication.
+The WebSocket caller uses `confirm_chat_action(pool, session_token, thread,
+action_id, dashboard_executor)`. Pass the authenticated thread and the action
+ID from the developer's confirm command. The store resolves the original ask,
+runs the adapter, and rechecks the stamp and current authority before it
+writes the effect and receipt together. The receipt includes the original ask
+for the reply. The WebSocket route still needs to register the call after its
+session and Origin checks.
 [Pending action contract](chat-pending-actions.md)
 
 ## Verification
@@ -48,8 +51,8 @@ PostgreSQL 17.11, and ClickHouse 26.3.72.6. It used the `bind_api` and
   saved the item and page.
 
 The existing save-item, update-item, and pending-store fixtures passed. The
-complete API also built in a disposable copy with `bind-chat-actions` added
-to the API manifest for the caller integration.
+confirmation fixture builds against the assembled API and applies all three
+actions through the thread and action-ID entry point.
 
 ```sh
 MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \

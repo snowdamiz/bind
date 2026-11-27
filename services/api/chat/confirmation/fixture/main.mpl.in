@@ -1,6 +1,6 @@
 from ActionDraft import ActionDraft
-from Chat.Confirmation.Adapter import prepare_chat_confirmation
-from ChatActions import ActionKey, ActionOutcome, ActionReceipt, ActionState, confirm_action, read_action, stage_action
+from Chat.Confirmation.Adapter import confirm_chat_action, prepare_chat_confirmation
+from ChatActions import ActionKey, ActionOutcome, ActionReceipt, ActionState, ThreadActionReceipt, read_action, stage_action
 from ChatCreateAlert import (
   AlertCoverage, AlertPreviewBasis, AlertPreviewEvidence, AlertPreviewReaders, AlertPreviewRequest, prepare_create_alert
 )
@@ -83,19 +83,20 @@ fn run(pool :: PoolHandle) -> String!String do
       let index = Env.get_int("CONFIRM_INDEX", 0)
       let id = stage_action(pool, token, turn, index, draft(pool, turn, index)?)?
       Ok(Json.encode(json { id: id }))
-    _ ->
+    "confirm" ->
+      let confirmed = confirm_chat_action(pool, token, thread, key.action_id, executor()?)?
+      if confirmed.turn_id != setting("EXPECT_TURN") do return Err("fixture_wrong_ask") end
+      Ok(receipt(confirmed.receipt))
+    "prepare" ->
       case read_action(pool, token, key)? do
         Pending(pending) ->
           let prepared = prepare_chat_confirmation(pool, executor()?, pending)?
-          if operation == "prepare" do
-            Ok(Json.encode(json { id: prepared.expected.action_id, digest: prepared.expected.draft_digest }))
-          else
-            Ok(receipt(confirm_action(pool, token, key, prepared)?))
-          end
+          Ok(Json.encode(json { id: prepared.expected.action_id, digest: prepared.expected.draft_digest }))
         Applied(row) -> Ok(receipt(row))
         Rejected -> Err("action_rejected")
         Expired -> Err("action_expired")
       end
+    _ -> Err("fixture_unknown_operation")
   end
 end
 

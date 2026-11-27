@@ -2,7 +2,8 @@ from ActionDraft import ActionDraft
 from Chat.Confirmation.Alert import validate_chat_alert
 from Chat.Confirmation.Dashboard import rebuild_save, rebuild_update
 from ChatActions import (
-  ActionPublication, ChatDashboardPublication, PendingAction, PreparedAction, prepare_action
+  ActionPublication, ChatDashboardPublication, PendingAction, PreparedAction, ThreadActionReceipt,
+  confirm_thread_action, prepare_action
 )
 from ChatToolScope import authorize_chat_tool_read
 from DashboardLiveValidation import dashboard_save_dependencies
@@ -10,7 +11,7 @@ from DashboardSave import DashboardSaveActor, DashboardSaveRequest, validate_das
 from DashboardValidation import DashboardRefreshBudget
 from DeletionJournal import DeletionDecision, decode_deletion_snapshot
 from QueryExecution import QueryExecutor, QueryScope
-from ResultAuthority import ResultTurn
+from ResultAuthority import ResultThread, ResultTurn
 from SaveItem import read_chat_dashboard_snapshot
 
 fn read_basis(conn :: borrow PgConn, turn :: ResultTurn) -> DeletionDecision!String do
@@ -108,4 +109,10 @@ end
 pub fn prepare_chat_confirmation(pool :: PoolHandle, executor :: Option<QueryExecutor>,
   pending :: PendingAction) -> PreparedAction!String do
   prepare_action(pending, fn stored -> publication(pool, executor, stored) end)
+end
+
+## Pass the thread from the authenticated connection and the action ID from the developer.
+pub fn confirm_chat_action(pool :: PoolHandle, session_token :: String, thread :: ResultThread,
+  action_id :: String, executor :: Option<QueryExecutor>) -> ThreadActionReceipt!String do
+  confirm_thread_action(pool, session_token, thread, action_id, fn stored -> publication(pool, executor, stored) end)
 end

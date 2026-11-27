@@ -39,9 +39,10 @@ end
 pub fn validate_chat_alert(pool :: PoolHandle, executor :: Option<QueryExecutor>, org :: String,
   scope :: QueryScope, id :: String, policy :: String, now_ns :: Int) -> String!String do
   let rule = decode_policy(id, policy, now_ns)?
-  case validate_execution(pool, executor, org, scope, rule, now_ns) do
-    Ok(validation) -> Ok(validation)
-    Err(SaveError.InvalidRule(_)) -> Err("action_validation_rule")
-    Err(SaveError.QueryUnavailable) -> Err("action_validation_unavailable")
-  end
+  Result.map_err(validate_execution(pool, executor, org, scope, rule, now_ns), fn error ->
+    case error do
+      SaveError.InvalidRule(_) -> "action_validation_rule"
+      SaveError.QueryUnavailable -> "action_validation_unavailable"
+    end
+  end)
 end

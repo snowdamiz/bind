@@ -46,24 +46,9 @@ def build(work):
     package = work / "fixture"
     package.mkdir()
     shutil.copyfile(HERE / "main.mpl.in", package / "main.mpl")
-    adapter = package / "chat/confirmation"
-    adapter.mkdir(parents=True)
-    for path in HERE.parent.glob("*.mpl"):
-        shutil.copyfile(path, adapter / path.name)
-    alerts = package / "alerts"
-    alerts.mkdir()
-    for filename in ("spec.mpl", "execution.mpl"):
-        shutil.copyfile(API / "alerts" / filename, alerts / filename)
-    shutil.copyfile(CHAT / "tools/create_alert/chat_create_alert.mpl", package / "chat_create_alert.mpl")
-    dependencies = {
-        "bind-chat-actions": CHAT / "actions",
-        "bind-dashboard-save": API / "dashboard_save",
-        "bind-chat-save-item": CHAT / "tools/save_item/.mesh-package",
-        "bind-chat-update-item": CHAT / "tools/update_item/.mesh-package",
-    }
     (package / "mesh.toml").write_text(
         '[package]\nname = "bind-chat-confirmation-fixture"\nversion = "0.1.0"\n\n[dependencies]\n'
-        + "".join(f"{name} = {{ path = {encode(str(path))} }}\n" for name, path in dependencies.items())
+        + f"bind-api = {{ path = {encode(str(API))} }}\n"
     )
     binary = work / "confirmation"
     subprocess.run([os.environ.get("MESHC", "meshc"), "build", package, "-o", binary],
@@ -133,7 +118,7 @@ def verify(binary, url, sql, endpoint, reads, before_reply):
                     base=base, body=encode(body), **basis)
 
     def apply(turn, action, **options):
-        return call("confirm", ask=turn[0], id=action, **options)
+        return call("confirm", ask="", expect_turn=turn[0], id=action, **options)
 
     def census():
         return sql("-c", """
