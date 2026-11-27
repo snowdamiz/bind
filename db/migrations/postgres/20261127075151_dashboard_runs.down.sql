@@ -1,0 +1,11 @@
+DROP FUNCTION public.dashboard_run_step(bigint, uuid, text, uuid, integer, jsonb, bigint);
+DROP FUNCTION public.dashboard_run_admit(bigint, uuid, public.dashboard_run_trigger, uuid, jsonb);
+DROP FUNCTION public.dashboard_set_autoplay(bigint, uuid, public.dashboard_autoplay);
+DROP FUNCTION public.dashboard_run_head(bigint);
+DROP TRIGGER dashboard_run_lock_dashboard_insert ON public.dashboards;
+DROP FUNCTION public.dashboard_run_lock_dashboard_insert();
+DROP FUNCTION public.dashboard_run_lock_project(bigint);
+DROP FUNCTION public.dashboard_run_serialize(bigint);
+DROP INDEX public.dashboard_changelog_run_actor;
+DROP TABLE public.dashboard_runs, public.dashboard_run_settings;
+DROP TYPE public.dashboard_run_trigger, public.dashboard_autoplay;
