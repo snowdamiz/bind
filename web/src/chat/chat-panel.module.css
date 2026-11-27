@@ -105,6 +105,10 @@
   min-width: 0;
 }
 
+.actionSummary {
+  overflow-wrap: anywhere;
+}
+
 .resultStatus {
   padding: var(--space-3);
 }

@@ -338,3 +338,262 @@ test("native answer references drive the chart, Inspect and fixture Save across 
   await expect(page.getByRole("button", { name: /Save(d)? Errors by service/ })).toHaveCount(0);
   expect(fetches).toBe(3);
 });
+
+const chatPath = "/acme/storefront/chat";
+const detailsPath = `/v1/projects/prj_fx_storefront/chat/threads/${threadId}/actions/`;
+const otherAction = "00000000-0000-4000-8000-000000000009";
+const maxVersion = "9223372036854775807";
+
+async function actionConversation(page: Page, actionIds: string[], holdAnswer = false) {
+  const history: Frame[] = [];
+  const confirmations: Frame[] = [];
+  const cursors: unknown[] = [];
+  let active: WebSocketRoute | undefined;
+  let finish: (() => void) | undefined;
+  await page.routeWebSocket(socketPath, (socket) => {
+    active = socket;
+    listen(socket, (command) => {
+      if (command.kind === "resume") {
+        cursors.push(command.after_seq);
+        replayPage(socket, command, history);
+      } else if (command.kind === "confirm") {
+        confirmations.push(command);
+      } else {
+        expect(command.kind).toBe("ask");
+        const context = { thread_id: threadId, request_id: command.request_id };
+        const correlation = { ...context, reply_to: command.seq };
+        history.push(...receipt(command, 1));
+        for (const id of actionIds) {
+          history.push({ ...context, kind: "action", action_id: id, seq: history.length + 1 });
+        }
+        finish = () => {
+          for (const payload of [{ kind: "text", text: "Review these changes." }, { kind: "done", outcome: "complete" }]) {
+            const frame = { ...context, ...payload, seq: history.length + 1 };
+            history.push(frame);
+            send(socket, { ...frame, reply_to: command.seq });
+          }
+        };
+        send(socket, { ...history[0], reply_to: command.seq });
+        send(socket, { ...history[1], reply_to: command.seq });
+        send(socket, { ...correlation, kind: "action", seq: 3, action_id: otherAction, request_id: foreignRequest });
+        send(socket, { ...correlation, kind: "action", status: "applied", seq: 3, action_id: otherAction });
+        for (const frame of history.slice(2)) send(socket, { ...frame, reply_to: command.seq });
+        if (!holdAnswer) finish();
+      }
+    });
+  });
+
+  return {
+    confirmations, cursors, history,
+    finish() {
+      if (!finish) throw new Error("No answer to finish");
+      finish();
+    },
+    socket() {
+      if (!active) throw new Error("No active chat socket");
+      return active;
+    },
+    async ask() {
+      await signInWithGitHub(page, chatPath);
+      await questionBox(page).fill("Prepare these changes.");
+      await sendButton(page).click();
+    },
+  };
+}
+
+function appliedReply(command: Frame | undefined, options: { kind: string; targetId: string; version: string }): Frame {
+  if (!command) throw new Error("No confirmation command");
+  return {
+    kind: "action", status: "applied", seq: 0, reply_to: command.seq, thread_id: threadId,
+    action_id: command.action_id, action_kind: options.kind, target_id: options.targetId, version: options.version,
+  };
+}
+
+const reviewAction = (page: Page, title: string) => page.getByRole("button", { name: `Review action for ${title}`, exact: true });
+const confirmationDialog = (page: Page) => page.getByRole("dialog", { name: "Confirm action" });
+
+test("production action reviews text and accepts only its correlated committed receipt", async ({ page, browserName }) => {
+  const title = '<img src="x"> Error count';
+  const pending = { status: "pending", kind: "update_item", target_id: "itm_PerService", action_id: actionId, title };
+  const reads: string[] = [];
+  let applied = false;
+  await page.route(`**${detailsPath}*`, (route) => {
+    const request = route.request();
+    reads.push(new URL(request.url()).pathname);
+    expect(request.method()).toBe("GET");
+    return route.fulfill({
+      headers: { "Cache-Control": "no-store" },
+      json: applied ? { ...pending, status: "applied", version: maxVersion } : { ...pending, changed_fields: ["title", "<b>query</b>"] },
+    });
+  });
+  const chat = await actionConversation(page, [actionId], true);
+  await chat.ask();
+
+  const review = reviewAction(page, title);
+  await expect(review).toBeEnabled();
+  expect(reads).toEqual([`${detailsPath}${actionId}`]);
+  await expect(page.getByText("Update dashboard item", { exact: false }).first()).toBeVisible();
+  const dialog = confirmationDialog(page);
+  const confirm = dialog.getByRole("button", { name: "Confirm action" });
+  await review.focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await expect(dialog).toContainText(title);
+  await expect(dialog).toContainText("title, <b>query</b>");
+  await expect(dialog.locator("img, b")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(review).toBeFocused();
+  expect(chat.confirmations).toHaveLength(0);
+
+  await page.keyboard.press("Enter");
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
+  await expect(confirm).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => chat.confirmations).toEqual([{ kind: "confirm", seq: 2, thread_id: threadId, action_id: actionId }]);
+  await expect(review).toBeFocused();
+  await expect(page.getByText("Applying action…")).toBeVisible();
+  const ack = appliedReply(chat.confirmations[0], { kind: pending.kind, targetId: pending.target_id, version: maxVersion });
+
+  for (const fields of [
+    { reply_to: 1 }, { thread_id: anotherThread }, { action_id: otherAction },
+    { action_kind: "save_item" }, { target_id: "itm_Another" },
+    { version: 1 }, { version: "9223372036854775808" }, { version: "01" }, { version: "0" },
+    { seq: chat.history.length + 1, request_id: chat.history[0]?.request_id },
+  ]) send(chat.socket(), { ...ack, ...fields });
+  chat.finish();
+  await expect(page.getByRole("log", { name: "Answer text" })).toHaveText("Review these changes.");
+  await expect(page.getByText("Applying action…")).toBeVisible();
+  await expect(page.getByText(/Applied at version/)).toHaveCount(0);
+
+  applied = true;
+  send(chat.socket(), ack);
+  await expect(page.getByText(`Applied at version ${maxVersion}.`)).toBeVisible();
+  await expect(page.getByRole("button", { name: `Applied action for ${pending.target_id}` })).toBeDisabled();
+  await chat.socket().close({ code: 1012 });
+  await expect.poll(() => chat.cursors).toEqual([chat.history.length]);
+  await expect(page.getByText(`Applied at version ${maxVersion}.`)).toBeVisible();
+  expect(reads).toEqual([`${detailsPath}${actionId}`, `${detailsPath}${actionId}`]);
+  expect(chat.confirmations).toHaveLength(1);
+});
+
+test("production replay restores a lost confirmation from GET and hides inaccessible actions", async ({ page }) => {
+  const title = "Checkout error alert";
+  const targetId = "alr_Checkout";
+  const pending = { action_id: actionId, kind: "create_alert", target_id: targetId, status: "pending", title };
+  const applied = { action_id: actionId, kind: "create_alert", target_id: targetId, status: "applied", version: "17" };
+  let status: Frame = pending;
+  let reads = 0;
+  await page.route(`**${detailsPath}${actionId}`, (route) => {
+    reads++;
+    return route.fulfill({ headers: { "Cache-Control": "no-store" }, json: status });
+  });
+  let deniedReads = 0;
+  await page.route(`**${detailsPath}${otherAction}`, (route) => {
+    deniedReads++;
+    return route.fulfill({
+      status: 404, headers: { "Cache-Control": "no-store" },
+      json: { kind: "save_item", action_id: otherAction, title: "Inaccessible action title" },
+    });
+  });
+  const chat = await actionConversation(page, [actionId, otherAction]);
+  await chat.ask();
+  await reviewAction(page, title).click();
+  const dialog = confirmationDialog(page);
+  await expect(dialog.getByRole("heading", { name: "Create alert" })).toBeVisible();
+  await expect(dialog.getByText("Fields to update")).toHaveCount(0);
+  expect(chat.confirmations).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Confirm action" }).click();
+  await expect.poll(() => chat.confirmations).toHaveLength(1);
+  await expect(page.getByText(/Applied at version/)).toHaveCount(0);
+  status = applied;
+  await chat.socket().close({ code: 1012, reason: "reply lost after commit" });
+
+  const receipt = page.getByText("Applied at version 17.");
+  await expect(receipt).toBeVisible();
+  await expect(reviewAction(page, title)).toHaveCount(0);
+  await page.reload();
+  await expect(receipt).toBeVisible();
+  await expect(page.getByText("Inaccessible action title")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Review action/ })).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect.poll(() => deniedReads).toBe(3);
+  expect(reads).toBe(3);
+  expect(chat.cursors).toEqual([chat.history.length, 0]);
+  expect(chat.confirmations).toHaveLength(1);
+});
+
+test("production action load and confirmation failures can be retried with fresh consent", async ({ page }) => {
+  const title = "Add dashboard note";
+  const pending = { action_id: actionId, status: "pending", kind: "save_item", target_id: "itm_Note", title };
+  let reads = 0;
+  await page.route(`**${detailsPath}${actionId}`, (route) => {
+    const headers = { "Cache-Control": "no-store" };
+    switch (++reads) {
+      case 1: return route.fulfill({ status: 503, headers });
+      case 2: return route.fulfill({ headers, json: { ...pending, action_id: otherAction, title: "Wrong action title" } });
+      default: return route.fulfill({ headers, json: pending });
+    }
+  });
+  const chat = await actionConversation(page, [actionId]);
+  await chat.ask();
+  const retry = page.getByRole("button", { name: "Retry", exact: true });
+  await expect(page.getByText("Could not load action details.")).toBeVisible();
+  await retry.click();
+  await expect.poll(() => reads).toBe(2);
+  await expect(page.getByText("Could not load action details.")).toBeVisible();
+  await expect(page.getByText("Wrong action title")).toHaveCount(0);
+  await retry.click();
+
+  const review = reviewAction(page, title);
+  const dialog = confirmationDialog(page);
+  const confirm = dialog.getByRole("button", { name: "Confirm action" });
+  await review.click();
+  await expect(dialog.getByRole("heading", { name: "Save dashboard item" })).toBeVisible();
+  await confirm.click();
+  await expect.poll(() => chat.confirmations).toHaveLength(1);
+  send(chat.socket(), { kind: "error", seq: 0, reply_to: chat.confirmations[0]?.seq, code: "storage_unavailable" });
+  await expect(page.getByText("Chat could not complete the request.")).toBeVisible();
+  await expect(page.getByText(/Applied at version/)).toHaveCount(0);
+  await expect(review).toBeDisabled();
+  await retry.click();
+  await expect(review).toBeEnabled();
+  expect(reads).toBe(4);
+  expect(chat.confirmations).toHaveLength(1);
+
+  await review.click();
+  await confirm.click();
+  await expect.poll(() => chat.confirmations).toHaveLength(2);
+  send(chat.socket(), appliedReply(chat.confirmations[1], { kind: pending.kind, targetId: pending.target_id, version: "1" }));
+  await expect(page.getByText("Applied at version 1.")).toBeVisible();
+});
+
+for (const scopeChange of ["conversation", "project"]) {
+  test(`a held action detail cannot surface after switching ${scopeChange}`, async ({ page }) => {
+    const title = "Old scope action";
+    let release: (() => Promise<void>) | undefined;
+    await page.route(`**${detailsPath}${actionId}`, (route) => {
+      release = () => route.fulfill({
+        headers: { "Cache-Control": "no-store" },
+        json: { action_id: actionId, status: "pending", kind: "save_item", target_id: "itm_Note", title },
+      });
+    });
+    const chat = await actionConversation(page, [actionId]);
+    await chat.ask();
+    await expect(page.getByText("Loading action…")).toBeVisible();
+    await expect.poll(() => release).toBeDefined();
+    if (scopeChange === "conversation") {
+      await page.getByRole("button", { name: "New chat" }).click();
+      await expect(questionBox(page)).toBeFocused();
+    } else {
+      await page.getByRole("button", { name: /switch project/ }).click();
+      await page.getByRole("link", { name: "Payments API" }).click();
+      await expect(page).toHaveURL("/acme/payments/chat");
+    }
+    await expect(sendButton(page)).toBeEnabled();
+    await release?.();
+    await expect(page.getByText("Loading action…")).toHaveCount(0);
+    await expect(reviewAction(page, title)).toHaveCount(0);
+    expect(chat.confirmations).toHaveLength(0);
+  });
+}
