@@ -1,0 +1,7 @@
+[package]
+name = "bind-index-publication-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-indexing = { path = "../.." }
+bind-repo-sync = { path = "../../../repo_sync" }

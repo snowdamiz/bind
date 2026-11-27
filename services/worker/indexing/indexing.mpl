@@ -1,4 +1,5 @@
 from Launcher import launch_parser
+from RepoSyncAuthority import RepoSyncSelection, RepoSyncTarget, decode_repo_sync_args, lock_repo_sync_target_in
 
 pub struct CommitKey do
   project_id :: Int
@@ -36,12 +37,25 @@ pub type IndexWork do
   Publish
 end
 
+pub struct RepoSyncIndexRequest do
+  target :: RepoSyncTarget
+  commit_sha :: String
+  extractor_version :: Int
+  work :: IndexWork
+end
+
+struct RepoSyncIndexAuthority do
+  target :: RepoSyncTarget
+  context :: String
+end
+
 struct IndexAttempt do
   commit :: CommitKey
   work :: IndexWork
   run_id :: String
   attempt :: Int
   extraction_deadline :: Int
+  repo_sync :: Option<RepoSyncIndexAuthority>
 end
 
 struct BlobKey do
@@ -160,7 +174,50 @@ fn decode_attempt(context :: String, extraction_deadline :: Int) -> IndexAttempt
     work: work,
     run_id: run_id,
     attempt: attempt,
-    extraction_deadline: extraction_deadline
+    extraction_deadline: extraction_deadline,
+    repo_sync: None
+  })
+end
+
+fn decode_repo_sync_attempt(context :: String,
+  request :: RepoSyncIndexRequest,
+  extraction_deadline :: Int) -> IndexAttempt!String do
+  let body = Json.parse(context)?
+  let worker = Json.as_string(Json.object_get(body, "worker")?)?
+  let version = Json.as_int(Json.object_get(body, "version")?)?
+  let queue = Json.as_string(Json.object_get(body, "queue")?)?
+  let args = decode_repo_sync_args(Json.object_get(body, "args")?)?
+  let target = request.target
+  if worker != "repo.sync" || version != 1 || queue != "github"
+    || args.installation_id != target.installation_id || args.repository_id != target.repository_id do
+    return Err("repo.sync job does not match the index target")
+  end
+  case args.selection do
+    RepoSyncSelection.ExplicitLink(project, ref) ->
+      if project != target.project_id || ref != target.git_ref do
+        return Err("repo.sync job does not select this project and ref")
+      end
+    RepoSyncSelection.CoalescedPush -> ()
+  end
+  let key = CommitKey {
+    project_id: target.project_id,
+    repo_id: target.repository_id,
+    commit_sha: request.commit_sha,
+    extractor_version: request.extractor_version
+  }
+  let _ = check_commit(key)?
+  let run_id = Json.as_string(Json.object_get(body, "effect_key")?)?
+  let attempt = Json.as_int(Json.object_get(body, "attempt")?)?
+  if run_id == "" || attempt < 1 || attempt > 2147483647 do
+    return Err("invalid repo.sync attempt identity")
+  end
+  Ok(IndexAttempt {
+    commit: key,
+    work: request.work,
+    run_id: run_id,
+    attempt: attempt,
+    extraction_deadline: extraction_deadline,
+    repo_sync: Some(RepoSyncIndexAuthority { target: target, context: context })
   })
 end
 
@@ -253,6 +310,66 @@ fn project_scope(conn :: borrow PgConn, key :: CommitKey) -> ()!String do
   Ok(())
 end
 
+fn lock_index_attempt(tx :: borrow PgConn, context :: String) -> ()!String do
+  let rows = Pg.query(tx,
+    "SELECT public.lock_repo_sync_index_attempt($1::jsonb) AS allowed", [context])?
+  case rows do
+    [row] when Map.get(row, "allowed") == "t" -> Ok(())
+    _ -> Err("repo.sync attempt no longer owns its lease")
+  end
+end
+
+fn lock_index_authority(tx :: borrow PgConn,
+  authority :: Option<RepoSyncIndexAuthority>) -> ()!String do
+  case authority do
+    None -> Ok(())
+    Some(sync) ->
+      let target = sync.target
+      let rows = Pg.query(tx,
+        """
+        SELECT (current_user = 'bind_worker') AS worker,
+               set_config('lock_timeout', '500ms', true),
+               set_config('statement_timeout', '3s', true),
+               set_config('transaction_timeout', '5s', true),
+               set_config('bind.org_id', $1, true),
+               set_config('bind.project_id', $2, true)
+        """,
+        [target.org_id, "#{target.project_id}"])?
+      if Map.get(List.head(rows), "worker") != "t" do
+        return Err("repo.sync index writes require bind_worker")
+      end
+      if !lock_repo_sync_target_in(tx, target)? do
+        return Err("repo.sync index target is no longer authoritative")
+      end
+      lock_index_attempt(tx, sync.context)
+  end
+end
+
+fn recheck_index_lease(tx :: borrow PgConn,
+  authority :: Option<RepoSyncIndexAuthority>) -> ()!String do
+  case authority do
+    Some(sync) -> lock_index_attempt(tx, sync.context)
+    None -> Ok(())
+  end
+end
+
+fn insert_blob(conn :: borrow PgConn,
+  authority :: Option<RepoSyncIndexAuthority>,
+  sql :: String,
+  params :: List<String>) -> ()!String do
+  case authority do
+    None ->
+      let _ = Pg.execute(conn, sql, params)?
+      Ok(())
+    Some(_) ->
+      Pg.transaction(conn, fn(tx :: borrow PgConn) do
+        let _ = lock_index_authority(tx, authority)?
+        let _ = Pg.execute(tx, sql, params)?
+        recheck_index_lease(tx, authority)
+      end)
+  end
+end
+
 fn blob_params(key :: CommitKey, blob :: BlobKey) -> List<String> do
   ["#{key.project_id}", "#{key.repo_id}", blob.sha, "#{key.extractor_version}", blob.language]
 end
@@ -263,28 +380,26 @@ fn blob_where() -> String do
 end
 
 fn record_facts(conn :: borrow PgConn,
-  key :: CommitKey,
+  job :: IndexAttempt,
   blob :: BlobKey,
   status :: String,
   payload :: String) -> ()!String do
-  let _ = Pg.execute(conn,
+  insert_blob(conn, job.repo_sync,
     "INSERT INTO public.index_blob_facts (project_id, repo_id, blob_sha, extractor_version, language, status, facts)
     VALUES ($1::bigint, $2::bigint, $3::public.repo_git_sha, $4::integer, $5, $6, NULLIF($7, 'null')::jsonb)",
-    blob_params(key, blob) ++ [status, payload])?
-  Ok(())
+    blob_params(job.commit, blob) ++ [status, payload])
 end
 
 fn parse_event(conn :: borrow PgConn,
   job :: IndexAttempt,
   blob :: BlobKey,
   event :: String) -> ()!String do
-  let _ = Pg.execute(conn,
+  insert_blob(conn, job.repo_sync,
     "INSERT INTO public.index_blob_parse_events
     (project_id, repo_id, blob_sha, extractor_version, language, commit_sha, run_id, attempt, event)
     VALUES ($1::bigint, $2::bigint, $3::public.repo_git_sha, $4::integer, $5,
       $6::public.repo_git_sha, $7, $8::integer, $9)",
-    blob_params(job.commit, blob) ++ [job.commit.commit_sha, job.run_id, "#{job.attempt}", event])?
-  Ok(())
+    blob_params(job.commit, blob) ++ [job.commit.commit_sha, job.run_id, "#{job.attempt}", event])
 end
 
 fn decode_facts(payload :: String, key :: CommitKey, blob :: BlobKey) -> Json!String do
@@ -327,12 +442,12 @@ fn parse_file(conn :: borrow PgConn,
   end
   case result do
     Ok("null") ->
-      let _ = record_facts(conn, job.commit, blob, "excluded", "null")?
+      let _ = record_facts(conn, job, blob, "excluded", "null")?
       Ok(None)
     Ok(payload) ->
       case decode_facts(payload, job.commit, blob) do
         Ok(facts) ->
-          let _ = record_facts(conn, job.commit, blob, "facts", payload)?
+          let _ = record_facts(conn, job, blob, "facts", payload)?
           Ok(Some(facts))
         Err(error) ->
           let _ = parse_event(conn, job, blob, "released")?
@@ -379,7 +494,7 @@ fn cached_or_parse(conn :: borrow PgConn,
       case String.to_int(Map.get(counts, "total")) do
         Some(total) ->
           if total >= 2 do
-            let _ = record_facts(conn, job.commit, blob, "poison", "null")?
+            let _ = record_facts(conn, job, blob, "poison", "null")?
             return Ok(None)
           end
           if Map.get(counts, "own") != "0" do
@@ -516,14 +631,19 @@ fn run_index(conn :: borrow PgConn,
   executable :: String,
   load_inputs :: Fun(CommitKey, IndexWork) -> CommitInputs!String,
   read_checkout :: Fun(CommitKey, CheckoutFile) -> Bytes!String,
-  reconstruct :: Fun(CommitKey, List<ExtractedFile>) -> List<ResolvedFile>!String) -> ()!String do
+  reconstruct :: Fun(CommitKey, List<ExtractedFile>) -> List<ResolvedFile>!String,
+  verify_head :: Fun() -> ()!String) -> ()!String do
   let key = job.commit
   let _ = project_scope(conn, key)?
   let rows = Pg.query(conn,
     "SELECT 1 FROM public.repo_snapshots" <> snapshot_where(),
     snapshot_params(key))?
   if List.length(rows) == 1 do
-    return Ok(())
+    let _ = verify_head()?
+    return case job.repo_sync do
+      None -> Ok(())
+      Some(_) -> Pg.transaction(conn, fn(tx :: borrow PgConn) do lock_index_authority(tx, job.repo_sync) end)
+    end
   end
   let inputs = load_inputs(key, job.work)?
   if List.length(inputs.files) > 200
@@ -536,15 +656,48 @@ fn run_index(conn :: borrow PgConn,
     Extract(_) -> Ok(())
     _ ->
       let resolved = reconstruct(key, files)?
+      let _ = verify_head()?
       Pg.transaction(conn,
         fn(tx :: borrow PgConn) do
+          let _ = lock_index_authority(tx, job.repo_sync)?
           let ids = write_indexes(tx, key, files, resolved)?
-          case job.work do
+          let _ = case job.work do
             Publish -> record_manifest(tx, key, inputs.reused_file_indexes ++ ids)
             _ -> Ok(())
-          end
+          end?
+          recheck_index_lease(tx, job.repo_sync)
         end)
   end
+end
+
+## The head reader must fetch the current head of the selected target ref.
+## The adapter calls it after reconstruction and before acquiring publication locks.
+pub fn index_repo_sync(context :: String,
+  database_url :: String,
+  request :: RepoSyncIndexRequest,
+  executable :: String,
+  load_inputs :: Fun(CommitKey, IndexWork) -> CommitInputs!String,
+  read_checkout :: Fun(CommitKey, CheckoutFile) -> Bytes!String,
+  reconstruct :: Fun(CommitKey, List<ExtractedFile>) -> List<ResolvedFile>!String,
+  read_head :: Fun(RepoSyncTarget) -> String!String) -> ()!String do
+  let deadline = Monotonic.now_nanos() + 50000000000
+  let job = decode_repo_sync_attempt(context, request, deadline)?
+  let conn = Pg.connect(database_url)?
+  let authorized = Pg.transaction(conn, fn(tx :: borrow PgConn) do lock_index_authority(tx, job.repo_sync) end)
+  let result = case authorized do
+    Err(error) -> Err(error)
+    Ok(_) ->
+      run_index(conn, job, executable, load_inputs, read_checkout, reconstruct, fn() do
+        let head = read_head(request.target)?
+        if head != request.commit_sha do
+          Err("repo.sync branch head does not match the indexed commit")
+        else
+          Ok(())
+        end
+      end)
+  end
+  Pg.close(conn)
+  result
 end
 
 pub fn handle_index(context :: String,
@@ -575,7 +728,7 @@ pub fn handle_index_with_parsers(context :: String,
         Err(_) -> Json.encode(json { action: "fail", reason: "index database unavailable" })
         Ok(conn) ->
           let executable = Map.get(executables, job.commit.extractor_version)
-          let result = run_index(conn, job, executable, load_inputs, read_checkout, reconstruct)
+          let result = run_index(conn, job, executable, load_inputs, read_checkout, reconstruct, fn() do Ok(()) end)
           Pg.close(conn)
           case result do
             Ok(_) -> Json.encode(json { action: "complete" })

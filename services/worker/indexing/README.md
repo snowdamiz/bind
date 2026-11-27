@@ -60,14 +60,44 @@ or staged files. PostgreSQL checks that each referenced index belongs to
 the project, repository, and extractor version, with one index per path.
 The caller establishes membership in the requested Git commit.
 
-The deployment owns worker registration, parser artifact placement, Jobs
-role grants, and promotion of [schema.sql](schema.sql) into the migration
-sequence after the call-site schema. The fixture runs application SQL
-as `bind_worker` and Jobs as the disposable database owner. Ordinary
-`Jobs.start` fences settlement. Publication uses a separate application
-transaction. A production fence for cancellation, lease loss, or a
-repository unlink followed by relink needs an authority that reaches that
-transaction.
+## Production repo.sync
+
+Call `Indexing.index_repo_sync(context, database_url, request, executable,
+load_inputs, read_checkout, reconstruct, read_head)` from the trusted
+`repo.sync` Jobs handler. Pass the original Jobs context and a
+`RepoSyncIndexRequest` with the selected `RepoSyncTarget`, the checkout commit
+SHA, the overall extractor version, and the work selector. Keep the target
+and its authority basis from before checkout through publication. Pass the
+parser executable for the requested version.
+
+The adapter calls `read_head(target)` after reconstruction and before
+opening the write transaction for `Resolve` or `Publish`. Resolve the current
+head for that exact ref on GitHub and return its SHA. The adapter requires
+an exact match with the checkout SHA. PostgreSQL can validate the local
+repository basis, and the caller supplies the remote observation.
+
+Use a `bind_worker` URL for the application database. The same PostgreSQL
+database must host `bind-github` Jobs, initialized by `bind_migrator` with
+the pinned Jobs migration. Both application migrations can run before Jobs
+initialization. The adapter sets transaction-local organization and project
+scope, then locks the repository authority and current Jobs attempt on the
+connection that writes the data. Blob facts and parse markers use short,
+separate fenced transactions. The indexer reads source, launches the parser,
+reconstructs call sites, and reads the branch head outside those transactions.
+
+Use the ordinary `Jobs.start` context with worker `repo.sync`, version 1,
+and queue `github`. The adapter returns a Mesh result so the caller can
+decide how to settle the job. The pin reuses an attempt number after
+`snooze` and marks the job's metadata. Use failure or retry for transient
+errors and preserve the runtime's metadata and scheduling fields on active
+jobs. The publication fence denies snoozed jobs.
+
+Apply the timestamped blob-cache migration through the application migration
+runner. [schema.sql](schema.sql) is the standalone psql entrypoint for the
+same tables. The existing `handle_index` and `handle_index_with_parsers`
+entrypoints serve the legacy `index.extract` and `index.resolve` Jobs
+envelopes. The production entrypoint takes the repository and attempt
+authority directly from the `repo.sync` caller.
 
 ## Verification
 
@@ -94,3 +124,10 @@ python3 services/worker/indexing/tests/verify.py --legacy-parser /path/to/parser
 The fixture publishes the same checkout at both overall versions. It checks
 the reconstructed skeletons, retains the original v1 cache and manifest, and
 rejects an incompatible cache entry.
+
+Run the production boundary against disposable PostgreSQL 17 with the
+same toolchain. [Publication gate receipt](../../../docs/gates/repo-sync-index-publication.md)
+
+```sh
+python3 services/worker/indexing/tests/verify_publication.py
+```
