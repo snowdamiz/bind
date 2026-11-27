@@ -1,0 +1,19 @@
+#fixture {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 720px;
+  padding: var(--space-6);
+  margin-inline: auto;
+}
+
+.slot-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-0-5) var(--space-2);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
