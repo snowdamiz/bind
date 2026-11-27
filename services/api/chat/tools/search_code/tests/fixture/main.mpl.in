@@ -1,0 +1,32 @@
+from ChatToolContract import decode_chat_tool_call
+from ChatToolScope import ChatToolScope
+from CodeSearch import code_search_model_data, run_search_code
+
+fn invoke(pool :: PoolHandle) -> Json!String do
+  let request = Result.map_err(decode_chat_tool_call("search_code", Env.get("FIXTURE_ARGUMENTS", "")),
+    fn error -> error.code end)?
+  let project = Option.ok_or(String.to_int(Env.get("FIXTURE_PROJECT", "")), "bad_fixture_project")?
+  let cutoff = Option.ok_or(String.to_int(Env.get("FIXTURE_CUTOFF_NS", "")), "bad_fixture_cutoff")?
+  let scope = ChatToolScope {
+    project_id: project,
+    org_id: Env.get("FIXTURE_ORG", ""),
+    user_id: Env.get("FIXTURE_USER", ""),
+    thread_id: Env.get("FIXTURE_THREAD", ""),
+    turn_id: "90000000-0000-4000-8000-000000000001",
+    cutoff_ns: cutoff
+  }
+  Ok(code_search_model_data(run_search_code(pool, scope, request)?))
+end
+
+fn main() -> Unit do
+  let pool = case Pool.open(Env.get("FIXTURE_DATABASE_URL", ""), 1, 1, 5000) do
+    Ok(pool) -> pool
+    Err(error) -> panic(error)
+  end
+  let result = invoke(pool)
+  Pool.close(pool)
+  case result do
+    Ok(body) -> println(Json.encode(body))
+    Err(code) -> println(Json.encode(json { code: code }))
+  end
+end

@@ -1,0 +1,7 @@
+[package]
+name = "bind-chat-search-code-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-search-code = { path = "../.." }
+bind-chat-tools = { path = "../../.." }
