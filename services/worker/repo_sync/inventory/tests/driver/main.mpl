@@ -1,9 +1,12 @@
 from RepoSyncInventory import (
   RepoSyncInventoryBlob, RepoSyncInventoryEntry, RepoSyncInventoryExclusion,
   RepoSyncInventoryInput, RepoSyncInventoryItem, RepoSyncInventorySeal,
+  read_repo_sync_inventory_scope,
   read_repo_sync_inventory_chunk_in, read_repo_sync_inventory_in, read_repo_sync_inventory_page_in,
   record_repo_sync_inventory_page_in, seal_repo_sync_inventory_in
 )
+from RepoSyncAuthority import RepoSyncBasis, RepoSyncTarget
+from RepoSyncDriver import RepoSyncDriver, RepoSyncHeadRead, RepoSyncProviderHead, observe_repo_sync_job
 from RepoSyncRun import RepoSyncRunKey, repo_sync_inventory_job
 
 fn number(value :: String) -> Int!String do
@@ -85,7 +88,90 @@ fn transaction(conn :: borrow PgConn, key :: RepoSyncRunKey, command :: String,
   end
 end
 
+fn checkout(pool :: PoolHandle, context :: String) -> Unit!String do
+  let scope = read_repo_sync_inventory_scope(pool, context)?
+  let key = scope.key
+  let basis = scope.basis
+  # The marker stands in for starting checkout I/O.
+  Repo.transaction(pool, fn(tx :: borrow PgConn) do
+    let _ = Pg.execute(tx, """
+      INSERT INTO public.gate_inventory_checkouts (revision, project_id, org_id, installation_id,
+        repository_id, git_ref, deletion_epoch, generation, head_sha, extractor_version)
+      VALUES ($1::bigint, $2::bigint, $3::uuid, $4::bigint, $5::bigint, $6, $7::bigint, $8, $9, $10::integer)
+      """, ["#{key.revision}", "#{key.project_id}", key.org_id, "#{scope.installation_id}",
+        "#{scope.repository_id}", scope.git_ref, "#{basis.deletion_epoch}", basis.generation,
+        scope.head_sha, "#{scope.extractor_version}"])?
+    Ok(())
+  end)?
+  # The page write reacquires target and Jobs locks from another backend.
+  let writer = Pool.open(Env.get("GATE_APP_DB", ""), 1, 1, 3000)?
+  let result = Repo.transaction(writer, fn(tx :: borrow PgConn) do
+    record_repo_sync_inventory_page_in(tx, key, context, [])
+  end)
+  Pool.close(writer)
+  result
+end
+
+fn inventory_attempt(context :: String) -> Unit!String do
+  let pool = Pool.open(Env.get("GATE_APP_DB", ""), 1, 1, 3000)?
+  let result = checkout(pool, context)
+  Pool.close(pool)
+  result
+end
+
+fn observe(context :: String) -> Unit!String do
+  let driver = RepoSyncDriver {
+    database_url: Env.get("GATE_APP_DB", ""), extractor_version: 7,
+    page_size: 1, provider_timeout_ms: 5_000,
+    read_head: fn(target :: RepoSyncTarget, _deadline :: Int) ->
+      Ok(RepoSyncHeadRead.ObservedHead(RepoSyncProviderHead {
+        installation_id: target.installation_id, repository_id: target.repository_id,
+        git_ref: target.git_ref, sha: Env.get("GATE_HEAD", "")
+      }))
+    end
+  }
+  let _ = observe_repo_sync_job(context, driver, Monotonic.now_nanos() + 10_000_000_000)?
+  Ok(())
+end
+
+fn run_attempt(context :: String) -> Unit!String do
+  let args = Json.object_get(Json.parse(context)?, "args")?
+  case Json.object_get(args, "phase") do
+    Ok(_) -> inventory_attempt(context)
+    Err(_) -> observe(context)
+  end
+end
+
+fn handle(context :: String) -> String do
+  case run_attempt(context) do
+    Ok(_) -> Json.encode(json { action: "complete" })
+    Err(error) -> Json.encode(json { action: "fail", reason: error })
+  end
+end
+
+fn serve(pool :: PoolHandle) -> String!String do
+  Process.install_shutdown_signals()
+  let config = Json.parse("""
+    {"namespace":"bind-github","queues":{"github":1},"execution":"fresh_process","poll_ms":20,
+     "workers":[{"worker":"repo.sync","version":1}]}
+    """)?
+  let runner = Jobs.start(pool, config, handle)?
+  while !Process.shutdown_requested() do Timer.sleep(20) end
+  let _ = Jobs.stop(runner, 1_000)?
+  Jobs.join(runner)
+end
+
 fn run(command :: String, args :: List<String>) -> String!String do
+  if command == "serve" do
+    let pool = Pool.open(Env.get("GATE_QUEUE_DB", ""), 1, 4, 5_000)?
+    let result = serve(pool)
+    Pool.close(pool)
+    return result
+  end
+  if command == "scope" do
+    inventory_attempt(List.get(args, 2))?
+    return Ok("authorized")
+  end
   let revision = number(List.get(args, 2))?
   if command == "enqueue" do
     let pool = Pool.open(Env.get("GATE_QUEUE_DB", ""), 1, 1, 5000)?

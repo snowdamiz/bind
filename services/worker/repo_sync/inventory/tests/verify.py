@@ -17,6 +17,7 @@ RUNS = runpy.run_path(str(HERE.parents[1] / "tests/verify_runs.py"))
 AUTH, DB, ROOT, Q = (RUNS[key] for key in ("AUTH", "DB", "ROOT", "Q"))
 OWNER, WORKER, NS = (RUNS[key] for key in ("OWNER", "WORKER", "NS"))
 MIGRATION = "20261127175200_repo_sync_inventory"
+SCOPE_MIGRATION = "20261127181300_repo_sync_inventory_scope"
 MIB = 1024 * 1024
 
 
@@ -80,6 +81,14 @@ class Gate(RUNS["Gate"]):
     def record(self, revision, context, page, **env):
         return self.inventory("record", revision, context, json.dumps(page), **env)
 
+    def scope(self, context, error=None, **env):
+        proc = subprocess.run([self.inventory_binary, "scope", context], env=self.env(**env),
+                              capture_output=True, text=True, timeout=12)
+        if error:
+            assert proc.returncode == 1 and error in proc.stderr, proc
+        else:
+            assert proc.returncode == 0 and proc.stdout.strip() == "authorized" and not proc.stderr, proc
+
     def seal(self, revision, context, entries, **env):
         return self.inventory("seal", revision, context, len(entries), digest(entries), **env)
 
@@ -91,10 +100,140 @@ class Gate(RUNS["Gate"]):
 def migrate(db):
     RUNS["migrate"](db)
     runner = runpy.run_path(str(ROOT / "scripts/migrate"))
-    pairs = [pair for pair in runner["postgres_pairs"]() if pair[0].filename <= MIGRATION + ".up.sql"]
-    assert pairs[-1][0].filename == MIGRATION + ".up.sql"
+    pairs = [pair for pair in runner["postgres_pairs"]() if pair[0].filename <= SCOPE_MIGRATION + ".up.sql"]
+    assert pairs[-1][0].filename == SCOPE_MIGRATION + ".up.sql"
     for _ in range(2):
         runner["migrate_postgres"](db.url(OWNER, "bind_test"), pairs)
+
+
+def verify_native_scope(gate):
+    db = gate.db
+    mesh = Path(os.environ.get("BIND_MESH_SOURCE", ROOT / "vendor/mesh"))
+    subprocess.run([*db.psql(OWNER, "bind_test"), "-v", "producer=bind_worker", "-v", "worker=bind_worker",
+                    "-v", f"operator={OWNER}", "-v", f"inspector={OWNER}",
+                    "-f", mesh / "scripts/fixtures/jobs-role-grants.sql"], check=True, timeout=15)
+    db.query("""
+        CREATE TABLE public.gate_inventory_checkouts (
+            revision bigint, project_id bigint, org_id uuid, installation_id bigint,
+            repository_id bigint, git_ref text, deletion_epoch bigint, generation text,
+            head_sha text, extractor_version integer
+        );
+        GRANT INSERT ON public.gate_inventory_checkouts TO bind_worker;
+    """)
+    context = gate.attempt("native-invalid-inventory")
+    revision = gate.admit(context, gate.reserve(context), sha("8"))["revision"]
+    assert db.query(f"""
+        SELECT mesh_jobs.settle(namespace, id, lease_token, '{{"action":"complete"}}', false)
+        FROM mesh_jobs.jobs WHERE namespace = '{NS}' AND id = {Q(json.loads(context)["id"])}
+    """, OWNER) == "t"
+    rejected = {}
+    for request, args, reason in (
+        (f"repo.sync.inventory.v1/{revision}", dict(phase="inventory", revision=revision, project_id=1),
+         "invalid repo.sync inventory args"),
+        ("unadmitted-inventory", dict(phase="inventory", revision=revision),
+         "requires the admitted Jobs phase"),
+    ):
+        spec = dict(worker="repo.sync", version=1, queue="github", args=args, request_key=request, max_attempts=1)
+        job = json.loads(gate.call("enqueue", NS, json.dumps(spec)))["id"]
+        rejected[job] = reason
+    origin = gate.enqueue("native-inventory-handoff", RUNS["NEIGHBOR"])
+    with AUTH["process"]([gate.inventory_binary, "serve"], gate.env(GATE_HEAD=sha("9"))) as runner:
+        gate.watch(f"""
+            SELECT (SELECT job.state FROM mesh_jobs.jobs AS job WHERE job.id = {Q(origin)}) = 'completed'
+               AND EXISTS (
+                 SELECT FROM public.gate_inventory_checkouts AS marker
+                 JOIN mesh_jobs.receipts AS receipt ON receipt.namespace = 'bind-github'
+                    AND receipt.request_key = 'repo.sync.inventory.v1/' || marker.revision
+                 JOIN mesh_jobs.jobs AS phase ON phase.namespace = receipt.namespace
+                    AND phase.id = (receipt.receipt->>'id')::uuid
+                 WHERE phase.state = 'completed'
+                    AND phase.args = jsonb_build_object('phase', 'inventory', 'revision', marker.revision))
+        """, runner)
+        for job, reason in rejected.items():
+            gate.watch(f"""
+                SELECT state = 'discarded' AND strpos(errors->0->>'reason', {Q(reason)}) > 0
+                FROM mesh_jobs.jobs WHERE id = {Q(job)}
+            """, runner)
+        runner.terminate()
+        AUTH["finish"](runner)
+    assert db.query("""
+        SELECT count(*) = 1 AND bool_and(
+            (marker.project_id, marker.org_id, marker.installation_id, marker.repository_id, marker.git_ref,
+             marker.deletion_epoch, marker.generation, marker.head_sha, marker.extractor_version)
+          = (run.project_id, run.org_id, run.installation_id, run.repo_id, run.git_ref,
+             run.deletion_epoch, run.generation, run.head_sha, run.extractor_version)
+            AND marker.project_id = 2 AND marker.extractor_version = 7 AND marker.head_sha = repeat('9', 40))
+        FROM public.gate_inventory_checkouts AS marker JOIN public.repo_sync_runs AS run USING (revision)
+    """) == "t"
+    db.query(f"SELECT mesh_jobs.queue_control('{NS}', 'github', 'scale', 40)", OWNER)
+    print("PASS fresh-process handoff, exact scope, released locks, and denial of forged args and receipts", flush=True)
+
+
+def verify_scope_guards(gate):
+    db = gate.db
+    rev = gate.next("scope-guards", sha("a"))["revision"]
+    args = dict(phase="inventory", revision=rev)
+    wrong_receipt = gate.attempt("not-the-phase-request-key", args=args)
+    wrong_namespace = gate.phase(rev, namespace="scope-other")
+    context = gate.phase(rev)
+    claim = json.loads(context)
+    call = f"public.repo_sync_read_inventory_scope({Q(context)})"
+
+    for bad_args in (dict(args, revision=str(rev)), dict(args, revision=0), dict(args, revision=1.5),
+                     dict(args, revision=2**63), dict(args, project_id=1), dict(args, phase="manifest")):
+        gate.scope(json.dumps(dict(claim, args=bad_args)), error="invalid repo.sync inventory args")
+    gate.scope(json.dumps(dict(claim, args=dict(args, revision=rev + 1))), error="requires the admitted Jobs phase")
+    for invalid in (wrong_receipt, wrong_namespace, json.dumps(dict(claim, effect_key=f"{claim['id']}/2"))):
+        gate.scope(invalid, error="requires the admitted Jobs phase")
+    gate.scope(json.dumps(dict(claim, metadata={"forged": True})), error="no longer owns its lease")
+    for fields in (dict(tags=["forged"]), dict(max_attempts=999), dict(namespace="forged")):
+        gate.scope(json.dumps(dict(claim, **fields)), error="requires the original live Jobs claim")
+
+    # The lookup derives scope even on a connection with another tenant's GUCs, and restores them.
+    assert db.query(AUTH["scoped"](
+        f"SELECT project_id, org_id, revision FROM {call}; "
+        "SELECT current_setting('bind.project_id'), current_setting('bind.org_id')", 2, AUTH["OTHER_ORG"]),
+        WORKER) == f"1|{AUTH['ORG']}|{rev}\n2|{AUTH['OTHER_ORG']}"
+    db.query(f"SELECT pg_current_xact_id(); SELECT * FROM {call}", WORKER, error="25001")
+    db.query(f"BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT * FROM {call}", WORKER, error="25001")
+    for role in (AUTH["API"], "bind_worker_sandbox", "bind_gateway"):
+        db.query(f"SELECT * FROM {call}", role, error="42501")
+    db.query("SELECT * FROM public.repo_sync_runs", WORKER, error="42501")
+    gate.scope(context, GATE_APP_DB=db.url(OWNER, "bind_test"), error="require bind_worker")
+
+    job = Q(claim["id"])
+    request = Q(f"repo.sync.inventory.v1/{rev}")
+    receipt_key = f"namespace = '{NS}' AND request_key = {request}"
+    receipt = Q(db.query(f"SELECT receipt FROM mesh_jobs.receipts WHERE {receipt_key}"))
+    db.query(f"""
+        UPDATE mesh_jobs.receipts SET receipt = receipt || '{{"inserted":false,"conflict":true}}'
+        WHERE {receipt_key}
+    """)
+    gate.scope(context, error="requires the admitted Jobs phase")
+    db.query(f"UPDATE mesh_jobs.receipts SET receipt = {receipt} WHERE {receipt_key}")
+    db.query(f"UPDATE mesh_jobs.jobs SET lease_expires_at_ms = mesh_jobs.now_ms() - 1 WHERE id = {job}")
+    gate.scope(context, error="no longer owns its lease")
+    db.query(f"SELECT mesh_jobs.recover('{NS}', 10, '[\"github\"]')", OWNER)
+    db.query(f"""SELECT pg_sleep(greatest(scheduled_at_ms - mesh_jobs.now_ms(), 0) / 1000.0)
+                 FROM mesh_jobs.jobs WHERE namespace = '{NS}' AND id = {job}""")
+    retry = gate.claim()
+    assert json.loads(retry)["attempt"] == claim["attempt"] + 1
+    gate.scope(context, error="no longer owns its lease")
+    gate.scope(retry)
+    db.query(f"SELECT mesh_jobs.job_control('{NS}', {job}, 'cancel', NULL, NULL)", OWNER)
+    gate.scope(retry, error="no longer owns its lease")
+
+    cancelled = gate.next("scope-run-cancel", sha("b"))["revision"]
+    context = gate.phase(cancelled)
+    assert gate.status("cancel", cancelled)
+    gate.scope(context, error="no longer current and active")
+    superseded = gate.next("scope-before-replacement", sha("c"))["revision"]
+    context = gate.phase(superseded)
+    gate.next("scope-replacement", sha("d"))
+    gate.scope(context, error="no longer current and active")
+    assert db.query("SELECT revision FROM public.gate_inventory_checkouts WHERE project_id = 1") == str(rev)
+    print("PASS original claim and receipt, role denial, isolated scope, lease expiry/retry, cancel and supersession",
+          flush=True)
 
 
 def verify_plan(gate):
@@ -295,10 +434,12 @@ def verify_receipts(gate, superseded, superseded_context):
     assert gate.inventory("read", rev) is None
     assert gate.inventory("read", new_rev) is None
     gate.record(stale["revision"], stale_context, [], error="no longer current and active")
+    gate.scope(stale_context, error="no longer current and active")
     deletion = (f"SELECT public.deletion_append_request(2, "
                 """'10000000-0000-0000-0000-000000000001', '{"kind":"project"}')""")
     db.query(AUTH["scoped"](deletion, 2, AUTH["OTHER_ORG"]), WORKER)
     gate.seal(neighbor_rev, neighbor_context, [], **neighbor_scope, error="no longer current and active")
+    gate.scope(neighbor_context, error="no longer current and active")
     assert gate.inventory("read", neighbor_rev, **neighbor_scope) is None
     print("PASS empty inventory, exact old/new receipts, supersession, tenant, generation and deletion", flush=True)
 
@@ -359,13 +500,17 @@ def main():
             gate = Gate(db, work / "runs", work / "inventory")
             assert gate.call("migrate") == "migrated"
             db.query(f"INSERT INTO mesh_jobs.queues (namespace, name, concurrency) VALUES ('{NS}', 'github', 40)", OWNER)
+            verify_native_scope(gate)
+            verify_scope_guards(gate)
             superseded, context = verify_plan(gate)
             verify_write_guards(gate)
             verify_serialization(gate)
             verify_receipts(gate, superseded, context)
             verify_archive_bounds(gate)
-            migration = ROOT / "db/migrations/postgres" / f"{MIGRATION}.down.sql"
-            db.query("BEGIN; " + migration.read_text() + " COMMIT;", OWNER)
+            for name in (SCOPE_MIGRATION, MIGRATION):
+                migration = ROOT / "db/migrations/postgres" / f"{name}.down.sql"
+                db.query("BEGIN; " + migration.read_text() + " COMMIT;", OWNER)
+            assert db.query("SELECT to_regprocedure('public.repo_sync_read_inventory_scope(jsonb)') IS NULL") == "t"
             assert db.query("SELECT to_regclass('public.repo_sync_inventory_entries') IS NULL") == "t"
             assert db.query("SELECT count(*) > 0 FROM public.repo_sync_runs WHERE state = 'accepted'") == "t"
             print(f"PASS down migration preserves run receipts on PostgreSQL {version}")

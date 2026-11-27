@@ -5,7 +5,7 @@ PostgreSQL 17.
 
 ```sh
 MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
-  PG_BINDIR=/path/to/postgresql17/bin \
+  BIND_MESH_SOURCE=vendor/mesh PG_BINDIR=/path/to/postgresql17/bin \
   python3 services/worker/repo_sync/inventory/tests/verify.py
 ```
 
@@ -18,6 +18,15 @@ conflicts, missing coverage, empty coverage, and rollback. It also exercised
 both chunk limits and sealed an inventory at exactly 50,000 paths and 2 GiB.
 The existing durable run gate passed on the same toolchain.
 
+The scope fixture runs the observation and inventory handlers in native Jobs
+fresh processes. It verifies that admission commits the real inventory enqueue
+and that the inventory handler derives the second tenant's scope from the
+claim. A page write on a separate connection verifies that the scope lookup
+released its locks. The gate uses a database marker in place of checkout I/O
+and checks that forged args and receipts, a foreign namespace, an expired or
+cancelled lease, and a cancelled or superseded revision cannot reach it. It
+also checks role denial and scope restoration.
+
 ## Inventory phase
 
 Use `RepoSyncInventory` with a `bind_worker` connection to the application
@@ -29,13 +38,24 @@ commits this job in the same transaction as admission. The specification uses wo
 `{"phase":"inventory","revision":<revision>}`, and request key
 `repo.sync.inventory.v1/<revision>`.
 
-Pass the original claimed context to every page write and seal. PostgreSQL
-locks the current active revision under its project, repository, link
-generation, and deletion epoch. It checks the namespace, enqueue receipt's
-job ID and effect key, and live lease. A retry within that effect key can
-resume with its newly claimed context. The inventory phase supports the pin's
-ordinary failure and lease recovery paths. A snoozed attempt or an operator
-retry that changes the Jobs run number fails the fence.
+Before opening a checkout, reading files, or making HTTP requests, call
+`RepoSyncInventory.read_repo_sync_inventory_scope(pool, context)` with the
+`bind_worker` application pool and the original context string from Jobs.
+The reader opens and commits its own short read-committed transaction. It
+derives `RepoSyncInventoryScope` from the committed request receipt and
+the current active revision. The scope contains the `RepoSyncRunKey`,
+installation and repository IDs, ref, link generation, deletion epoch,
+admitted head SHA, and extractor version.
+
+Start checkout I/O only after `Ok(scope)` and use the admitted head SHA.
+PostgreSQL checks the target, current revision, and exact live claim in
+that order. The successful read establishes authority at lookup time.
+Pass `scope.key` and the same original context to every page write and
+seal. Each write rechecks its fence in its own transaction, including
+cancellation or supersession that occurs after the read. A retry within
+the same effect key can resume with its newly claimed context. A snoozed
+attempt or an operator retry that changes the Jobs run number fails the
+fence.
 
 Write up to 200 entries and 2 MiB of JSON per page. A page contains paths and
 either a canonical lowercase Git blob SHA and byte size or a policy reason.

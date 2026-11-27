@@ -1,5 +1,29 @@
 from RepoSyncAttempt import set_repo_sync_scope_in
+from RepoSyncAuthority import RepoSyncBasis
 from RepoSyncRun import RepoSyncRunKey
+
+pub struct RepoSyncInventoryScope do
+  key :: RepoSyncRunKey
+  installation_id :: Int
+  repository_id :: Int
+  git_ref :: String
+  basis :: RepoSyncBasis
+  head_sha :: String
+  extractor_version :: Int
+end
+
+struct InventoryScopeRow do
+  revision :: Int
+  project_id :: Int
+  org_id :: String
+  installation_id :: Int
+  repository_id :: Int
+  git_ref :: String
+  deletion_epoch :: Int
+  generation :: String
+  head_sha :: String
+  extractor_version :: Int
+end deriving(Row)
 
 pub struct RepoSyncInventoryBlob do
   sha :: String
@@ -44,6 +68,38 @@ pub struct RepoSyncInventoryEntry do
   reason :: Option<String>
   chunk_no :: Option<Int>
 end deriving(Row, Json)
+
+## Pass the original claimed Jobs context and a bind_worker application pool.
+## Begin checkout I/O only after success. Page writes and seal recheck the fence.
+pub fn read_repo_sync_inventory_scope(pool :: PoolHandle, context :: String) -> RepoSyncInventoryScope!String do
+  Repo.transaction(pool, fn(tx :: borrow PgConn) do
+    let settings = Pg.query(tx, """
+      SELECT current_user = 'bind_worker' AS worker,
+             set_config('lock_timeout', '500ms', true),
+             set_config('statement_timeout', '3s', true),
+             set_config('transaction_timeout', '5s', true)
+      """, [])?
+    if Map.get(List.head(settings), "worker") != "t" do
+      return Err("repo.sync access checks require bind_worker")
+    end
+    let rows = Pg.query_as(tx, "SELECT * FROM public.repo_sync_read_inventory_scope($1::jsonb)",
+      [context], InventoryScopeRow.from_row)?
+    case rows do
+      [row] ->
+        let scope = row?
+        Ok(RepoSyncInventoryScope {
+          key: RepoSyncRunKey { revision: scope.revision, project_id: scope.project_id, org_id: scope.org_id },
+          installation_id: scope.installation_id,
+          repository_id: scope.repository_id,
+          git_ref: scope.git_ref,
+          basis: RepoSyncBasis { deletion_epoch: scope.deletion_epoch, generation: scope.generation },
+          head_sha: scope.head_sha,
+          extractor_version: scope.extractor_version
+        })
+      _ -> Err("expected one repo.sync inventory scope")
+    end
+  end)
+end
 
 fn exclusion_code(exclusion :: RepoSyncInventoryExclusion) -> String do
   case exclusion do
