@@ -1,0 +1,6 @@
+[package]
+name = "bind-github-incremental-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-github-incremental = { path = "../.." }
