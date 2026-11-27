@@ -1,0 +1,21 @@
+DROP FUNCTION public.repo_sync_commit_inventory_checkpoint(text, bigint, text, jsonb);
+DROP FUNCTION public.repo_sync_read_inventory_checkpoint(text);
+DROP FUNCTION public.repo_sync_checkpoint_inventory_page(public.repo_sync_inventory_checkpoints, text, jsonb);
+DROP FUNCTION public.repo_sync_order_inventory_tree(bigint);
+DROP FUNCTION public.repo_sync_insert_inventory_tree_nodes(bigint, text, jsonb, integer, integer);
+DROP FUNCTION public.repo_sync_enqueue_inventory_step(bigint, integer);
+DROP FUNCTION public.repo_sync_seal_inventory(jsonb, bigint, integer, text);
+DROP FUNCTION public.repo_sync_record_inventory_page(jsonb, bigint, jsonb);
+DROP FUNCTION public.repo_sync_lock_inventory_phase(jsonb, bigint);
+ALTER FUNCTION public.repo_sync_lock_inventory_phase_legacy(jsonb, bigint) RENAME TO repo_sync_lock_inventory_phase;
+ALTER FUNCTION public.repo_sync_record_inventory_page_legacy(jsonb, bigint, jsonb) RENAME TO repo_sync_record_inventory_page;
+ALTER FUNCTION public.repo_sync_seal_inventory_fenced(jsonb, bigint, integer, text) RENAME TO repo_sync_seal_inventory;
+GRANT EXECUTE ON FUNCTION public.repo_sync_record_inventory_page(jsonb, bigint, jsonb),
+    public.repo_sync_seal_inventory(jsonb, bigint, integer, text) TO bind_worker;
+DROP FUNCTION public.repo_sync_lock_inventory_checkpoint_claim(jsonb, bigint);
+DROP FUNCTION public.repo_sync_inventory_step_args(jsonb);
+DROP FUNCTION public.repo_sync_inventory_claim_json(text);
+DROP TABLE public.repo_sync_inventory_slices;
+DROP TABLE public.repo_sync_inventory_tree_nodes;
+DROP TABLE public.repo_sync_inventory_steps;
+DROP TABLE public.repo_sync_inventory_checkpoints;
