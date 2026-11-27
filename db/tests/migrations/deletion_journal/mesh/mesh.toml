@@ -1,0 +1,6 @@
+[package]
+name = "bind-deletion-journal-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-query = { path = "../../../../../lib/query" }

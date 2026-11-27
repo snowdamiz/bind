@@ -1,15 +1,11 @@
 from Catalog.QueryCatalog import read_query_catalog, relation_fields
-from EventVisibility import EventDeletionJournal, EventDeletions, read_event_visibility
+from DeletionJournal import DeletionDecision
+from EventVisibility import EventDeletions, read_event_visibility
 from Ir.Series.SeriesIr import SeriesIr, measure_names, resolve_series_ir
 from Kinds.Series.Series import SeriesInterval, compile_series
 from QueryExecution import QueryExecutor, QueryScope, ScopedQuery, execute, query_bucket
 from QueryRelation import QueryWindow, RelationSource, ScopedRelation
 from QueryTime import QueryTime
-
-pub struct DeletionDecision do
-  journal :: EventDeletionJournal
-  epoch :: Int
-end
 
 # Return the current committed project epoch and resolved record exclusions
 # together. Missing or incomplete journal state must return Err.

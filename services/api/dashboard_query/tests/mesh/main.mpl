@@ -1,4 +1,5 @@
-from DashboardQuery.Execution import DashboardQueryBackend, DeletionDecision
+from DashboardQuery.Execution import DashboardQueryBackend
+from DeletionJournal import DeletionDecision
 from EventVisibility import EventDeletionJournal, EventDeletions
 from GithubProvider import github_oauth_from_environment
 from Logs import ClickHouseLogReader
