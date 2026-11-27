@@ -45,10 +45,15 @@ keys for the two-stage HMAC transform.
 
 ## Compiler qualification
 
-Run local checks at `--opt-level 0`. Both the 422-vector corpus and the
-456-vector corpus passed at level 0 with `meshc 0.1.8` from Mesh commit
-`61f423a8a32eff8ab929df84c10411b17e5ff088`. At level 2, macOS builds failed
-or aborted on several suites. The affected suites varied by build.
+Run local checks at `--opt-level 0`. All 513 public vectors, 30 focused
+tests, and the standalone consumer passed with `meshc 0.1.8` from Mesh
+commit `61f423a8a32eff8ab929df84c10411b17e5ff088`. The focused regression
+checks that scaling and casting the integer hole `9223372036854775808`
+returns the exact string `4611686018427388000`. The previous formatter
+returned `4.611686018427388e18`. [Public vectors](https://github.com/snowdamiz/bind-oss/tree/779799466dbfad1067d53ed52637a83e9f455a1c/spec/vectors)
+
+At level 2, macOS builds failed or aborted on several suites. The
+affected suites varied by build.
 
 `MESH_GC_STRESS=1` reproduces incorrect results in level 0 builds from the
 same pin. A nested sum can store a live string pointer at an offset the
