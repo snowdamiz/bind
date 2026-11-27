@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the pinned Jobs runner, parser process, and call-site migration on disposable PostgreSQL."""
+import argparse
 import hashlib
 import json
 import os
@@ -260,7 +261,132 @@ esac
                     runner.wait(timeout=5)
 
 
+def verify_versions(db, work, legacy):
+    install_schema(db)
+    repo = work / "checkouts"
+    mixed = "8" * 40
+    replay = "9" * 40
+    bad_cache = "a" * 40
+    unknown = "b" * 40
+    ts = b'console.info(`order ${order.id} paid`)\n'
+    swift = b'logger.info("order \\(order.id, privacy: .public) paid")\n'
+    sources = [("mixed.ts", ts), ("mixed.swift", swift)]
+    checkout(repo, mixed, sources)
+    checkout(repo, replay, sources)
+
+    running = work / "runner-ready"
+    env = {**os.environ, "APP_DATABASE_URL": db.url("bind_worker", "bind_test"),
+           "QUEUE_DATABASE_URL": db.url("bind_migrator", "bind_test"),
+           "CHECKOUT_ROOT": str(repo), "PARSER_EXE": str(legacy),
+           "PARSER_EXE_V2": str(OUT / "parser"), "RUNNER_READY": str(running)}
+    driver = OUT / "driver"
+
+    def enqueue_args(sha, version):
+        return [driver, "enqueue", sha, f"versions-{version}-{sha}", "publish", "", str(version)]
+
+    def publish(sha, version, runner, state="completed|1"):
+        subprocess.check_output(enqueue_args(sha, version), env=env, timeout=8)
+        wait_until(lambda: db.query(f"""SELECT state || '|' || attempt FROM mesh_jobs.jobs
+            WHERE args->>'commit_sha' = '{sha}' AND (args->>'extractor_version')::int = {version}"""),
+                   state, runner)
+
+    def manifest(sha, version):
+        return json.loads(db.query(f"""SELECT to_json(file_index_ids) FROM repo_snapshots
+            WHERE commit_sha = '{sha}' AND extractor_version = {version}"""))
+
+    def legacy_cache():
+        return db.query("""SELECT jsonb_agg(to_jsonb(f) ORDER BY language)
+            FROM index_blob_facts f WHERE extractor_version = 1""")
+
+    subprocess.check_output([driver, "migrate"], env=env, timeout=8)
+    with (work / "worker.log").open("w+") as output:
+        runner = subprocess.Popen([driver, "serve-v1"], env=env, stdout=output, stderr=output)
+        try:
+            wait_until(running.exists, True, runner)
+            subprocess.check_output(enqueue_args(mixed, 2), env=env, timeout=8)
+            publish(mixed, 1, runner)
+            old_manifest = manifest(mixed, 1)
+            old_facts = legacy_cache()
+            assert len(old_manifest) == 2
+            assert db.query("""SELECT language, facts->>'extractor_version',
+                facts->'calls'->0->'arguments'->0->'value' ? 'swift'
+                FROM index_blob_facts ORDER BY language""") == "swift|1|f\nts|1|f"
+            assert db.query("""SELECT c.completeness, c.skeleton FROM repo_file_indexes f
+                JOIN callsites c ON (f.project_id, f.repo_id, f.id) = (c.project_id, c.repo_id, c.file_index_id)
+                WHERE f.path = 'mixed.swift' AND f.extractor_version = 1""") == 'opaque|[{"hole": 0}]'
+            assert db.query("""SELECT version, state, attempt FROM mesh_jobs.jobs
+                ORDER BY version""") == "1|completed|1\n2|available|0"
+            runner.terminate()
+            assert runner.wait(timeout=5) == 0
+            running.unlink()
+            runner = subprocess.Popen([driver, "serve"], env=env, stdout=output, stderr=output)
+            wait_until(running.exists, True, runner)
+            print("PASS a v1-only runner completed v1 and left v2 unclaimed", flush=True)
+
+            publish(mixed, 2, runner)
+            new_manifest = manifest(mixed, 2)
+            assert len(new_manifest) == 2 and set(old_manifest).isdisjoint(new_manifest)
+            assert manifest(mixed, 1) == old_manifest and legacy_cache() == old_facts
+            assert db.query("""SELECT language, facts->>'extractor_version',
+                facts->'calls'->0->'arguments'->0->'value' ? 'swift'
+                FROM index_blob_facts WHERE extractor_version = 2 ORDER BY language""") == "swift|2|t\nts|1|f"
+            rows = db.query(f"""SELECT jsonb_agg(jsonb_build_object(
+                    'path', f.path, 'version', f.extractor_version, 'skeleton', c.skeleton,
+                    'expr', c.holes->0->>'expr', 'privacy', c.holes->0->>'privacy',
+                    'completeness', c.completeness) ORDER BY f.path)
+                FROM repo_snapshots s CROSS JOIN LATERAL unnest(s.file_index_ids) m(id)
+                JOIN repo_file_indexes f ON (s.project_id, s.repo_id, m.id) = (f.project_id, f.repo_id, f.id)
+                JOIN callsites c ON (f.project_id, f.repo_id, f.id) = (c.project_id, c.repo_id, c.file_index_id)
+                WHERE s.commit_sha = '{mixed}' AND s.extractor_version = 2""")
+            common = {"version": 2, "skeleton": [{"lit": "order "}, {"hole": 0}, {"lit": " paid"}],
+                      "expr": "order.id", "completeness": "full"}
+            assert json.loads(rows) == [common | {"path": "mixed.swift", "privacy": ".public"},
+                                        common | {"path": "mixed.ts", "privacy": None}], rows
+            print("PASS one v2 durable job published real TypeScript v1 and Swift v2 skeletons", flush=True)
+
+            publish(replay, 1, runner)
+            publish(replay, 2, runner)
+            assert manifest(replay, 1) == old_manifest and manifest(replay, 2) == new_manifest
+            assert legacy_cache() == old_facts
+            assert db.query("""SELECT extractor_version, count(*) FROM index_blob_parse_events
+                GROUP BY extractor_version ORDER BY extractor_version""") == "1|2\n2|2"
+            print("PASS v1 facts and manifest stayed intact and both versions reused their own caches", flush=True)
+
+            stale_source = b"\n" + swift
+            stale_facts = subprocess.check_output([legacy, "swift"], input=stale_source, timeout=4).decode()
+            stale_blob = git_blob(stale_source)
+            checkout(repo, bad_cache, [("mixed.swift", stale_source)])
+            db.query(f"""INSERT INTO index_blob_facts
+                VALUES (1, 101, '{stale_blob}', 2, 'swift', 'facts', $fixture${stale_facts}$fixture$::jsonb)""")
+            publish(bad_cache, 2, runner, "retryable|1")
+            assert db.query(f"""SELECT errors->0->>'reason' FROM mesh_jobs.jobs
+                WHERE args->>'commit_sha' = '{bad_cache}'""") == "FILE_FACTS_SCHEMA_MISMATCH"
+            assert db.query(f"SELECT count(*) FROM repo_snapshots WHERE commit_sha = '{bad_cache}'") == "0"
+            assert db.query(f"SELECT count(*) FROM index_blob_parse_events WHERE blob_sha = '{stale_blob}'") == "0"
+            result = subprocess.run(enqueue_args(unknown, 3), env=env, capture_output=True, text=True, timeout=8)
+            assert result.returncode and "unsupported indexer version" in result.stderr
+            assert db.query(f"SELECT count(*) FROM mesh_jobs.jobs WHERE args->>'commit_sha' = '{unknown}'") == "0"
+            print("PASS rejected cached Swift v1 under the v2 key and rejected unknown indexer version 3",
+                  flush=True)
+        except BaseException:
+            print(db.query("SELECT worker, args, state, attempt, errors FROM mesh_jobs.jobs"), flush=True)
+            output.seek(0)
+            print(output.read(), flush=True)
+            raise
+        finally:
+            if runner.poll() is None:
+                runner.terminate()
+                try:
+                    runner.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    runner.kill()
+                    runner.wait(timeout=5)
+
+
 def main():
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument("--legacy-parser", type=Path, help="v1 parser executable for the mixed-version fixture")
+    legacy = args.parse_args().legacy_parser
     compiler = os.environ.get("MESHC", "meshc")
     subprocess.run([PACKAGE / "build.sh"], check=True, timeout=300)
     subprocess.run([compiler, "build", HERE / "driver", "--output", OUT / "driver"],
@@ -269,6 +395,11 @@ def main():
         work = Path(directory)
         with POSTGRES(work) as db:
             verify(db, work)
+    if legacy is not None:
+        with tempfile.TemporaryDirectory(prefix="bind-indexing-versions-") as directory:
+            work = Path(directory)
+            with POSTGRES(work) as db:
+                verify_versions(db, work, legacy.resolve())
 
 
 if __name__ == "__main__":

@@ -4,3 +4,5 @@ version = "0.1.0"
 
 [dependencies]
 bind-indexing = { path = "../.." }
+js-skeleton = { path = "../../../../../lib/indexing/js_skeleton" }
+bind-swift-skeleton = { path = "../../../../../lib/indexing/swift_skeleton" }
