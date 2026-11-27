@@ -49,8 +49,24 @@ struct BlobKey do
   language :: String
 end
 
+struct FactsSchema do
+  js_family :: Int
+  swift :: Int
+end
+
+fn facts_schema(indexer_version :: Int) -> FactsSchema!String do
+  case indexer_version do
+    1 -> Ok(FactsSchema { js_family: 1, swift: 1 })
+    2 -> Ok(FactsSchema { js_family: 1, swift: 2 })
+    _ -> Err("unsupported indexer version")
+  end
+end
+
 pub fn runner_config(namespace :: String, concurrency :: Int) -> Json!String do
-  let workers = Json.parse("""[{"worker":"index.extract","version":1},{"worker":"index.resolve","version":1}]""")?
+  let workers = Json.parse("""
+    [{"worker":"index.extract","version":1},{"worker":"index.resolve","version":1},
+     {"worker":"index.extract","version":2},{"worker":"index.resolve","version":2}]
+    """)?
   Ok(json {
     namespace: namespace,
     queues: json { indexing: concurrency },
@@ -78,7 +94,7 @@ pub fn enqueue_index(pool :: PoolHandle,
     namespace,
     json {
       worker: worker,
-      version: 1,
+      version: key.extractor_version,
       queue: "indexing",
       request_key: request_key,
       timeout_ms: 60000,
@@ -95,13 +111,10 @@ pub fn enqueue_index(pool :: PoolHandle,
 end
 
 fn check_commit(key :: CommitKey) -> ()!String do
-  if key.project_id <= 0
-    || key.repo_id <= 0
-    || !git_sha(key.commit_sha)
-    || key.extractor_version <= 0
-    || key.extractor_version > 2147483647 do
+  if key.project_id <= 0 || key.repo_id <= 0 || !git_sha(key.commit_sha) do
     return Err("invalid indexing commit key")
   end
+  let _ = facts_schema(key.extractor_version)?
   Ok(())
 end
 
@@ -123,9 +136,6 @@ fn decode_attempt(context :: String, extraction_deadline :: Int) -> IndexAttempt
   let body = Json.parse(context)?
   let worker = Json.as_string(Json.object_get(body, "worker")?)?
   let version = Json.as_int(Json.object_get(body, "version")?)?
-  if version != 1 do
-    return Err("unsupported indexing job")
-  end
   let args = Json.object_get(body, "args")?
   let work = decode_work(worker,
     Json.as_string(Json.object_get(args, "mode")?)?,
@@ -137,6 +147,9 @@ fn decode_attempt(context :: String, extraction_deadline :: Int) -> IndexAttempt
     extractor_version: Json.as_int(Json.object_get(args, "extractor_version")?)?
   }
   let _ = check_commit(key)?
+  if version != key.extractor_version do
+    return Err("job version does not match its indexer version")
+  end
   let run_id = Json.as_string(Json.object_get(body, "effect_key")?)?
   let attempt = Json.as_int(Json.object_get(body, "attempt")?)?
   if run_id == "" || attempt < 1 || attempt > 2147483647 do
@@ -275,11 +288,17 @@ fn parse_event(conn :: borrow PgConn,
 end
 
 fn decode_facts(payload :: String, key :: CommitKey, blob :: BlobKey) -> Json!String do
+  let schema = facts_schema(key.extractor_version)?
+  let expected = if blob.language == "swift" do
+    schema.swift
+  else
+    schema.js_family
+  end
   let facts = Json.parse(payload)?
   let version = Json.as_int(Json.object_get(facts, "extractor_version")?)?
   let tag = Json.as_string(Json.object_get(facts, "language")?)?
-  if version != key.extractor_version || tag != blob.language do
-    return Err("parser FileFacts version or language mismatch")
+  if version != expected || tag != blob.language do
+    return Err("FILE_FACTS_SCHEMA_MISMATCH")
   end
   let _ = Json.array_length(Json.object_get(facts, "calls")?)?
   Ok(facts)
@@ -291,6 +310,9 @@ fn parse_file(conn :: borrow PgConn,
   executable :: String,
   file :: CheckoutFile,
   read_checkout :: Fun(CommitKey, CheckoutFile) -> Bytes!String) -> Option<Json>!String do
+  if executable == "" do
+    return Err("indexer version has no parser executable")
+  end
   let source = read_checkout(job.commit, file)?
   if Bytes.length(source) != file.size do
     return Err("checkout source length does not match its inventory")
@@ -531,6 +553,20 @@ pub fn handle_index(context :: String,
   load_inputs :: Fun(CommitKey, IndexWork) -> CommitInputs!String,
   read_checkout :: Fun(CommitKey, CheckoutFile) -> Bytes!String,
   reconstruct :: Fun(CommitKey, List<ExtractedFile>) -> List<ResolvedFile>!String) -> String do
+  handle_index_with_parsers(context,
+    database_url,
+    Map.from_list([(1, executable), (2, executable)]),
+    load_inputs,
+    read_checkout,
+    reconstruct)
+end
+
+pub fn handle_index_with_parsers(context :: String,
+  database_url :: String,
+  executables :: Map<Int, String>,
+  load_inputs :: Fun(CommitKey, IndexWork) -> CommitInputs!String,
+  read_checkout :: Fun(CommitKey, CheckoutFile) -> Bytes!String,
+  reconstruct :: Fun(CommitKey, List<ExtractedFile>) -> List<ResolvedFile>!String) -> String do
   let deadline = Monotonic.now_nanos() + 50000000000
   case decode_attempt(context, deadline) do
     Err(_) -> Json.encode(json { action: "discard", reason: "invalid indexing job context" })
@@ -538,15 +574,15 @@ pub fn handle_index(context :: String,
       case Pg.connect(database_url) do
         Err(_) -> Json.encode(json { action: "fail", reason: "index database unavailable" })
         Ok(conn) ->
+          let executable = Map.get(executables, job.commit.extractor_version)
           let result = run_index(conn, job, executable, load_inputs, read_checkout, reconstruct)
           Pg.close(conn)
           case result do
             Ok(_) -> Json.encode(json { action: "complete" })
             Err(reason) ->
-              let detail = if reason == "PARSER_CRASH" || reason == "PARSER_TIMEOUT" do
-                reason
-              else
-                "index attempt failed"
+              let detail = case reason do
+                "PARSER_CRASH" | "PARSER_TIMEOUT" | "FILE_FACTS_SCHEMA_MISMATCH" -> reason
+                _ -> "index attempt failed"
               end
               Json.encode(json { action: "fail", reason: detail })
           end

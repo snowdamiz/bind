@@ -23,7 +23,25 @@ A marker commits before each parse. The next attempt for the same commit
 skips a blob whose marker has no result. A second unresolved marker, from
 another commit, records poison on recovery. The cache is scoped to the
 linked project and repository. Within that scope, the key includes the Git
-blob SHA, extractor version, and grammar tag.
+blob SHA, overall indexer version, and grammar tag.
+
+## Indexer versions
+
+`CommitKey.extractor_version` is the overall indexer version stored with
+the manifest, file indexes, cache entries, and parse markers. The parser's
+`FileFacts.extractor_version` identifies the raw schema for one language.
+
+| Indexer version | TypeScript, TSX, JavaScript, JSX | Swift |
+| --- | --- | --- |
+| 1 | FileFacts v1 | FileFacts v1 |
+| 2 | FileFacts v1 | FileFacts v2 |
+
+The worker checks the raw schema and language on cache hits and after a
+parse. Each overall version keeps its own cache entries and file-index
+references. Mesh Jobs also uses the overall version to route attempts
+to runners that advertise that version. To serve both versions, pass the
+two parser executable paths to `handle_index_with_parsers`, keyed by
+overall version. Retain the pre-Swift-v2 parser for v1 cache misses.
 
 ## Caller contract
 
@@ -65,3 +83,14 @@ The fixture runs the real parser and Jobs runner on disposable PostgreSQL.
 It injects SIGSEGV and a hung parser, checks that failed attempts publish
 no snapshot, and verifies retry, poison, reused indexes, staged chunks,
 and rollback if PostgreSQL rejects publication.
+
+To run the mixed TypeScript and Swift fixture, pass a parser built with
+`build.sh` from the original v1 indexing source.
+
+```sh
+python3 services/worker/indexing/tests/verify.py --legacy-parser /path/to/parser-v1
+```
+
+The fixture publishes the same checkout at both overall versions. It checks
+the reconstructed skeletons, retains the original v1 cache and manifest, and
+rejects an incompatible cache entry.

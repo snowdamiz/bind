@@ -7,8 +7,10 @@ from Indexing import (
   IndexWork,
   enqueue_index,
   handle_index,
+  handle_index_with_parsers,
   runner_config
 )
+from MixedFixture import mixed_js, mixed_swift
 
 fn namespace() -> String do
   "indexing_fixture"
@@ -70,25 +72,44 @@ fn resolve(file :: ExtractedFile) -> ResolvedFile!String do
   Ok(ResolvedFile { path: file.file.path, resolve_hash: "abcd", callsites: payload })
 end
 
-fn reconstruct(_key :: CommitKey, files :: List<ExtractedFile>) -> List<ResolvedFile>!String do
+fn reconstruct(key :: CommitKey, files :: List<ExtractedFile>) -> List<ResolvedFile>!String do
   let resolved = for file in files do
-    resolve(file)?
+    case file.file.path do
+      "mixed.ts" -> mixed_js(file, read_checkout(key, file.file)?, key.extractor_version)?
+      "mixed.swift" -> mixed_swift(file, key.extractor_version)?
+      _ -> resolve(file)?
+    end
   end
   Ok(resolved)
 end
 
 fn handle(context :: String) -> String do
-  handle_index(context,
-    Env.get("APP_DATABASE_URL", ""),
-    Env.get("PARSER_EXE", ""),
-    load_inputs,
-    read_checkout,
-    reconstruct)
+  let database = Env.get("APP_DATABASE_URL", "")
+  let legacy = Env.get("PARSER_EXE", "")
+  let current = Env.get("PARSER_EXE_V2", "")
+  if current == "" do
+    handle_index(context, database, legacy, load_inputs, read_checkout, reconstruct)
+  else
+    handle_index_with_parsers(context,
+      database,
+      Map.from_list([(1, legacy), (2, current)]),
+      load_inputs,
+      read_checkout,
+      reconstruct)
+  end
 end
 
-fn serve(pool :: PoolHandle) -> String!String do
+fn serve(pool :: PoolHandle, legacy_only :: Bool) -> String!String do
   Process.install_shutdown_signals()
-  let runner = Jobs.start(pool, runner_config(namespace(), 1)?, handle)?
+  let config = if legacy_only do
+    Json.parse("""
+      {"namespace":"indexing_fixture","queues":{"indexing":1},"execution":"fresh_process",
+       "workers":[{"worker":"index.extract","version":1},{"worker":"index.resolve","version":1}]}
+      """)?
+  else
+    runner_config(namespace(), 1)?
+  end
+  let runner = Jobs.start(pool, config, handle)?
   let _ = File.write(Env.get("RUNNER_READY", ""), "ready")?
   while !Process.shutdown_requested() do
     Timer.sleep(20)
@@ -102,10 +123,19 @@ fn command(pool :: PoolHandle, args :: List<String>) -> String!String do
     "migrate" ->
       let _ = Jobs.migrate(pool)?
       Ok("{}")
-    "serve" -> serve(pool)
+    "serve" -> serve(pool, false)
+    "serve-v1" -> serve(pool, true)
     "control" -> Jobs.control(pool, namespace(), List.get(args, 2))
     "enqueue" ->
       let sha = List.get(args, 2)
+      let version = if List.length(args) > 6 do
+        case String.to_int(List.get(args, 6)) do
+          Some(value) -> value
+          None -> return Err("fixture expected an integer version")
+        end
+      else
+        1
+      end
       let work = case List.get(args, 4) do
         "extract" -> Extract(List.get(args, 5))
         "resolve" -> Resolve(List.get(args, 5))
@@ -113,7 +143,7 @@ fn command(pool :: PoolHandle, args :: List<String>) -> String!String do
       end
       enqueue_index(pool,
         namespace(),
-        CommitKey { project_id: 1, repo_id: 101, commit_sha: sha, extractor_version: 1 },
+        CommitKey { project_id: 1, repo_id: 101, commit_sha: sha, extractor_version: version },
         work,
         List.get(args, 3))
     _ -> Err("fixture command required")
