@@ -23,9 +23,25 @@ EVENT = "evt_01JD8Q2KZZ"
 PRICE = "fld_01JD8Q2M9B"
 
 
+def append_deletion(sql, request, kind, records=(), **selector):
+    payload = json.dumps(dict(kind=kind, **selector))
+    identities = ",".join(map(str, records))
+    return sql("-c", f"""
+      BEGIN;
+      SET LOCAL ROLE bind_worker;
+      SET LOCAL bind.org_id = '{VISIBLE_ORG}';
+      SET LOCAL bind.project_id = '{PROJECT}';
+      SELECT public.deletion_append_request({PROJECT}, '00000000-0000-0000-0000-{request:012d}',
+        $selector${payload}$selector$, ARRAY[{identities}]::public.event_rec_seq[]);
+      COMMIT;
+    """)
+
+
 def prepare_registry(sql, current):
-    sql("-c", "CREATE ROLE bind_worker LOGIN NOBYPASSRLS")
-    for name in ("registry", "registry_parser_spec_source", "event_visibility"):
+    sql("-c", "CREATE ROLE bind_worker LOGIN NOBYPASSRLS; CREATE ROLE bind_loader LOGIN NOBYPASSRLS")
+    for name in ("loader_metadata", "load_plan", "load_write_authority", "load_finish", "install_progress",
+                 "load_policy", "load_install_sample", "registry", "registry_parser_spec_source",
+                 "event_visibility", "deletion_journal"):
         migration, = (ROOT / "db/migrations/postgres").glob(f"*_{name}.up.sql")
         sql("-1", "-f", migration)
     sql("-c", f"""
@@ -63,12 +79,8 @@ def prepare_registry(sql, current):
       INSERT INTO event_generation_members
         SELECT {PROJECT}, generation, 1, 0, 1, 'production', '{current}'::timestamptz, 'production', '{current}'::timestamptz
         FROM event_generations WHERE published;
-      CREATE TABLE fixture_deletion_head (project_id bigint PRIMARY KEY, epoch bigint NOT NULL, deleted boolean NOT NULL);
-      CREATE TABLE fixture_deletion_records (project_id bigint, epoch bigint, rec_seq event_rec_seq);
-      GRANT SELECT ON fixture_deletion_head, fixture_deletion_records TO bind_api;
-      INSERT INTO fixture_deletion_head VALUES ({PROJECT}, 1, false);
-      INSERT INTO fixture_deletion_records VALUES ({PROJECT}, 1, 3);
     """)
+    assert append_deletion(sql, 1, "record_ids", [3]) == "1"
     event = sql("-c", f"SELECT storage_id FROM registry_event_types WHERE project_id = {PROJECT}")
     template = sql("-c", f"SELECT storage_id FROM registry_templates WHERE project_id = {PROJECT}")
     published = sql("-c", "SELECT generation FROM event_generations WHERE published")
@@ -173,15 +185,16 @@ def verify(port, cookie, csrf, sql, ch, logs_base, current):
     sql("-c", f"INSERT INTO registry_project_snapshots (project_id, bundle) VALUES ({PROJECT}, '{{}}')")
     _, refreshed = status(post(), 200)
     assert not refreshed["cache_hit"] and refreshed["sample"] == first["sample"], refreshed
-    sql("-c", f"BEGIN; INSERT INTO fixture_deletion_records VALUES ({PROJECT}, 2, 2); "
-              f"UPDATE fixture_deletion_head SET epoch = 2 WHERE project_id = {PROJECT}; COMMIT")
+    assert append_deletion(sql, 2, "record_ids", [2]) == "2"
     _, after = status(post(), 200)
     assert not after["cache_hit"] and int(after["rows"][0]["m1"]) == 1, after
-    sql("-c", f"UPDATE fixture_deletion_head SET epoch = 3, deleted = true WHERE project_id = {PROJECT}")
+    reads_before_pending = select_count()
+    assert append_deletion(sql, 3, "actor", value_digest="a" * 64) == "3"
+    status(post(), 503, "dashboard_query_unavailable")
+    assert select_count() == reads_before_pending
+    assert append_deletion(sql, 4, "project") == "4"
     _, deleted = status(post(), 200)
     assert not deleted["cache_hit"] and deleted["rows"] == [] and deleted["sample"] == [], deleted
-    sql("-c", "DELETE FROM fixture_deletion_head")
-    status(post(), 503, "dashboard_query_unavailable")
     ch.execute("SYSTEM FLUSH LOGS")
     roles = ch.execute("SELECT DISTINCT initial_user, Settings['readonly'] FROM system.query_log "
                        "WHERE type = 'QueryFinish' AND query_kind = 'Select' "
@@ -190,7 +203,7 @@ def verify(port, cookie, csrf, sql, ch, logs_base, current):
     quota_keys = ch.execute("SELECT DISTINCT quota_key FROM system.quotas_usage "
                             "WHERE quota_name = 'bind_project_quota' AND queries > 0")
     assert quota_keys == PROJECT, quota_keys
-    print("PASS scoped read-only short and long roles, registry and deletion invalidation, missing journal fails closed")
+    print("PASS scoped read-only roles, durable registry and deletion invalidation, pending journal fails closed")
 
     _, logs = status(post({"kind": "logs", "from_ns": str(logs_base + 1), "until_ns": str(logs_base + 3), "limit": 1},
                           route=f"/v1/projects/{PROJECT}/logs/query"), 200)
