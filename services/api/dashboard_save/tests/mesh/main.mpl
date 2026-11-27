@@ -20,12 +20,6 @@ fn require<T>(result :: T!String) -> T do
   end
 end
 
-fn check_shape(items :: String) -> Unit!String do
-  let request = Http.build(:post, Env.get("SAVE_SHAPE", "")) |> Http.body(items) |> Http.timeout(3000)
-  let response = Http.send(request)?
-  if response.status == 200 do Ok(()) else Err(response.body) end
-end
-
 fn day() -> Int do
   86400000000000
 end
@@ -151,7 +145,6 @@ fn main() do
   }
   let org_id = Env.get("SAVE_ORG", "")
   let deps = DashboardValidation {
-    check_shape: check_shape,
     load_registry: fn id -> read_dashboard_registry(pool, org_id, id) end,
     compile: fixture_compile, execute: fixture_execute
   }

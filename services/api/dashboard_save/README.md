@@ -14,9 +14,9 @@ the head and writes the snapshot and changelog together. A stale head returns
 
 ## Validation dependencies
 
-- Use `createDashboardShapeCheck` for `check_shape`. It validates the encoded
-  array of raw ItemSpecs with the T5.1.1 schemas. Map its null result to success
-  and its error message to rejection. [Schema adapter](../../../lib/query/schema/scripts/dashboard-save.mjs)
+- The Mesh save pipeline validates ItemSpecs against the generated T5.1.1
+  schema before it loads the registry. The raw snapshot limit is 1 MiB.
+  [Native shape check](../../../lib/query/schema/native/dashboard_shape.mpl)
 - Load one registry for the authorized project. Include retired fields so
   validation can explain their rejection. Return live entity IDs and event
   bindings keyed by role. The compiler receives the same registry.
@@ -44,13 +44,13 @@ for empty results, all-zero results, and excess groups.
 ## Run the save gate
 
 ```sh
-npm --prefix lib/query/schema ci --ignore-scripts
-MESHC=/path/to/pinned/meshc python3 services/api/dashboard_save/tests/verify.py
+MESHC=/path/to/pinned/meshc python3 -B services/api/dashboard_save/tests/verify.py
 ```
 
-The gate runs the compiled Mesh save function and the real ItemSpec schema
-validator. It reads the registry as `bind_api` in disposable PostgreSQL and
+The gate runs the compiled Mesh save function and its native ItemSpec validator.
+It reads the registry as `bind_api` in disposable PostgreSQL and
 checks the revision tables after each rejection. The same field ID is retired
 in one project and active in the other. Add `--clickhouse` to execute the scoped
 Series SQL against the committed ClickHouse roles and retain its live metrics
-in a revision. The live case uses the repository's pinned Docker image.
+in a revision. The live case passed on PostgreSQL 17.11 and ClickHouse
+26.3.72.6. No Node process is needed for save validation.

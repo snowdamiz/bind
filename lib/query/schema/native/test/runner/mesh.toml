@@ -1,0 +1,6 @@
+[package]
+name = "bind-native-shape-consumer"
+version = "0.1.0"
+
+[dependencies]
+bind-native-dashboard-shape = { path = "../.." }

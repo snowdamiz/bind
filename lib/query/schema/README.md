@@ -38,6 +38,17 @@ node lib/query/schema/scripts/validate.mjs --schema item-spec \
   lib/query/schema/fixtures/valid/item-section7-timeseries.json
 ```
 
+## Native dashboard save validation
+
+The save pipeline checks parsed ItemSpecs with Mesh rules generated from these schemas. After editing a schema, regenerate the rules and run the differential gate. The standard schema tests also check that the generated data is current.
+
+```sh
+npm --prefix lib/query/schema run generate:native
+MESHC=/path/to/pinned/meshc npm --prefix lib/query/schema run test:native
+```
+
+The generator rejects unsupported schema keywords, formats, or references. The differential gate compared the compiled Mesh validator and Ajv on 934 cases, including all checked-in valid and invalid ItemSpecs, signed nanosecond bounds, dates and leap seconds, and property and type mutations.
+
 ## Scope Boundary: JSON Schema vs Compiler, Registry & Execution Checks
 
 Section 7 defines six validation checks before a spec can be saved. These schemas own **check 1 (Shape)**.

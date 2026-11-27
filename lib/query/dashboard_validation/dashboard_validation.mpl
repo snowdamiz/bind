@@ -2,6 +2,7 @@ from DashboardReferences import (
   DashboardRegistry, array, check_item_references, check_page_references,
   check_query_references, member, string
 )
+from DashboardShape import create_dashboard_shape_check
 from QueryRelation import QueryParameter
 from RecordJson import JsonValue, encode_json_value, parse_json_value
 
@@ -35,7 +36,6 @@ pub struct DashboardExecution do
 end
 
 pub struct DashboardValidation do
-  check_shape :: Fun(String) -> Unit!String
   load_registry :: Fun(Int) -> DashboardRegistry!String
   compile :: Fun(DashboardRegistry, JsonValue, Int) -> DashboardCompiledQuery!String
   execute :: Fun(DashboardCompiledQuery, DashboardQueryLimits) -> DashboardExecution!String
@@ -342,10 +342,13 @@ pub fn validate_dashboard_snapshot(raw :: String, scope :: DashboardValidationSc
   if scope.refresh.interval_ms < 1 || scope.refresh.query_ms < 1 do
     return Err("dashboard_validation_budget requires a positive refresh interval and query allowance")
   end
+  if Bytes.length(Bytes.from_utf8(raw)) > 1048576 do
+    return Err("dashboard_validation_shape snapshot: snapshot exceeds 1 MiB")
+  end
   let snapshot = at(parse_json_value(raw), "shape", "snapshot")?
   let (pages, items) = at(read_snapshot(snapshot), "shape", "snapshot")?
-  let encoded_items = encode_json_value(JsonArray(items))?
-  at(deps.check_shape(encoded_items), "shape", "snapshot")?
+  let check_shape = at(create_dashboard_shape_check(), "shape", "snapshot")?
+  at(check_shape(items), "shape", "snapshot")?
   let by_item = at(placements(pages, items), "shape", "snapshot")?
   let registry = at(deps.load_registry(scope.project_id), "references", "registry")?
   if registry.project_id != scope.project_id do

@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import runpy
-import select
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -106,20 +105,6 @@ def snapshot(*items):
 
 
 @contextmanager
-def shape_server():
-    with subprocess.Popen(["node", HERE / "shape.mjs"], stdout=subprocess.PIPE, text=True) as process:
-        try:
-            ready, _, _ = select.select([process.stdout], [], [], 10)
-            assert ready, "ItemSpec validator did not start"
-            endpoint = process.stdout.readline().strip()
-            assert endpoint.startswith("http://127.0.0.1:"), endpoint
-            yield endpoint
-        finally:
-            process.terminate()
-            process.wait(timeout=5)
-
-
-@contextmanager
 def clickhouse(anchor):
     project = f"bind-dashboard-save-{uuid.uuid4().hex[:10]}"
     compose = ["docker", "compose", "-p", project, "-f", STORAGE / "docker-compose.yml"]
@@ -148,7 +133,7 @@ def clickhouse(anchor):
         subprocess.run([*compose, "down", "--volumes"], check=True, timeout=30)
 
 
-def verify(binary, path, db, shape, anchor, check_clickhouse):
+def verify(binary, path, db, anchor, check_clickhouse):
     organizations = dict(row.split("|") for row in db.query("SELECT id, org_id FROM public.projects").splitlines())
 
     def save(spec, *, project=1, head=0, actor="user", mode="", budget=1000, ch="", org=None):
@@ -156,7 +141,7 @@ def verify(binary, path, db, shape, anchor, check_clickhouse):
         proc = subprocess.run(
             [binary], text=True, capture_output=True, check=True, timeout=21,
             env={**os.environ, "SAVE_PG_URL": db.url("bind_api", "bind_test"),
-                 "SAVE_SHAPE": shape, "SAVE_SNAPSHOT": str(path), "SAVE_PROJECT": str(project),
+                 "SAVE_SNAPSHOT": str(path), "SAVE_PROJECT": str(project),
                  "SAVE_ORG": organizations[str(project)] if org is None else org,
                  "SAVE_HEAD": str(head), "SAVE_ACTOR": actor, "SAVE_EXECUTION": mode,
                  "SAVE_BUDGET": str(budget), "SAVE_NOW_NS": str(int(anchor.timestamp()) * 10**9),
@@ -262,10 +247,10 @@ def main():
         work = Path(tmp)
         binary = work / "dashboard-save"
         subprocess.run([meshc, "build", HERE / "mesh", "-o", binary], check=True, timeout=120)
-        with POSTGRES(work) as db, shape_server() as shape:
+        with POSTGRES(work) as db:
             print(db.query("SELECT version()", database="postgres"), flush=True)
             seed_registry(db)
-            verify(binary, work / "snapshot.json", db, shape, anchor, args.clickhouse)
+            verify(binary, work / "snapshot.json", db, anchor, args.clickhouse)
 
 
 if __name__ == "__main__":

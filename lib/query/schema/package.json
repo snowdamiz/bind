@@ -9,7 +9,10 @@
   },
   "scripts": {
     "validate": "node scripts/validate.mjs",
-    "test": "node --test test/schemas.test.mjs"
+    "test": "node scripts/generate-native.mjs --check && node --test test/schemas.test.mjs",
+    "generate:native": "node scripts/generate-native.mjs",
+    "check:native": "node scripts/generate-native.mjs --check",
+    "test:native": "node scripts/verify-native.mjs"
   },
   "devDependencies": {
     "ajv": "^8.17.1",

@@ -5,3 +5,4 @@ version = "0.1.0"
 [dependencies]
 bind-query = { path = ".." }
 bind-record = { path = "../../record" }
+bind-native-dashboard-shape = { path = "../schema/native" }
