@@ -51,13 +51,19 @@
     mode: "0640"
   loop: "{{ bind_services_gateway_slots }}"
 
-- name: Render non-secret slot port configuration for api slots
+- name: Render non-secret runtime configuration for API slots
   ansible.builtin.copy:
     content: |
-      # Non-secret slot binding (secrets come exclusively from $CREDENTIALS_DIRECTORY via T0.4.4)
+      # Non-secret runtime settings (secrets come from $CREDENTIALS_DIRECTORY)
       BIND_LISTEN_ADDR=127.0.0.1:{{ bind_services_api_http_ports[item] }}
       BIND_WS_LISTEN_ADDR=127.0.0.1:{{ bind_services_api_ws_ports[item] }}
       BIND_CHAT_WS_PORT={{ bind_services_api_chat_ws_ports.get(item, '') }}
+      {% if bind_services_github_app_slug %}
+      BIND_GITHUB_APP_SLUG={{ bind_services_github_app_slug }}
+      {% endif %}
+      {% if bind_services_github_app_client_id %}
+      BIND_GITHUB_APP_CLIENT_ID={{ bind_services_github_app_client_id }}
+      {% endif %}
     dest: "{{ bind_config_dir }}/api-{{ item }}.conf"
     owner: root
     group: bind-api
