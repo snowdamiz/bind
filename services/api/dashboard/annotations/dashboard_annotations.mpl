@@ -6,9 +6,11 @@ from Session import matches_app_origin, read_session_cookie
 struct AnnotationScope do
   from_us :: Int
   until_us :: Int
+  after_from_us :: Int
   event_types :: String
   parser_changes :: Bool
   deploys :: Bool
+  alerts :: Bool
 end
 
 fn timestamp(request :: Request, name :: String) -> Int!String do
@@ -46,26 +48,31 @@ fn parse_scope(request :: Request) -> AnnotationScope!String do
       end
       ids
   end
-  let (parser_changes, deploys) = case Request.query(request, "sources") do
-    None -> (true, false)
+  let source_error = "Use deploys, alerts, or parser_changes as annotation sources."
+  let sources = case Request.query(request, "sources") do
+    None -> ["parser_changes"]
     Some(raw) ->
       if String.length(raw) > 60 do
-        return Err("Use deploys or parser_changes as annotation sources.")
+        return Err(source_error)
       end
-      case decode_query(raw)? do
-        "parser_changes" -> (true, false)
-        "deploys" -> (false, true)
-        "deploys,parser_changes" -> (true, true)
-        "parser_changes,deploys" -> (true, true)
-        _ -> return Err("Use deploys or parser_changes as annotation sources.")
+      let sources = String.split(decode_query(raw)?, ",")
+      let allowed = ["parser_changes", "deploys", "alerts"]
+      if Set.size(Set.from_list(sources)) != List.length(sources)
+        || List.any(sources, fn(source) do !List.contains(allowed, source) end) do
+        return Err(source_error)
       end
+      sources
   end
+  let from_us = ceil_microseconds(from)
   Ok(AnnotationScope {
-    from_us: ceil_microseconds(from),
+    from_us: from_us,
     until_us: ceil_microseconds(until),
+    # Incident ends are exclusive. Use the first stored microsecond strictly after from.
+    after_from_us: if from % 1000 == 0 do from_us + 1 else from_us end,
     event_types: event_types,
-    parser_changes: parser_changes,
-    deploys: deploys
+    parser_changes: List.contains(sources, "parser_changes"),
+    deploys: List.contains(sources, "deploys"),
+    alerts: List.contains(sources, "alerts")
   })
 end
 
@@ -80,7 +87,9 @@ fn read_annotations(conn :: borrow PgConn,
       SELECT timestamptz 'epoch' + ($2::bigint / 1000000) * interval '1 second'
           + ($2::bigint % 1000000) * interval '1 microsecond' AS start_at,
         timestamptz 'epoch' + ($3::bigint / 1000000) * interval '1 second'
-          + ($3::bigint % 1000000) * interval '1 microsecond' AS end_at
+          + ($3::bigint % 1000000) * interval '1 microsecond' AS end_at,
+        timestamptz 'epoch' + ($9::bigint / 1000000) * interval '1 second'
+          + ($9::bigint % 1000000) * interval '1 microsecond' AS first_resolution_at
     ), parser_changes AS (
       SELECT published_at AS happened_at, 'parser_changes' AS kind,
         template_id COLLATE "C" AS object_key, version AS sequence,
@@ -122,10 +131,47 @@ fn read_annotations(conn :: borrow PgConn,
         AND occurred_at < (SELECT end_at FROM bounds)
       ORDER BY happened_at, sequence
       LIMIT ($5::integer + 1)
+    ), alerts AS (
+      SELECT incident.opened_at AS happened_at, 'alerts' AS kind,
+        incident.id::text COLLATE "C" AS object_key, 0 AS sequence,
+        json_build_object(
+          'id', concat('alerts:', incident.id),
+          'kind', 'alerts',
+          'openedAt', to_char(incident.opened_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+          'resolvedAt', to_char(incident.resolved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+          'ruleId', incident.rule_id,
+          'ruleName', version.spec->>'name',
+          'severity', incident.severity,
+          'eventTypes', scope.event_types,
+          'projectWide', scope.project_wide
+        ) AS annotation
+      FROM public.incidents AS incident
+      JOIN public.alert_rule_versions AS version
+        ON (version.project_id, version.rule_id, version.version)
+          = (incident.project_id, incident.rule_id, incident.rule_version)
+      CROSS JOIN LATERAL (SELECT version.spec #> '{query,source}' AS source) AS query
+      CROSS JOIN LATERAL (
+        SELECT CASE WHEN query.source ? 'event' THEN jsonb_build_array(query.source->>'event')
+                    ELSE coalesce(query.source->'events', '[]'::jsonb) END AS event_types,
+          coalesce(query.source @> '{"scope":"project"}'
+            OR version.spec #>> '{query,builtin}' IN ('log_count', 'error_count', 'error_rate', 'event_count', 'active_actors')
+            OR (NOT version.spec ? 'query' AND version.spec->>'type' IN ('quota', 'new_error_template', 'drift')),
+            false) AS project_wide
+      ) AS scope
+      WHERE incident.project_id = $1::bigint
+        AND $8::boolean
+        AND (SELECT decision FROM authority) = 'exclude_records'
+        AND incident.opened_at < (SELECT end_at FROM bounds)
+        AND (incident.resolved_at IS NULL OR incident.resolved_at >= (SELECT first_resolution_at FROM bounds))
+        AND (scope.project_wide OR scope.event_types ?| string_to_array($4, ','))
+      ORDER BY happened_at, object_key
+      LIMIT ($5::integer + 1)
     ), combined AS (
       SELECT * FROM parser_changes
       UNION ALL
       SELECT * FROM deploys
+      UNION ALL
+      SELECT * FROM alerts
     ), page AS (
       SELECT *, row_number() OVER (ORDER BY happened_at, kind, object_key, sequence) AS position
       FROM combined
@@ -146,7 +192,9 @@ fn read_annotations(conn :: borrow PgConn,
       scope.event_types,
       "250",
       "#{scope.parser_changes}",
-      "#{scope.deploys}"
+      "#{scope.deploys}",
+      "#{scope.alerts}",
+      "#{scope.after_from_us}"
     ])?
   case rows do
     [row] ->

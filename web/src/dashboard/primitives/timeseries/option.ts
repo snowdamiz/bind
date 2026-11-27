@@ -1,6 +1,7 @@
 import type { EChartsOption, SeriesOption } from "echarts";
 import type { ChartDrillLink, ChartDrillTargets } from "../../charts/chart";
 import { formatNumber, type NumberFormat } from "../../charts/format";
+import type { AnnotationChartMarks } from "../../inspect/annotations";
 
 export type TimeSeriesStyle = "line" | "area" | "bar";
 
@@ -38,6 +39,7 @@ export type TimeSeriesAnnotation = {
 export type TimeSeriesData = {
   readonly series: readonly TimeSeriesSeries[];
   readonly annotations?: readonly TimeSeriesAnnotation[];
+  readonly incidentOverlay?: (AnnotationChartMarks & { fromMs: number; untilMs: number }) | undefined;
 };
 
 export type TimeSeriesState =
@@ -262,15 +264,24 @@ export function buildTimeSeriesPlot(data: TimeSeriesData, config: TimeSeriesConf
   const isBar = config.style === "bar";
   const isArea = config.style === "area";
   const { series, domain } = normalizeSeries(data.series, stacked || isBar);
-  const spanMs = domain?.spanMs ?? 0;
+  const incidentOverlay = config.annotations?.includes("alerts") ? data.incidentOverlay : undefined;
+  const incidentAxis = incidentOverlay && {
+    min: Math.min(incidentOverlay.fromMs, domain?.min ?? Infinity),
+    max: Math.max(incidentOverlay.untilMs, domain?.max ?? -Infinity),
+  };
+  const spanMs = incidentAxis ? incidentAxis.max - incidentAxis.min : domain?.spanMs ?? 0;
   const annotations = resolveAnnotations(data, config.annotations);
   const showLegend = series.length > 1;
   const leftPadding = config.y_format === "currency_usd" ? 84 : 68;
   const topPadding = annotations.length > 0 ? 30 : 16;
   const bottomPadding = showLegend ? 52 : 30;
 
+  const pointMarks = annotations
+    .filter((annotation) => !incidentOverlay || annotation.kind !== "alerts")
+    .map((annotation) => ({ name: annotation.label, xAxis: annotation.timestampMs }));
+  const lineData = [...pointMarks, ...(incidentOverlay?.markLine?.data ?? [])];
   const markLine =
-    annotations.length > 0
+    lineData.length > 0
       ? {
           silent: true,
           symbol: ["none", "none"] as [string, string],
@@ -281,15 +292,14 @@ export function buildTimeSeriesPlot(data: TimeSeriesData, config: TimeSeriesConf
             formatter: "{b}",
             fontSize: 11,
           },
-          data: annotations.map((annotation) => ({
-            name: annotation.label,
-            xAxis: annotation.timestampMs,
-          })),
+          data: lineData,
         }
       : undefined;
 
+  const markArea = incidentOverlay?.markArea;
+  const annotationMarks = { ...(markLine && { markLine }), ...(markArea && { markArea }) };
   const chartSeries: SeriesOption[] = series.map((entry, index) => {
-    const attachMarkLine = index === 0 && markLine ? { markLine } : {};
+    const marks = index === 0 ? annotationMarks : {};
     const stackProp = stacked ? { stack: "total" } : {};
     const linked = entry.points.some(([, , link]) => link !== undefined);
     const data = entry.points.map(([ts, value, link]) => link ? { value: [ts, value], cursor: "pointer" } : [ts, value]);
@@ -305,7 +315,7 @@ export function buildTimeSeriesPlot(data: TimeSeriesData, config: TimeSeriesConf
         barMaxWidth: 28,
         emphasis: { focus: "series" },
         data,
-        ...attachMarkLine,
+        ...marks,
       };
     }
 
@@ -323,7 +333,7 @@ export function buildTimeSeriesPlot(data: TimeSeriesData, config: TimeSeriesConf
       ...(isArea ? { areaStyle: { opacity: stacked ? 0.35 : 0.2 } } : {}),
       emphasis: { focus: "series" },
       data,
-      ...attachMarkLine,
+      ...marks,
     };
   });
 
@@ -353,6 +363,7 @@ export function buildTimeSeriesPlot(data: TimeSeriesData, config: TimeSeriesConf
       : {}),
     xAxis: {
       type: "time",
+      ...incidentAxis,
       ...(isBar ? { boundaryGap: ["4%", "4%"] as [string, string] } : { boundaryGap: [0, 0] as [number, number] }),
       splitNumber: 5,
       axisLabel: {
