@@ -157,6 +157,7 @@ fn dispatch<T>(pool :: PoolHandle,
   end
   if deadline_ns_expired(deadline_ns) do return Err(DispatchExpired) end
   let key = credential()?
+  # Postgres checks project processing here even when the caller's guard policy allowed it.
   let permit = admit(pool, attempt, budget.reserved_nusd)?
   let request = Http.build(:post, production_endpoint())
     |> Http.header("Authorization", "Bearer #{key}")

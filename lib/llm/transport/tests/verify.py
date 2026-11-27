@@ -145,7 +145,7 @@ class Proof:
         self.work = work
         self.http = server
         self.meter = METER["Gate"](postgres)
-        self.meter.initialize()
+        self.meter.initialize(through=METER["PROJECT_MIGRATION"])
         self.corpus = work / "corpus.json"
         self.credentials = work / "credentials"
         self.credentials.mkdir(mode=0o700)
@@ -155,7 +155,7 @@ class Proof:
         self.normal = build(work / "normal", server.server_port)
         self.fault = build(work / "fault", server.server_port, fault=True)
 
-    def start(self, mode, index, *, fault=False, credential=True, sealed=None):
+    def start(self, mode, index, *, project=1, fault=False, credential=True, sealed=None):
         environment = {
             "CREDENTIALS_DIRECTORY": str(self.credentials if credential else self.work / "empty-credentials"),
             "BIND_LLM_TEST_DATABASE_URL": self.db.url(METER["WORKER"], "bind_test"),
@@ -163,7 +163,7 @@ class Proof:
         if sealed:
             environment["BIND_TEST_SEALED_BODY"] = str(sealed)
         return subprocess.Popen(
-            [self.fault if fault else self.normal, mode, str(UUID(int=index)), self.corpus],
+            [self.fault if fault else self.normal, mode, str(UUID(int=index)), self.corpus, str(project)],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment,
         )
 
@@ -203,6 +203,30 @@ class Proof:
                    prompt_tokens, cached_tokens, completion_tokens, reasoning_tokens, finish_reason
             FROM llm_calls WHERE run_id = '{UUID(int=index)}'
         """)
+
+    def project_processing(self):
+        self.meter.configure()
+        off = "SELECT * FROM public.project_model_processing_set(1, 0, false)"
+        sql = METER["settings_scope"](1, off)
+        assert self.db.query(f"BEGIN; {sql}; ROLLBACK", METER["API"]) == "updated|f|1"
+        self.run("valid", 60, "ok fixture-result", sent=1)
+        self.run("chat-tools", 61, CHAT["CALLS"], sent=1)
+
+        assert self.db.query(sql, METER["API"]) == "updated|f|1"
+        self.run("valid", 62, "project-processing-disabled")
+        self.run("chat-tools", 63, "project-processing-disabled")
+        assert not self.row(62) and not self.row(63)
+        self.run("valid", 60, "duplicate")
+        self.run("chat-tools", 61, "chat-duplicate")
+        self.run("valid", 64, "ok fixture-result", project=2, sent=1)
+        self.run("chat-tools", 65, CHAT["CALLS"], project=2, sent=1)
+
+        on = "SELECT * FROM public.project_model_processing_set(1, 1, true)"
+        assert self.db.query(METER["settings_scope"](1, on), METER["API"]) == "updated|t|2"
+        self.run("valid", 62, "ok fixture-result", sent=1)
+        self.run("chat-tools", 63, CHAT["CALLS"], sent=1)
+        print("PASS project switch overrides stale guards in both lanes with zero connections, "
+              "preserving independent projects, duplicate permits, rollback and retry after re-enable")
 
     def guards(self):
         self.run("valid", 1, "unconfigured")
@@ -434,6 +458,7 @@ if __name__ == "__main__":
                 proof.settlement()
                 proof.breakers()
                 proof.chat()
+                proof.project_processing()
             finally:
                 server.shutdown()
                 worker.join()

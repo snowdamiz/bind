@@ -11,15 +11,22 @@ from uuid import UUID
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 MIGRATION = "20261127002251_llm_metering"
+PROJECT_MIGRATION = "20261127104444_project_model_processing"
 POSTGRES = runpy.run_path(str(ROOT / "db/tests/migrations/loader_metadata/verify.py"))["Postgres"]
 WORKER = "bind_worker"
 OWNER = "bind_migrator"
 API = "bind_api"
 PURPOSE = "structure.enrich"
+ORG = UUID(int=1)
+OWNER_USER = UUID(int=10)
 
 
 def scoped(project, sql):
     return f"SET LOCAL bind.project_id = '{project}'; {sql}"
+
+
+def settings_scope(project, sql, *, org=ORG, user=OWNER_USER):
+    return scoped(project, f"SET LOCAL bind.org_id = '{org}'; SET LOCAL bind.user_id = '{user}'; {sql}")
 
 
 def reserve(project, run, cost=1, *, turn=0, purpose=PURPOSE, tier="fast"):
@@ -54,7 +61,7 @@ class Gate:
             ON CONFLICT (purpose) DO UPDATE SET daily_limit_nusd = excluded.daily_limit_nusd;
         """, OWNER)
 
-    def initialize(self):
+    def initialize(self, through=MIGRATION):
         roles = (OWNER, API, WORKER, "bind_gateway", "bind_loader", "bind_worker_sandbox",
                  "bind_load_dispatcher", "ops_agent")
         for role in roles:
@@ -62,16 +69,18 @@ class Gate:
         self.db.query("CREATE DATABASE bind_test OWNER bind_migrator", database="postgres")
         os.environ["PATH"] = os.pathsep.join((str(self.db.bin), os.environ["PATH"]))
         migrate = runpy.run_path(str(ROOT / "scripts/migrate"))
-        pairs = [pair for pair in migrate["postgres_pairs"]() if pair[0].filename <= f"{MIGRATION}.up.sql"]
+        pairs = [pair for pair in migrate["postgres_pairs"]() if pair[0].filename <= f"{through}.up.sql"]
         url = self.db.url(OWNER, "bind_test")
         migrate["migrate_postgres"](url, pairs)
         migrate["migrate_postgres"](url, pairs)
         self.pair = pairs[-1]
-        self.db.query("""
-            INSERT INTO organizations (slug, name) VALUES ('metered', 'Metered');
+        self.db.query(f"""
+            INSERT INTO organizations (id, slug, name) VALUES ('{ORG}', 'metered', 'Metered');
             INSERT INTO projects (org_id, slug, name)
             SELECT id, 'project-' || n, 'Project ' || n
             FROM organizations CROSS JOIN generate_series(1, 5) AS n;
+            INSERT INTO users (id) VALUES ('{OWNER_USER}');
+            INSERT INTO memberships (org_id, user_id, role) VALUES ('{ORG}', '{OWNER_USER}', 'owner');
         """)
         assert self.worker(1, reserve(1, 1)) == "unconfigured"
         assert self.worker(1, reserve(1, 2, 0)) == "guard_blocked"

@@ -19,6 +19,7 @@ end
 
 pub type LlmDenial do
   MeterUnconfigured
+  ProjectProcessingDisabled
   ProjectBudget
   PurposeBudget
   GlobalBudget
@@ -150,6 +151,7 @@ pub fn reserve(pool :: PoolHandle,
       end
     "duplicate" -> Ok(AlreadyRecorded)
     "unconfigured" -> Ok(Denied(MeterUnconfigured))
+    "project_processing_disabled" -> Ok(Denied(ProjectProcessingDisabled))
     "project_budget" -> Ok(Denied(ProjectBudget))
     "purpose_budget" -> Ok(Denied(PurposeBudget))
     "global_budget" -> Ok(Denied(GlobalBudget))
