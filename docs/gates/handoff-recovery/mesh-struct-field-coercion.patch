@@ -1,0 +1,84 @@
+diff --git a/compiler/mesh-codegen/src/codegen/expr.rs b/compiler/mesh-codegen/src/codegen/expr.rs
+index 20511719a..664f96a0c 100644
+--- a/compiler/mesh-codegen/src/codegen/expr.rs
++++ b/compiler/mesh-codegen/src/codegen/expr.rs
+@@ -2048,6 +2048,7 @@ impl<'ctx> CodeGen<'ctx> {
+                 .iter()
+                 .position(|(declared_name, _)| declared_name == field_name)
+                 .expect("the type checker admits only a struct's own fields");
++            let val = self.coerce_value_to_type(val, self.llvm_type(&declared[index].1))?;
+             let field_ptr = self
+                 .builder
+                 .build_struct_gep(struct_ty, alloca, index as u32, "field_ptr")
+@@ -2089,13 +2090,14 @@ impl<'ctx> CodeGen<'ctx> {
+         let (_, field_defs) = self.struct_layout(ty);
+         let base_val = self.codegen_expr(base)?.into_struct_value();
+         let mut updated = base_val;
+-        for (index, (field_name, _)) in field_defs.iter().enumerate() {
++        for (index, (field_name, field_ty)) in field_defs.iter().enumerate() {
+             let Some((_, replacement)) = overrides.iter().find(|(name, _)| name == field_name)
+             else {
+                 continue;
+             };
+             let index = index as u32;
+             let replacement = self.codegen_expr(replacement)?;
++            let replacement = self.coerce_value_to_type(replacement, self.llvm_type(field_ty))?;
+             if let Some(resource) = resource_overrides.iter().find(|r| r.index == index) {
+                 let old_value = self
+                     .builder
+diff --git a/compiler/meshc/tests/e2e_language_fixes.rs b/compiler/meshc/tests/e2e_language_fixes.rs
+index a0571f94f..8e033e460 100644
+--- a/compiler/meshc/tests/e2e_language_fixes.rs
++++ b/compiler/meshc/tests/e2e_language_fixes.rs
+@@ -2972,6 +2972,51 @@ end
+     assert_eq!(run(source), "4 6\n");
+ }
+ 
++#[test]
++fn struct_literals_store_runtime_options_by_value() {
++    let source = r##"
++struct Input do
++  revision :: Option<Int>
++end
++
++fn show(input :: Input) -> String do
++  case input.revision do
++    Some(revision) -> "#{revision}"
++    None -> "none"
++  end
++end
++
++fn main() do
++  println(show(Input { revision: String.to_int("1") }))
++  println(show(Input { revision: String.to_int("") }))
++end
++"##;
++    assert_eq!(run(source), "1\nnone\n");
++}
++
++#[test]
++fn struct_updates_store_runtime_results_by_value() {
++    let source = r##"
++struct Input do
++  revision :: Result<U64, String>
++end
++
++fn show(input :: Input) -> String do
++  case input.revision do
++    Ok(revision) -> U64.to_string(revision)
++    Err(_) -> "invalid"
++  end
++end
++
++fn main() do
++  let input = Input { revision: Err("unset") }
++  println(show(%{input | revision: U64.parse("5")}))
++  println(show(%{input | revision: U64.parse("bad")}))
++end
++"##;
++    assert_eq!(run(source), "5\ninvalid\n");
++}
++
+ #[test]
+ fn a_struct_literal_must_name_a_struct() {
+     // A name no type has is an unknown type; a type that is not a struct is

@@ -1,0 +1,86 @@
+--- a/lib/github_app/tests/driver/main.mpl
++++ b/lib/github_app/tests/driver/main.mpl
+@@ -7,6 +7,23 @@
+   Ok(client_id == "disposable-app-client"
+     && repository.installation_id == 123
+     && (repository.repository_id == 456 || repository.repository_id == 789))
++end
++
++fn protected_status(origin :: String, path :: String, secret :: borrow SecretBytes) -> Int!String do
++  let response = Http.build(:get, origin <> path)
++    |> Http.timeout(1000)
++    |> Http.max_response_bytes(1024)
++    |> Http.max_redirects(5)
++    |> Http.send_bearer(secret)?
++  Ok(response.status)
++end
++
++fn protected_reads(origin :: String, repository :: Int, other :: String,
++  secret :: borrow SecretBytes) -> String!String do
++  let allowed = protected_status(origin, "/repositories/#{repository}", secret)?
++  let denied = protected_status(origin, "/repositories/#{other}", secret)?
++  let redirect = protected_status(origin, "/read-redirect", secret)?
++  Ok("reads #{allowed} #{denied} #{redirect}")
+ end
+ 
+ fn main() do
+@@ -31,11 +48,19 @@
+   case mint_installation_token(origin, client_id, pem, reference, permissions, authorize) do
+     Err(message) -> println(message)
+     Ok((secret, expires_at)) ->
+-      let proof = Crypto.hmac_sha256_tag(secret, Bytes.from_utf8("disposable-bind-scope-proof"))
++      let other = Env.get("GITHUB_APP_GATE_PROTECTED_READS", "")
++      if other == "" do
++        let proof = Crypto.hmac_sha256_tag(secret, Bytes.from_utf8("disposable-bind-scope-proof"))
++        case proof do
++          Ok(tag) -> println("minted #{expires_at} #{Bytes.to_hex(tag)}")
++          Err(_) -> panic("could not prove possession of disposable token")
++        end
++      else
++        case protected_reads(origin, repository, other, secret) do
++          Ok(statuses) -> println(statuses)
++          Err(_) -> panic("protected loopback read failed")
++        end
++      end
+       Secret.destroy(secret)
+-      case proof do
+-        Ok(tag) -> println("minted #{expires_at} #{Bytes.to_hex(tag)}")
+-        Err(_) -> panic("could not prove possession of disposable token")
+-      end
+   end
+ end
+--- a/lib/github_app/tests/verify.py
++++ b/lib/github_app/tests/verify.py
+@@ -169,6 +169,8 @@
+         now = int(time.time()) + self.server.clock_offset
+         if grant is None or grant[1] <= now:
+             return self.reply(401)
++        if self.path == "/read-redirect":
++            return self.reply(307, Location="/unexpected-redirect")
+         repo_id, _, permissions = grant
+         if self.path != f"/repositories/{repo_id}" or permissions["contents"] != "read":
+             return self.reply(404)
+@@ -251,6 +253,15 @@
+     assert read_status(provider, token_a, 456) == 401
+     provider.clock_offset = 0
+     print("PASS native RS256 JWT, exact claims, read grants, fresh tokens and bidirectional repo isolation")
++
++
++def check_protected_reads(binary, provider):
++    previous = provider.posts
++    for repo_id, other in ((456, 789), (789, 456)):
++        assert run_driver(binary, provider, REPOSITORY=repo_id, PROTECTED_READS=other) == "reads 200 404 307"
++    assert provider.posts == previous + 2
++    assert provider.redirects == 0
++    print("PASS Mesh read with minted SecretBytes, bidirectional repository denial and no credential forwarding")
+ 
+ 
+ def check_rejections(binary, provider):
+@@ -298,6 +309,7 @@
+         binary = build_driver(directory)
+         with loopback_provider(directory) as provider:
+             check_scope(binary, provider)
++            check_protected_reads(binary, provider)
+             check_rejections(binary, provider)
+ 
+ 
