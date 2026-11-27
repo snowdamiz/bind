@@ -8,6 +8,11 @@ struct SchemaEvent do
   clipped :: Bool
 end
 
+type SchemaProjection do
+  CachedStatistics
+  AnswerCatalog(Int, Int)
+end
+
 fn schema_argument(invocation :: ChatToolCall) -> (String, Bool)!String do
   if invocation.tool != GetSchema do
     return Err("invalid_schema_call")
@@ -86,18 +91,19 @@ fn pack_events(events :: List<SchemaEvent>, remaining :: Int) -> (List<String>, 
   Ok(([payload] ++ rest, fields_clipped || clipped))
 end
 
-fn model_json(rows :: List<Map<String, String>>) -> String!String do
+fn schema_json(rows :: List<Map<String, String>>, with_stats :: Bool) -> String!String do
   let mode = if List.length(rows) == 0 do
     "empty"
   else
     Map.get(List.head(rows), "match")
   end
-  let limit = if mode == "top_volume" do
+  let limit = if mode == "top_volume" || mode == "catalog" do
     10
   else
     20
   end
-  let prefix = "{\"match\":\"#{mode}\",\"field_columns\":[\"id\",\"name\",\"type\",\"semantic\",\"unit\",\"null_rate\",\"entity\"],\"events\":["
+  let stat_column = if with_stats do ",\"null_rate\"" else "" end
+  let prefix = "{\"match\":\"#{mode}\",\"field_columns\":[\"id\",\"name\",\"type\",\"semantic\",\"unit\"#{stat_column},\"entity\"],\"events\":["
   # Count the JSON envelope and pessimistically reserve a comma per event and field.
   let remaining = 2500 - byte_length(prefix <> "],\"truncated\":false}")
   let (events, available, events_clipped) = pack_summaries(rows, limit, remaining)?
@@ -106,24 +112,57 @@ fn model_json(rows :: List<Map<String, String>>) -> String!String do
   Ok(prefix <> String.join(payloads, ",") <> "],\"truncated\":#{truncated}}")
 end
 
-## Pass the returned JSON through the chat model boundary and redaction guard.
+## Scoped catalog with cached aggregates for callers that can handle their lifetime.
 pub fn run_get_schema(pool :: PoolHandle,
   scope :: ChatToolScope,
   invocation :: ChatToolCall) -> String!String do
+  read_schema(pool, scope, invocation, CachedStatistics)
+end
+
+## Catalog evidence for checked prose under the claimed turn's authority.
+pub fn run_get_schema_for_answer(pool :: PoolHandle,
+  scope :: ChatToolScope,
+  invocation :: ChatToolCall,
+  registry_epoch :: Int,
+  deletion_epoch :: Int) -> String!String do
+  read_schema(pool, scope, invocation, AnswerCatalog(registry_epoch, deletion_epoch))
+end
+
+fn read_schema(pool :: PoolHandle,
+  scope :: ChatToolScope,
+  invocation :: ChatToolCall,
+  projection :: SchemaProjection) -> String!String do
   let (needle, by_id) = schema_argument(invocation)?
   let result = Repo.transaction(pool,
     fn(conn :: borrow PgConn) do
       let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY", [])?
       let authority = Result.map_err(authorize_chat_tool_read(conn, scope),
         fn _ -> "chat_scope_denied" end)?
+      let with_stats = case projection do
+        CachedStatistics -> true
+        AnswerCatalog(registry_epoch, deletion_epoch) ->
+          if deletion_epoch != authority.deletion_epoch do
+            return Err("chat_scope_denied")
+          end
+          let matching = Pg.query(conn, """
+            SELECT 1 FROM public.dashboard_save_basis($1::bigint)
+            WHERE registry_epoch = $2::bigint AND deletion_epoch = $3::bigint
+              AND decision = 'exclude_records'
+            """, ["#{scope.project_id}", "#{registry_epoch}", "#{deletion_epoch}"])?
+          if List.length(matching) != 1 do
+            return Err("chat_scope_denied")
+          end
+          false
+      end
       let rows = read_schema_catalog(conn,
         scope.project_id,
         scope.thread_id,
         authority.deletion_epoch,
         scope.cutoff_ns,
         needle,
-        by_id)?
-      model_json(rows)
+        by_id,
+        with_stats)?
+      schema_json(rows, with_stats)
     end)
   Result.map_err(result,
     fn code -> if code == "chat_scope_denied" do
@@ -140,7 +179,8 @@ fn read_schema_catalog(conn :: borrow PgConn,
   epoch :: Int,
   cutoff_ns :: Int,
   needle :: String,
-  by_id :: Bool) -> List<Map<String, String>>!String do
+  by_id :: Bool,
+  with_stats :: Bool) -> List<Map<String, String>>!String do
   Pg.query(conn,
     """
     WITH input AS (
@@ -187,21 +227,23 @@ fn read_schema_catalog(conn :: borrow PgConn,
       SELECT *, max(score) OVER () AS best FROM scored
     ), chosen AS (
       SELECT ranked.*, stats.event_count, CASE
-        WHEN best = 0 THEN 'top_volume'
+        WHEN best = 0 THEN CASE WHEN $7::boolean THEN 'top_volume' ELSE 'catalog' END
         WHEN NOT input.by_id THEN 'query'
         WHEN best = 3 THEN 'event_id'
         ELSE 'nearest' END AS match
       FROM ranked CROSS JOIN input
       LEFT JOIN public.read_chat_schema_stats($1::bigint, $2::uuid, $3::bigint, $4::bigint) AS stats
-        ON stats.event_type_id = ranked.id
+        ON $7::boolean AND stats.event_type_id = ranked.id
       WHERE best = 0 OR (score > 0 AND (NOT input.by_id OR score = best))
       ORDER BY score DESC, event_count DESC NULLS LAST, ranked.id COLLATE "C"
       LIMIT 21
     )
     SELECT chosen.match,
-      jsonb_build_object('id', chosen.id, 'name', left(chosen.name, 96),
-        'description', left(chosen.description, 160), 'volume_7d', chosen.event_count,
-        'view_name', CASE WHEN chosen.alias_count = 1 THEN chosen.alias END)::text AS summary,
+      (jsonb_build_object('id', chosen.id, 'name', left(chosen.name, 96),
+        'description', left(chosen.description, 160),
+        'view_name', CASE WHEN chosen.alias_count = 1 THEN chosen.alias END)
+        || CASE WHEN $7::boolean THEN jsonb_build_object('volume_7d', chosen.event_count)
+          ELSE '{}'::jsonb END)::text AS summary,
       (length(chosen.name) > 96 OR coalesce(length(chosen.description) > 160, false))::text AS text_clipped,
       coalesce(details.fields, '[]'::jsonb)::text AS fields,
       coalesce(details.clipped, false)::text AS fields_clipped
@@ -214,18 +256,20 @@ fn read_schema_catalog(conn :: borrow PgConn,
         WHERE (project_id, event_type_id) = ($1::bigint, chosen.id) AND retired_at IS NULL
         ORDER BY id COLLATE "C" LIMIT 41
       )
-      SELECT jsonb_agg(jsonb_build_array(live.id, left(live.name, 96), live.field_type,
-        left(live.semantic, 96), left(live.unit, 96), stats.null_rates -> live.id,
-        CASE WHEN entity.id IS NOT NULL THEN jsonb_build_object('id', entity.id, 'name', left(entity.name, 96)) END
+      SELECT jsonb_agg((jsonb_build_array(live.id, left(live.name, 96), live.field_type,
+        left(live.semantic, 96), left(live.unit, 96))
+        || CASE WHEN $7::boolean THEN jsonb_build_array(stats.null_rates -> live.id) ELSE '[]'::jsonb END
+        || jsonb_build_array(CASE WHEN entity.id IS NOT NULL
+          THEN jsonb_build_object('id', entity.id, 'name', left(entity.name, 96)) END)
       ) ORDER BY live.position) FILTER (WHERE live.position <= 40) AS fields,
         bool_or(live.position > 40 OR length(live.name) > 96 OR length(live.semantic) > 96
           OR length(live.unit) > 96 OR length(entity.name) > 96) AS clipped
       FROM live
       LEFT JOIN public.registry_entities AS entity ON (entity.project_id, entity.id) = ($1::bigint, live.entity_id)
       LEFT JOIN public.read_chat_schema_stats($1::bigint, $2::uuid, $3::bigint, $4::bigint, chosen.id,
-        ARRAY(SELECT id FROM live WHERE position <= 40)) AS stats ON true
+        ARRAY(SELECT id FROM live WHERE position <= 40)) AS stats ON $7::boolean
     ) AS details ON true
     ORDER BY chosen.score DESC, chosen.event_count DESC NULLS LAST, chosen.id COLLATE "C"
     """,
-    ["#{project}", thread, "#{epoch}", "#{cutoff_ns}", needle, "#{by_id}"])
+    ["#{project}", thread, "#{epoch}", "#{cutoff_ns}", needle, "#{by_id}", "#{with_stats}"])
 end

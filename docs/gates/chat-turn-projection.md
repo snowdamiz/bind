@@ -28,6 +28,11 @@ same outcome applies when the text exceeds 128 sentences or 16 KiB, or the
 credential scanner detects a token. The frame store applies its own 24-hour
 limit and deletion epoch fence at publication and replay.
 
+The guarded `get_schema` response contributes catalog evidence from the
+turn's registry and deletion epochs. It omits cached aggregates and uses
+catalog order for unmatched searches. The source deadline for any other
+tool in the same sealed request still applies. [Schema evidence](chat-tool-get-schema.md)
+
 The dispatcher's `source_expiry` callback must provide a conservative absolute
 Unix deadline in nanoseconds for the executed read bound. Each query in a
 preview needs coverage. A static preview has only its stored payload deadline.
@@ -48,6 +53,9 @@ without a source deadline. The fixture also checks source coverage without
 an explicit citation, a live payload with an expired source, an expired
 payload with retained query evidence, the text limits, credential rejection,
 and epoch invalidation at the original cursors.
+The schema cases check durable replay with populated and missing caches,
+the query deadline in a mixed answer, registry changes during the provider
+call, and deletion epoch invalidation of schema prose.
 [Native fixture](../../services/api/chat/turn/fixture/verify.py)
 
 ```sh
