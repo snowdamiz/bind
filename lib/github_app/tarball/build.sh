@@ -28,6 +28,7 @@ export RUSTUP_TOOLCHAIN=1.99.0
 cd "$archive"
 ./build-native.sh
 rustc_bin=$(rustup which rustc)
+cargo_bin=$(rustup which cargo)
 native_target=$("$rustc_bin" -vV | sed -n 's/^host: //p')
 cd "$package/transport"
 case "${BIND_TARBALL_BUILD_FIXTURE:-0}" in
@@ -35,7 +36,8 @@ case "${BIND_TARBALL_BUILD_FIXTURE:-0}" in
     1) set -- --features loopback-fixture ;;
     *) printf '%s\n' 'Invalid fixture build selection' >&2; exit 2 ;;
 esac
-cargo build --locked --release --target "$native_target" "$@"
+RUSTC="$rustc_bin" RUSTC_WRAPPER='' RUSTC_WORKSPACE_WRAPPER='' \
+    "$cargo_bin" build --locked --release --target "$native_target" "$@"
 library="target/$native_target/release/libbind_tarball_transport.a"
 if command -v sha256sum >/dev/null 2>&1; then
     checksum=$(sha256sum < "$library")
