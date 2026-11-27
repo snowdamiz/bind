@@ -1,0 +1,2 @@
+#fixture { max-width: 720px; margin: var(--space-6) auto; padding: 0 var(--space-4); }
+#fixture nav { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-4); }
