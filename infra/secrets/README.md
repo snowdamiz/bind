@@ -29,7 +29,7 @@ Implements **T0.4.4** per sections 14 and 15 of the Bind plan:
 | --- | --- | --- | --- |
 | `bind-gateway@.service` (`a`, `b`) | `bind-gateway` | `postgres_password`, `r2_segments_access_key_id`, `r2_segments_secret_access_key`, `column_wrap_key` | DB/wrap 180d; R2 90d |
 | `bind-loader@.service` (`0`, ...) | `bind-loader` | `postgres_password`, `clickhouse_password`, `r2_segments_access_key_id`, `r2_segments_secret_access_key`, `column_wrap_key` | DB/wrap 180d; R2 90d |
-| `bind-api@.service` (`a`, `b`) | `bind-api` | `postgres_password`, `clickhouse_password`, `openrouter_api_key`, `github_oauth_client_secret`, `github_webhook_secret`, `stripe_api_key`, `stripe_webhook_secret`, `email_api_key`, `bundle_signing_key`, `column_wrap_key` | DB/wrap 180d; OpenRouter/bundle 90d (re-sign every 60d); GitHub/Stripe/email 365d |
+| `bind-api@.service` (`a`, `b`) | `bind-api` | `postgres_password`, `clickhouse_password`, `openrouter_api_key`, `github_oauth_client_secret`, `github_app_client_secret`, `github_webhook_secret`, `stripe_api_key`, `stripe_webhook_secret`, `email_api_key`, `bundle_signing_key`, `column_wrap_key` | DB/wrap 180d; OpenRouter/bundle 90d (re-sign every 60d); GitHub/Stripe/email 365d |
 | `bind-worker.service` | `bind-worker` | `postgres_password`, `clickhouse_password`, `openrouter_api_key`, `github_app_private_key_pem`, `r2_segments_{access_key_id,secret_access_key}`, `r2_exports_{access_key_id,secret_access_key}`, `r2_backups_{access_key_id,secret_access_key}`, `stripe_api_key`, `email_api_key`, `column_wrap_key` | DB/wrap 180d; OpenRouter/R2 90d; GitHub/Stripe/email 365d |
 | `bind-worker-sandbox.service` | `bind-worker-sandbox` | **`postgres_password` ONLY** | 180d |
 
@@ -64,6 +64,14 @@ Implements **T0.4.4** per sections 14 and 15 of the Bind plan:
    ```sh
    python3 infra/secrets/scripts/audit-secrets.py
    ```
+
+### Configure GitHub App connect
+
+1. In the GitHub App registration for the environment, enable **Request user authorization (OAuth) during installation**. Set **Callback URL** to the public API origin followed by `/v1/github/connect/callback`, for example `https://api.staging.bind.example/v1/github/connect/callback`. [GitHub App registration settings](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration#requesting-user-authorization-oauth-during-installation)
+2. Set `bind_services_github_app_slug` and `bind_services_github_app_client_id` in the Ansible app-host inventory or override vars file. Use the slug from `https://github.com/apps/<slug>` and the client ID from the same GitHub App registration. Ansible writes them as `BIND_GITHUB_APP_SLUG` and `BIND_GITHUB_APP_CLIENT_ID` in both API slot configuration files.
+3. Generate a client secret in that GitHub App registration and add it at `services.bind_api.github_app_client_secret` in the encrypted SOPS file for each environment that runs `bind-api`. Deliver the credential and install the updated API drop-in before restarting either slot. Systemd exposes the credential as `$CREDENTIALS_DIRECTORY/github_app_client_secret`. [Generate a GitHub App client secret](https://docs.github.com/en/apps/creating-github-apps/writing-code-for-a-github-app/building-a-login-with-github-button-with-a-github-app)
+
+The connect callback uses `github_app_client_secret` for the authorization code exchange. GitHub sign-in uses the separate OAuth App's `github_oauth_client_secret`. The webhook handler uses `github_webhook_secret` to verify deliveries.
 
 ## Delivery Integration (Consumed by T0.4.3 / T0.4.5)
 
