@@ -1,0 +1,8 @@
+[package]
+name = "bind-chat-search-logs"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-tools = { path = ".." }
+bind-query = { path = "../../../../../lib/query" }
+bind-record = { path = "../../../../../lib/record" }

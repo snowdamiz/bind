@@ -1,0 +1,6 @@
+[package]
+name = "bind-chat-search-logs-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-search-logs = { path = "../.." }
