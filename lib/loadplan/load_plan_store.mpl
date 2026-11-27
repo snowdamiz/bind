@@ -17,8 +17,7 @@ from LoadPlan import (
   WriteTarget,
   batch_inventory,
   bind_selection,
-  table_text,
-  rec_seq
+  table_text
 )
 from Record import RawRecord
 from Segment import DecodedSegment, RecordDisposition
@@ -28,6 +27,11 @@ pub type ClaimedSnapshot do
   RawOnly
   Registry(String)
 end
+
+pub struct SnapshotFrontier do
+  first_rec_seq :: String
+  lower_units_settled :: Bool
+end deriving(Row)
 
 struct UnitRow do
   shard_id :: Int
@@ -254,15 +258,16 @@ pub fn unit_manifest_prepared(conn :: borrow PgConn,
   end
 end
 
+## A registry frontier is fixed at claim time, while settlement can change on restore.
 pub fn snapshot_frontier(conn :: borrow PgConn,
   shard_id :: Int,
-  snapshot_version :: Int) -> Option<String>!String do
-  let sql = "SELECT first_ordinal FROM public.loader_units WHERE shard_id = $1::integer "
-    <> "AND snapshot_version >= $2::bigint ORDER BY first_ordinal LIMIT 1"
+  snapshot_version :: Int) -> Option<SnapshotFrontier>!String do
+  let sql = "SELECT first_rec_seq::text, lower_units_settled "
+    <> "FROM public.loader_snapshot_frontier($1::integer, $2::bigint)"
   let rows = Pg.query(conn, sql, ["#{shard_id}", "#{snapshot_version}"])?
   case rows do
     [] -> Ok(None)
-    row :: [] -> Ok(Some(rec_seq(as_int(Map.get(row, "first_ordinal"))?, 0)?))
+    row :: [] -> Ok(Some(SnapshotFrontier.from_row(row)?))
     _ -> Err("load plan metadata has more than one snapshot frontier")
   end
 end

@@ -15,7 +15,6 @@ from LoadPlan import (
 from LoadPlanStore import (
   active_unit,
   pin_unit,
-  snapshot_frontier,
   select_batches,
   prepare_unit,
   unmarked_parts,
@@ -93,8 +92,6 @@ fn exercise(gateway :: borrow PgConn, conn :: borrow PgConn) -> Unit!String do
   assert_eq(pin.snapshot_version, 19)
   assert_eq(pin.target_incarnation, None)
   assert_eq(pin_unit(conn, lease, 19, retention, [a, b])?.first_ordinal, pin.first_ordinal)
-  assert_eq(snapshot_frontier(conn, shard, 17)?, Some(rec_seq(pin.first_ordinal, 0)?))
-  assert_eq(snapshot_frontier(conn, shard, 20)?, None)
   assert(Result.is_err(bind_inputs(pin, [b, a])))
   let decoded = bind_inputs(pin, [a, b])?
   let unit = select_batches(conn, lease, decoded)?

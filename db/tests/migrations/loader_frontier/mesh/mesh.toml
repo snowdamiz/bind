@@ -1,0 +1,6 @@
+[package]
+name = "bind-loader-frontier-postgres-test"
+version = "0.1.0"
+
+[dependencies]
+bind-loadplan = { path = "../../../../../lib/loadplan" }
