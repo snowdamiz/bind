@@ -1,0 +1,6 @@
+[package]
+name = "bind-alert-email-drain-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-alert-email-drain = { path = "../.." }
