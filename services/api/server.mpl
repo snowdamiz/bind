@@ -10,6 +10,7 @@ from Chat.Route import start_chat_live_with_executor
 from Dashboard.ReadRoute import register_dashboard_read_routes
 from Dashboard.SaveRoute import register_dashboard_write_routes
 from DashboardQuery.Route import register_dashboard_query_route
+from Drift.Route import register_drift_inbox_routes
 from GithubProvider import GithubOAuth
 from Health import serve_health
 from InstallStatus import register_install_status, start_install_live
@@ -249,6 +250,7 @@ fn serve_api(config :: MagicLinkConfig,
     |> register_alert_routes(config.pool, config.app_origin, dashboard_query)
     |> register_alert_incident_routes(config.pool, config.app_origin)
     |> register_registry_routes(config.pool, config.app_origin, logs)
+    |> register_drift_inbox_routes(config.pool, config.app_origin)
   register_install(router, config, port)?
     |> HTTP.route("/v1/*", fn(request :: Request) -> preflight(request, config.app_origin) end)
     |> HTTP.serve(port)

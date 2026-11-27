@@ -18,7 +18,7 @@ API = HERE.parents[1]
 ROOT = API.parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(API / "tests"))
-from verify_auth import ORIGIN, api_process, call, cors, digest, open_port, status
+from verify_auth import ORIGIN, TEMPLATE, api_process, call, cors, digest, open_port, status
 
 STORE_TESTS = ROOT / "services/worker/drift/reports/tests"
 STORE = runpy.run_path(str(STORE_TESTS / "verify.py"))
@@ -294,7 +294,8 @@ def verify(port, db, fixture):
 def main():
     with TemporaryDirectory(prefix="bind-t92-") as tmp:
         work = Path(tmp)
-        api = build(work, "bind-drift-inbox-fixture", HERE / "main.mpl.fixture", {"bind-api": API})
+        api = work / "api"
+        subprocess.run([os.environ.get("MESHC", "meshc"), "build", API, "-o", api], check=True, timeout=180)
         drift = STORE_TESTS.parent
         writer = build(work, "bind-drift-inbox-writer", STORE_TESTS / "main.mpl", {
             "bind-drift-reports": drift, "bind-drift-analysis": drift.parent / "analysis",
@@ -306,12 +307,17 @@ def main():
             seed(db)
             verify_privileges(db)
             port = open_port()
-            env = os.environ | {"FIXTURE_DATABASE_URL": db.url("bind_api", "bind_test"), "FIXTURE_APP_ORIGIN": ORIGIN}
+            token_file = work / "unused-token"
+            token_file.write_text("unused-fixture-token\n")
+            env = {key: value for key, value in os.environ.items() if not key.startswith("BIND_")}
+            env.update(BIND_AUTH_DATABASE_URL=db.url("bind_api", "bind_test"), BIND_APP_ORIGIN=ORIGIN,
+                       BIND_PUBLIC_DAILY_BYTE_CAP="1048576", BIND_AUTH_EMAIL_TEMPLATE=str(TEMPLATE),
+                       BIND_AUTH_EMAIL_SENDER="login@bind.example", BIND_AUTH_SUPPORT_EMAIL="support@bind.example",
+                       BIND_AUTH_POSTMARK_ENDPOINT="http://127.0.0.1:1/email",
+                       BIND_AUTH_POSTMARK_TOKEN_FILE=str(token_file))
             cookie = f"__Host-bind_session={TOKENS[OWNER]}"
-            with api_process(api, env | {"FIXTURE_DRIFT_INBOX": "0"}, port):
+            with api_process(api, env, port):
                 status(call(port, "GET", "/v1/session", cookie=cookie), 200)
-                status(call(port, "GET", "/v1/projects/1/drift", cookie=cookie), 404)
-            with api_process(api, env | {"FIXTURE_DRIFT_INBOX": "1"}, port):
                 verify(port, db, STORE["Fixture"](db, writer))
                 db.query((DB["MIGRATIONS"] / f"{MIGRATION}.down.sql").read_text(), "bind_migrator")
                 headers, body = status(call(port, "GET", "/v1/projects/1/drift", cookie=cookie),
@@ -321,7 +327,7 @@ def main():
                                           "message": "Drift reports are temporarily unavailable.", "fix": "Try again."}}
             assert db.query("SELECT count(*) FROM public.drift_reports") == "2"
             assert db.query("SELECT to_regprocedure('public.drift_inbox_page(bigint,bigint)') IS NULL") == "t"
-            print("PASS conditional composition, API-only grants, generic HTTP errors, and report-preserving rollback", flush=True)
+            print("PASS assembled API, API-only grants, generic HTTP errors, and report-preserving rollback", flush=True)
 
 
 if __name__ == "__main__":

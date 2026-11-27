@@ -2,7 +2,9 @@
 
 ## Route registration
 
-Import `register_drift_inbox_routes` from `Drift.Route` and compose it with the browser router using `|> register_drift_inbox_routes(config.pool, config.app_origin)`. The pool uses `bind_api`. Apply the drift inbox migration before registering the routes. The native gate mounts the routes in a disposable listener while production listener integration is pending.
+The assembled browser API registers the drift inbox routes using its
+`bind_api` pool and configured app origin. Apply the drift inbox migration
+before deploying the API. [API registration](../../services/api/server.mpl)
 
 The routes use the `__Host-bind_session` cookie and the existing browser project visibility rules. A project with `org` access is visible to its organization members, including viewers. A project with `restricted` access is visible to owners and admins. Each response uses `Cache-Control: no-store` and `Vary: Origin`. An explicit `Origin` must match the configured app origin.
 
@@ -68,7 +70,10 @@ MESHC=/path/to/meshc PG_BINDIR=/path/to/postgresql/bin \
   python3 services/api/drift/tests/verify.py
 ```
 
-The gate builds a conditional HTTP listener and the T9.1 Mesh writer fixture, seeds hashed browser sessions, and runs both against disposable PostgreSQL. It checks the HTTP response fields, headers, pagination, and size, plus the database grants and rollback.
+The gate builds the assembled API and the T9.1 Mesh writer fixture, seeds
+hashed browser sessions, and runs both against disposable PostgreSQL. It
+checks the HTTP response fields, headers, pagination, and size, plus the
+database grants and rollback.
 
 Passed on macOS arm64 with PostgreSQL 17.11 and Mesh built at `61f423a8a32eff8ab929df84c10411b17e5ff088`.
 
@@ -77,5 +82,5 @@ PASS scoped browser sessions, overlapping bigint pull identities, classifier fac
 PASS stale head and base exclusion, historical detail and prior-basis replay, bounded finding projection
 PASS stable, exact keyset pagination for inbox and report history
 PASS deletion epoch, unlink and relink, pending deletion, and tombstone isolation
-PASS conditional composition, API-only grants, generic HTTP errors, and report-preserving rollback
+PASS assembled API, API-only grants, generic HTTP errors, and report-preserving rollback
 ```
