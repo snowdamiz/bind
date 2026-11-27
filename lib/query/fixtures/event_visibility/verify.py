@@ -212,8 +212,8 @@ def fixture(binary, db, ch):
     other = opened(db, 2, [PG["member"](SEQ, "tenant-published", utc(minute))], project=2)
     rows = [
         row("old"),
-        row("live-v1", seq=SEQ - 1),
-        row("live-v2", version=2),
+        dict(row("live-v1", seq=SEQ - 1), i01=17),
+        dict(row("live-v2", version=2), extra={"fld_probe": "-19"}),
         row("other-template", template=TEMPLATE_B),
         row("edge", edge=1),
         row("orphan", version=3, generation=4294967295),
@@ -241,7 +241,7 @@ def fixture(binary, db, ch):
     def read(**kwargs):
         return read_result(run_reader(binary, db, ch, minute, FIXTURE_LABELS=labels, **kwargs))
 
-    verify_read(read(), "Before cutover", OLD_VISIBLE, pending=first)
+    verify_read(read(FIXTURE_RELATION_FIELDS="2/-2"), "Before cutover", OLD_VISIBLE, pending=first)
     first_publish = PG["publish_sql"](first, observed(seed, 1, first))
     verify_read(cutover_during_read(binary, db, ch, minute, labels, first_publish),
                 "Concurrent cutover snapshot", OLD_VISIBLE, pending=first)

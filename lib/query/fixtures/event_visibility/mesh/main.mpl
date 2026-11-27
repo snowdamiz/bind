@@ -1,5 +1,20 @@
-from EventVisibility import EventDeletionJournal, EventDeletions, read_event_visibility
+from EventVisibility import (
+  EventDeletionJournal,
+  EventDeletions,
+  EventVisibilitySnapshot,
+  read_event_visibility
+)
 from Events import ClickHouseEventReader, EventCountQuery, count_visible_events
+from Logs import ClickHouseLogReader, scoped_log_request
+from QueryRelation import (
+  QueryWindow,
+  RelationSource,
+  ReadFieldType,
+  ReadFieldSlot,
+  ResolvedReadField,
+  ParserFieldEra,
+  compile_relation
+)
 
 fn require<T>(result :: T!String) -> T do
   case result do
@@ -8,6 +23,57 @@ fn require<T>(result :: T!String) -> T do
       panic(error)
       require(result)
   end
+end
+
+fn check_relation(reader :: ClickHouseEventReader,
+  snapshot :: EventVisibilitySnapshot,
+  journal :: EventDeletionJournal,
+  query :: EventCountQuery,
+  total :: U64) -> Unit!String do
+  let config = ClickHouseLogReader {
+    endpoint: reader.endpoint,
+    user: reader.user,
+    password: reader.password
+  }
+  let window = QueryWindow { from_ns: query.from_ms * 1000000, until_ns: query.until_ms * 1000000 }
+  let field = ResolvedReadField {
+    field_id: "fld_probe",
+    event_id: query.event_id,
+    field_type: ReadFieldType.IntegerField,
+    eras: [
+      ParserFieldEra {
+        template_id: U64.parse("9223372036854775807")?,
+        parser_version: 1,
+        slot: ReadFieldSlot.FixedSlot(1)
+      },
+      ParserFieldEra {
+        template_id: U64.parse("9223372036854775807")?,
+        parser_version: 2,
+        slot: ReadFieldSlot.ExtraSlot
+      }
+    ]
+  }
+  let relation = compile_relation(snapshot.project_id,
+    window,
+    RelationSource.EventRows(snapshot, [query.event_id]),
+    journal,
+    [field])?
+  let request = List.reduce(relation.parameters,
+    scoped_log_request(config, relation.project_id, 12000, 4096),
+    fn result, parameter -> Http.query(result, parameter.name, parameter.value) end)
+  let sql = "SELECT count(), count(f0), sum(f0) FROM (#{relation.sql}) FORMAT TabSeparatedRaw"
+  let response = Http.send(Http.body(request, sql))?
+  let measured = String.split(String.trim(response.body), "\t")
+  if response.status != 200
+    || List.length(measured) != 3
+    || List.head(measured) != U64.to_string(total) do
+    return Err("compiled relation differs from the visible base event count: #{response.body}")
+  end
+  let expected = Env.get("FIXTURE_RELATION_FIELDS", "")
+  if expected != "" && String.join(List.drop(measured, 1), "/") != expected do
+    return Err("compiled relation differs from the resolved event slot values: #{response.body}")
+  end
+  Ok(())
 end
 
 fn exercise(pool :: PoolHandle) -> Unit!String do
@@ -26,7 +92,11 @@ fn exercise(pool :: PoolHandle) -> Unit!String do
     "" -> EventDeletions.ExcludeRecords([])
     "project" -> EventDeletions.ProjectDeleted
     value when value == "large" || value == "at-limit" ->
-      let size = if value == "large" do 1025 else 1024 end
+      let size = if value == "large" do
+        1025
+      else
+        1024
+      end
       let records = for index in 0..size do
         U64.parse("1844674407370954#{1000 + index}")?
       end
@@ -44,6 +114,7 @@ fn exercise(pool :: PoolHandle) -> Unit!String do
     env: None
   }
   let total = count_visible_events(reader, snapshot, journal, query)?
+  check_relation(reader, snapshot, journal, query, total)?
   println("total=#{U64.to_string(total)}")
   let labels = Env.get("FIXTURE_LABELS", "")
   if labels != "" do
