@@ -145,7 +145,7 @@ class Gate:
     def inbox(self, project):
         return json.loads(self.sql(project, f"SELECT dashboard_read_suggestions({project}, '{OWNER}')", role="bind_api"))
 
-    def accept(self, project, run, offer):
+    def accept(self, project, run, offer, **settings):
         head = offer["expected_revision"]
         expected = "NULL" if head is None else head
         receipt = json.loads(self.sql(project, f"SELECT dashboard_prepare_suggestion_acceptance({project}, "
@@ -155,7 +155,7 @@ class Gate:
         path = self.work / f"offer-{project}.json"
         path.write_text(json.dumps(receipt))
         return self.native(project, run, command="accept", OFFER=str(path),
-                           SUGGESTION=offer["id"], EXPECTED=head or "")
+                           SUGGESTION=offer["id"], EXPECTED=head or "", **settings)
 
     def metadata(self, project, revision):
         return json.loads(self.db.query(

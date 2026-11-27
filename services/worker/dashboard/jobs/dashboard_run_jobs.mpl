@@ -7,6 +7,7 @@ from DashboardRuns import DashboardRunRef
 pub struct DashboardJobAuthority do
   database_url :: String
   placements :: Map<Int, String>
+  validate :: Fun(PoolHandle) -> Unit!String
   coordinator :: Fun(PoolHandle, DashboardRunRef) -> DashboardCoordinator!DashboardCoordinatorError
 end
 

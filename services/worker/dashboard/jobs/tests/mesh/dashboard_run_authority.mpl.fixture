@@ -39,5 +39,6 @@ end
 
 pub fn load_dashboard_job_authority() -> DashboardJobAuthority!String do
   let placements = read_dashboard_job_placements(Env.get("BIND_DASHBOARD_RUNS_PROJECTS_FILE", ""))?
-  Ok(DashboardJobAuthority { database_url: Env.get("DB", ""), placements: placements, coordinator: coordinator })
+  Ok(DashboardJobAuthority { database_url: Env.get("DB", ""), placements: placements,
+    validate: fn _ -> Ok(()) end, coordinator: coordinator })
 end
