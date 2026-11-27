@@ -1,0 +1,10 @@
+[package]
+name = "bind-chat-update-item"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-tools = { path = "../.." }
+bind-dashboard-validation = { path = "../../../../../../lib/query/dashboard_validation" }
+bind-dashboard-patches = { path = "../../../../../worker/dashboard/patches" }
+bind-query = { path = "../../../../../../lib/query" }
+bind-record = { path = "../../../../../../lib/record" }
