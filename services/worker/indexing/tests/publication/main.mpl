@@ -8,6 +8,7 @@ from Indexing import (
   ResolvedFile,
   index_repo_sync
 )
+from RepoSyncAttempt import lock_repo_sync_authority_in
 from RepoSyncAuthority import RepoSyncTarget, decode_repo_sync_args, resolve_repo_sync_page
 
 fn get_target(conn :: borrow PgConn, target_args :: String) -> RepoSyncTarget!String do
@@ -23,6 +24,20 @@ fn target() -> RepoSyncTarget!String do
   let result = get_target(conn, Env.get("GATE_TARGET_ARGS", ""))
   Pg.close(conn)
   result
+end
+
+fn authorize_fetch(context :: String) -> String!String do
+  let selected = target()?
+  if Env.get("GATE_BARRIER", "") == "fetch" do
+    println("fetch")
+    let _ = IO.read_line()?
+    ()
+  end
+  let conn = Pg.connect(Env.get("GATE_APP_DB", ""))?
+  let result = Pg.transaction(conn,
+    fn(tx :: borrow PgConn) do lock_repo_sync_authority_in(tx, context, selected) end)
+  Pg.close(conn)
+  Result.map(result, fn _ -> "fetch authorized" end)
 end
 
 fn load_inputs(key :: CommitKey, _ :: IndexWork) -> CommitInputs!String do
@@ -127,6 +142,7 @@ end
 fn main() do
   let args = Env.args()
   let result = case List.get(args, 1) do
+    "authorize-fetch" -> authorize_fetch(List.get(args, 2))
     "index" ->
       Result.map(index(List.get(args, 2)), fn _ -> "indexed" end)
     command -> jobs(command, args)

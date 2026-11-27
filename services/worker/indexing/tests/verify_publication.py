@@ -74,13 +74,13 @@ class Gate:
     def index(self, context, env, error=None):
         return self.call("index", json.dumps(context), env=env, error=error)
 
-    def race(self, context, env, point, mutate, error):
-        with PROCESS([self.binary, "index", json.dumps(context)], {**env, "GATE_BARRIER": point}) as proc:
+    def race(self, context, env, point, mutate, error, *, command="index"):
+        with PROCESS([self.binary, command, json.dumps(context)], {**env, "GATE_BARRIER": point}) as proc:
             assert select.select([proc.stdout], [], [], 5)[0], f"fixture did not reach {point}"
             assert proc.stdout.readline().strip() == point, proc.communicate(timeout=1)
             mutate()
             output, stderr = proc.communicate("continue\n", timeout=8)
-            assert proc.returncode == 1 and error in stderr, (output, stderr)
+            assert proc.returncode == 1 and error in stderr and "fetch authorized" not in output, (output, stderr)
 
     def census(self, env):
         path, sha = Q(env["GATE_PATH"]), Q(env["GATE_SHA"])
@@ -142,10 +142,13 @@ def verify_scope(gate):
     db.query("SELECT public.lock_repo_sync_index_attempt('{}')", role="bind_api", error="42501")
     db.query("SELECT * FROM mesh_jobs.jobs", role=WORKER, error="42501")
     context, _ = gate.attempt("scope", MAIN)
+    assert gate.call("authorize-fetch", json.dumps(context), env=env) == "fetch authorized"
     gate.index(context, {**env, "GATE_APP_DB": db.url(OWNER, "bind_test")}, "require bind_worker")
     gate.index(context, {**env, "GATE_APP_DB": db.url(WORKER, "postgres")}, "does not exist")
     gate.index(dict(context, args=dict(MAIN, ref="refs/heads/Release/v2")), env,
                "does not select this project and ref")
+    gate.call("authorize-fetch", json.dumps(dict(context, args=dict(MAIN, ref="refs/heads/Release/v2"))),
+              env=env, error="does not select this project and ref")
     gate.index(dict(context, version=2), env, "does not match the index target")
     gate.index(dict(context, effect_key=context["effect_key"].replace("/1", "/2")), env, "owns its lease")
     wrong_context, _ = gate.attempt("wrong-namespace", namespace="other")
@@ -153,6 +156,7 @@ def verify_scope(gate):
     assert gate.census(env) == "0|0|0"
     assert gate.cache(env) == "0|0"
     db.query(f"SELECT mesh_jobs.job_control('{NS}', '{context['id']}', 'cancel', NULL, NULL)", OWNER)
+    assert not gate.call("authorize-fetch", json.dumps(context), env=env, error="owns its lease")
     db.query(f"UPDATE mesh_jobs.jobs SET lease_expires_at_ms = mesh_jobs.now_ms() - 1 WHERE id = '{context['id']}'")
     db.query(f"SELECT mesh_jobs.recover('{NS}', 10, '[\"github\"]')", OWNER)
     print("PASS missing Jobs, wrong database and role, unauthorized args/ref/version/run/namespace, and restricted grants")
@@ -310,14 +314,15 @@ def verify_target_changes(gate):
         sql = f"SELECT {AUTHORITY['unlink']()}; SELECT {AUTHORITY['link']()}"
         assert db.query(scoped(sql), "bind_api") == "t\nt"
 
-    for point in ("source", "head"):
+    for point in ("fetch", "source", "head"):
         context, _ = gate.attempt(f"relink-{point}")
         env = gate.environment(f"relink-{point}")
-        gate.race(context, env, point, relink, "target is no longer authoritative")
+        gate.race(context, env, point, relink, "target is no longer authoritative",
+                  command="authorize-fetch" if point == "fetch" else "index")
         assert gate.census(env) == "0|0|0"
         # The head barrier follows already authorized cache writes. The GitHub
         # unlink primitive removes the GitHub link and preserves the index anchor.
-        assert gate.cache(env) == ("0|0" if point == "source" else "1|1")
+        assert gate.cache(env) == ("1|1" if point == "head" else "0|0")
 
     project = AUTHORITY["PROJECT"]
     target = AUTHORITY["LINK"]
@@ -328,7 +333,7 @@ def verify_target_changes(gate):
     gate.race(context, env, "head", lambda: db.query(scoped(deletion, project), WORKER),
               "target is no longer authoritative")
     assert gate.census(env) == "0|0|0"
-    print("PASS unlink/relink prevents stale cache, index, and snapshot writes; deletion prevents index and snapshot writes")
+    print("PASS unlink/relink denies fetch and stale writes; deletion prevents index and snapshot writes")
 
 
 def main():

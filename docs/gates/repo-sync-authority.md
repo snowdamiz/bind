@@ -35,6 +35,14 @@ proof, installation, and deletion epoch determine the basis. Set transaction-loc
 `lock_repo_sync_target_in` before any publication writes. Continue on
 `Ok(true)` using the same transaction. The locks last until commit or rollback.
 
+The Jobs caller can use `RepoSyncAttempt.lock_repo_sync_authority_in` with the
+original Jobs context and selected target. It sets the transaction scope,
+checks that the job selects the target, and locks both the repository
+authority and the current attempt. Run it in a short transaction before
+minting a credential or fetching code. Commit the transaction before making
+a provider request. The indexer uses the same check in its write
+transactions. [Attempt and publication gate](repo-sync-index-publication.md)
+
 The production composition still needs to resolve the current GitHub head for
 each ref, carry the basis into the indexer's final transaction, and register
 the `repo.sync` handler. Current-head and durable attempt lease checks remain

@@ -1,5 +1,10 @@
 from Launcher import launch_parser
-from RepoSyncAuthority import RepoSyncSelection, RepoSyncTarget, decode_repo_sync_args, lock_repo_sync_target_in
+from RepoSyncAttempt import (
+  lock_repo_sync_authority_in,
+  lock_repo_sync_lease_in,
+  validate_repo_sync_job_target
+)
+from RepoSyncAuthority import RepoSyncTarget
 
 pub struct CommitKey do
   project_id :: Int
@@ -183,22 +188,8 @@ fn decode_repo_sync_attempt(context :: String,
   request :: RepoSyncIndexRequest,
   extraction_deadline :: Int) -> IndexAttempt!String do
   let body = Json.parse(context)?
-  let worker = Json.as_string(Json.object_get(body, "worker")?)?
-  let version = Json.as_int(Json.object_get(body, "version")?)?
-  let queue = Json.as_string(Json.object_get(body, "queue")?)?
-  let args = decode_repo_sync_args(Json.object_get(body, "args")?)?
   let target = request.target
-  if worker != "repo.sync" || version != 1 || queue != "github"
-    || args.installation_id != target.installation_id || args.repository_id != target.repository_id do
-    return Err("repo.sync job does not match the index target")
-  end
-  case args.selection do
-    RepoSyncSelection.ExplicitLink(project, ref) ->
-      if project != target.project_id || ref != target.git_ref do
-        return Err("repo.sync job does not select this project and ref")
-      end
-    RepoSyncSelection.CoalescedPush -> ()
-  end
+  validate_repo_sync_job_target(body, target)?
   let key = CommitKey {
     project_id: target.project_id,
     repo_id: target.repository_id,
@@ -310,45 +301,18 @@ fn project_scope(conn :: borrow PgConn, key :: CommitKey) -> ()!String do
   Ok(())
 end
 
-fn lock_index_attempt(tx :: borrow PgConn, context :: String) -> ()!String do
-  let rows = Pg.query(tx,
-    "SELECT public.lock_repo_sync_index_attempt($1::jsonb) AS allowed", [context])?
-  case rows do
-    [row] when Map.get(row, "allowed") == "t" -> Ok(())
-    _ -> Err("repo.sync attempt no longer owns its lease")
-  end
-end
-
 fn lock_index_authority(tx :: borrow PgConn,
   authority :: Option<RepoSyncIndexAuthority>) -> ()!String do
   case authority do
     None -> Ok(())
-    Some(sync) ->
-      let target = sync.target
-      let rows = Pg.query(tx,
-        """
-        SELECT (current_user = 'bind_worker') AS worker,
-               set_config('lock_timeout', '500ms', true),
-               set_config('statement_timeout', '3s', true),
-               set_config('transaction_timeout', '5s', true),
-               set_config('bind.org_id', $1, true),
-               set_config('bind.project_id', $2, true)
-        """,
-        [target.org_id, "#{target.project_id}"])?
-      if Map.get(List.head(rows), "worker") != "t" do
-        return Err("repo.sync index writes require bind_worker")
-      end
-      if !lock_repo_sync_target_in(tx, target)? do
-        return Err("repo.sync index target is no longer authoritative")
-      end
-      lock_index_attempt(tx, sync.context)
+    Some(sync) -> lock_repo_sync_authority_in(tx, sync.context, sync.target)
   end
 end
 
 fn recheck_index_lease(tx :: borrow PgConn,
   authority :: Option<RepoSyncIndexAuthority>) -> ()!String do
   case authority do
-    Some(sync) -> lock_index_attempt(tx, sync.context)
+    Some(sync) -> lock_repo_sync_lease_in(tx, sync.context)
     None -> Ok(())
   end
 end

@@ -14,6 +14,10 @@ migrations, the real tree-sitter executable, and a disposable database.
   deletion request both left zero file indexes, call sites, or snapshots for
   the attempted publication. Earlier authorized cache writes use their own
   transactions.
+- The same job and target check admitted a current attempt at the
+  pre-fetch boundary. A mismatched ref, cancellation, or relink between
+  target selection and the check denied admission before the fixture could
+  start provider work.
 - Cancellation, lease expiry, the previous attempt after recovery, the
   elapsed attempt timeout, and mismatched context identity all denied writes.
   A lease that expired during an admitted write and a deferred manifest
