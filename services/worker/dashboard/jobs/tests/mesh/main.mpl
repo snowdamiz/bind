@@ -38,6 +38,15 @@ fn exercise(pool :: PoolHandle, command :: String) -> String!String do
 end
 
 fn execute() -> String!String do
+  if Env.get("COMMAND", "") == "proxy" do
+    let response = Http.build(:get, "https://dashboard-provider.invalid/")
+      |> Http.timeout(3000)
+      |> Http.send()
+    case response do
+      Ok(_) -> return Err("fixture proxy allowed a connection")
+      Err(_) -> return Ok("blocked")
+    end
+  end
   let pool = Pool.open(Env.get("DB", ""), 1, 1, 5000)?
   let result = exercise(pool, Env.get("COMMAND", ""))
   Pool.close(pool)

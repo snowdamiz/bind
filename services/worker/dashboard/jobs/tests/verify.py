@@ -2,7 +2,7 @@
 """Run the dashboard Jobs chain in the native worker against pinned disposable stores."""
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -21,7 +21,12 @@ DATABASE = COORDINATOR["DATABASE"]
 SAVE = COORDINATOR["SAVE"]
 run_id = COORDINATOR["run_id"]
 NAMESPACE = "namespace = 'bind-dashboard-runs'"
-BLOCKED = "dashboard Jobs activation requires a production cutoff-bound observation reader and per-project planner policy"
+
+
+class Provider(COORDINATOR["Provider"]):
+    def do_CONNECT(self):
+        self.server.connections.append(self.path)
+        self.send_error(403)
 
 
 def build(work, provider_port):
@@ -72,6 +77,7 @@ class Gate:
         self.env = {key: value for key, value in os.environ.items() if not key.lower().endswith("_proxy")} | {
             "BIND_WORKER_ROLE": "trusted",
             "BIND_DASHBOARD_RUNS_PROJECTS_FILE": str(placements),
+            "BIND_DASHBOARD_RUNS_PLANNER_MODE": "",
             "BIND_NOTIFY_PROJECTS_FILE": "",
             "BIND_FIELD_STATS_PROJECTS_FILE": "",
             "BIND_APP_PROFILE_DATABASE_URL_FILE": "",
@@ -145,7 +151,7 @@ def verify_native_modes(gate, running_worker):
     with running_worker(gate.native, gate.env | {"BIND_DASHBOARD_RUNS_PROJECTS_FILE": ""}):
         assert gate.jobs(33) == before
     result = subprocess.run([gate.native], env=gate.env, text=True, capture_output=True, timeout=12)
-    assert result.returncode == 1 and result.stderr.strip() == f"worker: {BLOCKED}", result
+    assert result.returncode == 1 and "dashboard planner requires an explicit" in result.stderr, result
     assert gate.jobs(33) == before
     print("PASS native worker sandbox and unconfigured trusted health, and configured production fails closed", flush=True)
 
@@ -402,8 +408,214 @@ def verify_automatic_wake(gate, work, running_worker, wait_for):
     print("PASS producer restart recovers failed admission and preserves terminal run and Jobs IDs", flush=True)
 
 
+def seed_production_project(gate, project, shard, anchor):
+    db = gate.db
+    org_id = db.query(f"""
+        WITH org AS (
+            INSERT INTO organizations (slug, name) VALUES ('authority-{project}', 'Dashboard authority') RETURNING id
+        )
+        INSERT INTO projects (id, org_id, slug, name) OVERRIDING SYSTEM VALUE
+        SELECT {project}, id, 'shop', 'Shop' FROM org RETURNING org_id
+    """)
+    gate.publication.orgs[project] = org_id
+    db.query(f"""
+        INSERT INTO memberships (org_id, user_id, role) VALUES ('{org_id}', '{COORDINATOR["OWNER"]}', 'owner');
+        INSERT INTO loader_raw_project_states VALUES ({project}, false);
+        UPDATE loader_raw_snapshots SET projects = projects || jsonb_build_object(
+            '{project}', jsonb_build_object('registry_empty', false, 'logs_retention_days', 30)) WHERE version = 1;
+        INSERT INTO loader_hosted_project_policy (project_id, default_field_policy, no_repo)
+        VALUES ({project}, true, false);
+        INSERT INTO loader_shards (shard_id) VALUES ({shard});
+        INSERT INTO loader_write_shards VALUES ({shard}, '{COORDINATOR["FIRST"]["LIVE_TARGET"]}');
+        INSERT INTO registry_event_types (project_id, id, name) VALUES ({project}, 'evt_OrderPaid', 'Order paid');
+        INSERT INTO registry_fields (project_id, id, event_type_id, name, field_type, semantic, unit, slot)
+        VALUES ({project}, 'fld_OrderTotal', 'evt_OrderPaid', 'total_usd', 'int', 'money', 'USD', 'i01');
+        INSERT INTO registry_templates (project_id, id, event_type_id, status, source, match_pattern)
+        VALUES ({project}, 'tpl_Sample', 'evt_OrderPaid', 'active', '{{"kind":"mined"}}', '{{"kind":"text"}}');
+        INSERT INTO registry_parser_specs (project_id, template_id, event_type_id, version, spec, published_at)
+        VALUES ({project}, 'tpl_Sample', 'evt_OrderPaid', 1,
+            '{{"template":"tpl_Sample","version":1,"origin":"user","status":"active","match":{{"kind":"text"}},
+              "fields":[{{"id":"fld_OrderTotal","type":"int"}}],"tests":[]}}', '{anchor.isoformat()}');
+        WITH published AS (
+            INSERT INTO registry_project_snapshots (project_id, bundle)
+            SELECT p.project_id, jsonb_build_object('specs', jsonb_build_array(p.spec::text),
+                'storage', jsonb_build_object('version', 1, 'parsers', jsonb_build_array(jsonb_build_object(
+                    'template_id', t.id, 'parser_version', p.version, 'event_type_id', e.id,
+                    'template_storage_id', t.storage_id::text, 'event_type_storage_id', e.storage_id::text,
+                    'fields', jsonb_build_array(jsonb_build_object(
+                        'field_id', f.id, 'type', f.field_type, 'pii', f.pii_class, 'slot', f.slot))))))
+            FROM registry_parser_specs p
+            JOIN registry_templates t ON (p.project_id, p.template_id) = (t.project_id, t.id)
+            JOIN registry_event_types e ON (p.project_id, p.event_type_id) = (e.project_id, e.id)
+            JOIN registry_fields f ON (e.project_id, e.id) = (f.project_id, f.event_type_id)
+            WHERE p.project_id = {project} RETURNING snapshot_version
+        )
+        INSERT INTO registry_live_versions (project_id, template_id, parser_version, published_snapshot_version)
+        SELECT {project}, 'tpl_Sample', 1, snapshot_version FROM published;
+    """)
+    event, template = map(int, db.query(f"""
+        SELECT e.storage_id, t.storage_id FROM registry_templates t JOIN registry_event_types e
+          ON (t.project_id, t.event_type_id) = (e.project_id, e.id) WHERE t.project_id = {project}
+    """).split("|"))
+    first = COORDINATOR["FIRST"]["Gate"](db, gate.producer)
+    unit = first.prepare(shard, [(project, 3, 3)])
+    logs, events = [], []
+    for i, day in enumerate((-2, -1, 0, 2)):
+        stamp = (anchor + timedelta(days=day)).strftime("%Y-%m-%d %H:%M:%S")
+        log = dict(project_id=project, ts=stamp, rec_seq=i + 1, service="store", env="prod",
+                   severity=9, retention_days=396)
+        logs.append(log)
+        events.append(log | dict(event_id=event, template_id=template, parser_version=1, i01=20 + i * 11,
+                                 ingest_ts=stamp))
+    for table, rows in (("logs", logs), ("events", events)):
+        gate.gate.clickhouse().execute(f"INSERT INTO bind.{table} FORMAT JSONEachRow\n"
+                                      + "\n".join(map(json.dumps, rows)), user="save_seed")
+    first.finish(unit)
+    return first.first_ns(unit, minutes=20)
+
+
+def verify_production(gate, work, running_worker, wait_for):
+    db, ch = gate.db, gate.gate.clickhouse()
+    automatic, suggest = 11, 12
+    anchor = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(hours=2)
+    first_events = {project: seed_production_project(gate, project, project + 60, anchor)
+                    for project in (automatic, suggest)}
+    profile = dict(summary="Checkout and order management", app_kind="ecommerce", business_model="transactional",
+                   primary_entities=["order"])
+    db.query(f"""
+        INSERT INTO project_repositories (project_id, repo_id) VALUES ({automatic}, 13), ({suggest}, 13), ({suggest}, 14);
+        INSERT INTO app_profiles (project_id, repo_id, source_hash, profile, updated_at)
+        SELECT project_id, repo_id, repeat('a', 64), '{json.dumps(profile)}', '{anchor.isoformat()}'
+        FROM project_repositories WHERE project_id IN ({automatic}, {suggest});
+    """)
+    gate.publication.policy(suggest, "suggest_only")
+    assert gate.publication.sql(suggest, f"""
+        SET LOCAL bind.user_id = '{COORDINATOR["OWNER"]}';
+        SELECT outcome FROM project_model_processing_set({suggest}, 0, false)
+    """, role="bind_api") == "updated"
+
+    placement = work / "production-placements.json"
+    credentials = work / "production-credentials"
+    credentials.mkdir(mode=0o700)
+    database = credentials / "dashboard_runs_database_url"
+    database.write_text(db.url("bind_worker", "bind_test") + "\n")
+    (credentials / "openrouter_api_key").write_text(COORDINATOR["KEY"] + "\n")
+    readers = [
+        ("bind_dash", "bind_dash_role", "clickhouse_dash_password"),
+        ("bind_dash_long", "bind_dash_long_range_role", "clickhouse_dash_long_password"),
+        ("bind_field_stats", "bind_field_stats_role", "clickhouse_field_stats_password"),
+    ]
+    for index, (user, role, name) in enumerate(readers):
+        password = f"synthetic-reader-{index}"
+        ch.execute(f"CREATE USER {user} IDENTIFIED WITH sha256_password BY '{password}' DEFAULT ROLE {role}")
+        (credentials / name).write_text(password + "\n")
+        # Same SELECT on both tenants while the role may only see the scoped project's four rows.
+        scoped = {"readonly": 1, "SQL_bind_project": automatic, "quota_key": automatic}
+        assert ch.execute(f"SELECT groupUniqArray(project_id), count() FROM bind.events "
+                          f"WHERE project_id IN ({automatic}, {suggest})",
+                          params=scoped, user=user, password=password) == f"[{automatic}]\t4"
+    env = gate.env | {
+        "BIND_DASHBOARD_RUNS_PROJECTS_FILE": str(placement),
+        "BIND_DASHBOARD_RUNS_CLICKHOUSE_URL": gate.gate.endpoint,
+        "BIND_DASHBOARD_RUNS_PLANNER_MODE": "disabled",
+        "BIND_DASHBOARD_RUNS_FAST_ENDPOINTS": "",
+        "BIND_DASHBOARD_RUNS_RESERVED_NUSD": "",
+        "CREDENTIALS_DIRECTORY": str(credentials),
+        "HTTPS_PROXY": f"http://127.0.0.1:{gate.gate.model.server_port}",
+        "NO_PROXY": "127.0.0.1",
+    }
+    assert gate.command("proxy", HTTPS_PROXY=env["HTTPS_PROXY"], NO_PROXY=env["NO_PROXY"]) == "blocked"
+    assert gate.gate.model.connections == ["dashboard-provider.invalid:443"], gate.gate.model.connections
+    gate.gate.model.connections.clear()
+
+    def assign(project):
+        placement.write_text(json.dumps([dict(project_id=project, org_id=gate.publication.orgs[project])]))
+
+    def rejected(error, **override):
+        result = subprocess.run([gate.native], env=env | override, text=True, capture_output=True, timeout=20)
+        assert result.returncode == 1 and result.stderr.strip() == f"worker: {error}", result
+        assert db.query("SELECT count(*) FROM dashboard_runs WHERE project_id IN (11, 12)") == "0"
+
+    rejected("dashboard Jobs placement file is invalid or unavailable")
+    assign(automatic)
+    rejected("dashboard Jobs requires a bare HTTPS or loopback HTTP ClickHouse URL",
+             BIND_DASHBOARD_RUNS_CLICKHOUSE_URL=gate.gate.endpoint + "/?user=default")
+    stats_file = credentials / readers[-1][2]
+    stats_secret = stats_file.read_text()
+    stats_file.unlink()
+    rejected("missing dashboard Jobs credential: clickhouse_field_stats_password")
+    stats_file.write_text(stats_secret)
+    database.write_text(db.url("bind_test_admin", "bind_test") + "\n")
+    rejected("dashboard Jobs requires scoped bind_worker authority")
+    database.write_text(db.url("bind_worker", "bind_test") + "\n")
+    ch.execute("ALTER USER bind_dash_long DEFAULT ROLE NONE")
+    rejected("dashboard Jobs ClickHouse authority unavailable for bind_dash_long")
+    ch.execute("ALTER USER bind_dash_long DEFAULT ROLE bind_dash_long_range_role")
+    print("PASS incomplete configuration, unsafe origin, elevated PostgreSQL login and incorrect ClickHouse role fail closed",
+          flush=True)
+
+    def finished(project):
+        raw = db.query(f"""
+            SELECT jsonb_build_object('id', id, 'cutoff', cutoff_ns, 'signal', signal, 'stages', stages)
+            FROM dashboard_runs WHERE project_id = {project} AND status = 'finished'
+        """)
+        return json.loads(raw) if raw else None
+
+    def check_run(project, *, settings, expected_profile):
+        assign(project)
+        with running_worker(gate.native, env | settings):
+            run = wait_for(lambda: finished(project), seconds=40)
+            jobs = wait_for(lambda: gate.jobs_for_run(run["id"]), lambda rows: len(rows) == 3
+                            and all(row.endswith("|completed|1") for row in rows))
+        assert [row.split("|")[0] for row in jobs] == ["arrange", "fill", "publication"], jobs
+        assert run["signal"] == dict(first_event_ns=first_events[project], published_event_types=1, total_events=3)
+        stages = run["stages"]
+        assert len(stages) == 9 and stages[0]["profile"] == expected_profile and stages[5]["model_output"] is None
+        observed = json.loads(stages[2]["observations"])["observations"]
+        event, = observed["archetypes"]["events"]
+        field, = event["fields"]
+        assert (observed["project_events_7d"], event["id"], event["events_7d"], field["id"]) == (
+            3, "evt_OrderPaid", 3, "fld_OrderTotal")
+        assert field["stats_7d"] == {"null_rate": 0, "distinct_values": 3, "non_null_values": 3}
+        assert db.query(f"SELECT cutoff_ns, event_count FROM field_stats_heads WHERE project_id = {project}") == (
+            f"{run['cutoff']}|3")
+        assert db.query(f"SELECT count(*) FROM llm_calls WHERE run_id = '{run['id']}'") == "0"
+        assert not gate.gate.model.connections, gate.gate.model.connections
+        assert not any(called == run["id"] for called, _ in gate.gate.model.calls)
+        return run, jobs
+
+    auto_run, auto_jobs = check_run(automatic, settings={}, expected_profile=profile)
+    snapshot = gate.publication.snapshot(automatic)
+    assert gate.publication.counts(automatic) == (1, 0, 1) and snapshot["items"]
+    assert any(item.get("provenance", {}).get("archetype") == "revenue_over_time" for item in snapshot["items"]), snapshot
+    assert db.query(f"SELECT head_revision, actor_kind, actor_id, trigger FROM dashboards "
+                    f"JOIN dashboard_changelog USING (project_id) WHERE project_id = {automatic}") == (
+        f"1|agent|run_{auto_run['id']}|first_structured_events")
+    db.query(f"SET LOCAL bind.project_id = '{automatic}'; "
+             f"UPDATE dashboard_revisions SET snapshot = '{{}}' WHERE project_id = {automatic}",
+             role="bind_worker", error="42501")
+    with running_worker(gate.native, env):
+        assert finished(automatic) == auto_run and gate.jobs_for_run(auto_run["id"]) == auto_jobs
+        assert gate.publication.snapshot(automatic) == snapshot
+
+    offer_run, _ = check_run(suggest, settings={
+        "BIND_DASHBOARD_RUNS_PLANNER_MODE": "enabled",
+        "BIND_DASHBOARD_RUNS_FAST_ENDPOINTS": "wafer/us",
+        "BIND_DASHBOARD_RUNS_RESERVED_NUSD": "100",
+    }, expected_profile=None)
+    assert gate.publication.counts(suggest) == (0, 1, 1)
+    offer, = gate.publication.inbox(suggest)
+    assert offer["expected_revision"] is None and offer_run["stages"][8]["revision"] is None
+    accepted = gate.publication.accept(suggest, offer_run["id"], offer, CLICKHOUSE=gate.gate.endpoint)
+    assert accepted == {"status": "accepted", "revision": "1"}, accepted
+    assert gate.publication.counts(suggest) == (1, 1, 1) and gate.publication.snapshot(suggest)["items"]
+    print("PASS production first wake, cutoff observations and field statistics, scoped profiles, deterministic layout "
+          "with zero provider dispatch, immutable publication and suggest-only acceptance", flush=True)
+
+
 def main():
     with TemporaryDirectory(prefix="bind-dashboard-jobs-") as directory, COORDINATOR["provider"]() as model:
+        model.RequestHandlerClass, model.connections = Provider, []
         work = Path(directory)
         binaries = build(work, model.server_port)
         with (DATABASE["PinnedPostgres"]() as db, SAVE["clickhouse"](datetime.now(timezone.utc)) as endpoint,
@@ -424,6 +636,7 @@ def main():
             verify_worker_loss(gate, native["running_worker"], native["wait_for"])
             verify_scope_and_policy(gate, native["running_worker"], native["wait_for"])
             verify_automatic_wake(gate, work, native["running_worker"], native["wait_for"])
+            verify_production(gate, work, native["running_worker"], native["wait_for"])
 
 
 if __name__ == "__main__":

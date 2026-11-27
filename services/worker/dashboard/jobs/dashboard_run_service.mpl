@@ -68,12 +68,16 @@ pub fn start_dashboard_run_service() -> (List<(PoolHandle, Int)>, Option<Pid<Uni
   let config = dashboard_job_runner_config()?
   let pool = Result.map_err(Pool.open(authority.database_url, 1, 4, 5000),
     fn _ -> "dashboard Jobs database unavailable" end)?
-  case Jobs.start(pool, config, handle_run) do
+  let runner = authority.validate(pool)
+    |> Result.and_then(fn _ do
+      Result.map_err(Jobs.start(pool, config, handle_run), fn _ -> "dashboard Jobs runner unavailable" end)
+    end)
+  case runner do
     Ok(runner) ->
       let poller = Job.async(fn -> poll_first_events(pool, path, Map.new()) end)
       Ok(([(pool, runner)], Some(poller)))
-    Err(_) ->
+    Err(error) ->
       Pool.close(pool)
-      Err("dashboard Jobs runner unavailable")
+      Err(error)
   end
 end

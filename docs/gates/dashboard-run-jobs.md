@@ -33,34 +33,57 @@ database expires runs after 24 hours.
 
 ## Production prerequisites
 
-Leave `BIND_DASHBOARD_RUNS_PROJECTS_FILE` unset until the production authority
-is connected. A trusted worker with the variable set exits with an explicit
-startup error. The normal worker starts with dashboards disabled when the
-variable is unset. The sandbox worker serves health without starting Jobs.
+1. Apply the Bind PostgreSQL and ClickHouse migrations, including first-events
+   wake, planner policy, and field-statistics authority. Install the pinned
+   Mesh Jobs schema in the same PostgreSQL application database. Grant Jobs
+   producer and worker access to the scoped `bind_worker` login.
+2. Deliver the following files in the trusted worker's `CREDENTIALS_DIRECTORY`.
+   Give each ClickHouse login its named role as its only default role. Use the
+   grants, row policies, and settings profiles from the ClickHouse migrations.
 
-The authority loader needs the following inputs.
+   | Credential file | Value |
+   | --- | --- |
+   | `dashboard_runs_database_url` | Application database URL for `bind_worker` |
+   | `clickhouse_dash_password` | Password for `bind_dash` with `bind_dash_role` |
+   | `clickhouse_dash_long_password` | Password for `bind_dash_long` with `bind_dash_long_range_role` |
+   | `clickhouse_field_stats_password` | Password for `bind_field_stats` with `bind_field_stats_role` |
 
-- An operator-managed JSON array of `project_id` and `org_id` assignments for
-  the worker's placement. Use the same assignments at admission and execution.
-- The scoped `bind_worker` connection to the application database with the
-  pinned Mesh Jobs schema installed and available to that role. Admission and
-  transactional enqueue use the same database.
-- The placement's short- and long-range dashboard query readers, field-statistics
-  reader, and project repository selection for the saved app profile.
-- A production observation reader that supplies authorized archetype inputs,
-  volume, usage, retirement evidence, and scope choices at the run's cutoff.
-  It must respect the registry and deletion authority on the load basis.
-- Current per-project model-processing policy, approved model endpoints, spend
-  limits, and the corresponding provider credential where model use is enabled.
+3. Set `BIND_DASHBOARD_RUNS_CLICKHOUSE_URL` to the assigned cluster's bare
+   HTTPS origin or its loopback HTTP proxy. For an internal CA, use the Envoy
+   listener that verifies the upstream certificate and identity.
+   [ClickHouse transport gate](logs-staging-transport.md)
+4. Set `BIND_DASHBOARD_RUNS_PLANNER_MODE=disabled` for deterministic planning.
+   For `enabled`, provision the approved endpoints, spend controls, and
+   managed OpenRouter credential. The worker checks each project's current
+   processing setting. Disabled or opted-out runs use the deterministic layout.
+   [Planner policy](dashboard-planner-policy.md)
+5. Set `BIND_DASHBOARD_RUNS_PROJECTS_FILE` to the operator-managed JSON array
+   of assignments. Include each project once with a positive UInt32
+   `project_id` and a lowercase UUID `org_id`. The file limit is 65,535
+   bytes. Use the same assignments on replicas sharing the queue and replace
+   the file atomically. Restart the placement's workers together when changing
+   the database or ClickHouse configuration.
 
-The authority loader currently returns an error because the production
-cutoff-bound observation reader and per-project planner policy are missing. Connect
-published schema changes with event counts, registry breaks with affected item
-IDs, and scheduled reviews with dashboard view recency to the observed-signal
-adapter. The product's authenticated user and chat actions also need a call
-to the adapter with the authorized requesting actor. Each source must retain
-the same run UUID for retries.
+Startup checks the configured database role and the three ClickHouse identities
+before starting Jobs. Admission and transactional enqueue share the runner's
+application pool. Each attempt opens its own pool on that same database and
+uses it for the coordinator. The coordinator reads a saved app profile as of
+the admitted cutoff when the project has exactly one linked repository. Zero
+or multiple linked repositories yield no profile. A trusted worker with the
+placement variable unset serves health with dashboard runs disabled. The
+sandbox worker serves health without starting Jobs.
 [Authority loader](../../services/worker/dashboard/jobs/dashboard_run_authority.mpl)
+
+## Remaining signal sources
+
+First-events wake is wired to the loader and registry. Schema-change producers
+still need to send publication changes and event counts. Registry-break producers
+need the affected dashboard item IDs. A weekly review scheduler needs dashboard
+view recency. User and chat actions need to submit the authorized requesting
+actor. Each source must retain the same run UUID for retries. The observation
+reader still needs actor history and first-event reach, the 14-day release
+population, dashboard usage aggregates, and per-item retirement evidence.
+[Coordinator observations](dashboard-coordinator.md)
 
 ## Run the local gate
 
@@ -73,9 +96,9 @@ MESHC=/path/to/pinned/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
   python3 -B services/worker/dashboard/jobs/tests/verify.py
 ```
 
-The gate builds and runs the native worker in sandbox, unconfigured trusted,
-and requested dashboard modes. It then builds the same worker with a fixture
-authority and a loopback provider. It verifies rollback on an arrange enqueue
+The gate runs the native worker in sandbox, unconfigured trusted, and
+configured trusted modes. It also builds the worker with a fixture authority
+and a loopback provider to verify rollback on an arrange enqueue
 commit failure, repeated admission, process loss before and after a successor
 enqueue, stable Jobs IDs, and a single provider call and revision. It checks
 retry after an expired dashboard run lease, the admitted cutoff, and tenant
@@ -84,8 +107,18 @@ until the user accepts.
 [Gate fixture](../../services/worker/dashboard/jobs/tests/verify.py)
 
 Passed on macOS arm64 with Mesh `61f423a8`, PostgreSQL 18.7, and ClickHouse
-26.3.72.6. The automatic cases use distinct projects for the volume and timer
-paths. The volume case starts with 199 settled rows and a prepared 200th row.
+26.3.72.6. The production worker used managed credentials, the deployed roles,
+and Storage v1 parser bindings. Settled loader units woke two projects.
+The automatic run published one revision and preserved it on restart. The
+suggest-only run kept the head empty until the owner accepted its layout.
+Both runs stored cutoff-bound observation and field-statistics receipts.
+The explicit disabled case and the enabled deployment with a project opt-out
+each recorded zero provider connections and zero meter rows. Startup rejected
+missing configuration, a URL with a query string, an elevated PostgreSQL
+login, and a ClickHouse login without its required role.
+
+The fault-injection cases use distinct projects for the volume and timer paths.
+The volume case starts with 199 settled rows and a prepared 200th row.
 Two workers contend for admission after the final settlement. The timer case
 crosses ten minutes with the loader receipt unchanged, even though an older
 mixed-project unit contains events only for a different project. Each case
