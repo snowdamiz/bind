@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """Run the composed native drift attempt against private PostgreSQL and loopback HTTP."""
-import argparse
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
-import re
 import runpy
 import shutil
 import subprocess
@@ -289,7 +287,7 @@ def verify(db, binary, server):
     print("PASS published zero-call index needs no source fallback", flush=True)
 
 
-def build(work, stage_report_type_rename):
+def build(work):
     packages = (
         "lib/record", "lib/redact", "lib/miner", "lib/github_app/incremental", "lib/indexing/service_paths",
         "services/worker/repo_maintenance", "services/worker/drift",
@@ -297,13 +295,6 @@ def build(work, stage_report_type_rename):
     for directory in packages:
         shutil.copytree(ROOT / directory, work / directory,
                         ignore=shutil.ignore_patterns(".build", "__pycache__", "mesh.lock"))
-    if stage_report_type_rename:
-        reports = work / (DRIFT / "reports/drift_reports.mpl").relative_to(ROOT)
-        text = reports.read_text()
-        if "pub struct DriftPull do" not in text:
-            raise ValueError("expected the original report struct in the copied dependency")
-        reports.write_text(re.sub(r"\bDriftPull\b", "DriftReportPull", text))
-        print("Staged the report struct rename in the disposable build only", flush=True)
     subprocess.run([work / "services/worker/repo_maintenance/build-native.sh"], check=True, timeout=30)
     binary = work / "gate"
     subprocess.run([os.environ.get("MESHC", "meshc"), "build", work / HERE.relative_to(ROOT) / "driver",
@@ -312,13 +303,9 @@ def build(work, stage_report_type_rename):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage-report-type-rename", action="store_true",
-                        help="apply the pending report nominal rename to the disposable build")
-    args = parser.parse_args()
     with TemporaryDirectory(prefix="bind-drift-composed-") as directory:
         work = Path(directory).resolve()
-        binary = build(work, args.stage_report_type_rename)
+        binary = build(work)
         with INDEX["Postgres"](work) as db, loopback() as server:
             verify(db, binary, server)
 

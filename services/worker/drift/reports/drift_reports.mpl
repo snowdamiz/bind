@@ -1,7 +1,7 @@
 from DriftAnalysis import Finding, finding_kind_name, finding_level_name
 from DriftReferences import ReferenceUsers
 
-pub struct DriftPull do
+pub struct DriftReportPull do
   org_id :: String
   project_id :: Int
   repo_id :: Int
@@ -9,7 +9,7 @@ pub struct DriftPull do
 end deriving(Eq)
 
 pub struct GitHubPullObservation do
-  pull :: DriftPull
+  pull :: DriftReportPull
   head_sha :: String
   base_sha :: String
 end deriving(Eq)
@@ -62,7 +62,7 @@ fn validate_observation(observed :: GitHubPullObservation) -> Unit!String do
   Ok(())
 end
 
-fn scoped_query(pool :: PoolHandle, pull :: DriftPull,
+fn scoped_query(pool :: PoolHandle, pull :: DriftReportPull,
   sql :: String, trailing :: List<String>) -> List<Map<String, String>>!String do
   let project = "#{pull.project_id}"
   Repo.transaction(pool,

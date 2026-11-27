@@ -20,20 +20,20 @@ Known forks can be skipped or analyzed deterministically. The analyzer has no mo
 
 ## Native gate
 
-On base `77a59a7`, the pinned compiler raises `E0102` because both shipped packages define a struct named `DriftPull`. The native composition requires the report store to name its struct `DriftReportPull` and migrate its standalone driver. A compatibility alias still shadows the GitHub type, even when the caller qualifies it.
-
-Use the staging flag below to verify the composition on `77a59a7` with the report struct rename applied to the disposable build. Drop the flag once the report store and its driver adopt `DriftReportPull`. Run from the repository root.
+The report store uses `DriftReportPull` for its scoped publication identity.
+The GitHub reader uses `DriftPull` for the authenticated remote read. These
+distinct names let the pinned compiler load both packages in one executable.
+Run the gate from the repository root.
 
 ```sh
 MESHC=/path/to/pinned/meshc \
 MESH_RT_LIB_PATH=/path/to/matching/libmesh_rt.a \
 PG_BINDIR=/path/to/postgresql-17/bin \
-python3 -B services/worker/drift/analyze/tests/verify.py --stage-report-type-rename
+python3 -B services/worker/drift/analyze/tests/verify.py
 ```
 
 The fixture builds one native executable in a temporary checkout, applies the real migrations to a private PostgreSQL cluster, and scripts every HTTP GET on loopback. It checks the selected report and history directly in PostgreSQL. [Native fixture](../../services/worker/drift/analyze/tests/verify.py)
 
-
-The staged build passed on macOS arm64 with Mesh `61f423a8a32eff8ab929df84c10411b17e5ff088` and PostgreSQL 17.11. Pull 42 published report 1 at epoch 0 and replayed receipt 1. The renamed log statement removed base hole 0. The report marked the removal breaking and recorded `fld_Price` and live item `itm_Amount`. It also recorded a severity warning with enabled alert `alr_Severity`. The gate confirmed that stale head, moved base, closed pull, and deletion preserved the publication fence.
+The build passed on macOS arm64 with Mesh `61f423a8a32eff8ab929df84c10411b17e5ff088` and PostgreSQL 17.11. Pull 42 published report 1 at epoch 0 and replayed receipt 1. The renamed log statement removed base hole 0. The report marked the removal breaking and recorded `fld_Price` and live item `itm_Amount`. It also recorded a severity warning with enabled alert `alr_Severity`. The gate confirmed that stale head, moved base, closed pull, and deletion preserved the publication fence.
 
 The classifier's 11 Mesh tests passed. The native GitHub, service-scope, exact-index, reference, and report-store gates also passed on the same toolchain.

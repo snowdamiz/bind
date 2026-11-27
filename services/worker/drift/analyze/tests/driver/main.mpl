@@ -1,4 +1,9 @@
-from DriftAnalyze import AuthorizedDriftPull, DriftAnalyzeOutcome, DriftForkPolicy, run_drift_analysis
+from DriftAnalyze import (
+  AuthorizedDriftPull,
+  DriftAnalyzeOutcome,
+  DriftForkPolicy,
+  run_drift_analysis
+)
 from DriftImpact import DriftBaseSitePin, DriftRegistryProjection
 from DriftPinnedIndex import DriftExtractedFile, DriftEvidenceStop, DriftFilePin, DriftFileRevision
 from DriftReports import DriftReportPublication
@@ -32,7 +37,8 @@ fn source_index(pin :: DriftFilePin) -> GithubOutcome<Option<DriftExtractedFile>
     OriginHeadFile -> ("head", pin.origin_repo_id)
     ForkHeadFile(id) -> ("fork", id)
   end
-  let reply = get("/fixture/source/#{pin.installation_id}/#{pin.origin_repo_id}/#{side}/#{source_id}/#{pin.commit_sha}/#{pin.project_id}/#{pin.deletion_epoch}/#{pin.extractor_version}/#{pin.path}", 1048576)?
+  let reply = get("/fixture/source/#{pin.installation_id}/#{pin.origin_repo_id}/#{side}/#{source_id}/#{pin.commit_sha}/#{pin.project_id}/#{pin.deletion_epoch}/#{pin.extractor_version}/#{pin.path}",
+    1048576)?
   case reply.status do
     404 -> Ok(GithubComplete(None))
     429 -> Ok(GithubReschedule(1800000005000))
@@ -41,25 +47,32 @@ fn source_index(pin :: DriftFilePin) -> GithubOutcome<Option<DriftExtractedFile>
       let sha = Json.as_string(Json.object_get(parsed, "commit")?)?
       let blob = Json.as_string(Json.object_get(parsed, "blob")?)?
       let sites = Json.encode(Json.object_get(parsed, "sites")?)
-      Ok(GithubComplete(Some(DriftExtractedFile { pin: %{pin | commit_sha: sha }, blob_sha: blob, callsites_json: sites })))
+      Ok(GithubComplete(Some(DriftExtractedFile {
+        pin: %{pin | commit_sha: sha},
+        blob_sha: blob,
+        callsites_json: sites
+      })))
     _ -> Err("unexpected fixture source response")
   end
 end
 
 # Fixture-only exact projection with an independently recorded template-site
 # link and a single declared parser hole binding. Production supplies its own.
-fn resolve_registry(pool :: PoolHandle, pin :: DriftBaseSitePin) -> Option<DriftRegistryProjection>!String do
+fn resolve_registry(pool :: PoolHandle,
+  pin :: DriftBaseSitePin) -> Option<DriftRegistryProjection>!String do
   let file = pin.file
   if pin.service_id != "checkout" || file.revision != MergeBaseFile do
     return Err("unexpected fixture registry scope")
   end
-  let rows = Repo.transaction(pool, fn(conn :: borrow PgConn) do
-    let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY", [])?
-    let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
-    let _ = Pg.query(conn,
-      "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)",
-      [file.org_id, "#{file.project_id}"])?
-    Pg.query(conn, """
+  let rows = Repo.transaction(pool,
+    fn(conn :: borrow PgConn) do
+      let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY", [])?
+      let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
+      let _ = Pg.query(conn,
+        "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)",
+        [file.org_id, "#{file.project_id}"])?
+      Pg.query(conn,
+        """
       SELECT template.storage_id, template.event_type_id, spec.spec #>> '{fields,0,id}' AS field_id
       FROM public.repo_snapshots snapshot
       JOIN public.repo_file_indexes file
@@ -78,9 +91,18 @@ fn resolve_registry(pool :: PoolHandle, pin :: DriftBaseSitePin) -> Option<Drift
         AND authority.epoch = $8::bigint AND authority.decision = 'exclude_records'
         AND spec.valid_from_commit = snapshot.commit_sha
         AND spec.spec #>> '{fields,0,from,hole}' = 'amount'
-      """, ["#{file.project_id}", "#{file.origin_repo_id}", file.commit_sha, "#{file.extractor_version}",
-        file.path, pin.blob_sha, U64.to_string(pin.site_id), "#{file.deletion_epoch}"])
-  end)?
+      """,
+        [
+          "#{file.project_id}",
+          "#{file.origin_repo_id}",
+          file.commit_sha,
+          "#{file.extractor_version}",
+          file.path,
+          pin.blob_sha,
+          U64.to_string(pin.site_id),
+          "#{file.deletion_epoch}"
+        ])
+    end)?
   case rows do
     [] -> Ok(None)
     [row] ->
@@ -91,9 +113,12 @@ fn resolve_registry(pool :: PoolHandle, pin :: DriftBaseSitePin) -> Option<Drift
         _ -> Map.from_list([(0, Map.get(row, "field_id"))])
       end
       Ok(Some(DriftRegistryProjection {
-        site: pin, template_id: template,
-        event_type_id: Map.get(row, "event_type_id"), fields_by_hole: fields,
-        last_template: None, protected_event: None
+        site: pin,
+        template_id: template,
+        event_type_id: Map.get(row, "event_type_id"),
+        fields_by_hole: fields,
+        last_template: None,
+        protected_event: None
       }))
     _ -> Err("ambiguous fixture projection")
   end
@@ -122,24 +147,48 @@ end
 
 fn run() -> Unit!String do
   let repo = RepositoryScope { installation_id: 701, repository_id: 901 }
-  let scope = DriftServiceRequest { org_id: Env.get("DRIFT_FIXTURE_ORG", ""), project_id: 71, repository: repo }
-  let number = Option.ok_or(String.to_int(Env.get("DRIFT_FIXTURE_PULL", "")), "invalid fixture pull number")?
-  let policy = if Env.get("DRIFT_FIXTURE_FORKS", "") == "ignore" do IgnoreForks else AnalyzeForks end
-  let request = AuthorizedDriftPull { scope: scope, pull_number: number, expected_head: None, extractor_version: 2, forks: policy }
-  let attempt = GithubAttempt { installation: repo.installation_id, work: Background, failed_attempts: 0, clock: system_github_clock() }
+  let scope = DriftServiceRequest {
+    org_id: Env.get("DRIFT_FIXTURE_ORG", ""),
+    project_id: 71,
+    repository: repo
+  }
+  let number = Option.ok_or(String.to_int(Env.get("DRIFT_FIXTURE_PULL", "")),
+    "invalid fixture pull number")?
+  let policy = if Env.get("DRIFT_FIXTURE_FORKS", "") == "ignore" do
+    IgnoreForks
+  else
+    AnalyzeForks
+  end
+  let request = AuthorizedDriftPull {
+    scope: scope,
+    pull_number: number,
+    expected_head: None,
+    extractor_version: 2,
+    forks: policy
+  }
+  let attempt = GithubAttempt {
+    installation: repo.installation_id,
+    work: Background,
+    failed_attempts: 0,
+    clock: system_github_clock()
+  }
   let db = Env.get("DRIFT_FIXTURE_DB", "")
-  if !Regex.is_match(~r/\Apostgresql:\/\/bind_worker@127\.0\.0\.1:[0-9]+\/bind_test\?sslmode=disable\z/, db) do
+  if !Regex.is_match(~r/\Apostgresql:\/\/bind_worker@127\.0\.0\.1:[0-9]+\/bind_test\?sslmode=disable\z/,
+    db) do
     return Err("expected disposable worker database")
   end
   let pool = Pool.open(db, 1, 1, 5000)?
-  let result = run_drift_analysis(pool, db, attempt, request, pull_get, source_index,
-    fn pin ->
-      if Env.get("DRIFT_FIXTURE_REGISTRY", "") == "unknown" do
-        Ok(None)
-      else
-        resolve_registry(pool, pin)
-      end
-    end)
+  let result = run_drift_analysis(pool,
+    db,
+    attempt,
+    request,
+    pull_get,
+    source_index,
+    fn pin -> if Env.get("DRIFT_FIXTURE_REGISTRY", "") == "unknown" do
+      Ok(None)
+    else
+      resolve_registry(pool, pin)
+    end end)
   Pool.close(pool)
   println(describe(result?))
   Ok(())

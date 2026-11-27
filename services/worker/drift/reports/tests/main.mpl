@@ -3,7 +3,7 @@ from DriftPairing import MappedFile, pair_file
 from DriftReferences import ReferenceUsers
 from DriftSites import decode_callsites
 from DriftReports import (
-  DriftPull,
+  DriftReportPull,
   DriftReport,
   DriftReportAdmission,
   DriftReportPublication,
@@ -67,7 +67,7 @@ end
 
 fn run(pool :: PoolHandle, args :: List<String>) -> String!String do
   let operation = List.get(args, 0)
-  let scope = DriftPull {
+  let scope = DriftReportPull {
     project_id: number(List.get(args, 1))?,
     org_id: List.get(args, 2),
     repo_id: number(List.get(args, 3))?,

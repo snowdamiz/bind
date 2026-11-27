@@ -14,7 +14,7 @@ The results are wrapped in `Result<_, String>`. A database or transport error ca
 
 ### GitHub observation
 
-`GitHubPullObservation` contains a `DriftPull` with the job's organization and project IDs and the GitHub base repository ID and pull number. It also contains the PR's `head.sha` and `base.sha`. Construct it from the authoritative pull endpoint under the linked installation. Verify the response's repository ID and pull number against the job.
+`GitHubPullObservation` contains a `DriftReportPull` with the job's organization and project IDs and the GitHub base repository ID and pull number. It also contains the PR's `head.sha` and `base.sha`. Construct it from the authoritative pull endpoint under the linked installation. Verify the response's repository ID and pull number against the job.
 
 1. Read the pull and pass its observation to `begin_report`. Use that admission's deletion epoch for index and reference evidence. Pin the analysis to the observed Git revisions. For a nonempty report, include the merge-base SHA used for the comparison. An empty report may omit the merge base.
 2. After analysis, read the same pull again and construct a fresh observation. Pass that value as `current` immediately to `publish_report`. Both SHAs and the entire pull identity must match the admission. A failed GitHub read leaves the attempt without the observation it needs to publish.
