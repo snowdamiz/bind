@@ -114,6 +114,7 @@ def verify(port, mail, sql, ch, base):
     status(post("not an object"), 400, "invalid_logs_query")
     for bad in (
         {"kind": "rows"}, {"from_ns": base + 1}, {"from_ns": str(base + 3)},
+        {"source": {"scope": "project"}, "time": {"range": "1h"}},
         {"from_ns": "-9223372036854775808", "until_ns": "9223372036854775807"},
         {"until_ns": str(base + 2 + 30 * 86_400 * 10**9)}, {"limit": 201}, {"limit": 0}, {"limit": 1.5},
         {"page_after": {"ts_ns": str(base + 3), "rec_seq": U64_MAX}},
@@ -144,6 +145,20 @@ def verify(port, mail, sql, ch, base):
     assert [row["rec_seq"] for row in second["rows"]] == [U64_BEFORE_MAX, "2"], second
     assert second["rows"][-1]["ts_ns"] == query["from_ns"] and second["next_cursor"] is None
     assert status(post(path=route(EMPTY)), 200)[1] == {"rows": [], "next_cursor": None}
+
+    iso_second = datetime.fromtimestamp(base // 10**9, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    ir = {"kind": "logs", "source": {"scope": "project"},
+          "time": {"from": iso_second + ".000000001Z", "until": iso_second + ".000000003Z"}}
+    assert status(post(ir | {"limit": 1}), 200)[1] == first
+    assert status(post(ir | {"time": {"from_ns": query["from_ns"], "until_ns": query["until_ns"]},
+                            "limit": 1}), 200)[1] == first
+    relative = ir | {"time": {"range": "1h"}, "filters": [{"field": "severity", "op": "eq", "value": 9}]}
+    assert [row["body"] for row in status(post(relative), 200)[1]["rows"]] == ["first"]
+    status(post(ir | {"source": {"event": "evt_not_a_log_scope"}}), 400, "invalid_logs_query")
+    status(post(ir | {"time": {"range": "31d"}}), 400, "invalid_logs_query")
+    status(post(ir | {"page_after": first["next_cursor"]}), 400, "invalid_logs_query")
+    status(post(ir | {"time": {"range": "1h", "interval": "auto"}}), 400, "invalid_logs_query")
+    print("PASS persisted logs query IR uses the same authorized, exact half-open time bounds")
 
     filters = [{"field": "env", "op": "eq", "value": LITERAL},
                {"field": "service", "op": "contains", "value": "pi"},

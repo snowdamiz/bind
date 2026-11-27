@@ -1,12 +1,6 @@
 from Logs import LogComparison, LogCursor, LogDimension, LogFilter, LogsQuery
-
-fn decimal_int(value :: Json) -> Int!String do
-  let text = Json.as_string(value)?
-  case String.to_int(text) do
-    Some(number) when "#{number}" == text -> Ok(number)
-    _ -> Err("Expected a signed 64-bit decimal string.")
-  end
-end
+from QueryRelation import QueryWindow
+from QueryTime import decode_query_time, decode_timestamp_ns
 
 fn decimal_u64(value :: Json) -> U64!String do
   let text = Json.as_string(value)?
@@ -111,9 +105,42 @@ fn decode_cursor(body :: Json) -> Option<LogCursor>!String do
         return Ok(None)
       end
       Ok(Some(LogCursor {
-        ts_ns: decimal_int(Json.object_get(cursor, "ts_ns")?)?,
+        ts_ns: decode_timestamp_ns(Json.object_get(cursor, "ts_ns")?)?,
         rec_seq: decimal_u64(Json.object_get(cursor, "rec_seq")?)?
       }))
+  end
+end
+
+fn has_any_key(value :: Json, keys :: List<String>) -> Bool do
+  List.any(keys,
+    fn key -> case Json.object_get(value, key) do
+      Ok(_) -> true
+      Err(_) -> false
+    end end)
+end
+
+fn decode_window(body :: Json, history :: Bool) -> QueryWindow!String do
+  case Json.object_get(body, "time") do
+    Err(_) ->
+      Ok(QueryWindow {
+        from_ns: decode_timestamp_ns(Json.object_get(body, "from_ns")?)?,
+        until_ns: decode_timestamp_ns(Json.object_get(body, "until_ns")?)?
+      })
+    Ok(time) ->
+      if !history || has_any_key(body, ["from_ns", "until_ns", "page_after"]) do
+        return Err("Use resolved nanosecond bounds for a subscription or page cursor.")
+      end
+      let source = Json.object_get(body, "source")?
+      if Json.as_string(Json.object_get(source, "scope")?)? != "project"
+        || has_any_key(source, ["event", "events"]) do
+        return Err("Use project scope for a logs query.")
+      end
+      if has_any_key(time, ["interval", "compare"]) do
+        return Err("Logs time ranges do not accept grouping or comparison.")
+      end
+      let now_ns = DateTime.to_unix_ms(DateTime.utc_now()) * 1_000_000
+      let decoded = decode_query_time(time, now_ns)?
+      Ok(decoded.window)
   end
 end
 
@@ -121,11 +148,13 @@ fn decode_query(body :: Json, history :: Bool) -> LogsQuery!String do
   if Json.as_string(Json.object_get(body, "kind")?)? != "logs" do
     return Err("Use kind logs.")
   end
-  let from_ns = decimal_int(Json.object_get(body, "from_ns")?)?
-  let until_ns = decimal_int(Json.object_get(body, "until_ns")?)?
+  let window = decode_window(body, history)?
+  let from_ns = window.from_ns
+  let until_ns = window.until_ns
   let max_span = 2_592_000_000_000_000
-  if history && (from_ns >= until_ns
-    || (from_ns <= 9_223_372_036_854_775_807 - max_span && until_ns > from_ns + max_span)) do
+  if history
+    && (from_ns >= until_ns
+      || (from_ns <= 9_223_372_036_854_775_807 - max_span && until_ns > from_ns + max_span)) do
     return Err("Use a nonempty time range of at most 30 days.")
   end
   let text = case Json.object_get(body, "text") do
