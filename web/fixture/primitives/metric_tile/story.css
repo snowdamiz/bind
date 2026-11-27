@@ -1,0 +1,3 @@
+#fixture { padding: var(--space-6); max-width: 960px; }
+#fixture h1 { font-size: var(--text-xl); margin: 0 0 var(--space-5); }
+.examples { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: var(--space-4); }
