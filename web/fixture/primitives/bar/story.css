@@ -1,0 +1,7 @@
+main {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 640px;
+  padding: var(--space-6);
+  margin: 0 auto;
+}
