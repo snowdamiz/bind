@@ -1,20 +1,11 @@
 from Catalog.QueryCatalog import read_query_catalog, relation_fields
-from DeletionJournal import DeletionDecision
-from EventVisibility import EventDeletions, read_event_visibility
+from DeletionJournal import read_project_deletions
+from EventVisibility import read_event_visibility
 from Ir.Series.SeriesIr import SeriesIr, measure_names, resolve_series_ir
 from Kinds.Series.Series import SeriesInterval, compile_series
 from QueryExecution import QueryExecutor, QueryScope, ScopedQuery, execute, query_bucket
 from QueryRelation import QueryWindow, RelationSource, ScopedRelation
 from QueryTime import QueryTime
-
-# Return the current committed project epoch and resolved record exclusions
-# together. Missing or incomplete journal state must return Err.
-pub type ReadDeletions = Fun(PoolHandle, String, Int) -> Result<DeletionDecision, String>
-
-pub struct DashboardQueryBackend do
-  executor :: QueryExecutor
-  read_deletions :: ReadDeletions
-end
 
 pub type DashboardQueryError do
   InvalidQuery(String)
@@ -67,22 +58,7 @@ fn registry_version(pool :: PoolHandle, org_id :: String, project_id :: Int) -> 
     end)
 end
 
-fn deletion_decision(backend :: DashboardQueryBackend,
-  pool :: PoolHandle,
-  org_id :: String,
-  project_id :: Int) -> Result<DeletionDecision, DashboardQueryError> do
-  let decision = unavailable(backend.read_deletions(pool, org_id, project_id))?
-  if decision.journal.project_id != project_id || decision.epoch < 0 do
-    return Err(DashboardQueryError.QueryUnavailable)
-  end
-  case decision.journal.deletions do
-    EventDeletions.ExcludeRecords(records) when List.length(records) > 1024 ->
-      Err(DashboardQueryError.QueryUnavailable)
-    _ -> Ok(decision)
-  end
-end
-
-pub fn run_series(backend :: DashboardQueryBackend,
+pub fn run_series(executor :: QueryExecutor,
   pool :: PoolHandle,
   org_id :: String,
   project_id :: Int,
@@ -98,7 +74,7 @@ pub fn run_series(backend :: DashboardQueryBackend,
     let visibility = unavailable(read_event_visibility(pool, org_id, project_id))?
     RelationSource.EventRows(visibility, catalog.event_ids)
   end
-  let deletion = deletion_decision(backend, pool, org_id, project_id)?
+  let deletion = unavailable(read_project_deletions(pool, org_id, project_id))?
   let time :: QueryTime = ir.timing
   let query = invalid(resolve_series_ir(ir, fields, time))?
   let initial = invalid(compile_series(project_id, source, deletion.journal, fields, query))?
@@ -134,7 +110,7 @@ pub fn run_series(backend :: DashboardQueryBackend,
     registry_snapshot: version,
     deletion_epoch: deletion.epoch
   }
-  let result = unavailable(execute(backend.executor,
+  let result = unavailable(execute(executor,
     scope,
     ScopedQuery { statement: statement, from_ns: oldest, bucket: Some(bucket) }))?
   let data = unavailable(Json.parse(result.body))?
@@ -150,7 +126,7 @@ pub fn run_series(backend :: DashboardQueryBackend,
   let encoded_sample = "[" <> String.join(List.map(sample, Json.encode), ",") <> "]"
   let sample_json = unavailable(Json.parse(encoded_sample))?
   let latest_version = unavailable(registry_version(pool, org_id, project_id))?
-  let latest_deletion = deletion_decision(backend, pool, org_id, project_id)?
+  let latest_deletion = unavailable(read_project_deletions(pool, org_id, project_id))?
   if latest_version != version || latest_deletion.epoch != deletion.epoch do
     return Err(DashboardQueryError.QueryUnavailable)
   end

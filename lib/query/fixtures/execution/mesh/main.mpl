@@ -174,7 +174,7 @@ end
 fn concurrency_case(hot_ns :: Int) -> Unit!String do
   let hot = ClickHouseLogReader { endpoint: Env.get("FIXTURE_HOLD_ENDPOINT", ""),
     user: "fixture_dash", password: "" }
-  let executor = start_query_executor(hot, %{hot | user: "fixture_dash_long"})?
+  let executor = start_query_executor(hot, Some(%{hot | user: "fixture_dash_long"}))?
   let project = scope(101)
   let other = scope(202)
   let request = statement(101, hot_ns, hot_ns + 1_000_000_000, [], "api", None, "hold")?
@@ -215,7 +215,7 @@ fn main_result() -> Unit!String do
   let endpoint = Env.get("FIXTURE_CLICKHOUSE", "")
   let hot = ClickHouseLogReader { endpoint: endpoint, user: "fixture_dash", password: "" }
   let cold = %{hot | user: "fixture_dash_long"}
-  let executor = start_query_executor(hot, cold)?
+  let executor = start_query_executor(hot, Some(cold))?
   let cold_ns = Env.get_int("FIXTURE_COLD_NS", 0)
   cache_cases(executor, hot_ns)?
   boundary_case(executor, hot_ns)?

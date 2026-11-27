@@ -30,7 +30,7 @@ end
 pub struct QueryExecutor do
   coordinator :: Pid
   hot_reader :: ClickHouseLogReader
-  cold_reader :: ClickHouseLogReader
+  cold_reader :: Option<ClickHouseLogReader>
 end
 
 struct CacheKey do
@@ -153,14 +153,21 @@ end
 
 ## Use one executor per ClickHouse cluster. Pass the dashboard short- and
 ## long-range logins whose settings profiles enforce scan and memory limits.
+## Long-range queries require their own login.
 pub fn start_query_executor(hot_reader :: ClickHouseLogReader,
-  cold_reader :: ClickHouseLogReader) -> QueryExecutor!String do
-  if List.any([hot_reader, cold_reader], fn reader -> reader.endpoint == ""
+  cold_reader :: Option<ClickHouseLogReader>) -> QueryExecutor!String do
+  let readers = case cold_reader do
+    Some(reader) when reader.user == hot_reader.user ->
+      return Err("queries require separate dashboard short- and long-range logins")
+    Some(reader) -> [hot_reader, reader]
+    None -> [hot_reader]
+  end
+  if List.any(readers, fn reader -> reader.endpoint == ""
     || String.contains(reader.endpoint, "?") || String.contains(reader.endpoint, "#") end) do
     return Err("ClickHouse endpoints must have no query string or fragment")
   end
-  if hot_reader.user == "" || cold_reader.user == "" || hot_reader.user == cold_reader.user do
-    return Err("queries require separate dashboard short- and long-range logins")
+  if List.any(readers, fn reader -> reader.user == "" end) do
+    return Err("queries require a valid dashboard reader login")
   end
   Ok(QueryExecutor {
     coordinator: QueryCoordinator.start(),
@@ -332,7 +339,8 @@ pub fn execute(executor :: QueryExecutor, scope :: QueryScope, query :: ScopedQu
   let bindings = checked_parameters(query.statement)?
   let key = query_key(scope, query, bindings, now_ms, start_ns)?
   let (reader, timeout_ms) = if query.from_ns / 1_000_000 < now_ms - 5_184_000_000 do
-    (executor.cold_reader, 12_000)
+    let cold = Option.ok_or(executor.cold_reader, "long-range dashboard reader is unavailable")?
+    (cold, 12_000)
   else
     (executor.hot_reader, 5_000)
   end

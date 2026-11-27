@@ -3,7 +3,6 @@ from AuthGithub import register_github_auth
 from AuthSession import register_session_auth
 from BrowserHttp import browser_response, browser_error
 from Dashboard.ReadRoute import register_dashboard_read_routes
-from DashboardQuery.Execution import DashboardQueryBackend
 from DashboardQuery.Route import register_dashboard_query_route
 from GithubProvider import GithubOAuth
 from Health import serve_health
@@ -14,6 +13,7 @@ from LogsRoute import logs_reader_from_environment, register_logs_route
 from MagicLink import MagicLinkConfig
 from Postmark import Postmark
 from ProjectsRoutes import ProjectRoutesConfig, register_project_routes
+from QueryExecution import QueryExecutor, start_query_executor
 from RegistryRoute import register_registry_routes
 from Session import matches_app_origin
 
@@ -147,10 +147,43 @@ fn register_install(router :: Router,
   Ok(register_install_status(router, config.pool, config.app_origin, ingest))
 end
 
+fn dashboard_executor(logs :: Option<ClickHouseLogReader>) -> Option<QueryExecutor> do
+  let hot = case logs do
+    Some(reader) -> reader
+    None -> return None
+  end
+  let directory = Env.get("CREDENTIALS_DIRECTORY", "")
+  let default_file = if directory == "" do
+    ""
+  else
+    "#{directory}/clickhouse_dash_long_password"
+  end
+  let file = Env.get("BIND_DASH_LONG_CLICKHOUSE_PASSWORD_FILE", default_file)
+  let cold = if file == "" do
+    None
+  else
+    case File.read(file) do
+      Ok(contents) ->
+        let password = String.trim(contents)
+        if password == "" do
+          None
+        else
+          Some(%{hot | user: "bind_dash_long", password: password})
+        end
+      Err(_) -> None
+    end
+  end
+  case start_query_executor(hot, cold) do
+    Ok(executor) -> Some(executor)
+    Err(_) ->
+      io_eprintln("api dashboard query: executor configuration is invalid")
+      None
+  end
+end
+
 fn serve_api(config :: MagicLinkConfig,
   github :: Option<GithubOAuth>,
   logs :: Option<ClickHouseLogReader>,
-  dashboard_query :: Option<DashboardQueryBackend>,
   port :: Int,
   public_daily_byte_cap :: Int) -> Result<Unit, String> do
   Process.install_shutdown_signals()
@@ -164,6 +197,7 @@ fn serve_api(config :: MagicLinkConfig,
     let reader = Option.ok_or(logs, "BIND_LOGS_WS_PORT requires a ClickHouse logs reader")?
     start_logs_live(config.pool, config.app_origin, reader, ws_port)?
   end
+  let dashboard_query = dashboard_executor(logs)
   let router = HTTP.router()
     |> HTTP.on_get("/healthz", health)
     |> register_browser_auth(config, github, public_daily_byte_cap)
@@ -191,9 +225,7 @@ fn github_config(app_origin :: String,
   Ok(Some(config))
 end
 
-fn run_auth(database_url :: String,
-  configure :: ConfigureGithub,
-  dashboard_query :: Option<DashboardQueryBackend>) -> Result<Unit, String> do
+fn run_auth(database_url :: String, configure :: ConfigureGithub) -> Result<Unit, String> do
   let port = Option.unwrap_or(String.to_int(Env.get("HTTP_PORT", "8082")), 0)
   if port < 1 || port > 65535 do
     return Err("HTTP_PORT must be an integer from 1 to 65535")
@@ -219,7 +251,7 @@ fn run_auth(database_url :: String,
     Err(_) -> return Err("auth database connection failed")
   end
   let result = case email_config(pool, app_origin) do
-    Ok(config) -> serve_api(config, github, logs, dashboard_query, port, public_daily_byte_cap)
+    Ok(config) -> serve_api(config, github, logs, port, public_daily_byte_cap)
     Err(error)
   end
   Pool.close(pool)
@@ -238,18 +270,12 @@ fn database_url() -> Result<String, String> do
   Ok(url)
 end
 
-pub fn run_with_dashboard_query(configure :: ConfigureGithub,
-  backend :: Option<DashboardQueryBackend>) -> Result<Unit, String> do
+pub fn run(configure :: ConfigureGithub) -> Result<Unit, String> do
   let url = database_url()?
   if url == "" do
     serve_health("api", 8082)
     Ok(())
   else
-    run_auth(url, configure, backend)
+    run_auth(url, configure)
   end
-end
-
-pub fn run(configure :: ConfigureGithub) -> Result<Unit, String> do
-  # T10.7 must supply the live deletion journal before the series route can read.
-  run_with_dashboard_query(configure, None)
 end

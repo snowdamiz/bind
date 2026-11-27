@@ -81,11 +81,24 @@ def seed_events(ch, ids, current, previous):
 
     rows = [row(1, 999), row(1, 999, parser_version=2, gen=published, i02=42), row(2, 15),
             row(3, 999), row(4, 999, parser_version=2, gen=pending, i02=999), row(5, 999, env="staging"),
-            row(6, 999, project_id=int(FOREIGN)), row(7, 10, at=previous, severity=9)]
+            row(6, 999, project_id=int(FOREIGN)), row(7, 10, at=previous, severity=9),
+            row(8, 77, at=current - timedelta(days=66))]
     ch.execute("INSERT INTO bind.events FORMAT JSONEachRow\n" + "\n".join(map(json.dumps, rows)), user="logs_seed")
 
 
-def verify(port, cookie, csrf, sql, ch, logs_base, current):
+def dashboard_selects(ch):
+    ch.execute("SYSTEM FLUSH LOGS")
+    return int(ch.execute("SELECT count() FROM system.query_log WHERE type = 'QueryFinish' "
+                          "AND query_kind = 'Select' AND initial_user IN ('bind_dash', 'bind_dash_long')"))
+
+
+def order_query(start, end):
+    return {"kind": "series", "source": {"event": EVENT},
+            "time": {"from": start.isoformat(), "until": end.isoformat(), "interval": "1h"},
+            "measures": [{"name": "orders", "agg": "count"}]}
+
+
+def verify(port, cookie, csrf, sql, ch, logs_base, current, cold_query):
     path = f"/v1/projects/{PROJECT}/dashboard/query"
     fixture = ROOT / "lib/query/schema/fixtures/valid/query-section7-series.json"
     query = json.loads(fixture.read_text())
@@ -94,11 +107,9 @@ def verify(port, cookie, csrf, sql, ch, logs_base, current):
         return call(port, "POST", route, body, **({"cookie": cookie, "csrf": csrf} | options))
 
     def select_count():
-        ch.execute("SYSTEM FLUSH LOGS")
-        return int(ch.execute("SELECT count() FROM system.query_log WHERE type = 'QueryFinish' "
-                              "AND query_kind = 'Select' AND initial_user IN ('bind_dash', 'bind_dash_long')"))
+        return dashboard_selects(ch)
 
-    assert select_count() == 0
+    baseline = select_count()
     status(post(cookie=None), 401, "unauthenticated")
     status(post(csrf="incorrect"), 403, "csrf_mismatch")
     status(post(origin="https://other.bind.example"), 403, "origin_mismatch")
@@ -122,7 +133,7 @@ def verify(port, cookie, csrf, sql, ch, logs_base, current):
             status(post(bad), 400, "invalid_dashboard_query")
         except (OSError, AssertionError) as error:
             raise AssertionError(f"unexpected response for {bad}") from error
-    assert select_count() == 0
+    assert select_count() == baseline
     print("PASS session, origin, CSRF, membership, foreign/retired and malformed IR rejected before ClickHouse")
 
     headers, first = status(post(route=path + f"?SQL_bind_project={FOREIGN}&readonly=0"), 200)
@@ -137,8 +148,16 @@ def verify(port, cookie, csrf, sql, ch, logs_base, current):
     _, cached = status(post(), 200)
     assert cached["cache_hit"] and cached["age_ms"] > first["age_ms"], cached
     assert cached["sample"] == first["sample"] and cached["queried_at_ms"] == first["queried_at_ms"], cached
-    assert cached["expires_at_ms"] > cached["queried_at_ms"] and select_count() == 1
+    assert cached["expires_at_ms"] > cached["queried_at_ms"] and select_count() == baseline + 1
     print("PASS section 7 count, sum, formula, previous-period compare, both visibility predicates and cached sample/freshness")
+
+    _, cold = status(post(cold_query), 200)
+    assert [int(row["m0"]) for row in cold["rows"] if row["m0"]] == [1], cold
+    assert select_count() == baseline + 2
+    assert ch.execute("SELECT initial_user FROM system.query_log WHERE type = 'QueryFinish' "
+                      "AND query_kind = 'Select' AND initial_user IN ('bind_dash', 'bind_dash_long') "
+                      "ORDER BY event_time_microseconds DESC LIMIT 1") == "bind_dash_long"
+    print("PASS a cold-only event is returned by the long-range reader")
 
     typed = deepcopy(query)
     typed["time"] = {"from": (current - timedelta(minutes=1)).isoformat(),
@@ -202,9 +221,8 @@ def main():
     meshc = os.environ.get("MESHC", "meshc")
     with TemporaryDirectory(prefix="bind-dashboard-query-") as temp:
         work = Path(temp)
-        fixture, stock = work / "fixture", work / "stock"
-        for project, binary in ((HERE / "mesh", fixture), (ROOT / "services/api", stock)):
-            subprocess.run([meshc, "build", project, "-o", binary], check=True, timeout=150)
+        api = work / "api"
+        subprocess.run([meshc, "build", ROOT / "services/api", "-o", api], check=True, timeout=150)
         with database(work) as (url, sql), mock_email() as mail, native_clickhouse(work) as ch:
             print(f"PostgreSQL {sql('-c', 'SHOW server_version')} / ClickHouse {ch.execute('SELECT version()')}")
             provision(sql)
@@ -217,7 +235,6 @@ def main():
                        "DEFAULT ROLE bind_dash_long_range_role SETTINGS log_query_settings = 1")
             seed_events(ch, ids, current, previous)
             (work / "email_api_key").write_text("fixture-server-token\n")
-            (work / "clickhouse_password").write_text(hot + "\n")
             mail.release.set()
             env = {key: value for key, value in os.environ.items() if not key.startswith("BIND_")}
             env.update({
@@ -226,18 +243,25 @@ def main():
                 "BIND_AUTH_SUPPORT_EMAIL": "support@bind.example", "BIND_AUTH_CLIENT_IP_HEADER": CLIENT_HEADER,
                 "BIND_AUTH_POSTMARK_ENDPOINT": f"http://127.0.0.1:{mail.server_port}/email", "BIND_APP_ORIGIN": ORIGIN,
                 "BIND_PUBLIC_DAILY_BYTE_CAP": "1048576", "BIND_CLICKHOUSE_URL": ch.url,
-                "FIXTURE_HOT_PASSWORD": hot, "FIXTURE_COLD_PASSWORD": cold,
             })
             port = open_port()
-            with api_process(stock, env, port):
+            recent = order_query(current - timedelta(hours=1), current + timedelta(hours=1))
+            historical = order_query(current - timedelta(days=67), current - timedelta(days=65))
+            route = f"/v1/projects/{PROJECT}/dashboard/query"
+            with api_process(api, env, port):
                 cookie, csrf = login(port, mail)
-                status(call(port, "POST", f"/v1/projects/{PROJECT}/dashboard/query",
-                            {"kind": "series", "source": {"event": EVENT}, "time": {"range": "30d"},
-                             "measures": [{"name": "orders", "agg": "count"}]}, cookie=cookie, csrf=csrf),
-                       503, "dashboard_query_unavailable")
-            print("PASS stock API fails closed with no production deletion adapter")
-            with api_process(fixture, env, port):
-                verify(port, cookie, csrf, sql, ch, logs_base, current)
+                status(call(port, "POST", route, recent, cookie=cookie, csrf=csrf), 503, "dashboard_query_unavailable")
+                assert dashboard_selects(ch) == 0
+            (work / "clickhouse_password").write_text(hot + "\n")
+            with api_process(api, env, port):
+                status(call(port, "POST", route, historical, cookie=cookie, csrf=csrf), 503, "dashboard_query_unavailable")
+                assert dashboard_selects(ch) == 0
+                _, hot_result = status(call(port, "POST", route, recent, cookie=cookie, csrf=csrf), 200)
+                assert sum(int(row["m0"]) for row in hot_result["rows"]) == 3, hot_result
+            print("PASS absent reader credentials fail closed and a short-range credential serves recent data")
+            (work / "clickhouse_dash_long_password").write_text(cold + "\n")
+            with api_process(api, env, port):
+                verify(port, cookie, csrf, sql, ch, logs_base, current, historical)
 
 
 if __name__ == "__main__":

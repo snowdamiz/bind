@@ -1,7 +1,8 @@
 from BrowserHttp import browser_error, browser_post_rejection, browser_response
-from DashboardQuery.Execution import DashboardQueryBackend, DashboardQueryError, run_series
+from DashboardQuery.Execution import DashboardQueryError, run_series
 from Ir.Series.SeriesIr import decode_series_ir
-from LogsAccess import logs_project_id, visible_project
+from LogsAccess import logs_project_id, visible_project_scope
+from QueryExecution import QueryExecutor
 from Session import allow_session_mutation, authenticate_session, read_session_cookie
 
 fn authorize(pool :: PoolHandle,
@@ -20,13 +21,8 @@ fn authorize(pool :: PoolHandle,
         Request.header(request, "X-CSRF-Token")) do
         return Err("csrf_mismatch")
       end
-      let project = visible_project(conn, session, requested)?
-      # visible_project leaves the organization of the verified membership set.
-      let org = Pg.query(conn, "SELECT current_setting('bind.org_id') AS org_id", [])?
-      case org do
-        [row] -> Ok((Map.get(row, "org_id"), project))
-        _ -> Err("dashboard_project_scope_unavailable")
-      end
+      let project = visible_project_scope(conn, session, requested)?
+      Ok((project.org_id, project.id))
     end)
 end
 
@@ -75,7 +71,7 @@ end
 fn respond(request :: Request,
   pool :: PoolHandle,
   origin :: String,
-  backend :: Option<DashboardQueryBackend>) -> Response do
+  executor :: Option<QueryExecutor>) -> Response do
   case browser_post_rejection(request, origin) do
     Some(rejection) -> return rejection
     None -> ()
@@ -105,7 +101,7 @@ fn respond(request :: Request,
     Ok(ir) -> ir
     Err(error) -> return invalid(request, origin, error)
   end
-  let engine = case backend do
+  let engine = case executor do
     Some(engine) -> engine
     None -> return unavailable(request, origin)
   end
@@ -119,8 +115,8 @@ end
 pub fn register_dashboard_query_route(router :: Router,
   pool :: PoolHandle,
   origin :: String,
-  backend :: Option<DashboardQueryBackend>) -> Router do
+  executor :: Option<QueryExecutor>) -> Router do
   HTTP.on_post(router,
     "/v1/projects/:project_id/dashboard/query",
-    fn(request :: Request) do respond(request, pool, origin, backend) end)
+    fn(request :: Request) do respond(request, pool, origin, executor) end)
 end
