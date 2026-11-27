@@ -340,7 +340,9 @@ def verify(work, executable, server, sql, url, ch, cutoff):
 
 
 def verify_log_projection(project, run, sql, ch):
-    expiry_s = int(ch.execute("SELECT toUnixTimestamp(now('UTC')) + 8"))
+    ch_now = int(ch.execute("SELECT toUnixTimestamp(now('UTC'))"))
+    pg_now = int(sql("-c", "SELECT floor(extract(epoch FROM clock_timestamp()))::bigint"))
+    expiry_s = max(ch_now, pg_now) + 25
     second = datetime.fromtimestamp(expiry_s - 86_400, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     row_ns = (expiry_s - 86_400) * 10**9 + 987_654_321
     row = dict(project_id=int(PROJECT), rec_seq=99001, retention_days=1, service="lease_fixture",
@@ -354,7 +356,7 @@ def verify_log_projection(project, run, sql, ch):
         def answer(request):
             exchange, = messages(request, "tool")
             data = json.loads(exchange["content"])["data"]
-            assert data["rows"] == expected_rows, data
+            assert data.get("rows") == expected_rows, data
             assert set(data) == {"rows", "row_count", "truncated"} | (
                 {"count_scanned"} if expected_count is not None else set()), data
             assert data.get("count_scanned") == expected_count, data

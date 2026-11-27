@@ -12,7 +12,6 @@ import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-import time
 
 HERE = Path(__file__).resolve().parent
 DASHBOARD = HERE.parent.parent
@@ -80,7 +79,9 @@ class Gate:
             "DB": db.url("bind_worker", "bind_test"),
             "CLICKHOUSE": endpoint,
         }
-        self.change_ns = str(time.time_ns() - 1_810_000_000_000)
+        self.change_ns = db.query("""
+            SELECT (extract(epoch FROM clock_timestamp() - interval '35 minutes') * 1000000000)::bigint
+        """)
 
     def command(self, name, project=3, number=33, *, expect_error=False, **override):
         env = self.env | dict(COMMAND=name, PROJECT=str(project), RUN=run_id(number),
@@ -332,7 +333,10 @@ def verify_automatic_wake(gate, work, running_worker, wait_for):
     timer_unit = first.prepare(66, [(timer, 1, 1)])
     first.finish(timer_unit)
     for project in (fast, timer, failing):
-        gate.gate.event(project, 800 + project, time.time_ns() - 120_000_000_000)
+        observed_ns = int(db.query("""
+            SELECT (extract(epoch FROM clock_timestamp() - interval '2 minutes') * 1000000000)::bigint
+        """))
+        gate.gate.event(project, 800 + project, observed_ns)
 
     def receipt(project):
         value = db.query(f"""
