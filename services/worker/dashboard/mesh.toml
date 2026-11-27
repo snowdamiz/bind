@@ -1,0 +1,6 @@
+[package]
+name = "bind-dashboard-worker"
+version = "0.1.0"
+
+[dependencies]
+bind-query = { path = "../../../lib/query" }

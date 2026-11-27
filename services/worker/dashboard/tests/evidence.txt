@@ -1,0 +1,11 @@
+T6.1 worker and PostgreSQL publication
+Run services/worker/dashboard/tests/verify.py with MESHC, MESH_RT_LIB_PATH, and CLICKHOUSE_BIN.
+PostgreSQL 17.11 (Homebrew) and native ClickHouse 26.12.1.691 with the repository migrations.
+The shared 26.3.72.6 binary disappeared before the integration run. The test reused an existing native binary.
+
+PASS 35 live fields, a field with no parser binding, historical slots, an empty event, and exact wide integer extrema.
+PASS One aggregate and one events scan per event on the restricted ClickHouse login.
+PASS Duplicate retries, HTTP failure, and a malformed final field leave the previous publication intact.
+PASS Concurrent cutoff, privacy, visibility, and deletion epoch changes fence delayed results.
+PASS Private values are excluded, reclassification purges old top values, and the worker cannot read raw tables.
+PASS Missing authority, tenant mismatch, and project deletion are denied. Project cascade and migration down/up passed.
