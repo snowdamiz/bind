@@ -10,8 +10,8 @@ Every client command is a JSON object in a text message of at most 65,536 bytes.
 | --- | --- | --- |
 | `ask` | `request_id`, `text` | Use a null `thread_id` to create a thread. Use an existing ID to append. Text must be nonblank, free of NUL, and at most 6,000 UTF-8 bytes. |
 | `resume` | `after_seq` | Replay up to 32 frames after this sequence. Use 0 to reload from the beginning. |
-| `confirm` | `action_id` | Returns `no_pending_action` for a visible thread in T7.1. |
-| `cancel` | `turn_id` | Returns `no_active_turn` for a visible thread in T7.1. |
+| `confirm` | `action_id` | Applies a pending change through the scoped confirmation adapter and returns its receipt. |
+| `cancel` | `turn_id` | Returns `no_active_turn` for a visible thread. |
 
 An ask commits the thread and question before the server sends a `status` frame with `status: "stored"` and the question text, followed by a `done` frame with `outcome: "stored"`. Both carry `thread_id`, `request_id`, and the original thread-local sequence. The same request ID and text return the same message on retry. A different text for the same request ID returns `request_conflict`. When the first reply is lost, retry with the original request ID and a null thread ID.
 
@@ -19,7 +19,7 @@ Each replay returns stored thread frames and ends with a `status: "replayed"` co
 
 Server frames echo the current command sequence in `reply_to`. Errors and replay controls use `seq: 0` and do not advance the replay cursor. Parse failures use `reply_to: 0`. An absent or out-of-scope thread returns `thread_not_found`. Revoked membership or session access, a project tombstone, or a pending deletion decision closes the socket with code 1008 on a valid command.
 
-`Chat.Route.load_chat_context` returns the most recent contiguous suffix of up to 24 messages and 6,000 UTF-8 bytes in chronological order. The byte limit is a conservative proxy for the recent-turn token budget. The thread accepts up to 600,000 bytes of question text. The listener currently accepts receipt-only asks and replays any persisted answers using the durable frame sequence. Model turn execution remains unconfigured. [Frame store](../../../docs/gates/chat-frames.md)
+`Chat.Route.load_chat_context` returns the most recent contiguous suffix of up to 24 messages and 6,000 UTF-8 bytes in chronological order. The byte limit is a conservative proxy for the recent-turn token budget. The thread accepts up to 600,000 bytes of question text. The listener defaults to receipt-only asks and always replays committed answers using the durable frame sequence. The native model turn is a separate server opt-in. [Frame store](../../../docs/gates/chat-frames.md) · [Execution configuration](../../../docs/gates/chat-listener-execution.md)
 
 ## Server registration
 
