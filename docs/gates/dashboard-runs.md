@@ -16,6 +16,10 @@ The [DashboardRuns package](../../services/worker/dashboard/runs/dashboard_runs.
 
 Postgres admits up to four automatic runs per rolling 24 hours and six manual runs per rolling hour. It counts admissions, including runs that later fail. Admission records the policy and publication rechecks it before effects. `set_dashboard_autoplay` uses the API pool and takes the organization ID, project ID, authenticated owner or admin UUID, and mode. The default is `Automatic`. `SuggestOnly` and manual requests yield suggestions. `Off` denies automatic admission and stops active automatic work on its next authority check. A policy change after admission prevents automatic apply even if the setting returns to `Automatic`.
 
+The browser can submit a manual request with its session and a stable request
+UUID. The receipt tracks admission, worker handoff, and the published offer
+count. [Browser wire and gate](dashboard-user-request.md)
+
 ## Project settings
 
 Open **Settings** in the project to read or change dashboard agent autonomy. The project API reads and updates `/v1/projects/:project_id/settings/dashboard-autonomy`. The GET response includes the mode, a decimal-string `version`, and `can_edit`. Owners and admins can POST a mode and the read `expected_version` with their current CSRF token. A stale version returns `409`. Saving the current mode leaves the version and audit log unchanged. Every actual change advances the policy version and appends `dashboard.autonomy.update` in the same transaction.

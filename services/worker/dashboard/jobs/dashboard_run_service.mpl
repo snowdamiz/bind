@@ -1,7 +1,7 @@
 from DashboardRunAuthority import load_dashboard_job_authority
 from DashboardRunJobs import (
   FirstDashboardWake, dashboard_job_runner_config, handle_dashboard_job, poll_first_dashboard_job,
-  read_dashboard_job_placements
+  poll_user_request_dashboard_job, read_dashboard_job_placements
 )
 
 struct WakeState do
@@ -40,16 +40,22 @@ fn wake_project(pool :: PoolHandle, placements :: Map<Int, String>, project :: I
   end
 end
 
-fn poll_first_events(pool :: PoolHandle, path :: String, states :: Map<String, WakeState>) do
+fn poll_dashboard_wakes(pool :: PoolHandle, path :: String, states :: Map<String, WakeState>) do
   if Process.shutdown_requested() do return () end
   let current = case read_dashboard_job_placements(path) do
     Err(_) ->
-      IO.eprintln("worker: dashboard first-events placements unavailable")
+      IO.eprintln("worker: dashboard Jobs placements unavailable")
       states
     Ok(placements) ->
       let updated = for (project, org) in Map.to_list(placements) do
         let key = "#{org}:#{project}"
         let prior = if Map.has_key(states, key) do Map.get(states, key) else initial_wake() end
+        if !Process.shutdown_requested() do
+          case poll_user_request_dashboard_job(pool, placements, project, org) do
+            Err(_) -> IO.eprintln("worker: dashboard user request handoff failed for project #{project}")
+            Ok(_) -> ()
+          end
+        end
         (key, wake_project(pool, placements, project, org, prior))
       end
       Map.from_list(updated)
@@ -58,7 +64,7 @@ fn poll_first_events(pool :: PoolHandle, path :: String, states :: Map<String, W
   while !Process.shutdown_requested() && Monotonic.now_nanos() < next_pass do
     Timer.sleep(100)
   end
-  poll_first_events(pool, path, current)
+  poll_dashboard_wakes(pool, path, current)
 end
 
 pub fn start_dashboard_run_service() -> (List<(PoolHandle, Int)>, Option<Pid<Unit>>)!String do
@@ -74,7 +80,7 @@ pub fn start_dashboard_run_service() -> (List<(PoolHandle, Int)>, Option<Pid<Uni
     end)
   case runner do
     Ok(runner) ->
-      let poller = Job.async(fn -> poll_first_events(pool, path, Map.new()) end)
+      let poller = Job.async(fn -> poll_dashboard_wakes(pool, path, Map.new()) end)
       Ok(([(pool, runner)], Some(poller)))
     Err(error) ->
       Pool.close(pool)
