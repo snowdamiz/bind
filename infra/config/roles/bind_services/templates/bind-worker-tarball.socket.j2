@@ -1,0 +1,15 @@
+[Unit]
+Description=Bind trusted worker tarball handoff socket
+
+[Socket]
+ListenStream=/run/bind-worker-tarball.sock
+Accept=yes
+SocketUser=bind-worker
+SocketGroup=bind-worker
+SocketMode=0600
+RemoveOnStop=yes
+MaxConnections=2
+Backlog=8
+
+[Install]
+WantedBy=sockets.target

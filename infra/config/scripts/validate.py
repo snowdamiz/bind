@@ -361,6 +361,13 @@ def validate_systemd_unit(name: str, rendered: str) -> None:
     if name.endswith(".timer.j2"):
         assert "Timer" in parser
         return
+    if name == "bind-worker-tarball.socket.j2":
+        sock = parser["Socket"]
+        assert sock.get("ListenStream") == "/run/bind-worker-tarball.sock"
+        assert sock.get("Accept") == "yes"
+        assert sock.get("SocketUser") == "bind-worker"
+        assert sock.get("SocketMode") == "0600"
+        return
 
     assert "Service" in parser
     svc = parser["Service"]
@@ -370,7 +377,20 @@ def validate_systemd_unit(name: str, rendered: str) -> None:
             key, _, val = line[len("Environment=") :].partition("=")
             env_vars[key] = val
 
-    if name.startswith("bind-") and name.endswith(".service.j2") and "coredump" not in name:
+    if name == "bind-worker-tarball@.service.j2":
+        assert svc.get("User") == "bind-worker-sandbox"
+        assert svc.get("StandardInput") == "socket"
+        assert svc.get("StandardError") == "null"
+        assert svc.get("Restart") == "no"
+        assert svc.get("KillMode") == "control-group"
+        assert svc.get("NoNewPrivileges") == "yes"
+        assert svc.get("RuntimeMaxSec") == "145s"
+        assert svc.get("ExecStart", "").startswith("/usr/bin/env -i ")
+        assert svc.get("ExecStopPost", "").startswith("/usr/bin/env -i ")
+        assert {"/proc", "-/run/credentials"} <= set(svc.get("InaccessiblePaths", "").split())
+        assert "LoadCredential" not in rendered
+        assert "Environment" not in rendered
+    elif name.startswith("bind-") and name.endswith(".service.j2") and "coredump" not in name:
         assert svc.get("Restart") == "always", f"{name}: Restart must be always"
         assert "MemoryMax" in svc, f"{name}: MemoryMax must be set (section 15)"
         assert svc.get("NoNewPrivileges") == "yes"
@@ -548,7 +568,7 @@ def main() -> int:
                 elif role_name == "base" and tpl.name == "overrides.json.j2":
                     parsed = json.loads(rendered)
                     assert parsed["ingest_pause"] is False
-                elif tpl.name.endswith((".service.j2", ".timer.j2", ".mount.j2")):
+                elif tpl.name.endswith((".service.j2", ".socket.j2", ".timer.j2", ".mount.j2")):
                     validate_systemd_unit(tpl.name, rendered)
 
     print(
