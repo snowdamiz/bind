@@ -1,0 +1,19 @@
+WITH grouped AS (
+SELECT service AS key0, countState(service) AS s0
+FROM (SELECT ts, rec_seq, event_id, template_id, env, service, release, severity, body
+FROM bind.logs
+WHERE project_id = 1 AND rec_seq NOT IN (9)
+  AND ts >= fromUnixTimestamp64Nano({read_from:Int64}, 'UTC')
+  AND ts < fromUnixTimestamp64Nano({read_until:Int64}, 'UTC')) AS scoped
+WHERE template_id = {breakdown_where_0:UInt64}
+GROUP BY key0
+)
+SELECT false AS is_other, key0 AS d0, m0
+FROM (SELECT *, finalizeAggregation(s0) AS m0 FROM grouped)
+ORDER BY m0 DESC NULLS LAST, key0 ASC NULLS LAST
+LIMIT {breakdown_top:UInt64}
+-- parameters --
+param_read_from=1760000000000000001
+param_read_until=1760000005000000001
+param_breakdown_where_0=9223372036854775807
+param_breakdown_top=2
