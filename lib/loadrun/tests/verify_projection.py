@@ -107,7 +107,7 @@ def checked(result):
 
 
 def project(binary, directory, bundle, record, name, *, version=VERSION, pin=PIN, hash_keys=False,
-            error=None, loader_url=""):
+            error=None, loader_url="", release_authority=None):
     bundle_path = directory / "bundle.json"
     record_path = directory / "record.json"
     if bundle is not None:
@@ -116,7 +116,8 @@ def project(binary, directory, bundle, record, name, *, version=VERSION, pin=PIN
     prefix = directory / name
     result = run(binary, bundle_path, record_path, prefix, str(version), str(pin),
                  "hash-keys" if hash_keys else "default",
-                 env={**os.environ, "BIND_REGISTRY_TEST_LOADER_PG": loader_url})
+                 env={**os.environ, "BIND_REGISTRY_TEST_LOADER_PG": loader_url,
+                      "BIND_REGISTRY_TEST_RELEASE_AUTHORITY": compact(release_authority) if release_authority else ""})
     logs = prefix.with_suffix(".logs")
     events = prefix.with_suffix(".events")
     if error:

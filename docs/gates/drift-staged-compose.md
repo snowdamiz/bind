@@ -67,3 +67,24 @@ MESHC="$MESHC_BIN" python3 services/worker/drift/staged_specs/tests/verify.py
 ```
 
 A targeted run reused both fixtures with the combined publication executable. A real Git squash published the draft with the landed commit and line, replay returned the original receipt, and `bind_loader` read the snapshot. A wrong stage ID failed. An HTTP proxy returned the real successful ClickHouse response after changing the PostgreSQL service mapping. The final write transaction refused publication and left the registry unchanged. The landed JSON tests rejected `9223372036854775808` as the expectation for `9223372036854775809`, then published with the exact expectation and retained that token in the loader snapshot.
+
+## First record from the landed release
+
+```sh
+MESHC="$MESHC_BIN" python3 -B lib/registry/tests/verify_landed.py
+```
+
+The gate uses the local native codec built for the pinned toolchain. A fresh
+PostgreSQL 17.11 project stages the exact source indexed at the topic head.
+After the squash changes the commit, blob, site ID and line, the publisher
+qualifies the staged draft with ClickHouse 26.3.72.6 and publishes one
+Storage v1 snapshot. Replaying with ClickHouse offline returns the same
+receipt. The hosted loader uses its `bind_loader` login to acquire that pin.
+The first record selects version 7 through the known-release path and lands
+in the canonical ClickHouse tables with `i01 = 19` as `Nullable(Int64)`. A
+record with no authorized release mapping produces no rows.
+[First-record gate](../../lib/registry/tests/verify_landed.py)
+
+The fixture supplies the release-to-version authority for the landed SHA.
+Production activation still needs tracked-branch sync to call the publisher
+and release processing to supply that authority to the loader.

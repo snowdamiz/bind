@@ -435,18 +435,23 @@ def verify(db, f, head, landed, base):
           flush=True)
 
 
+def build_driver(scratch):
+    driver = scratch / "worker"
+    driver.mkdir()
+    shutil.copyfile(HERE / "main.mpl", driver / "main.mpl")
+    (driver / "mesh.toml").write_text(
+        '[package]\nname = "bind-drift-staged-test"\nversion = "0.1.0"\n'
+        f'[dependencies]\nbind-registry = {{ path = {json.dumps(str(ROOT / "lib/registry"))} }}\n'
+    )
+    binary = scratch / "staged-specs-fixture"
+    subprocess.run([os.environ.get("MESHC", "meshc"), "build", driver, "-o", binary], check=True, timeout=120)
+    return binary
+
+
 def main():
     with TemporaryDirectory(prefix="bind-drift-staged-") as temp:
         scratch = Path(temp)
-        driver = scratch / "worker"
-        driver.mkdir()
-        shutil.copyfile(HERE / "main.mpl", driver / "main.mpl")
-        (driver / "mesh.toml").write_text(
-            '[package]\nname = "bind-drift-staged-test"\nversion = "0.1.0"\n'
-            f'[dependencies]\nbind-registry = {{ path = {json.dumps(str(ROOT / "lib/registry"))} }}\n'
-        )
-        binary = scratch / "staged-specs-fixture"
-        subprocess.run([os.environ.get("MESHC", "meshc"), "build", driver, "-o", binary], check=True, timeout=120)
+        binary = build_driver(scratch)
         head, landed, base = git_squash(scratch)
         with DB["POSTGRES"](scratch) as db:
             runner, pairs = DB["bootstrap"](db, through=MIGRATION)
