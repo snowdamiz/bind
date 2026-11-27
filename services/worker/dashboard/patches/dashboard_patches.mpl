@@ -482,7 +482,12 @@ fn finish_add(ctx :: Context, state :: State, patch :: ProposedPatch, location :
     return Err(Decision.Suggest(PageOrderNeedsAcceptance, prerequisites))
   end
   if !ctx.accepted do
-    if !publishable do return Err(Decision.Suggest(BelowPublicationScore, prerequisites)) end
+    if !publishable do
+      case ctx.budget do
+        Suggestions -> ()
+        _ -> return Err(Decision.Suggest(BelowPublicationScore, prerequisites))
+      end
+    end
     case addition_limits(ctx, state, location, spec) do
       Err(Decision.Suggest(reason, _)) -> return Err(Decision.Suggest(reason, prerequisites))
       Err(other) -> return Err(other)

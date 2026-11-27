@@ -1,0 +1,13 @@
+[package]
+name = "bind-dashboard-publication"
+version = "0.1.0"
+
+[dependencies]
+bind-dashboard-runs = { path = "../runs" }
+bind-dashboard-suggestions = { path = "../suggestions" }
+bind-dashboard-negative-signals = { path = "../negative_signals" }
+bind-dashboard-patches = { path = "../patches" }
+bind-dashboard-planning = { path = "../planning" }
+bind-dashboard-archetypes = { path = "../archetypes" }
+bind-dashboard-ranking = { path = "../ranking" }
+bind-record = { path = "../../../../lib/record" }
