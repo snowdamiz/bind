@@ -38,12 +38,7 @@ pub fn lock_repo_sync_lease_in(tx :: borrow PgConn, context :: String) -> Unit!S
   end
 end
 
-## Use a short transaction before provider work and again in the write
-## transaction. Commit before performing a network read.
-pub fn lock_repo_sync_authority_in(tx :: borrow PgConn,
-  context :: String,
-  target :: RepoSyncTarget) -> Unit!String do
-  validate_repo_sync_job_target(Json.parse(context)?, target)?
+pub fn set_repo_sync_scope_in(tx :: borrow PgConn, org_id :: String, project_id :: Int) -> Unit!String do
   let rows = Pg.query(tx,
     """
     SELECT (current_user = 'bind_worker') AS worker,
@@ -53,10 +48,20 @@ pub fn lock_repo_sync_authority_in(tx :: borrow PgConn,
            set_config('bind.org_id', $1, true),
            set_config('bind.project_id', $2, true)
     """,
-    [target.org_id, "#{target.project_id}"])?
+    [org_id, "#{project_id}"])?
   if Map.get(List.head(rows), "worker") != "t" do
     return Err("repo.sync access checks require bind_worker")
   end
+  Ok(())
+end
+
+## Use a short transaction before provider work and again in the write
+## transaction. Commit before performing a network read.
+pub fn lock_repo_sync_authority_in(tx :: borrow PgConn,
+  context :: String,
+  target :: RepoSyncTarget) -> Unit!String do
+  validate_repo_sync_job_target(Json.parse(context)?, target)?
+  set_repo_sync_scope_in(tx, target.org_id, target.project_id)?
   if !lock_repo_sync_target_in(tx, target)? do
     return Err("repo.sync index target is no longer authoritative")
   end
