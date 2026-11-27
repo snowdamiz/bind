@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { apiSocketUrl } from "../api/client.ts";
+import { apiSocketUrl, readBody, readError, send, unexpectedStatus, type ApiPath } from "../api/client.ts";
 import type { ResolvedItemRenderData } from "../dashboard/builder/item-renderer.tsx";
 import type { BuilderRegistryCatalog, ItemSpec } from "../dashboard/builder/spec.ts";
 import type { InspectItem } from "../dashboard/inspect/index.ts";
@@ -50,11 +50,32 @@ const Replay = v.object({
   thread_id: ThreadId, next_seq: Cursor, head_seq: Cursor, has_more: v.boolean(),
 });
 const ErrorFrame = v.object({ kind: v.literal("error"), seq: v.literal(0), reply_to: Cursor, code: v.string() });
+const ActionKind = v.picklist(["save_item", "update_item", "create_alert"]);
+const TargetId = v.pipe(v.string(), v.nonEmpty());
+const ActionVersion = v.pipe(
+  v.string(),
+  v.regex(/^[1-9][0-9]{0,18}$/),
+  v.check((version) => version.length < 19 || version <= "9223372036854775807"),
+);
+const ActionDetails = v.variant("status", [
+  v.object({
+    action_id: ActionId, kind: ActionKind, target_id: TargetId, status: v.literal("pending"),
+    title: v.string(), changed_fields: v.optional(v.array(v.string())),
+  }),
+  v.object({
+    action_id: ActionId, kind: ActionKind, target_id: TargetId, status: v.literal("applied"),
+    version: ActionVersion,
+  }),
+]);
+const AppliedReply = v.object({
+  kind: v.literal("action"), status: v.literal("applied"), seq: v.literal(0), reply_to: PositiveSeq,
+  thread_id: ThreadId, action_id: ActionId, action_kind: ActionKind, target_id: TargetId, version: ActionVersion,
+});
 const Answer = v.variant("kind", [
   v.object({ ...Sequenced, kind: v.literal("text"), text: v.string() }),
   v.object({ ...Sequenced, kind: v.literal("result"), result_id: ResultId }),
   v.object({ ...Sequenced, kind: v.literal("item"), result_id: ResultId, item_id: PreviewId }),
-  v.object({ ...Sequenced, kind: v.literal("action"), action_id: ActionId }),
+  v.object({ ...Sequenced, kind: v.literal("action"), action_id: ActionId, status: v.optional(v.never()) }),
   v.object({ ...Sequenced, kind: v.literal("status"), status: v.literal("expired") }),
   v.object({
     ...Sequenced, kind: v.literal("done"), outcome: v.picklist(["complete", "failed", "cancelled"]),
@@ -65,6 +86,10 @@ const Answer = v.variant("kind", [
 type Receipt = v.InferOutput<typeof Receipt>;
 type Replay = v.InferOutput<typeof Replay>;
 type ErrorFrame = v.InferOutput<typeof ErrorFrame>;
+type AppliedReply = v.InferOutput<typeof AppliedReply>;
+export type ActionDetails = v.InferOutput<typeof ActionDetails>;
+export type PendingAction = Extract<ActionDetails, { status: "pending" }>;
+export type AppliedAction = Extract<ActionDetails, { status: "applied" }>;
 
 export type SaveOffer = {
   actionId: ActionId;
@@ -88,6 +113,9 @@ export type ChatAdapter = {
   content?: {
     decodeSaved?: (frame: unknown) => SavedAction | null;
     saveOffer?: (actionId: ActionId) => SaveOffer | undefined;
+    loadAction?: (request: {
+      projectId: string; threadId: ThreadId; actionId: ActionId; signal: AbortSignal;
+    }) => Promise<ActionDetails | null>;
     loadResult?: (request: {
       threadId: ThreadId; resultId: ResultId; itemId: PreviewId; signal: AbortSignal;
     }) => Promise<ChatResult>;
@@ -96,9 +124,18 @@ export type ChatAdapter = {
 
 export const chatAdapter: ChatAdapter = {
   connect: (projectId) => new WebSocket(apiSocketUrl(`/v1/ws/chat/${encodeURIComponent(projectId)}`)),
+  content: {
+    async loadAction({ projectId, threadId, actionId, signal }) {
+      const path: ApiPath = `/v1/projects/${encodeURIComponent(projectId)}/chat/threads/${threadId}/actions/${actionId}`;
+      const response = await send(path, { method: "GET", signal });
+      if (response.status === 404) return null;
+      if (!response.ok) throw unexpectedStatus(path, response, await readError(response));
+      return readBody(path, response, v.pipe(ActionDetails, v.check((details) => details.action_id === actionId)));
+    },
+  },
 };
 
-export function decodeChatFrame(message: unknown, adapter: ChatAdapter): Receipt | Replay | ErrorFrame | ContentFrame | null {
+export function decodeChatFrame(message: unknown, adapter: ChatAdapter): Receipt | Replay | ErrorFrame | AppliedReply | ContentFrame | null {
   if (typeof message !== "string") return null;
   let body: unknown;
   try {
@@ -112,6 +149,8 @@ export function decodeChatFrame(message: unknown, adapter: ChatAdapter): Receipt
   if (replay.success) return replay.output;
   const error = v.safeParse(ErrorFrame, body);
   if (error.success) return error.output;
+  const applied = v.safeParse(AppliedReply, body);
+  if (applied.success) return applied.output;
   const answer = v.safeParse(Answer, body);
   if (answer.success) return answer.output;
   return adapter.content?.decodeSaved?.(body) ?? null;

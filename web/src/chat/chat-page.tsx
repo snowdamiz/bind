@@ -10,8 +10,9 @@ export function ChatPage() {
   const { state } = useContext(SessionContext);
   const scope = createMemo(() => {
     const session = signedIn(state());
-    return session ? { projectId: project().id, userId: session.user.id } : null;
-  }, { equals: (left, right) => left?.projectId === right?.projectId && left?.userId === right?.userId });
+    return session ? { projectId: project().id, userId: session.user.id, csrfToken: session.csrfToken } : null;
+  }, { equals: (left, right) => left?.projectId === right?.projectId
+    && left?.userId === right?.userId && left?.csrfToken === right?.csrfToken });
 
   useDocumentTitle(() => `Chat · ${project().name}`);
 

@@ -2,7 +2,7 @@ import { createSignal, onCleanup, type Accessor } from "solid-js";
 import * as v from "valibot";
 import {
   decodeChatFrame, PendingAsk, questionProblem, RequestId, ThreadId,
-  type ActionId, type ChatAdapter, type ChatCommand, type ContentFrame,
+  type ActionId, type AppliedAction, type ChatAdapter, type ChatCommand, type ContentFrame, type PendingAction,
 } from "./protocol.ts";
 
 const SavedThread = v.object({
@@ -17,6 +17,9 @@ type Turn = {
   content: Accessor<readonly ContentFrame[]>;
 };
 type StoredTurn = { turn: Turn; append: (frame: ContentFrame) => void };
+type ConfirmOffer =
+  | { source: "fixture"; action_id: ActionId }
+  | (Pick<PendingAction, "action_id" | "kind" | "target_id"> & { source: "server" });
 
 const EMPTY_THREAD: SavedThread = { threadId: null, pending: null };
 const RESPONSE_TIMEOUT_MS = 12_000;
@@ -41,7 +44,7 @@ const ERROR_MESSAGES = new Map(Object.entries({
   invalid_question: "The question was rejected. Check its length and try again.",
   request_conflict: "The question conflicts with an earlier request. Send it again as a new question.",
   thread_limit: "This conversation is full. Start a new chat to continue.",
-  no_pending_action: "This save is unavailable.",
+  no_pending_action: "This action is unavailable.",
 }));
 
 export function createChatThread(scope: { projectId: string; userId: string }, adapter: ChatAdapter) {
@@ -54,7 +57,8 @@ export function createChatThread(scope: { projectId: string; userId: string }, a
   const [connection, setConnection] = createSignal<"connecting" | "restoring" | "ready" | "offline" | "blocked">("connecting");
   const [problem, setProblem] = createSignal<string | null>(null);
   const [saving, setSaving] = createSignal<ActionId | null>(null);
-  const [saveProblem, setSaveProblem] = createSignal<{ actionId: ActionId; message: string } | null>(null);
+  const [saveProblems, setSaveProblems] = createSignal<ReadonlyMap<ActionId, string>>(new Map());
+  const [appliedActions, setAppliedActions] = createSignal<ReadonlyMap<ActionId, AppliedAction>>(new Map());
 
   let socket: WebSocket | null = null;
   let retryTimer: number | undefined;
@@ -65,7 +69,7 @@ export function createChatThread(scope: { projectId: string; userId: string }, a
   let gapHead = 0;
   let replay: { seq: number; after: number } | null = null;
   const askReplies = new Map<RequestId, number>();
-  let confirmation: { seq: number; requestId: RequestId; actionId: ActionId } | null = null;
+  let confirmation: { seq: number; threadId: ThreadId; requestId: RequestId; offer: ConfirmOffer } | null = null;
 
   function remember(next: SavedThread) {
     stored = next;
@@ -120,6 +124,7 @@ export function createChatThread(scope: { projectId: string; userId: string }, a
     askReplies.clear();
     confirmation = null;
     setSaving(null);
+    setAppliedActions(new Map());
     previous?.close();
   }
 
@@ -127,6 +132,19 @@ export function createChatThread(scope: { projectId: string; userId: string }, a
     stopSocket();
     setConnection("blocked");
     setProblem(message);
+  }
+
+  function saveProblem(actionId: ActionId, message: string) {
+    setSaveProblems((problems) => new Map(problems).set(actionId, message));
+  }
+
+  function clearSaveProblem(actionId: ActionId) {
+    setSaveProblems((problems) => {
+      if (!problems.has(actionId)) return problems;
+      const remaining = new Map(problems);
+      remaining.delete(actionId);
+      return remaining;
+    });
   }
 
   function connect() {
@@ -151,7 +169,7 @@ export function createChatThread(scope: { projectId: string; userId: string }, a
     active.onclose = (event) => {
       if (socket !== active) return;
       if (confirmation) {
-        setSaveProblem({ actionId: confirmation.actionId, message: "Connection lost while saving. Check the conversation before retrying." });
+        saveProblem(confirmation.offer.action_id, "Connection lost while applying the action.");
       }
       stopSocket();
       if (event.code === 1008) {
@@ -172,7 +190,7 @@ export function createChatThread(scope: { projectId: string; userId: string }, a
       if (frame.kind === "error") {
         const message = ERROR_MESSAGES.get(frame.code) ?? "Chat could not complete the request.";
         if (confirmation?.seq === frame.reply_to) {
-          setSaveProblem({ actionId: confirmation.actionId, message });
+          saveProblem(confirmation.offer.action_id, message);
           confirmation = null;
           setSaving(null);
         } else if (replay?.seq === frame.reply_to || frame.reply_to === 0) {
@@ -192,6 +210,22 @@ export function createChatThread(scope: { projectId: string; userId: string }, a
           setProblem(message);
           if (frame.code === "thread_not_found") block(message);
         }
+        watchResponse();
+        return;
+      }
+
+      if (frame.kind === "action" && frame.status === "applied") {
+        const attempt = confirmation;
+        if (!attempt || attempt.offer.source !== "server" || attempt.seq !== frame.reply_to
+          || attempt.threadId !== frame.thread_id || attempt.offer.action_id !== frame.action_id
+          || attempt.offer.kind !== frame.action_kind || attempt.offer.target_id !== frame.target_id) return;
+        confirmation = null;
+        setSaving(null);
+        const action: AppliedAction = {
+          status: "applied", action_id: frame.action_id, kind: frame.action_kind,
+          target_id: frame.target_id, version: frame.version,
+        };
+        setAppliedActions((applied) => new Map(applied).set(frame.action_id, action));
         watchResponse();
         return;
       }
@@ -217,7 +251,8 @@ export function createChatThread(scope: { projectId: string; userId: string }, a
 
       const fromAsk = askReplies.get(frame.request_id) === frame.reply_to;
       const fromConfirm = frame.kind === "saved" && confirmation?.seq === frame.reply_to
-        && confirmation.requestId === frame.request_id && confirmation.actionId === frame.actionId;
+        && confirmation.offer.source === "fixture"
+        && confirmation.requestId === frame.request_id && confirmation.offer.action_id === frame.actionId;
       if (frame.kind === "saved") {
         if (!fromReplay && !fromConfirm) return;
       } else if (!fromReplay && !fromAsk) {
@@ -272,11 +307,11 @@ export function createChatThread(scope: { projectId: string; userId: string }, a
       } else {
         byRequest.get(frame.request_id)?.append(frame);
         if (frame.kind === "saved") {
-          if (confirmation?.actionId === frame.actionId) {
+          if (confirmation?.offer.source === "fixture" && confirmation.offer.action_id === frame.actionId) {
             confirmation = null;
             setSaving(null);
           }
-          if (saveProblem()?.actionId === frame.actionId) setSaveProblem(null);
+          clearSaveProblem(frame.actionId);
         }
       }
       watchResponse();
@@ -294,7 +329,7 @@ export function createChatThread(scope: { projectId: string; userId: string }, a
   onCleanup(stopSocket);
 
   return {
-    turns, connection, problem, saving, saveProblem,
+    turns, connection, problem, saving, saveProblems, appliedActions, clearSaveProblem,
     threadId: () => saved().threadId,
     pending: () => saved().pending !== null,
     reconnect,
@@ -303,7 +338,7 @@ export function createChatThread(scope: { projectId: string; userId: string }, a
       remember(EMPTY_THREAD);
       byRequest.clear();
       setTurns([]);
-      setSaveProblem(null);
+      setSaveProblems(new Map());
       reconnect();
     },
     ask(text: string) {
@@ -317,15 +352,17 @@ export function createChatThread(scope: { projectId: string; userId: string }, a
       sendPending();
       return true;
     },
-    confirm(requestId: RequestId, actionId: ActionId) {
+    confirm(requestId: RequestId, offer: ConfirmOffer) {
       const threadId = stored.threadId;
       if (!threadId || connection() !== "ready" || confirmation) return;
+      const actionId = offer.action_id;
       const content = byRequest.get(requestId)?.turn.content();
-      if (!content?.some((frame) => frame.kind === "action" && frame.action_id === actionId)
+      if (appliedActions().has(actionId)
+        || !content?.some((frame) => frame.kind === "action" && frame.action_id === actionId)
         || content.some((frame) => frame.kind === "saved" && frame.actionId === actionId)) return;
-      confirmation = { seq: ++seq, requestId, actionId };
+      confirmation = { seq: ++seq, threadId, requestId, offer };
       setSaving(actionId);
-      setSaveProblem(null);
+      clearSaveProblem(actionId);
       send({ kind: "confirm", seq, thread_id: threadId, action_id: actionId });
     },
   };

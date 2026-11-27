@@ -3,6 +3,7 @@ import { ItemRenderer } from "../dashboard/builder/item-renderer.tsx";
 import { InspectDrawer, InspectableItemFrame, type InspectItem } from "../dashboard/inspect/index.ts";
 import { Button } from "../ui/button.tsx";
 import { Notice } from "../ui/notice.tsx";
+import { ActionCard, SaveAction } from "./action-card.tsx";
 import { type ChatAdapter, type ChatResult, type ContentFrame, questionProblem, type SaveOffer, type ThreadId } from "./protocol.ts";
 import { createChatThread } from "./thread.ts";
 import styles from "./chat-panel.module.css";
@@ -95,7 +96,7 @@ export function ChatPanel(props: {
                   <p>{turn.question}</p>
                 </div>
                 <TurnAnswer
-                  thread={thread} turn={turn} adapter={props.adapter}
+                  projectId={props.scope.projectId} thread={thread} turn={turn} adapter={props.adapter}
                   onInspect={(item, trigger) => setInspect({ item, trigger })}
                 />
               </li>
@@ -112,13 +113,15 @@ export function ChatPanel(props: {
 
 type LoadResult = NonNullable<NonNullable<ChatAdapter["content"]>["loadResult"]>;
 
-function TurnAnswer(props: { thread: Thread; turn: Turn; adapter: ChatAdapter; onInspect: Inspect }) {
+function TurnAnswer(props: { projectId: string; thread: Thread; turn: Turn; adapter: ChatAdapter; onInspect: Inspect }) {
   const frames = () => props.turn.content();
   const loadResult = props.adapter.content?.loadResult;
+  const loadAction = props.adapter.content?.loadAction;
   const sentences = createMemo(() => frames().filter((frame) => frame.kind === "text"));
   const items = createMemo(() => frames().filter((frame) => frame.kind === "item"));
-  const offers = createMemo(() => frames().flatMap((frame) => {
-    const offer = frame.kind === "action" ? props.adapter.content?.saveOffer?.(frame.action_id) : undefined;
+  const actions = createMemo(() => [...new Set(frames().flatMap((frame) => frame.kind === "action" ? [frame.action_id] : []))]);
+  const offers = createMemo(() => actions().flatMap((actionId) => {
+    const offer = props.adapter.content?.saveOffer?.(actionId);
     return offer ? [offer] : [];
   }));
   const feedback = createMemo(() => {
@@ -135,12 +138,14 @@ function TurnAnswer(props: { thread: Thread; turn: Turn; adapter: ChatAdapter; o
       default: return "Could not complete the answer.";
     }
   });
-  const hasAnswer = () => sentences().length > 0 || (loadResult && items().length > 0) || offers().length > 0 || feedback();
+  const showActions = () => loadAction && props.thread.connection() === "ready" && props.thread.threadId();
+  const hasAnswer = () => sentences().length > 0 || (loadResult && items().length > 0)
+    || (showActions() && actions().length > 0) || offers().length > 0 || feedback();
 
   function Save(propsForSave: { offer: SaveOffer }) {
     return <SaveAction thread={props.thread} offer={propsForSave.offer}
       saved={frames().some((frame) => frame.kind === "saved" && frame.actionId === propsForSave.offer.actionId)}
-      onConfirm={() => props.thread.confirm(props.turn.requestId, propsForSave.offer.actionId)} />;
+      onConfirm={() => props.thread.confirm(props.turn.requestId, { source: "fixture", action_id: propsForSave.offer.actionId })} />;
   }
 
   return (
@@ -169,6 +174,12 @@ function TurnAnswer(props: { thread: Thread; turn: Turn; adapter: ChatAdapter; o
       <For each={offers().filter((offer) => offer.itemId === undefined)}>
         {(offer) => <Save offer={offer} />}
       </For>
+      {loadAction && <Show when={showActions()} keyed>
+        {(threadId) => <For each={actions()}>
+          {(actionId) => <ActionCard thread={props.thread} actionId={actionId} requestId={props.turn.requestId}
+            projectId={props.projectId} threadId={threadId} loadAction={loadAction} />}
+        </For>}
+      </Show>}
     </div>
   );
 }
@@ -205,41 +216,5 @@ function ResultCard(props: { item: ItemFrame; threadId: ThreadId; loadResult: Lo
         </InspectableItemFrame>
       )}
     </Show>
-  );
-}
-
-function SaveAction(props: { thread: Thread; offer: SaveOffer; saved: boolean; onConfirm: () => void }) {
-  let dialog: HTMLDialogElement | undefined;
-  let trigger: HTMLButtonElement | undefined;
-  const saving = () => props.thread.saving() === props.offer.actionId;
-  const problem = () => {
-    const failure = props.thread.saveProblem();
-    return failure?.actionId === props.offer.actionId ? failure.message : null;
-  };
-
-  return (
-    <div class={styles.save}>
-      <Button ref={trigger} type="button" size="sm" aria-haspopup="dialog"
-        aria-label={`${props.saved ? "Saved" : "Save"} ${props.offer.title}`} aria-disabled={props.saved || saving() ? "true" : undefined}
-        onClick={() => {
-          if (!props.saved && !saving()) dialog?.showModal();
-        }}>{props.saved ? "Saved" : "Save"}</Button>
-      <dialog ref={dialog} class={styles.confirm} aria-label="Confirm save" onClose={() => trigger?.focus()}>
-        <h4>Save to dashboard?</h4>
-        <p>Add <strong>{props.offer.title}</strong> to <strong>{props.offer.page}</strong>.</p>
-        <div class={styles.confirmActions}>
-          <Button autofocus onClick={() => dialog?.close()}>Cancel</Button>
-          <Button variant="primary" disabled={props.thread.connection() !== "ready" || props.thread.saving() !== null}
-            onClick={() => {
-              props.onConfirm();
-              dialog?.close();
-            }}>Confirm save</Button>
-        </div>
-      </dialog>
-      <div role="status" class={styles.status}>
-        {props.saved ? `Saved to ${props.offer.page}.` : saving() ? "Saving…" : ""}
-      </div>
-      <Show when={problem()}>{(message) => <p class={styles.error} role="alert">{message()}</p>}</Show>
-    </div>
   );
 }
