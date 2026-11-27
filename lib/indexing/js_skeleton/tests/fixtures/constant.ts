@@ -1,0 +1,12 @@
+import { STARTED as FROM_MODULE } from "./barrel";
+import * as MessagesFromModule from "./messages";
+const MSG = "order paid";
+const Messages = { ORDER_PAID: 'café paid' };
+logger.info(MSG);
+logger.info(Messages.ORDER_PAID);
+logger.info(FROM_MODULE);
+logger.info(MessagesFromModule.STARTED);
+const ASSERTED = "asserted" as const;
+logger.info(ASSERTED);
+import { PayMessages } from "./messages";
+logger.info(PayMessages.PAID);
