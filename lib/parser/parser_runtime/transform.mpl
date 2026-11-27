@@ -451,9 +451,73 @@ fn hash_with_keys(text :: String, edge_bytes :: Bytes, server_bytes :: Bytes) ->
   end
 end
 
+fn fixed_decimal(mantissa :: String, exponent :: Int) -> String do
+  let negative = String.starts_with(mantissa, "-")
+  let unsigned = if negative do
+    String.slice(mantissa, 1, String.length(mantissa))
+  else
+    mantissa
+  end
+  let parts = String.split(unsigned, ".")
+  let digits = String.join(parts, "")
+  let point = String.length(List.head(parts)) + exponent
+  let width = String.length(digits)
+  let fixed = if point <= 0 do
+    "0." <> String.repeat("0", 0 - point) <> digits
+  else if point >= width do
+    digits <> String.repeat("0", point - width)
+  else
+    String.slice(digits, 0, point) <> "." <> String.slice(digits, point, width)
+  end
+  if negative do
+    "-" <> fixed
+  else
+    fixed
+  end
+end
+
+fn hash_double(n :: Float) -> String!String do
+  if n - n != 0.0 do
+    return Err("type_mismatch")
+  end
+  if n == 0.0 do
+    return Ok("0")
+  end
+  let parts = String.split(String.from(n), "e")
+  let coefficient = List.head(parts)
+  let mantissa = if String.ends_with(coefficient, ".0") do
+    String.slice(coefficient, 0, String.length(coefficient) - 2)
+  else
+    coefficient
+  end
+  if List.length(parts) == 1 do
+    return Ok(mantissa)
+  end
+  let exponent = Option.ok_or(String.to_int(List.get(parts, 1)), "type_mismatch")?
+  if exponent >= -6 && exponent < 21 do
+    Ok(fixed_decimal(mantissa, exponent))
+  else
+    let sign = if exponent >= 0 do
+      "+"
+    else
+      ""
+    end
+    Ok(mantissa <> "e" <> sign <> Int.to_string(exponent))
+  end
+end
+
 fn hashed(value :: FieldValue, kind :: String, context :: ParserContext) -> String!String do
   let text = case value do
     IntValue(n) -> Int.to_string(n)
+    FloatValue(n) -> hash_double(n)?
+    BoolValue(b) -> Json.encode_bool(b)
+    TimestampValue(n) -> Int.to_string(n)
+    JsonField(JsonNumber(raw)) ->
+      case parse_float(raw) do
+        Ok(n) -> hash_double(n)?
+        Err(_) -> return Err("type_mismatch")
+      end
+    JsonField(JsonBool(b)) -> Json.encode_bool(b)
     _ -> text_value(value)?
   end
   let (edge, server) = Option.ok_or(context.hash_keys, "type_mismatch")?
@@ -655,6 +719,26 @@ fn float_hole_field(text :: String,
   end
 end
 
+fn integer_hole_field(text :: String,
+  target :: FieldType,
+  pipeline :: List<Transform>,
+  context :: ParserContext) -> FieldResult do
+  case target do
+    StringType -> return text_field(text, target, pipeline, context)
+    _ -> ()
+  end
+  if List.length(pipeline) != 0 do
+    case List.head(pipeline) do
+      Cast(_) -> return text_field(text, target, pipeline, context)
+      _ -> ()
+    end
+  end
+  case strict_int(text) do
+    Ok(_) -> text_field(text, target, pipeline, context)
+    Err(reason) -> ParseFailure(reason)
+  end
+end
+
 pub fn parse_field(capture :: ParserCapture,
   target :: FieldType,
   pipeline :: List<Transform>,
@@ -662,11 +746,7 @@ pub fn parse_field(capture :: ParserCapture,
   case capture do
     InnerEdgeCapture -> Redacted("<redacted>")
     CapturedText(text) -> text_field(text, target, pipeline, context)
-    CapturedInteger(text) ->
-      case strict_int(text) do
-        Ok(_) -> text_field(text, target, pipeline, context)
-        Err(reason) -> ParseFailure(reason)
-      end
+    CapturedInteger(text) -> integer_hole_field(text, target, pipeline, context)
     CapturedFloat(text) -> float_hole_field(text, target, pipeline, context)
     CapturedJson(text, raw) ->
       if contains_inner_edge(text) || json_contains_inner_edge(raw) do
