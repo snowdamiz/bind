@@ -1,0 +1,6 @@
+[package]
+name = "bind-github-connect-state-test"
+version = "0.1.0"
+
+[dependencies]
+bind-github-connect-state = { path = "../.." }

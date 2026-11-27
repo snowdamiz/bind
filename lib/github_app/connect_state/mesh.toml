@@ -1,0 +1,6 @@
+[package]
+name = "bind-github-connect-state"
+version = "0.1.0"
+
+[dependencies]
+bind-session = { path = "../../session" }
