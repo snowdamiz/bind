@@ -23,6 +23,10 @@ from ch_http import CHClient
 ANCHOR = 9007199254740995
 RETURN = 18446744073709551615
 OTHER = 9007199254740996
+OPTIONS_ANCHOR = 101
+OPTIONS_RETURN = 102
+OPTIONS_OTHER = 103
+OPTIONS_OUTSIDE = 104
 FEB = "2024-02-29"
 MAR = "2024-03-01"
 END = "2024-03-04 00:00:00"
@@ -50,13 +54,14 @@ def run(binary, *, error=None, **overrides):
 
 def seed(ch):
     rows = []
+    first_seq = 100
 
-    def row(actor, account, event, ts, *, seq=None, project=1, generation=0, ttl=3650):
+    def row(actor, account, event, ts, *, seq=None, project=1, generation=0, ttl=3650, **fields):
         rows.append(dict(
             project_id=project, event_id=str(event), template_id="998",
             ts=ts, ingest_ts=ts, actor=actor, account=account,
-            rec_seq=str(seq if seq is not None else 100 + len(rows)),
-            gen=generation, parser_version=2 if generation else 1, retention_days=ttl,
+            rec_seq=str(seq if seq is not None else first_seq + len(rows)),
+            gen=generation, parser_version=2 if generation else 1, retention_days=ttl, **fields,
         ))
 
     for timestamp in [f"{FEB} 12:00:00.001", f"{MAR} 08:00:00.000"]:
@@ -106,28 +111,97 @@ def seed(ch):
     assert ch.execute("SELECT arraySort(groupUniqArray(project_id)) FROM bind.events",
                       user="bind_retention_seed") == "[1,2]"
 
+    rows.clear()
+    first_seq = 200
 
-def verify_golden(binary):
-    golden = (HERE / "retention.golden.sql").read_text()
-    sql, marker, parameters = run(binary, emit_sql=1).partition("-- parameters\n")
+    def option(actor, event, ts, *, account=None, env="production", service="core", **fields):
+        row(actor, account or actor, event, ts, env=env, service=service, **fields)
+
+    option("alice", OPTIONS_ANCHOR, f"{FEB} 12:05:00.000", account="team", i01=3)
+    option("alice", OPTIONS_RETURN, f"{FEB} 12:06:00.000", account="team")
+    option("alice", OPTIONS_ANCHOR, f"{FEB} 12:15:00.001", account="team", i01=10)
+    option("alice", OPTIONS_RETURN, f"{FEB} 12:15:00.001", account="team")
+    option("alice", OPTIONS_RETURN, f"{FEB} 13:00:00.000", account="team", service="misc")
+    option("alice", OPTIONS_RETURN, f"{MAR} 00:00:00.000", account="team",
+           extra={"fld_ReturnMetadata": '{"ok":true}'})
+    option("alice", OPTIONS_OTHER, "2024-03-02 00:00:00.000", account="team")
+    option("alice", OPTIONS_RETURN, "2024-03-02 00:00:00.000", account="team",
+           extra={"fld_ReturnMetadata": '{"ok":false}'})
+    option("alice", OPTIONS_ANCHOR, "2024-03-03 00:00:00.000", account="team", i01=10)
+    option("alice", OPTIONS_OUTSIDE, f"{END}.000", account="team")
+
+    option("bob", OPTIONS_ANCHOR, f"{FEB} 20:00:00.000", account="team", seq=58, i01=15)
+    option("bob", OPTIONS_ANCHOR, f"{MAR} 00:02:00.000", account="team", seq=58, generation=7, i02=15)
+    option("bob", OPTIONS_RETURN, "2024-03-02 01:00:00.000", account="team", seq=59)
+    option("bob", OPTIONS_RETURN, "2024-03-02 01:00:00.000", account="team", seq=59, generation=7, service="misc")
+    option("bob", OPTIONS_RETURN, "2024-03-02 02:00:00.000", account="team", seq=61, generation=9)
+    option("bob", OPTIONS_RETURN, f"{MAR} 08:00:00.000", account="team", seq=62)
+    option("bob", OPTIONS_RETURN, f"{MAR} 09:00:00.000", account="team", env="staging")
+    option("bob", OPTIONS_OTHER, f"{MAR} 10:00:00.000", account="team", project=2)
+    option("bob", OPTIONS_OTHER, "2024-03-03 01:00:00.000", account="team")
+    for actor, fields in [
+        ("pending", {"seq": 60, "generation": 9, "i02": 10}),
+        ("deleted", {"seq": 63, "i01": 10}),
+        ("staging", {"env": "staging", "i01": 10}),
+        ("foreign", {"project": 2, "i01": 10}),
+        ("unqualified", {}),
+    ]:
+        option(actor, OPTIONS_ANCHOR, f"{FEB} 20:00:00.000", **fields)
+        option(actor, OPTIONS_RETURN, "2024-03-02 03:00:00.000", project=fields.get("project", 1))
+
+    ch.execute("INSERT INTO bind.events FORMAT JSONEachRow\n" +
+               "\n".join(json.dumps(event) for event in rows), user="bind_retention_seed")
+
+
+def assert_golden(binary, filename, **overrides):
+    golden = (HERE / filename).read_text()
+    sql, marker, parameters = run(binary, emit_sql=1, **overrides).partition("-- parameters\n")
     assert marker and sql == golden, "".join(difflib.unified_diff(
         golden.splitlines(keepends=True), sql.splitlines(keepends=True),
         fromfile="golden", tofile="compiled SQL",
     ))
-    assert parameters.splitlines() == [
+    return parameters.splitlines()
+
+
+def verify_golden(binary):
+    bounds = [
         f"param_read_from={ns(f'{FEB} 12:00:00') // 1_000_000 + 1}",
         f"param_read_until={ns(END) // 1_000_000 + 1}",
-        f"param_ret_anchor_event={ANCHOR}",
-        f"param_ret_return_event={RETURN}",
+    ]
+    periods = [
         f"param_ret_cohort_until={ns(f'{MAR} 12:00:00') // 1_000_000 + 1}",
         "param_ret_periods=7",
-    ], parameters
+    ]
+    assert assert_golden(binary, "retention.golden.sql") == [
+        *bounds,
+        f"param_ret_anchor_event={ANCHOR}",
+        f"param_ret_return_event={RETURN}",
+        *periods,
+    ]
+    assert assert_golden(binary, "retention-options.golden.sql", options="selected") == [
+        *bounds,
+        f"param_ret_anchor_event={OPTIONS_ANCHOR}",
+        f"param_ret_return_event_0={OPTIONS_RETURN}",
+        f"param_ret_return_event_1={OPTIONS_OTHER}",
+        *periods,
+        f"param_ret_filter_0_0={'production'.encode().hex()}",
+        "param_ret_cohort_filter_0=10",
+        f"param_ret_return_filter_0={'core'.encode().hex()}",
+    ]
     for overrides, error in [
         (dict(periods=0), "retention requires 1 to 10000 periods"),
         (dict(cohort_until_ns=ns(END) + 2), "retention cohort cutoff"),
         (dict(cohort_until_ns=ns(f"{FEB} 12:00:00") + 1), "retention cohort cutoff"),
         (dict(visibility_project=2), "event relation requires 1 to 64 event IDs"),
         (dict(journal_project=2), "query and deletion journal require the same authorized project"),
+        (dict(options="selected", periods=53), "retention query requires 1 to 52 periods"),
+        (dict(options="cohort-outside"), "retention cohort event is outside the authorized source"),
+        (dict(options="return-outside"), "distinct return event IDs from the authorized source"),
+        (dict(options="duplicate-return"), "distinct return event IDs from the authorized source"),
+        (dict(options="empty-return"), "distinct return event IDs from the authorized source"),
+        (dict(options="wrong-cohort-field"), "retention filter field is outside its event selector"),
+        (dict(options="wrong-return-field"), "retention filter field is outside its event selector"),
+        (dict(options="wrong-filter-type"), "breakdown parameter does not match the resolved column type"),
     ]:
         run(binary, emit_sql=1, error=error, **overrides)
     print("PASS: golden SQL, exact bound parameters, scope and input rejections", flush=True)
@@ -165,6 +239,27 @@ def verify_results(binary, endpoint):
           return_event=ANCHOR)
     check("millisecond ticks straddle the Unix epoch", [("1969-12-31", 1, [0, 1])],
           from_ns=-1_999_999, cohort_until_ns=-999_999, until_ns=1)
+    check("hour buckets straddle the Unix epoch", [("1969-12-31 23:00:00.000", 1, [0, 1])],
+          period="hour", from_ns=-1_999_999, cohort_until_ns=-999_999, until_ns=1)
+
+    bob = (MAR, 1, [0, 0, 1, 0])
+    check("query, cohort and return filters with two selected return events",
+          [(FEB, 1, [0, 1, 1, 0, 0]), bob], options="selected")
+    check("any source event returns, including later anchors",
+          [(FEB, 1, [0, 1, 1, 1, 0]), bob], options="any")
+    check("a return filter without event selection uses the source and resolves overflow JSON",
+          [(FEB, 1, [0, 1, 0, 0, 0]), (MAR, 1, [0, 0, 0, 0])], options="where-only")
+    check("a single selected return event", [(FEB, 1, [0, 1, 1, 0, 0]), (MAR, 1, [0, 0, 0, 0])],
+          options="single")
+    check("a registered entity resolves to the account column", [(FEB, 1, [0, 1, 1, 1, 0])],
+          options="registered")
+    check("filtered cohort includes pending rows once they publish",
+          [(FEB, 2, [0, 1, 2, 0, 0]), (MAR, 1, [0, 1, 1, 0])], options="selected", visibility="published")
+    check("filtered cohort excludes the journal's anchor and return",
+          [(FEB, 2, [0, 1, 2, 0, 0]), (MAR, 1, [1, 0, 1, 0])], options="selected", deletion="none")
+    check("filtered cohort stays empty after project deletion", [], options="selected", deletion="project")
+    check("filtered cohort reads the foreign rows under their own project scope",
+          [(FEB, 1, [0, 0, 1, 0, 0])], options="selected", project=2, visibility="other", deletion="none")
 
 
 def main():
