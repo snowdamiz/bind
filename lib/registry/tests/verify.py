@@ -323,7 +323,7 @@ def verify(fixture):
     div = spec("tpl_Divergence", {"kind": "text", "segments": [{"hole": "number", "class": "float"}]}, [
         field("decimal_text", "string", {"hole": "number"},
               {"op": "cast", "to": "float"}, {"op": "cast", "to": "string"}),
-    ], [{"line": "2", "expect": {"decimal_text": "2.0"}}])
+    ], [{"line": "1e21", "expect": {"decimal_text": "1e+21"}}])
     fixture.register(div)
     fixture.refuse(div, "ClickHouse typed value differs for decimal_text")
     print("PASS actual Mesh/ClickHouse disagreement refuses publication", flush=True)
