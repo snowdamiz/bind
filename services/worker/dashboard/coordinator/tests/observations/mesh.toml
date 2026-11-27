@@ -1,0 +1,10 @@
+[package]
+name = "bind-dashboard-observations-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-dashboard-coordinator = { path = "../.." }
+bind-dashboard-archetypes = { path = "../../../archetypes" }
+bind-dashboard-runs = { path = "../../../runs" }
+bind-dashboard-execution = { path = "../../../execution" }
+bind-query = { path = "../../../../../../lib/query" }
