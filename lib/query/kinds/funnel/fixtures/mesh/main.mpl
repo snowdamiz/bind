@@ -7,6 +7,7 @@ from EventVisibility import (
 )
 from Kinds.Funnel.Compiler import FunnelEntityColumn, FunnelQuery, FunnelStep, compile_funnel
 from Logs import ClickHouseLogReader, scoped_log_request
+from Options import check_options, fixture_options
 from QueryRelation import QueryWindow, RelationSource, ScopedRelation
 
 fn require<T>(result :: T!String) -> T do
@@ -71,17 +72,24 @@ end
 
 fn fixture() -> Unit!String do
   let mode = Env.get("FIXTURE_MODE", "run")
+  let variant = Env.get("FIXTURE_VARIANT", "baseline")
   let project = Env.get_int("FIXTURE_PROJECT", 1)
   let from_ms = Env.get_int("FIXTURE_FROM_MS", 1700000000000)
-  let window = QueryWindow { from_ns: from_ms * 1000000, until_ns: (from_ms + 50) * 1000000 }
+  let span_ms = Env.get_int("FIXTURE_SPAN_MS", 50)
+  let window = QueryWindow { from_ns: from_ms * 1000000, until_ns: (from_ms + span_ms) * 1000000 }
   let ids = for id in ["9007199254740993", "102", "103"] do
     U64.parse(id)?
   end
   let unrelated = U64.parse("999")?
   let template = U64.parse("15")?
-  let superseded = U64.parse("200")?
-  let published = U64.parse("210")?
-  let removed = U64.parse("18446744073709551615")?
+  let (superseded_id, published_id, removed_id) = if variant == "baseline" do
+    ("200", "210", "18446744073709551615")
+  else
+    ("300", "310", "18446744073709551614")
+  end
+  let superseded = U64.parse(superseded_id)?
+  let published = U64.parse(published_id)?
+  let removed = U64.parse(removed_id)?
   let prior = EventIdentity { template_id: template, parser_version: 1, generation: 0, rec_seq: superseded }
   let members = [
     PublishedEventMember {
@@ -112,7 +120,17 @@ fn fixture() -> Unit!String do
     FunnelStep { event_id: id, entity_id: entity_id, entity_column: entity_column }
   end)
   let query = FunnelQuery { window_ms: 10, steps: steps }
-  let compiled = compile_funnel(project, window, source, journal, query)?
+  if mode == "validate" do
+    check_validation(window, source, journal, query)?
+    check_options(window, source, journal, steps, unrelated)?
+    println("Funnel validation passed")
+    return Ok(())
+  end
+  let compiled = if variant == "baseline" do
+    compile_funnel(project, window, source, journal, query)?
+  else
+    fixture_options(project, window, source, journal, steps, unrelated, variant)?
+  end
   if mode == "golden" do
     println(compiled.sql)
     println("BINDINGS")
@@ -121,16 +139,11 @@ fn fixture() -> Unit!String do
     end
     return Ok(())
   end
-  if mode == "validate" do
-    check_validation(window, source, journal, query)?
-    println("Funnel validation passed")
-    return Ok(())
-  end
   let reader = ClickHouseLogReader {
     endpoint: Env.get("FIXTURE_CLICKHOUSE", ""), user: "fixture_funnel_reader", password: ""
   }
   let request = List.reduce(compiled.parameters,
-    scoped_log_request(reader, compiled.project_id, 12000, 4096),
+    scoped_log_request(reader, Env.get_int("FIXTURE_SCOPE_PROJECT", compiled.project_id), 12000, 4096),
     fn request, parameter -> Http.query(request, parameter.name, parameter.value) end)
   let response = Http.send(Http.body(request, compiled.sql <> "\nFORMAT TabSeparatedRaw"))?
   if response.status != 200 do
