@@ -1,0 +1,8 @@
+[package]
+name = "bind-app-profile-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-app-profile = { path = "../.." }
+bind-github-incremental = { path = "../../../../../../lib/github_app/incremental" }
+bind-llm-client = { path = "../../../../../../lib/llm/client" }
