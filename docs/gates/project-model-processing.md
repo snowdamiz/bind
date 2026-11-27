@@ -34,10 +34,17 @@ updates, session and request validation, concurrent edits, and the audit row.
 A committed HTTP update stopped and then restored real PostgreSQL metering in
 both lanes. It used PostgreSQL 17.11 and pinned Mesh. [HTTP gate](../../services/api/settings/tests/verify_model_processing.py)
 
+With `--browser`, the gate builds the production web app and runs Chromium
+and WebKit against the native API. In each browser an owner switches processing
+off by keyboard, reloads the page, and sees the persisted setting as a
+viewer. PostgreSQL records the owner's audit entry and denies new reservations
+in both lanes without inserting a spend row. An admin can then re-enable
+processing through the API. [Browser gate](../../web/fixture/dashboard-autonomy.live.spec.ts)
+
 ```sh
 MESHC=/path/to/pinned/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
-	PG_BINDIR=/path/to/postgresql-17/bin \
-	python3 -B services/api/settings/tests/verify_model_processing.py
+  PATH=/path/to/postgresql-17/bin:$PATH \
+  python3 -B services/api/settings/tests/verify_model_processing.py --browser
 ```
 
 ## Commit and retry semantics

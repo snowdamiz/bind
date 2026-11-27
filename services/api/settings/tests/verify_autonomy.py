@@ -130,15 +130,16 @@ def verify_http(port, sql, origin, cookies):
     print("PASS concurrent change, audit and idempotence, automatic publication fence, and off with manual requests", flush=True)
 
 
-def run_browser(work, origin, port, cookies):
-    subprocess.run([
-        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1",
-        "-keyout", work / "browser.key", "-out", work / "browser.crt",
-    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+def run_browser(work, origin, port, cookies, *, grep="saves autonomy", project=None):
+    if not (work / "browser.crt").exists():
+        subprocess.run([
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1",
+            "-keyout", work / "browser.key", "-out", work / "browser.crt",
+        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
     web = ROOT / "web"
     subprocess.run([
         web / "node_modules/.bin/playwright", "test", "--config", "fixture/dashboard-autonomy.playwright.config.ts",
-        "--output", work / "browser-results",
+        "--output", work / "browser-results", "--grep", grep, *(["--project", project] if project else []),
     ], cwd=web, env={**os.environ, "BIND_API_PROXY": f"http://127.0.0.1:{port}", "VITE_BIND_API_ORIGIN": "",
                      "BIND_AUTONOMY_ORIGIN": origin, "BIND_AUTONOMY_WORK": str(work),
                      "BIND_AUTONOMY_OWNER": cookies["owner"], "BIND_AUTONOMY_VIEWER": cookies["viewer"]},

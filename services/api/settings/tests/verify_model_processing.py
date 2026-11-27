@@ -4,6 +4,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
+import argparse
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ from uuid import uuid4
 
 from verify_autonomy import (
     ADMIN, CLIENT_HEADER, FOREIGN, ORIGIN, PROJECT, RESTRICTED, ROOT, SESSION, TEMPLATE, USER_ID,
-    api_process, append_deletion, call, database, mock_email, open_port, provision, scoped, status,
+    api_process, append_deletion, call, database, mock_email, open_port, provision, run_browser, scoped, status,
 )
 
 
@@ -21,20 +22,20 @@ def endpoint(project=PROJECT):
     return f"/v1/projects/{project}/settings/model-processing"
 
 
-def verify(port, sql, cookies):
-    csrf = {role: status(call(port, "GET", SESSION, cookie=cookie), 200)[1]["csrf_token"]
+def verify(port, sql, cookies, origin, browser_work=None):
+    csrf = {role: status(call(port, "GET", SESSION, cookie=cookie, origin=origin), 200)[1]["csrf_token"]
             for role, cookie in cookies.items()}
 
     def read(role="owner", project=PROJECT, **options):
-        return call(port, "GET", endpoint(project), **({"cookie": cookies[role]} | options))
+        return call(port, "GET", endpoint(project), **({"cookie": cookies[role], "origin": origin} | options))
 
     def update(enabled, revision, role="owner", project=PROJECT, **options):
-        settings = {"cookie": cookies[role], "csrf": csrf[role]} | options
+        settings = {"cookie": cookies[role], "csrf": csrf[role], "origin": origin} | options
         return call(port, "POST", endpoint(project), {"enabled": enabled, "expected_revision": revision}, **settings)
 
     for role in cookies:
         headers, state = status(read(role), 200)
-        assert headers["cache-control"] == "no-store" and headers["access-control-allow-origin"] == ORIGIN
+        assert headers["cache-control"] == "no-store" and headers["access-control-allow-origin"] == origin
         assert state == {"enabled": True, "revision": "0", "can_edit": role in ("owner", "admin")}, state
     status(read(cookie=None), 401, "unauthenticated")
     status(read(origin="https://other.example"), 403, "origin_mismatch")
@@ -53,7 +54,7 @@ def verify(port, sql, cookies):
                 '{"enabled":false,"expected_revision":"0","project_id":9}',
                 '{"enabled":false,"expected_revision":"0"}' + " " * 128):
         with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
-            connection.request("POST", endpoint(), raw, {"Origin": ORIGIN, "Content-Type": "application/json",
+            connection.request("POST", endpoint(), raw, {"Origin": origin, "Content-Type": "application/json",
                                "Cookie": cookies["owner"], "X-CSRF-Token": csrf["owner"]})
             response = connection.getresponse()
             assert response.status == 400 and json.loads(response.read())["error"]["code"] == "invalid_model_processing"
@@ -90,13 +91,35 @@ def verify(port, sql, cookies):
         {"actor": winner, "ip": "198.51.100.1", "details": {"previous_enabled": True, "enabled": False, "revision": "1"}},
         {"actor": ADMIN, "ip": "198.51.100.1", "details": {"previous_enabled": False, "enabled": True, "revision": "2"}},
     ], audit
+    revision = 2
+    if browser_work is not None:
+        for browser in ("chromium", "webkit"):
+            run_browser(browser_work, origin, port, cookies, grep="disables model processing", project=browser)
+            revision += 1
+            assert status(read(), 200)[1] == {"enabled": False, "revision": str(revision), "can_edit": True}
+            calls = sql("-c", "SELECT count(*) FROM llm_calls")
+            for purpose in ("chat.answer", "structure.enrich"):
+                assert reserve(purpose) == "project_processing_disabled"
+            assert sql("-c", "SELECT count(*) FROM llm_calls") == calls
+            assert sql("-c", f"""
+                SELECT actor_id::text FROM audit_log WHERE action = 'project.model_processing.update'
+                  AND metadata->>'revision' = '{revision}' AND metadata->>'enabled' = 'false'
+            """) == USER_ID
+            _, accepted = status(update(True, str(revision), "admin"), 200)
+            revision += 1
+            assert accepted == {"enabled": True, "revision": str(revision), "can_edit": True}
+            assert reserve("chat.answer") == reserve("structure.enrich") == "admitted"
+            print(f"PASS {browser} Settings disable persisted and denied both metering lanes", flush=True)
     append_deletion(sql, 970, "project")
     status(read(), 404, "project_not_found")
-    status(update(False, "2"), 404, "project_not_found")
+    status(update(False, str(revision)), 404, "project_not_found")
     print("PASS concurrent edits, audit, and committed HTTP settings stop and resume both metering lanes", flush=True)
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser", action="store_true")
+    args = parser.parse_args()
     with TemporaryDirectory(prefix="bind-model-settings-") as scratch:
         work = Path(scratch)
         binary = work / "api"
@@ -110,16 +133,17 @@ def main():
                 migration, = migrations.glob(f"*_{suffix}.up.sql")
                 sql("-1", "-f", migration)
             port = open_port()
+            origin = f"https://127.0.0.1:{open_port()}" if args.browser else ORIGIN
             (work / "email_api_key").write_text("fixture-server-token\n")
             env = {key: value for key, value in os.environ.items() if not key.startswith("BIND_")}
             env.update(CREDENTIALS_DIRECTORY=str(work), BIND_AUTH_DATABASE_URL=url.replace("//postgres@", "//bind_api@"),
-                       BIND_APP_ORIGIN=ORIGIN, BIND_AUTH_EMAIL_TEMPLATE=str(TEMPLATE),
+                       BIND_APP_ORIGIN=origin, BIND_AUTH_EMAIL_TEMPLATE=str(TEMPLATE),
                        BIND_AUTH_EMAIL_SENDER="login@bind.example", BIND_AUTH_SUPPORT_EMAIL="support@bind.example",
                        BIND_AUTH_POSTMARK_ENDPOINT=f"http://127.0.0.1:{mail.server_port}/email",
                        BIND_AUTH_CLIENT_IP_HEADER=CLIENT_HEADER, BIND_PUBLIC_DAILY_BYTE_CAP="1048576")
             mail.release.set()
             with api_process(binary, env, port):
-                verify(port, sql, cookies)
+                verify(port, sql, cookies, origin, work if args.browser else None)
 
 
 if __name__ == "__main__":
