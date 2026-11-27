@@ -1,0 +1,27 @@
+from ChatExplainItem import run_explain_item
+from ChatToolContract import decode_chat_tool_call
+from ChatToolScope import ChatToolScope
+
+fn main() -> Unit do
+  let scope = ChatToolScope {
+    project_id: Env.get_int("FIXTURE_PROJECT", 0),
+    org_id: Env.get("FIXTURE_ORG", ""),
+    user_id: Env.get("FIXTURE_USER", ""),
+    thread_id: Env.get("FIXTURE_THREAD", ""),
+    turn_id: "80000000-0000-4000-8000-000000000001",
+    cutoff_ns: Env.get_int("FIXTURE_CUTOFF", 0)
+  }
+  let pool = case Pool.open(Env.get("FIXTURE_DATABASE_URL", ""), 1, 1, 5000) do
+    Ok(pool) -> pool
+    Err(reason) -> panic(reason)
+  end
+  let outcome = case decode_chat_tool_call(Env.get("FIXTURE_TOOL", "explain_item"), Env.get("FIXTURE_ARGUMENTS", "")) do
+    Ok(invocation) -> run_explain_item(pool, scope, invocation)
+    Err(error) -> Err(error.code)
+  end
+  Pool.close(pool)
+  case outcome do
+    Ok(body) -> println(body)
+    Err(code) -> println(Json.encode(json { error: code }))
+  end
+end
