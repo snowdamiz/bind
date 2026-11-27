@@ -154,13 +154,19 @@ const Scalar = v.object({
 
 const Cell = v.nullable(v.union([v.string(), v.number(), v.boolean()]));
 const Row = v.record(v.string(), Cell);
-const ExactTimelineInteger = v.pipe(v.string(), v.check((text) => {
-  if (!/^(0|-?[1-9]\d{0,18})$/.test(text)) return false;
+function exactSignedInteger(text: string): bigint | null {
+  if (!/^(0|-?[1-9]\d{0,18})$/.test(text)) return null;
   const number = BigInt(text);
-  return number >= -I64_MAX - 1n && number <= I64_MAX;
-}, "Use an exact signed 64-bit decimal."));
+  return number >= -I64_MAX - 1n && number <= I64_MAX ? number : null;
+}
+const ExactTimelineInteger = v.pipe(v.string(), v.check((text) => exactSignedInteger(text) !== null,
+  "Use an exact signed 64-bit decimal."));
 const ReadWindow = v.pipe(v.object({ from_ns: ExactTimelineInteger, until_ns: ExactTimelineInteger }),
-  v.check(({ from_ns, until_ns }) => BigInt(from_ns) < BigInt(until_ns), "Use a nonempty query window."));
+  v.check(({ from_ns, until_ns }) => {
+    const from = exactSignedInteger(from_ns);
+    const until = exactSignedInteger(until_ns);
+    return from !== null && until !== null && from < until;
+  }, "Use a nonempty query window."));
 export type ReadWindow = v.InferOutput<typeof ReadWindow>;
 
 const Grouped = v.pipe(
