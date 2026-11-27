@@ -36,20 +36,25 @@ fn one_value(rows :: List<Map<String, String>>) -> String!String do
   end
 end
 
-pub fn record_verified_terminal_uninstall(pool :: PoolHandle, installation :: Int) -> UninstallReceipt!String do
-  let value = Repo.transaction(pool, fn(conn :: borrow PgConn) do
-    let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED", [])?
-    let rows = Pg.query(conn,
-      "SELECT public.github_record_verified_uninstall($1::bigint) AS value",
-      ["#{installation}"])?
-    one_value(rows)
-  end)?
+## The caller owns a READ COMMITTED transaction.
+pub fn record_verified_terminal_uninstall_in(conn :: borrow PgConn, installation :: Int) -> UninstallReceipt!String do
+  let rows = Pg.query(conn,
+    "SELECT public.github_record_verified_uninstall($1::bigint) AS value",
+    ["#{installation}"])?
+  let value = one_value(rows)?
   case value do
     "recorded" -> Ok(UninstallRecorded)
     "legacy_revoked" -> Ok(UninstallLegacyRevoked)
     "invalid" -> Ok(UninstallInvalid)
     _ -> Err("invalid GitHub uninstall receipt")
   end
+end
+
+pub fn record_verified_terminal_uninstall(pool :: PoolHandle, installation :: Int) -> UninstallReceipt!String do
+  Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED", [])?
+    record_verified_terminal_uninstall_in(conn, installation)
+  end)
 end
 
 pub fn uninstall_checkout_targets(pool :: PoolHandle, installation :: Int) -> List<UninstallCheckoutStatus>!String do
