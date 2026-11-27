@@ -1,0 +1,141 @@
+from ChatResultStore import (
+  ResultKind, ResultCall, open_result_turn, reserve_result_call, publish_query_result,
+  publish_preview_draft, read_web_result, read_model_result, read_query_evidence,
+  lookup_preview_draft, purge_expired_results
+)
+from ChatToolScope import ChatToolScope
+from GroundedAnswer import AnswerEvidence, AnswerDecision, answer_grounding, assess_answer_sentence, start_answer
+from RecordJson import JsonValue, parse_json_value
+from ResultAuthority import ResultThread, ResultTurn, ResultBasis
+from ResultWire import QueryResultInput, PreviewDraftInput, grounding_result
+
+fn fixture_thread() -> ResultThread do
+  ResultThread {
+    org_id: Env.get("LEDGER_ORG", ""), user_id: Env.get("LEDGER_USER", ""),
+    project_id: Env.get_int("LEDGER_PROJECT", 0), thread_id: Env.get("LEDGER_THREAD", "")
+  }
+end
+
+fn fixture_turn(thread :: ResultThread, request_id :: String) -> ResultTurn do
+  ResultTurn {
+    scope: ChatToolScope {
+      project_id: thread.project_id, org_id: thread.org_id, user_id: thread.user_id,
+      thread_id: thread.thread_id, turn_id: request_id, cutoff_ns: Env.get_int("LEDGER_CUTOFF", 0)
+    },
+    basis: ResultBasis { registry_epoch: Env.get_int("LEDGER_REGISTRY", 0),
+      deletion_epoch: Env.get_int("LEDGER_DELETION", 0) }
+  }
+end
+
+fn json_rows(value :: JsonValue) -> List<List<JsonValue>>!String do
+  case value do
+    JsonArray(rows) ->
+      let cells = for row in rows do
+        case row do
+          JsonArray(values) -> values
+          _ -> return Err("invalid fixture rows")
+        end
+      end
+      Ok(cells)
+    _ -> Err("invalid fixture rows")
+  end
+end
+
+fn option_string(value :: String) -> Option<String> do
+  if value == "" do None else Some(value) end
+end
+
+fn run(pool :: PoolHandle, operation :: String) -> String!String do
+  let thread = fixture_thread()
+  let request_id = Env.get("LEDGER_ASK", "")
+  let turn = fixture_turn(thread, request_id)
+  let index = Env.get_int("LEDGER_INDEX", 0)
+  let arguments = Env.get("LEDGER_ARGUMENTS", "{}")
+  let id = Env.get("LEDGER_ID", "")
+  let preview = Env.get("LEDGER_PREVIEW", "")
+  let expiry = String.to_int(Env.get("LEDGER_EXPIRES", ""))
+  let entry = ResultCall {
+    turn: turn, call_index: index, call_digest: Crypto.sha256_hex(Bytes.from_utf8(arguments)),
+    result_id: id, preview_id: option_string(preview), published: false
+  }
+  case operation do
+    "open" ->
+      let opened = open_result_turn(pool, thread, request_id)?
+      Ok(Json.encode(json { id: opened.scope.turn_id, cutoff: opened.scope.cutoff_ns,
+        registry: opened.basis.registry_epoch, deletion: opened.basis.deletion_epoch }))
+    "reserve" ->
+      let kind = if Env.get("LEDGER_KIND", "") == "preview" do PreviewResult else QueryResult end
+      let reserved = reserve_result_call(pool, turn, index, kind, arguments)?
+      let preview_id = Option.unwrap_or(reserved.preview_id, "")
+      Ok(Json.encode(json { id: reserved.result_id, preview: preview_id, published: reserved.published }))
+    "publish_query" ->
+      publish_query_result(pool, entry, QueryResultInput {
+        result_id: Env.get("LEDGER_OUTPUT_ID", id),
+        deletion_epoch: Env.get_int("LEDGER_OUTPUT_EPOCH", turn.basis.deletion_epoch),
+        query_json: Env.get("LEDGER_QUERY", "{}"), from_ns: Env.get_int("LEDGER_FROM", 17),
+        until_ns: Env.get_int("LEDGER_UNTIL", turn.scope.cutoff_ns),
+        compiled_sql: "SELECT i01 FROM SQL_CANARY",
+        columns_json: Env.get("LEDGER_COLUMNS", "[]"), rows_json: Env.get("LEDGER_ROWS", "[]"),
+        row_count: Env.get_int("LEDGER_COUNT", 0), duration_ms: 9,
+        model_json: option_string(Env.get("LEDGER_MODEL", "")), source_expires_ns: expiry
+      })?
+      Ok("true")
+    "publish_preview" ->
+      publish_preview_draft(pool, entry, PreviewDraftInput {
+        scope: %{turn.scope | cutoff_ns: Env.get_int("LEDGER_PREVIEW_CUTOFF", turn.scope.cutoff_ns)},
+        basis: turn.basis, item_json: Env.get("LEDGER_ITEM", "{}"),
+        results_json: Env.get("LEDGER_ROWS", "[]"), fits_dashboard_limits: true, source_expires_ns: expiry
+      })?
+      Ok("true")
+    "web" ->
+      case read_web_result(pool, thread, id)? do
+        Some(result) -> Ok(result.web_json)
+        None -> Ok("null")
+      end
+    "model" ->
+      case read_model_result(pool, thread, id)? do
+        Some(result) -> Ok(result.model_json)
+        None -> Ok("null")
+      end
+    "evidence" ->
+      case read_query_evidence(pool, thread, id)? do
+        Some(item) ->
+          Ok(Json.encode(json { query: item.query_json, from_ns: item.from_ns, until_ns: item.until_ns,
+            turn: item.scope.turn_id }))
+        None -> Ok("null")
+      end
+    "preview" ->
+      case lookup_preview_draft(pool, turn, preview, Env.get_int("LEDGER_EXPECT_EPOCH", turn.basis.deletion_epoch))? do
+        Some(item) -> Ok(Json.encode(json { item: item.item_spec, turn: item.scope.turn_id, cutoff: item.scope.cutoff_ns }))
+        None -> Ok("null")
+      end
+    "ground" ->
+      let model = Option.ok_or(read_model_result(pool, thread, id)?, "no model result")?
+      let guarded = json_rows(parse_json_value(Env.get("LEDGER_GUARDED", "[]"))?)?
+      let result = grounding_result(model, guarded)?
+      let basis = answer_grounding(thread.thread_id, [result],
+        AnswerEvidence { developer_messages: [], query_literals: [], identifiers: [] })
+      case assess_answer_sentence(basis, start_answer(), Env.get("LEDGER_ANSWER", "")) do
+        SendSentence(sentence, _) -> Ok(Json.encode(json { text: sentence.text, bindings: List.length(sentence.sources) }))
+        RepairSentence(rejection, _) -> Ok(Json.encode(json { repair: rejection.code }))
+        FinishWithResults(_) -> Err("unexpected fixture fallback")
+      end
+    "purge" ->
+      let removed = purge_expired_results(pool, Env.get_int("LEDGER_LIMIT", 1))?
+      Ok("#{removed}")
+    _ -> Err("unknown fixture operation")
+  end
+end
+
+fn main() do
+  let pool = case Pool.open(Env.get("LEDGER_DATABASE", ""), 1, 1, 5000) do
+    Ok(pool) -> pool
+    Err(reason) -> panic(reason)
+  end
+  let result = run(pool, Env.get("LEDGER_OPERATION", ""))
+  Pool.close(pool)
+  case result do
+    Ok(body) -> println(body)
+    Err(code) -> println(Json.encode(json { error: code }))
+  end
+end

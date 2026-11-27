@@ -1,0 +1,9 @@
+[package]
+name = "bind-chat-result-store-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-result-store = { path = ".." }
+bind-chat-tools = { path = "../../tools" }
+bind-chat-grounding = { path = "../../grounding" }
+bind-record = { path = "../../../../../lib/record" }
