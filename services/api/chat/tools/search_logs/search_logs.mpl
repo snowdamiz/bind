@@ -22,6 +22,13 @@ pub struct SearchLogsConfig do
   retention_sql :: String
 end
 
+pub fn live_search_logs_config(reader :: ClickHouseLogReader) -> SearchLogsConfig do
+  SearchLogsConfig {
+    reader: reader,
+    retention_sql: "SELECT days FROM public.chat_logs_retention_days($1::bigint)"
+  }
+end
+
 pub struct SearchLogsAttempt do
   outcome :: SearchLogsResult!String
   budget :: ChatReadBudget

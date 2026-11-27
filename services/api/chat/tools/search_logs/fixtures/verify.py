@@ -39,8 +39,11 @@ UNAVAILABLE = {"error": "search_logs_unavailable"}
 def provision_scope(sql):
     provision(sql)
     provision_logs_authority(sql)
-    migration, = (ROOT / "db/migrations/postgres").glob("*_chat_threads.up.sql")
-    sql("-1", "-f", migration)
+    migrations = ROOT / "db/migrations/postgres"
+    threads, = migrations.glob("*_chat_threads.up.sql")
+    retention, = migrations.glob("*_chat_log_retention.up.sql")
+    sql("-1", "-f", threads, "-f", retention)
+    sql("-1", "-f", retention.with_name(retention.name.replace(".up.sql", ".down.sql")), "-f", retention)
     policy = json.dumps({
         PROJECT: {"registry_empty": True, "logs_retention_days": 45},
         FOREIGN: {"registry_empty": True, "logs_retention_days": 1},
@@ -52,17 +55,39 @@ def provision_scope(sql):
           ({PROJECT}, '{USER_ID}', '{THREAD}', gen_random_uuid()),
           ({FOREIGN}, '{PEER}', '{PEER_THREAD}', gen_random_uuid());
         INSERT INTO loader_raw_snapshots(version, projects) VALUES (1, '{policy}'::jsonb);
-
-        CREATE FUNCTION public.fixture_logs_retention_days(p_project bigint) RETURNS text
-        LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
-            SELECT projects->p_project::text->>'logs_retention_days'
-            FROM public.loader_raw_snapshots
-            WHERE p_project = nullif(current_setting('bind.project_id', true), '')::bigint
-            ORDER BY version DESC LIMIT 1
-        $$;
-        REVOKE ALL ON FUNCTION public.fixture_logs_retention_days(bigint) FROM PUBLIC;
-        GRANT EXECUTE ON FUNCTION public.fixture_logs_retention_days(bigint) TO bind_api;
     """)
+
+
+def verify_retention_authority(sql):
+    assert sql("-c", """
+        SELECT has_function_privilege('bind_api', 'public.chat_logs_retention_days(bigint)', 'EXECUTE'),
+               has_function_privilege('bind_loader', 'public.chat_logs_retention_days(bigint)', 'EXECUTE'),
+               has_table_privilege('bind_api', 'public.loader_raw_snapshots', 'SELECT')
+    """) == "t|f|f"
+
+    def days(project=PROJECT, org=VISIBLE_ORG, user=USER_ID, requested=PROJECT):
+        return sql("-c", f"""
+            BEGIN; SET LOCAL ROLE bind_api;
+            SET LOCAL bind.project_id = '{project}';
+            SET LOCAL bind.org_id = '{org}';
+            SET LOCAL bind.user_id = '{user}';
+            SELECT days FROM public.chat_logs_retention_days({requested});
+            ROLLBACK;
+        """)
+
+    assert days() == "45"
+    assert days(project=FOREIGN, org=HIDDEN_ORG, user=PEER, requested=FOREIGN) == "1"
+    assert days(user=PEER) == days(org=HIDDEN_ORG) == days(requested=FOREIGN) == ""
+    assert days(project=FOREIGN, org=HIDDEN_ORG, requested=FOREIGN) == ""
+    for number, invalid in enumerate(('"45"', '1.5', '0', '65536', 'null'), start=20):
+        sql("-c", f"""
+            INSERT INTO loader_raw_snapshots(version, projects)
+            SELECT {number}, jsonb_set(projects, '{{{PROJECT},logs_retention_days}}', '{invalid}'::jsonb)
+            FROM loader_raw_snapshots WHERE version = 1
+        """)
+        assert days() == ""
+    sql("-c", "DELETE FROM loader_raw_snapshots WHERE version >= 20")
+    print("PASS deployed retention reader requires current tenant scope and a valid published policy")
 
 
 def stamp(ns):
@@ -232,6 +257,7 @@ def main():
             assert sql("-c", "SHOW server_version").split()[0] == "17.11"
             assert ch.execute("SELECT version()") == "26.3.72.6"
             provision_scope(sql)
+            verify_retention_authority(sql)
             password = secrets.token_hex(16)
             cutoff = seed(ch, password)
 
