@@ -1,0 +1,8 @@
+[package]
+name = "bind-llm-guard"
+version = "0.1.0"
+description = "Bind's Stage 4 model request guard"
+
+[dependencies]
+bind-record = { path = "../../record" }
+bind-redact = { path = "../../redact" }

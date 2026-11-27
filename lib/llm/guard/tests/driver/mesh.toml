@@ -1,0 +1,8 @@
+[package]
+name = "bind-llm-guard-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-llm-guard = { path = "../.." }
+bind-record = { path = "../../../../record" }
+bind-redact = { path = "../../../../redact" }
