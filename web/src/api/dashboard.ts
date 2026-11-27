@@ -129,11 +129,13 @@ export function createDashboardEditorAdapter(session: {
   };
 }
 
-export type LiveQuery = Extract<QueryIr, { kind: "scalar" | "series" | "breakdown" | "distribution" | "rows" | "entity_timeline" }>;
+export type LiveQuery = Extract<QueryIr, {
+  kind: "scalar" | "series" | "breakdown" | "distribution" | "rows" | "entity_timeline" | "retention";
+}>;
 
 export function isLiveQuery(query: QueryIr): query is LiveQuery {
   return query.kind === "scalar" || query.kind === "series" || query.kind === "breakdown"
-    || query.kind === "distribution" || query.kind === "rows" || query.kind === "entity_timeline";
+    || query.kind === "distribution" || query.kind === "rows" || query.kind === "entity_timeline" || query.kind === "retention";
 }
 
 const Freshness = {
@@ -209,6 +211,18 @@ const Count = v.pipe(
   v.safeInteger(),
   v.minValue(0),
 );
+const RetentionCell = v.pipe(v.object({
+  cohort_start: v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}(?: \d{2}:00:00(?:\.0{1,9})?)?$/)),
+  period_index: v.pipe(Count, v.maxValue(51)),
+  cohort_size: v.pipe(Count, v.minValue(1)),
+  returning_entities: Count,
+}), v.check(({ returning_entities, cohort_size }) => returning_entities <= cohort_size,
+  "Retention cannot exceed the cohort size."));
+const Retention = v.object({
+  current: v.pipe(v.array(RetentionCell), v.maxLength(10_000)),
+  previous: v.nullable(v.pipe(v.array(RetentionCell), v.maxLength(10_000))),
+  ...Freshness,
+});
 const Finite = v.pipe(v.number(), v.finite());
 const HistogramBin = v.pipe(
   v.tuple([Finite, Finite, v.pipe(Finite, v.minValue(0))]),
@@ -239,6 +253,7 @@ export type GroupedResult = { kind: "series" | "breakdown" } & v.InferOutput<typ
 export type DistributionResult = { kind: "distribution" } & v.InferOutput<typeof Distribution>;
 export type EventRowsResult = { kind: "rows" } & v.InferOutput<typeof EventRows>;
 export type TimelineResult = { kind: "entity_timeline" } & v.InferOutput<typeof Timeline>;
+export type RetentionResult = { kind: "retention" } & v.InferOutput<typeof Retention>;
 type TimelineCursor = v.InferOutput<typeof TimelineCursor>;
 
 type DashboardFetchOptions = {
@@ -249,7 +264,7 @@ type DashboardFetchOptions = {
   | { query: Extract<LiveQuery, { kind: "entity_timeline" }>; cursor: TimelineCursor });
 
 export async function fetchDashboardQuery(options: DashboardFetchOptions): Promise<
-  ScalarResult | GroupedResult | DistributionResult | EventRowsResult | TimelineResult
+  ScalarResult | GroupedResult | DistributionResult | EventRowsResult | TimelineResult | RetentionResult
 > {
   const path: ApiPath = `${dashboardPath(options.project)}/query`;
   const response = await send(path, {
@@ -274,6 +289,9 @@ export async function fetchDashboardQuery(options: DashboardFetchOptions): Promi
   }
   if (options.query.kind === "entity_timeline") {
     return { kind: "entity_timeline", ...await readBody(path, response, Timeline) };
+  }
+  if (options.query.kind === "retention") {
+    return { kind: "retention", ...await readBody(path, response, Retention) };
   }
   return { kind: options.query.kind, ...await readBody(path, response, Grouped) };
 }

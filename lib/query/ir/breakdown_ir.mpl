@@ -1,4 +1,4 @@
-from Ir.AggregateIr import AggregateIr, BreakdownOptions, measure_names, resolve_aggregate_inputs
+from Ir.AggregateIr import AggregateIr, BreakdownOptions, IrFilter, measure_names, resolve_aggregate_inputs, resolve_filter_inputs
 from Kinds.Breakdown.Compiler import (
   BreakdownAggregation,
   BreakdownColumn,
@@ -73,8 +73,13 @@ end
 
 pub fn resolve_event_filters(ir :: AggregateIr,
   fields :: List<ResolvedReadField>) -> List<BreakdownFilter>!String do
-  let (filters, _) = resolve_aggregate_inputs(ir, fields)?
-  Ok(List.map(filters, lower_filter))
+  resolve_predicates(ir.filters, fields)
+end
+
+pub fn resolve_predicates(filters :: List<IrFilter>,
+  fields :: List<ResolvedReadField>) -> List<BreakdownFilter>!String do
+  let typed = resolve_filter_inputs(filters, fields)?
+  Ok(List.map(typed, lower_filter))
 end
 
 fn aggregation(op :: SeriesAggregation) -> BreakdownAggregation do

@@ -149,13 +149,14 @@ export function ItemRenderer(props: ItemRendererProps) {
           />
         );
       case "retention": {
-        const period = item.config.period === "hour" ? "day" : (item.config.period ?? "day");
+        const role = item.query.entity;
         return (
           <Retention
             title={item.title}
             config={{
-              period,
-              periods_shown: item.config.periods_shown ?? item.query.periods ?? 7,
+              period: item.query.period,
+              entity: role === "account" ? "accounts" : role === "actor" || role === undefined ? "actors" : "entities",
+              periods_shown: item.config.periods_shown ?? item.query.periods,
             }}
             state={props.data.retention ?? { kind: "empty", filter: emptyReason() }}
           />

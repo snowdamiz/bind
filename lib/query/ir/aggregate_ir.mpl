@@ -1,8 +1,9 @@
-from Catalog.QueryCatalog import CatalogRequest
+from Catalog.QueryCatalog import CatalogRequest, QueryEntityRef
 from Ir.Series.Formula import decode_formula
 from Kinds.Breakdown.Compiler import BreakdownDirection
 from Kinds.Distribution.Compile import DistributionOptions
 from Kinds.EntityTimeline.Compiler import TimelineCursor, TimelineOrder
+from Kinds.Retention.Retention import RetentionPeriod
 from Kinds.Rows.Rows import (
   RowsColumn,
   RowsDirection,
@@ -26,7 +27,7 @@ from QueryRelation import ReadFieldType, ResolvedReadField
 from QueryTime import QueryTime, decode_query_time, parse_rfc3339_ns
 from RecordJson import JsonValue, encode_json_value, parse_json_value
 
-type IrFilter do
+pub type IrFilter do
   Compare(SeriesColumn, SeriesComparison, Json)
   In(SeriesColumn, List<Json>)
   Contains(SeriesColumn, String)
@@ -46,6 +47,7 @@ pub type AggregateKind do
   Distribution(DistributionSelection)
   Rows(RowsSelection)
   EntityTimeline(TimelineSelection)
+  Retention(RetentionSelection)
 end
 
 pub struct BreakdownOptions do
@@ -59,18 +61,22 @@ pub struct DistributionSelection do
   options :: DistributionOptions
 end
 
-pub type TimelineIdentity do
-  Actor
-  Account
-  Registry(String)
-end
-
 pub struct TimelineSelection do
-  identity :: TimelineIdentity
+  identity :: QueryEntityRef
   value :: String
   order :: TimelineOrder
   limit :: Int
   cursor :: Option<TimelineCursor>
+end
+
+pub struct RetentionSelection do
+  identity :: QueryEntityRef
+  cohort_event :: String
+  cohort_filters :: List<IrFilter>
+  return_events :: Option<List<String>>
+  return_filters :: List<IrFilter>
+  period :: RetentionPeriod
+  periods :: Int
 end
 
 pub struct AggregateIr do
@@ -486,14 +492,17 @@ fn rows_selection(value :: JsonValue) -> RowsSelection!String do
   Ok(RowsSelection { columns: columns, sort: sort, direction: direction, limit: limit })
 end
 
-fn timeline_selection(value :: JsonValue) -> TimelineSelection!String do
-  let ref = string_member(value, "entity")?
-  let identity = case ref do
-    "actor" -> TimelineIdentity.Actor
-    "account" -> TimelineIdentity.Account
-    _ when Regex.is_match(~r/\Aent_[A-Za-z0-9]{4,64}\z/, ref) -> TimelineIdentity.Registry(ref)
-    _ -> return Err("Use actor, account, or a registry entity ID.")
+fn decode_entity_ref(ref :: String) -> QueryEntityRef!String do
+  case ref do
+    "actor" -> Ok(QueryEntityRef.Actor)
+    "account" -> Ok(QueryEntityRef.Account)
+    _ when Regex.is_match(~r/\Aent_[A-Za-z0-9]{4,64}\z/, ref) -> Ok(QueryEntityRef.Registry(ref))
+    _ -> Err("Use actor, account, or a registry entity ID.")
   end
+end
+
+fn timeline_selection(value :: JsonValue) -> TimelineSelection!String do
+  let identity = decode_entity_ref(string_member(value, "entity")?)?
   let identity_value = case member(value, "entity_value") do
     Ok(member) -> string(member)?
     Err(_) -> return Err("Select an entity value to load its timeline.")
@@ -522,6 +531,59 @@ fn timeline_selection(value :: JsonValue) -> TimelineSelection!String do
     _ -> return Err("Timeline limit must be an integer from 1 to 1000.")
   end
   Ok(TimelineSelection { identity: identity, value: identity_value, order: order, limit: limit, cursor: None })
+end
+
+fn retention_selection(value :: JsonValue) -> RetentionSelection!String do
+  let identity = case member(value, "entity") do
+    Err(_) -> QueryEntityRef.Actor
+    Ok(ref) -> decode_entity_ref(string(ref)?)?
+  end
+  let cohort = member(value, "cohort")?
+  closed(cohort, ["event", "where"])?
+  let cohort_event = event_id(member(cohort, "event")?)?
+  let cohort_filters = for item in optional_array(cohort, "where", 1, 16)? do
+    decode_filter(item, true, 64)?
+  end
+  let (return_events, return_filters) = case member(value, "return") do
+    Err(_) -> (None, [])
+    Ok(returning) ->
+      closed(returning, ["event", "events", "where"])?
+      let ids = case (member(returning, "event"), member(returning, "events")) do
+        (Ok(id), Err(_)) -> Some([event_id(id)?])
+        (Err(_), Ok(items)) ->
+          let ids = for item in array(items, 1, 32)? do event_id(item)? end
+          if List.length(ids) != Set.size(Set.from_list(ids)) do
+            return Err("Return event IDs must be unique.")
+          end
+          Some(ids)
+        (Err(_), Err(_)) -> None
+        _ -> return Err("Use event or events for the retention return selector.")
+      end
+      let filters = for item in optional_array(returning, "where", 1, 16)? do
+        decode_filter(item, true, 64)?
+      end
+      (ids, filters)
+  end
+  let period = case string_member(value, "period")? do
+    "hour" -> RetentionPeriod.Hour
+    "day" -> RetentionPeriod.Day
+    "week" -> RetentionPeriod.Week
+    "month" -> RetentionPeriod.Month
+    _ -> return Err("Use hour, day, week, or month for retention.")
+  end
+  let periods = case member(value, "periods")? do
+    JsonNumber(token) ->
+      case String.to_float(token) do
+        Some(number) when number >= 1.0 && number <= 52.0 && Int.to_float(Float.to_int(number)) == number ->
+          Float.to_int(number)
+        _ -> return Err("Retention periods must be an integer from 1 to 52.")
+      end
+    _ -> return Err("Retention periods must be an integer from 1 to 52.")
+  end
+  Ok(RetentionSelection {
+    identity: identity, cohort_event: cohort_event, cohort_filters: cohort_filters,
+    return_events: return_events, return_filters: return_filters, period: period, periods: periods
+  })
 end
 
 pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String do
@@ -553,7 +615,10 @@ fn decode_ir_value(value :: JsonValue, now_ns :: Int) -> AggregateIr!String do
     "entity_timeline" ->
       closed(value, ["kind", "source", "entity", "entity_value", "filters", "limit", "order", "time"])?
       AggregateKind.EntityTimeline(timeline_selection(value)?)
-    _ -> return Err("Use kind scalar, series, breakdown, distribution, rows, or entity_timeline.")
+    "retention" ->
+      closed(value, ["kind", "source", "entity", "cohort", "return", "period", "periods", "filters", "time"])?
+      AggregateKind.Retention(retention_selection(value)?)
+    _ -> return Err("Use kind scalar, series, breakdown, distribution, rows, entity_timeline, or retention.")
   end
   let events = source_events(member(value, "source")?)?
   let event_source = List.length(events) > 0
@@ -570,6 +635,12 @@ fn decode_ir_value(value :: JsonValue, now_ns :: Int) -> AggregateIr!String do
       end
       ([], 32, 64)
     AggregateKind.EntityTimeline(_) -> ([], 32, 64)
+    AggregateKind.Retention(selection) ->
+      let requested = [selection.cohort_event] ++ Option.unwrap_or(selection.return_events, [])
+      if !List.all(requested, fn event -> List.contains(events, event) end) do
+        return Err("Retention selectors must use events in the query source.")
+      end
+      ([], 32, 64)
     _ -> (optional_array(value, "group_by", 0, 2)?, 16, 32)
   end
   let groups = for item in group_values do
@@ -588,6 +659,7 @@ fn decode_ir_value(value :: JsonValue, now_ns :: Int) -> AggregateIr!String do
     AggregateKind.Distribution(_) -> []
     AggregateKind.Rows(_) -> []
     AggregateKind.EntityTimeline(_) -> []
+    AggregateKind.Retention(_) -> []
     _ -> array(member(value, "measures")?, 1, 16)?
   end
   let measures = for item in measure_values do
@@ -603,6 +675,10 @@ fn decode_ir_value(value :: JsonValue, now_ns :: Int) -> AggregateIr!String do
       closed(time, time_keys ++ ["interval"])?
       time
     AggregateKind.Distribution(_) ->
+      let time = member(value, "time")?
+      closed(time, time_keys)?
+      time
+    AggregateKind.Retention(_) ->
       let time = member(value, "time")?
       closed(time, time_keys)?
       time
@@ -634,6 +710,8 @@ fn decode_ir_value(value :: JsonValue, now_ns :: Int) -> AggregateIr!String do
           RowsSelectionColumn.Registry(id) -> [id]
           _ -> []
         end end)
+    AggregateKind.Retention(selection) ->
+      field_ids(refs ++ List.map(selection.cohort_filters ++ selection.return_filters, filter_column))
     _ -> field_ids(refs)
   end
   let fields = List.sort(Set.to_list(Set.from_list(requested_fields)),
@@ -743,20 +821,22 @@ end
 
 pub fn resolve_aggregate_inputs(ir :: AggregateIr,
   fields :: List<ResolvedReadField>) -> (List<SeriesFilter>, List<SeriesMeasure>)!String do
-  let filters = for filter in ir.filters do
-    resolve_filter(filter, fields)?
-  end
+  let filters = resolve_filter_inputs(ir.filters, fields)?
   let measures = for measure in ir.measures do
     case measure do
       IrMeasure.Aggregate(name, agg, ref, predicates) ->
-        let local_filters = for predicate in predicates do
-          resolve_filter(predicate, fields)?
-        end
+        let local_filters = resolve_filter_inputs(predicates, fields)?
         SeriesMeasure.Aggregate(name, agg, ref, local_filters)
       IrMeasure.Formula(name, terms) -> SeriesMeasure.Formula(name, terms)
     end
   end
   Ok((filters, measures))
+end
+
+pub fn resolve_filter_inputs(filters :: List<IrFilter>,
+  fields :: List<ResolvedReadField>) -> List<SeriesFilter>!String do
+  let resolved = for filter in filters do resolve_filter(filter, fields)? end
+  Ok(resolved)
 end
 
 pub fn resolve_series_ir(ir :: AggregateIr,

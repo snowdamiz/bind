@@ -3,7 +3,8 @@ import { formatNumber } from "../../charts/format";
 import styles from "./retention.module.css";
 
 export type RetentionConfig = {
-  period: "day" | "week" | "month";
+  period: "hour" | "day" | "week" | "month";
+  entity?: "actors" | "accounts" | "entities";
   periods_shown: number;
 };
 
@@ -17,7 +18,7 @@ export type RetentionState =
   | { kind: "loading" }
   | { kind: "empty"; filter: string }
   | { kind: "error"; message: string }
-  | { kind: "ready"; cohorts: readonly RetentionCohort[] }
+  | { kind: "ready"; cohorts: readonly RetentionCohort[]; previous?: readonly RetentionCohort[] }
   | { kind: "partial"; cohorts: readonly RetentionCohort[]; message: string }
   | { kind: "stale"; cohorts: readonly RetentionCohort[]; fetchedAt: string };
 
@@ -31,13 +32,13 @@ function cell(value: number | null | undefined) {
   return { label: formatNumber(value, "percent"), band, description: undefined };
 }
 
-function CohortTable(props: { config: RetentionConfig; cohorts: readonly RetentionCohort[] }) {
+function CohortTable(props: { config: RetentionConfig; cohorts: readonly RetentionCohort[]; previous?: boolean }) {
   const periods = () => Array.from({ length: Math.max(0, Math.floor(props.config.periods_shown)) }, (_, index) => index);
   return (
     <>
-      <div class={styles.scroll} role="region" aria-label="Retention cohort grid" tabindex="0">
+      <div class={styles.scroll} role="region" aria-label={props.previous ? "Previous retention cohort grid" : "Retention cohort grid"} tabindex="0">
         <table class={styles.table}>
-          <caption>Returning actors by {props.config.period}</caption>
+          <caption>{props.previous ? "Previous period · " : ""}Returning {props.config.entity ?? "actors"} by {props.config.period}</caption>
           <thead>
             <tr>
               <th scope="col">Cohort</th>
@@ -67,7 +68,13 @@ function WithData(props: { config: RetentionConfig; state: DataState }) {
     <>
       {props.state.kind === "partial" && <p class={styles.notice} role="status">Partial data · {props.state.message}</p>}
       {props.state.kind === "stale" && <p class={styles.notice} role="status">Stale data · Last fetched {props.state.fetchedAt}</p>}
-      <CohortTable config={props.config} cohorts={props.state.cohorts} />
+      {props.state.cohorts.length > 0
+        ? <CohortTable config={props.config} cohorts={props.state.cohorts} />
+        : <p class={styles.placeholder}>No cohorts in the current period.</p>}
+      {props.state.kind === "ready" && props.state.previous
+        && (props.state.previous.length > 0
+          ? <CohortTable config={props.config} cohorts={props.state.previous} previous />
+          : <p class={styles.placeholder}>No cohorts in the previous period.</p>)}
     </>
   );
 }

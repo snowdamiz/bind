@@ -15,6 +15,7 @@ end
 pub type DashboardResultShape do
   AggregateRows
   DistributionPeriods
+  RetentionPeriods
   EventRows
   LogPage(Int)
   TimelinePage(Int)

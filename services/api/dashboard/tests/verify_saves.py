@@ -577,6 +577,91 @@ def verify_entity_timeline(port, cookie, csrf, sql, current, observed, ch, ids):
     print("PASS timeline scope, visibility, exact pagination, registry labels and saved samples")
 
 
+def verify_retention(port, cookie, csrf, sql, current, observed, ch, ids):
+    path = f"/v1/projects/{PROJECT}/dashboard"
+    event, template, _, pending = ids
+    start = current.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=2)
+    end = start + timedelta(days=3)
+
+    def row(seq, day, hour, account, price, **changes):
+        stamp = (start + timedelta(days=day, hours=hour)).strftime("%Y-%m-%d %H:%M:%S")
+        return {"ts": stamp, "ingest_ts": stamp, "retention_days": 396, "project_id": int(PROJECT),
+                "event_id": event, "template_id": template, "parser_version": 1,
+                "rec_seq": seq, "service": "checkout", "env": "production", "account": account,
+                "i01": price} | changes
+
+    rows = [
+        row(130, 0, 1, "acct_a", 10),
+        row(131, 0, 1, "acct_a", 20),
+        row(132, 0, 2, "acct_b", 10),
+        row(133, 1, 1, "acct_a", 999, parser_version=2, i02=20),
+        row(134, 1, 2, "acct_a", 20),
+        row(135, 1, 2, "acct_b", 20, parser_version=2, gen=pending, i02=20),
+        row(136, 1, 3, "acct_b", 20, project_id=int(FOREIGN)),
+        row(137, 1, 4, "acct_b", 20),
+        row(138, 2, 1, "acct_c", 10),
+        row(139, 2, 2, "acct_c", 20, env="staging"),
+        row(140, -3, 1, "acct_a", 10),
+        row(141, -2, 1, "acct_a", 20),
+        row(142, 1, 2, "acct_without_anchor", 20),
+    ]
+    ch.execute("INSERT INTO bind.events FORMAT JSONEachRow\n" + "\n".join(map(json.dumps, rows)), user="logs_seed")
+    assert append_deletion(sql, 4, "record_ids", [137])
+    query = {"kind": "retention", "source": {"event": EVENT}, "entity": "account", "period": "day", "periods": 4,
+             "cohort": {"event": EVENT, "where": [{"field": PRICE, "op": "eq", "value": 10}]},
+             "return": {"events": [EVENT], "where": [{"field": PRICE, "op": "eq", "value": 20}]},
+             "filters": [{"field": "env", "op": "eq", "value": "production"}],
+             "time": {"from": start.isoformat(), "until": end.isoformat(), "compare": "previous_period"}}
+
+    def read(body):
+        return call(port, "POST", path + "/query", body, cookie=cookie, csrf=csrf)
+
+    before = len(observed)
+    for bad in (
+        query | {"periods": 53}, query | {"periods": 3.5}, query | {"period": "year"},
+        query | {"entity": "actor"}, query | {"entity": "ent_Foreign"},
+        query | {"source": {"scope": "project"}},
+        query | {"cohort": {"event": "evt_Foreign"}},
+        query | {"return": {"event": EVENT, "events": [EVENT]}},
+        query | {"return": {"events": [EVENT, EVENT]}},
+        query | {"cohort": {"event": EVENT, "where": [{"field": "fld_Retired", "op": "exists"}]}},
+        query | {"return": {"event": EVENT, "project_id": FOREIGN}},
+    ):
+        status(read(bad), 400, "invalid_dashboard_query")
+    assert len(observed) == before, observed[before:]
+
+    _, response = status(read(query), 200)
+    assert len(observed) == before + 1 and observed[-1][1]["SQL_bind_project"] == PROJECT, observed[before:]
+
+    def cells(rows):
+        return [(row["cohort_start"], int(row["period_index"]), int(row["cohort_size"]),
+                 int(row["returning_entities"])) for row in rows]
+
+    a = start.date().isoformat()
+    c = (start + timedelta(days=2)).date().isoformat()
+    p = (start - timedelta(days=3)).date().isoformat()
+    assert cells(response["current"]) == [(a, 0, 2, 0), (a, 1, 2, 1), (a, 2, 2, 0), (c, 0, 1, 0)], response
+    assert cells(response["previous"]) == [(p, 0, 1, 0), (p, 1, 1, 1), (p, 2, 1, 0)], response
+    _, alias = status(read(query | {"entity": "ent_Timeline", "return": {"where": query["return"]["where"]}}), 200)
+    assert alias["current"] == response["current"] and alias["previous"] == response["previous"]
+    _, hourly = status(read(query | {"period": "hour", "time": {"from": start.isoformat(), "until": end.isoformat()}}), 200)
+    assert hourly["previous"] is None and hourly["current"][0]["cohort_start"].startswith(a + " 01:00:00")
+
+    item = json.loads((ROOT / "lib/query/schema/fixtures/valid/item-retention.json").read_text())
+    item["ownership"]["origin"] = "user"
+    item["query"] = query
+    item["config"] = {"period": "day", "periods_shown": 4}
+    candidate = fixture(current)
+    candidate["items"] = [item]
+    candidate["pages"][0]["sections"][0]["items"] = [item["id"]]
+    assert status(call(port, "POST", path, {"expected_revision": "11", "snapshot": candidate},
+                       cookie=cookie, csrf=csrf), 200)[1] == {"revision": "12"}
+    saved = json.loads(sql("-c", f"SELECT snapshot FROM dashboard_revisions WHERE project_id = {PROJECT} AND revision = 12"))
+    evidence, = saved["items"][0]["validation"]["queries"]
+    assert evidence["sample_rows"] == response["current"] + response["previous"], evidence
+    print("PASS retention role and alias, typed selectors, UTC cohorts, comparison, visibility and saved samples")
+
+
 def main():
     with TemporaryDirectory(prefix="bind-dashboard-save-api-") as temp:
         work = Path(temp)
@@ -618,6 +703,7 @@ def main():
                     verify_event_rows(port, cookie, csrf, sql, current, observed, ch, ids)
                     verify_log_stream(port, cookie, csrf, sql, current, logs_base)
                     verify_entity_timeline(port, cookie, csrf, sql, current, observed, ch, ids)
+                    verify_retention(port, cookie, csrf, sql, current, observed, ch, ids)
 
 
 if __name__ == "__main__":

@@ -1,16 +1,17 @@
-from Catalog.QueryCatalog import read_query_catalog, relation_fields
+from Catalog.QueryCatalog import QueryEntityRef, read_query_catalog, read_shared_query_entity, relation_fields
 from Catalog.StorageHistory import EntityColumn
 from DeletionJournal import read_project_deletions
 from EventVisibility import EventDeletionJournal, read_event_visibility
 from Ir.AggregateIr import (
-  AggregateIr, AggregateKind, BreakdownOptions, DistributionSelection, TimelineIdentity, TimelineSelection,
+  AggregateIr, AggregateKind, BreakdownOptions, DistributionSelection, RetentionSelection, TimelineSelection,
   measure_names, resolve_series_ir
 )
-from Ir.BreakdownIr import resolve_breakdown_ir, resolve_event_filters
+from Ir.BreakdownIr import resolve_breakdown_ir, resolve_event_filters, resolve_predicates
 from Ir.ScalarIr import resolve_scalar_ir
 from Kinds.Breakdown.Compiler import CompiledBreakdown, compile_breakdown_periods
 from Kinds.Distribution.Compile import DistributionQuerySpec, compile_distribution_query
 from Kinds.EntityTimeline.Compiler import TimelineEntity, TimelinePage, compile_timeline_page
+from Kinds.Retention.Retention import RetentionEntityRef, RetentionQuerySpec, RetentionReturn, compile_retention_periods
 from Kinds.Rows.Rows import RowsDirection, RowsSelection, RowsSelectionScope, compile_rows_selection, selection_name
 from Kinds.Scalar.Scalar import ScalarScope, compile_scalar_relation
 from Kinds.Series.Series import SeriesInterval, compile_series
@@ -213,6 +214,51 @@ fn prepare_rows(ir :: AggregateIr,
   })
 end
 
+fn prepare_retention(pool :: PoolHandle,
+  org :: String,
+  ir :: AggregateIr,
+  selection :: RetentionSelection,
+  source :: RelationSource,
+  journal :: EventDeletionJournal,
+  fields :: List<ResolvedReadField>,
+  now_ms :: Int) -> Result<PreparedQuery, DashboardQueryError> do
+  let (visibility, ids) = case source do
+    RelationSource.EventRows(snapshot, ids) -> (snapshot, ids)
+    _ -> return Err(DashboardQueryError.InvalidQuery("Retention requires an event source."))
+  end
+  let events = ir.catalog_request.events
+  let storage_ids = Map.from_list(List.zip(events, ids))
+  let returning = case selection.return_events do
+    None -> RetentionReturn.AnySourceEvent
+    Some(refs) -> RetentionReturn.SelectedEvents(List.map(refs, fn ref -> Map.get(storage_ids, ref) end))
+  end
+  let participating = Set.to_list(Set.from_list([selection.cohort_event] ++ Option.unwrap_or(selection.return_events, events)))
+  let binding = Result.map_err(read_shared_query_entity(pool, org, journal.project_id, participating, selection.identity),
+    catalog_error)?
+  let bucket = unavailable(query_bucket(now_ms, 30_000))?
+  let time :: QueryTime = ir.timing
+  let window = invalid(align_window(time.window, bucket, ir.relative, now_ms))?
+  let query = RetentionQuerySpec {
+    source_event_ids: ids,
+    read_window: window,
+    cohort_until_ns: window.until_ns,
+    cohort_event_id: Map.get(storage_ids, selection.cohort_event),
+    cohort_filters: invalid(resolve_predicates(selection.cohort_filters, fields))?,
+    return_events: returning,
+    return_filters: invalid(resolve_predicates(selection.return_filters, fields))?,
+    filters: invalid(resolve_event_filters(ir, fields))?,
+    entity: RetentionEntityRef.Registered(binding),
+    period: selection.period,
+    periods_shown: selection.periods
+  }
+  let (statement, from_ns) = invalid(compile_retention_periods(journal.project_id, visibility, journal,
+    fields, query, time.compare_previous))?
+  Ok(PreparedQuery {
+    query: ScopedQuery { statement: statement, from_ns: from_ns, bucket: Some(bucket) },
+    interval_seconds: None
+  })
+end
+
 fn timeline_event_refs(pool :: PoolHandle,
   org :: String,
   project :: Int,
@@ -240,7 +286,7 @@ fn prepare_timeline(pool :: PoolHandle,
   let project = journal.project_id
   let refs = ir.catalog_request
   let scoped = case timeline.identity do
-    TimelineIdentity.Registry(entity) ->
+    QueryEntityRef.Registry(entity) ->
       let events = if List.length(refs.events) == 0 do
         unavailable(timeline_event_refs(pool, org, project, entity))?
       else
@@ -254,9 +300,9 @@ fn prepare_timeline(pool :: PoolHandle,
   end
   let catalog = Result.map_err(read_query_catalog(pool, org, project, scoped), catalog_error)?
   let entity = case timeline.identity do
-    TimelineIdentity.Actor -> TimelineEntity.Actor(timeline.value)
-    TimelineIdentity.Account -> TimelineEntity.Account(timeline.value)
-    TimelineIdentity.Registry(_) ->
+    QueryEntityRef.Actor -> TimelineEntity.Actor(timeline.value)
+    QueryEntityRef.Account -> TimelineEntity.Account(timeline.value)
+    QueryEntityRef.Registry(_) ->
       case catalog.entities do
         [resolved] ->
           case resolved.column do
@@ -412,6 +458,32 @@ fn rows_response(selection :: RowsSelection, rows :: Json, result :: QueryResult
   })
 end
 
+fn encode_rows(rows :: List<Json>) -> Json!String do
+  Json.parse("[" <> String.join(List.map(rows, Json.encode), ",") <> "]")
+end
+
+fn retention_response(compare_previous :: Bool, rows :: Json, result :: QueryResult) -> String!String do
+  let cells = for index in 0..result.rows do
+    let row = Json.array_get(rows, index)?
+    let period = Json.as_int(Json.object_get(row, "period")?)?
+    if period != 0 && !(compare_previous && period == 1) do
+      return Err("unexpected retention period")
+    end
+    (period, row)
+  end
+  let current = encode_rows(for (period, row) in cells when period == 0 do row end)?
+  let previous = if compare_previous do
+    encode_rows(for (period, row) in cells when period == 1 do row end)?
+  else
+    Json.parse("null")?
+  end
+  Ok(Json.encode(json {
+    current: current, previous: previous,
+    cache_hit: result.cache_hit, queried_at_ms: result.queried_at_ms,
+    age_ms: result.age_ms, expires_at_ms: result.expires_at_ms
+  }))
+end
+
 fn timeline_event_names(pool :: PoolHandle,
   org :: String,
   project :: Int,
@@ -467,7 +539,7 @@ fn timeline_response(pool :: PoolHandle,
   let time :: QueryTime = ir.timing
   let bucket = query_bucket(now_ms, 30_000)?
   let window = align_window(time.window, bucket, ir.relative, now_ms)?
-  let encoded_events = Json.parse("[" <> String.join(List.map(events, Json.encode), ",") <> "]")?
+  let encoded_events = encode_rows(events)?
   Ok(Json.encode(json {
     events: encoded_events, next_cursor: cursor,
     window: json { from_ns: "#{window.from_ns}", until_ns: "#{window.until_ns}" },
@@ -501,6 +573,7 @@ pub fn prepare_dashboard_query(
     AggregateKind.Scalar -> prepare_scalar(ir, source, journal, fields, now_ms)
     AggregateKind.Breakdown(options) -> prepare_breakdown(ir, options, source, journal, fields, now_ms)
     AggregateKind.Distribution(selection) -> prepare_distribution(ir, selection, source, journal, fields, now_ms)
+    AggregateKind.Retention(selection) -> prepare_retention(pool, org_id, ir, selection, source, journal, fields, now_ms)
     AggregateKind.Rows(selection) ->
       let time :: QueryTime = ir.timing
       let scope = RowsSelectionScope {
@@ -550,6 +623,9 @@ pub fn run_dashboard_query(executor :: QueryExecutor,
     AggregateKind.Rows(selection) -> rows_response(selection, rows, result)
     AggregateKind.EntityTimeline(timeline) -> unavailable(timeline_response(pool, org_id, project_id,
       ir, timeline, rows, result, now_ms))?
+    AggregateKind.Retention(_) ->
+      let time :: QueryTime = ir.timing
+      unavailable(retention_response(time.compare_previous, rows, result))?
     _ -> unavailable(grouped_response(ir, prepared.interval_seconds, rows, result))?
   end
   let latest_epoch = unavailable(registry_epoch(pool, org_id, project_id))?

@@ -42,6 +42,7 @@ fn compile_save_query(pool :: PoolHandle,
       let query = plan.query
       let shape = case ir.kind do
         AggregateKind.Distribution(_) -> DashboardResultShape.DistributionPeriods
+        AggregateKind.Retention(_) -> DashboardResultShape.RetentionPeriods
         AggregateKind.Rows(_) -> DashboardResultShape.EventRows
         AggregateKind.EntityTimeline(timeline) -> DashboardResultShape.TimelinePage(timeline.limit)
         _ -> DashboardResultShape.AggregateRows
@@ -131,6 +132,19 @@ fn distribution_health(rows :: List<JsonValue>) -> (DashboardDataHealth, Int)!St
   end
 end
 
+fn retention_health(rows :: List<JsonValue>) -> (DashboardDataHealth, Int)!String do
+  let current = List.filter(rows, fn row -> member(row, "period") == JsonNumber("0") end)
+  let cohorts = for row in current do
+    let size = numeric_cell(member(row, "cohort_size"))?
+    case (size, member(row, "cohort_start")) do
+      (Some(size), JsonString(label)) when size > 0.0 -> label
+      _ -> return Err("dashboard retention has an invalid cohort")
+    end
+  end
+  let count = Set.size(Set.from_list(cohorts))
+  if count == 0 do Ok((NoData, 0)) else Ok((HasData, count)) end
+end
+
 # PostgreSQL JSONB cannot represent a NUL. Evidence is a display preview.
 fn stored_preview(row :: JsonValue, zero :: String) -> JsonValue do
   case row do
@@ -190,6 +204,7 @@ fn execute_save_query(executor :: Option<QueryExecutor>,
   let (health, groups) = case plan.result_shape do
     DashboardResultShape.AggregateRows -> display_health(rows)?
     DashboardResultShape.DistributionPeriods -> distribution_health(rows)?
+    DashboardResultShape.RetentionPeriods -> retention_health(rows)?
     _ ->
       if List.length(rows) > 0 do
         (HasData, List.length(rows))

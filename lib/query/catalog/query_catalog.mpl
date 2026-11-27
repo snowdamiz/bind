@@ -32,6 +32,12 @@ pub struct CatalogEntity do
   column :: EntityColumn
 end
 
+pub type QueryEntityRef do
+  Actor
+  Account
+  Registry(String)
+end
+
 pub struct QueryCatalog do
   project_id :: Int
   event_ids :: List<U64>
@@ -206,10 +212,8 @@ fn check_entities(conn :: borrow PgConn, project :: String, ids :: List<String>)
   Ok(())
 end
 
-fn read_scoped(conn :: borrow PgConn, org_id :: String, project_id :: Int,
-  refs :: CatalogRequest) -> QueryCatalog!String do
+fn set_catalog_scope(conn :: borrow PgConn, org_id :: String, project :: String) -> Unit!String do
   let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY", [])?
-  let project = "#{project_id}"
   let _ = Pg.query(conn,
     "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)", [org_id, project])?
   let scope = Pg.query(conn, """
@@ -219,6 +223,13 @@ fn read_scoped(conn :: borrow PgConn, org_id :: String, project_id :: Int,
   if List.length(scope) != 1 do
     return Err("query catalog requires matching organization and project scopes under RLS")
   end
+  Ok(())
+end
+
+fn read_scoped(conn :: borrow PgConn, org_id :: String, project_id :: Int,
+  refs :: CatalogRequest) -> QueryCatalog!String do
+  let project = "#{project_id}"
+  set_catalog_scope(conn, org_id, project)?
   let events = read_events(conn, project, refs.events)?
   let event_ids = for id in refs.events do
     lookup(events, id)?
@@ -250,6 +261,51 @@ fn read_scoped(conn :: borrow PgConn, org_id :: String, project_id :: Int,
   Ok(QueryCatalog {
     project_id: project_id, event_ids: event_ids, templates: templates, fields: fields, entities: entities
   })
+end
+
+fn entity_in_slot(conn :: borrow PgConn,
+  project :: String,
+  events :: List<String>,
+  slot :: String) -> String!String do
+  let rows = Pg.query(conn, """
+    SELECT event_type_id, entity_id FROM public.registry_fields
+    WHERE project_id = $1::bigint AND event_type_id IN (SELECT jsonb_array_elements_text($2::jsonb))
+      AND retired_at IS NULL AND slot = $3
+    """, [project, encoded(events), slot])?
+  let ids = Set.to_list(Set.from_list(List.map(rows, fn row -> Map.get(row, "entity_id") end)))
+  let covered = Set.from_list(List.map(rows, fn row -> Map.get(row, "event_type_id") end))
+  case ids do
+    [entity] when entity != "" && Set.size(covered) == List.length(events) -> Ok(entity)
+    _ -> Err("registry entity requires a shared #{slot} binding on every selected event")
+  end
+end
+
+## Resolve one entity across the participating events, including its approved parser eras.
+pub fn read_shared_query_entity(pool :: PoolHandle,
+  org_id :: String,
+  project_id :: Int,
+  events :: List<String>,
+  requested :: QueryEntityRef) -> CatalogEntity!String do
+  if project_id < 1 || project_id > 4_294_967_295 || List.length(events) == 0 do
+    return Err("registry entity requires an authorized project and selected events")
+  end
+  check_ids(events, "evt", 32)?
+  let project = "#{project_id}"
+  Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    set_catalog_scope(conn, org_id, project)?
+    let (id, expected) = case requested do
+      QueryEntityRef.Actor -> (entity_in_slot(conn, project, events, "actor")?, Some(EntityColumn.ActorColumn))
+      QueryEntityRef.Account -> (entity_in_slot(conn, project, events, "account")?, Some(EntityColumn.AccountColumn))
+      QueryEntityRef.Registry(id) -> (id, None)
+    end
+    check_entities(conn, project, [id])?
+    let binding = resolve_entity(id, events, storage_eras(conn, project, encoded(events))?)?
+    case expected do
+      Some(column) when column != binding.column ->
+        Err("registry entity does not use the requested column in the approved parser eras")
+      _ -> Ok(binding)
+    end
+  end)
 end
 
 ## Pass the organization and project from authorization. Resolve current

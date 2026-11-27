@@ -341,6 +341,35 @@ test("continues an entity timeline in its exact window and preserves server orde
   expect(requests).toEqual([query, { query: { ...query, time: window }, page_after: first }]);
 });
 
+test("renders observed zero retention separately from future cells and shows the previous period", async ({ page }) => {
+  const query = { kind: "retention", source: event, entity: "account", cohort: event,
+    return: event, period: "hour", periods: 3, time: absolute };
+  const item = { id: "itm_Retention", title: "Hourly account retention", primitive: "retention", ownership,
+    layout: { w: 12, h: 5 }, config: { period: "hour", periods_shown: 3 }, query };
+  await page.route("**" + api + "/query", (route) => {
+    expect(route.request().postDataJSON()).toEqual(query);
+    return route.fulfill({ json: {
+      current: [
+        { cohort_start: "2026-11-26 15:00:00.000", period_index: "0", cohort_size: "2", returning_entities: "0" },
+        { cohort_start: "2026-11-26 15:00:00.000", period_index: "1", cohort_size: "2", returning_entities: "1" },
+      ],
+      previous: [{ cohort_start: "2026-11-25 15:00:00.000", period_index: "0", cohort_size: "3", returning_entities: "3" }],
+      queried_at_ms: measuredAt,
+    } });
+  });
+  await openDashboard(page, [{ id: "pg_Retention", title: "Retention",
+    sections: [{ id: "sec_Cohorts", title: "Cohorts", items: [item.id] }] }], [item]);
+  const grid = page.getByRole("region", { name: "Retention cohort grid", exact: true });
+  await expect(grid.getByRole("columnheader", { name: "hour 2" })).toBeVisible();
+  await expect(grid.getByRole("rowheader", { name: "2026-11-26 15:00 UTC" })).toBeVisible();
+  await expect(grid.getByRole("cell", { name: "0%", exact: true })).toBeVisible();
+  await expect(grid.getByRole("cell", { name: "50%", exact: true })).toBeVisible();
+  await expect(grid.getByRole("cell", { name: "Not available", exact: true })).toHaveText("—");
+  const previous = page.getByRole("region", { name: "Previous retention cohort grid" });
+  await expect(previous.getByRole("cell", { name: "100%", exact: true })).toBeVisible();
+  await expect(previous.getByText("Previous period · Returning accounts by hour")).toBeVisible();
+});
+
 test("limits live requests and waits for offscreen items", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 720 });
   const items = Array.from({ length: 9 }, (_, index) => metric(`itm_Tile${index}`, `Tile ${index}`, {

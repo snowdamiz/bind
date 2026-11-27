@@ -617,15 +617,18 @@ fn order_clause(order :: BreakdownOrder,
   Ok(String.join(["#{key} #{direction_sql} NULLS LAST"] ++ ties, ", "))
 end
 
-fn previous_start(window :: QueryWindow) -> Int!String do
+pub fn previous_query_start(window :: QueryWindow) -> Int!String do
   let minimum = -9_223_372_036_854_775_808
   let maximum = 9_223_372_036_854_775_807
+  if window.from_ns >= window.until_ns do
+    return Err("Comparison requires a nonempty half-open time window.")
+  end
   if window.from_ns < 0 && window.until_ns > maximum + window.from_ns do
-    return Err("Breakdown period is outside Int64 nanoseconds.")
+    return Err("Query period is outside Int64 nanoseconds.")
   end
   let span = window.until_ns - window.from_ns
   if window.from_ns < minimum + span do
-    return Err("Breakdown previous period starts outside Int64 nanoseconds.")
+    return Err("Previous period starts outside Int64 nanoseconds.")
   end
   Ok(window.from_ns - span)
 end
@@ -654,7 +657,7 @@ pub fn compile_breakdown_periods(project_id :: Int,
     return Err("breakdown requires 1 to 16 distinct, nonempty measure names of up to 128 bytes")
   end
   let scan = if compare_previous do
-    %{window | from_ns: previous_start(window)?}
+    %{window | from_ns: previous_query_start(window)?}
   else
     window
   end

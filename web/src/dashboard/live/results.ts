@@ -1,12 +1,13 @@
 import {
   fetchDashboardQuery, isLiveQuery, type DistributionResult, type EventRowsResult, type GroupedResult, type QueryCell,
-  type ScalarResult, type TimelineResult,
+  type RetentionResult, type ScalarResult, type TimelineResult,
 } from "../../api/dashboard.ts";
 import { dateTime } from "../../lib/when.ts";
 import type { ResolvedItemRenderData } from "../builder/item-renderer.tsx";
 import type { ItemSpec } from "../builder/spec.ts";
 import type { EffectiveItemRequest, QueryExecutionEntry } from "../controls/index.ts";
 import type { DistributionData, DistributionState } from "../primitives/distribution/index.tsx";
+import type { RetentionCohort, RetentionState } from "../primitives/retention/retention.tsx";
 import type { TableColumn } from "../primitives/table/table.tsx";
 import type { TimeSeriesPoint, TimeSeriesSeries } from "../primitives/timeseries/index.ts";
 import { readLogHistory, type LogHistoryResult } from "./logs.ts";
@@ -17,6 +18,7 @@ export type ItemResult =
   | DistributionResult
   | EventRowsResult
   | TimelineResult
+  | RetentionResult
   | LogHistoryResult
   | { kind: "sparkline"; value: ScalarResult; buckets: GroupedResult };
 
@@ -245,6 +247,7 @@ export function resolveLiveItem(
       case "distribution": return { distribution: state };
       case "log_stream": return { log_stream: state };
       case "entity_timeline": return { entity_timeline: state };
+      case "retention": return { retention: state };
       case "heatmap": return { heatmap: state };
       case "metric_tile": return { metric_tile: state };
       case "timeseries": return { timeseries: state };
@@ -257,6 +260,9 @@ export function resolveLiveItem(
   if (item.primitive === "metric_tile") return metric(item, data, filter);
   if (item.primitive === "distribution" && data.kind === "distribution") {
     return { distribution: distribution(data, filter) };
+  }
+  if (item.primitive === "retention" && data.kind === "retention") {
+    return { retention: retention(data, item.query.periods, filter) };
   }
   if (item.primitive === "table" && data.kind === "rows") {
     return tableResult(item, data.rows, filter, data);
@@ -293,4 +299,29 @@ function distribution(result: DistributionResult, filter: string): DistributionS
     kind: "ready",
     data: { ...period(current), ...(previous ? { previous: period(previous) } : {}) },
   };
+}
+
+function retention(result: RetentionResult, periods: number, filter: string): RetentionState {
+  function cohorts(cells: RetentionResult["current"]): RetentionCohort[] {
+    const byStart = new Map<string, (number | null)[]>();
+    for (const cell of cells) {
+      let values = byStart.get(cell.cohort_start);
+      if (!values) {
+        values = Array.from({ length: periods }, () => null);
+        byStart.set(cell.cohort_start, values);
+      }
+      if (cell.period_index < periods) {
+        values[cell.period_index] = cell.returning_entities / cell.cohort_size;
+      }
+    }
+    return [...byStart].map(([start, values]) => ({
+      label: start.includes(" ") ? start.slice(0, 16) + " UTC" : start,
+      values,
+    }));
+  }
+  const current = cohorts(result.current);
+  const previous = result.previous === null ? null : cohorts(result.previous);
+  return current.length || previous?.length
+    ? { kind: "ready", cohorts: current, ...(previous === null ? {} : { previous }) }
+    : { kind: "empty", filter };
 }
