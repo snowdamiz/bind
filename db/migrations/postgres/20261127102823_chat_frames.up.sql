@@ -75,16 +75,16 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
 AS $$
 DECLARE
     first_frame bigint;
-    upgraded boolean := coalesce(current_setting('bind.chat_frame_writer', true) = 'v1', false);
+    writer text := coalesce(current_setting('bind.chat_frame_writer', true), '');
 BEGIN
     first_frame := public.chat_frames_allocate(NEW.project_id, NEW.user_id, NEW.thread_id, 2);
-    IF first_frame IS NULL OR (NOT upgraded AND first_frame <> NEW.ordinal::bigint * 2 - 1) THEN
+    IF first_frame IS NULL OR (writer NOT IN ('v1', 'receipts_v1') AND first_frame <> NEW.ordinal::bigint * 2 - 1) THEN
         RAISE EXCEPTION 'chat frame writer upgrade required' USING ERRCODE = '55000';
     END IF;
     INSERT INTO public.chat_frames (project_id, user_id, thread_id, seq, request_id, slot)
     VALUES (NEW.project_id, NEW.user_id, NEW.thread_id, first_frame, NEW.request_id, 'ask_status'),
            (NEW.project_id, NEW.user_id, NEW.thread_id, first_frame + 1, NEW.request_id, 'ask_done');
-    IF upgraded THEN
+    IF writer = 'v1' THEN
         INSERT INTO public.chat_frame_turns (project_id, user_id, thread_id, request_id, deadline)
         VALUES (NEW.project_id, NEW.user_id, NEW.thread_id, NEW.request_id, clock_timestamp() + interval '120 seconds');
     END IF;
@@ -116,12 +116,12 @@ BEGIN
 END
 $$;
 
-CREATE FUNCTION public.chat_frames_prepare_ask(p_project bigint, p_user uuid)
+CREATE FUNCTION public.chat_frames_prepare_ask(p_project bigint, p_user uuid, p_start_turn boolean)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
 AS $$
 BEGIN
-    IF public.chat_frames_lock_authority(p_project, p_user) IS NULL THEN RETURN false; END IF;
-    PERFORM set_config('bind.chat_frame_writer', 'v1', true);
+    IF p_start_turn IS NULL OR public.chat_frames_lock_authority(p_project, p_user) IS NULL THEN RETURN false; END IF;
+    PERFORM set_config('bind.chat_frame_writer', CASE WHEN p_start_turn THEN 'v1' ELSE 'receipts_v1' END, true);
     PERFORM set_config('synchronous_commit', 'on', true);
     RETURN true;
 END
@@ -411,7 +411,7 @@ REVOKE ALL ON FUNCTION
     public.chat_frames_allocate(bigint, uuid, uuid, integer),
     public.chat_frames_record_ask(),
     public.chat_frames_lock_authority(bigint, uuid),
-    public.chat_frames_prepare_ask(bigint, uuid),
+    public.chat_frames_prepare_ask(bigint, uuid, boolean),
     public.chat_frames_finish(public.chat_frame_turns, jsonb, jsonb, bytea, bigint),
     public.chat_frames_close_stale(public.chat_frame_turns, bigint),
     public.chat_frames_lock_ask(bigint, uuid, uuid, uuid),
@@ -423,7 +423,7 @@ REVOKE ALL ON FUNCTION
     public.chat_frames_replay(bigint, uuid, uuid, bigint, bigint),
     public.chat_frames_purge(integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION
-    public.chat_frames_prepare_ask(bigint, uuid),
+    public.chat_frames_prepare_ask(bigint, uuid, boolean),
     public.chat_frames_claim(bigint, uuid, uuid, uuid, uuid),
     public.chat_frames_publish(bigint, uuid, uuid, uuid, uuid, bigint, text, jsonb, bigint),
     public.chat_frames_ask_receipt(bigint, uuid, uuid, uuid, bigint),

@@ -10,8 +10,11 @@ from Chat.Storage import (
   ChatScope,
   append_chat_message,
   recent_chat_context,
-  replay_chat,
   require_chat_thread
+)
+from ChatFrames import (
+  ChatFrameAsk, ChatFramePage, ChatFrameScope, chat_frame_ask_receipt, chat_frame_replay_control,
+  prepare_chat_frame_ask, replay_chat_frame_page
 )
 from LogsAccess import logs_project_id, visible_project
 from Session import authenticate_session, matches_app_origin, read_session_cookie
@@ -74,58 +77,19 @@ pub fn load_chat_context(pool :: PoolHandle,
     end)
 end
 
-fn stored_frame(thread :: String, message :: ChatMessage, reply_to :: Int) -> String do
-  Json.encode(json {
-    kind: "status",
-    seq: message.ordinal * 2 - 1,
-    reply_to: reply_to,
-    thread_id: thread,
-    request_id: message.request_id,
-    status: "stored",
-    text: message.content
-  })
-end
-
-fn done_frame(thread :: String, message :: ChatMessage, reply_to :: Int) -> String do
-  Json.encode(json {
-    kind: "done",
-    seq: message.ordinal * 2,
-    reply_to: reply_to,
-    thread_id: thread,
-    request_id: message.request_id,
-    outcome: "stored"
-  })
-end
-
 fn apply_command(conn :: borrow PgConn,
   scope :: ChatScope,
   command :: ChatCommand) -> List<String>!String do
+  let frame_scope = ChatFrameScope { project_id: scope.project, user_id: scope.user }
   case command do
     Ask(seq, thread, request, content) ->
+      prepare_chat_frame_ask(conn, frame_scope, false)?
       let (thread_id, message) = append_chat_message(conn, scope, thread, request, content)?
-      Ok([stored_frame(thread_id, message, seq), done_frame(thread_id, message, seq)])
+      let ask = ChatFrameAsk { scope: frame_scope, thread_id: thread_id, request_id: message.request_id }
+      chat_frame_ask_receipt(conn, ask, seq)
     Resume(seq, thread, cursor) ->
-      let replay = replay_chat(conn, scope, thread, cursor)?
-      let pages = for message in replay.messages do
-        if message.ordinal * 2 - 1 > cursor do
-          [stored_frame(thread, message, seq), done_frame(thread, message, seq)]
-        else
-          [done_frame(thread, message, seq)]
-        end
-      end
-      let frames = List.flatten(pages)
-      let next_seq = cursor + List.length(frames)
-      let progress = Json.encode(json {
-        kind: "status",
-        seq: 0,
-        reply_to: seq,
-        thread_id: thread,
-        status: "replayed",
-        head_seq: replay.head_seq,
-        next_seq: next_seq,
-        has_more: next_seq < replay.head_seq
-      })
-      Ok(frames ++ [progress])
+      let page = replay_chat_frame_page(conn, frame_scope, thread, cursor, seq)?
+      Ok(page.frames ++ [chat_frame_replay_control(page, thread, seq)])
     Confirm(_, thread, _) ->
       require_chat_thread(conn, scope, thread)?
       Err("no_pending_action")
@@ -144,8 +108,7 @@ fn public_error(error :: String) -> String do
     "thread_limit" -> error
     "no_pending_action" -> error
     "no_active_turn" -> error
-    "unauthenticated" -> "access_revoked"
-    "project_not_found" -> "access_revoked"
+    "unauthenticated" | "project_not_found" | "access_revoked" -> "access_revoked"
     _ -> "storage_unavailable"
   end
 end

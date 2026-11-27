@@ -75,7 +75,7 @@ pub fn decode_chat_command(raw :: String) -> ChatCommand!String do
       let request = uuid(Map.get(fields, "request_id"))?
       Ok(Ask(seq, id, request, question(Map.get(fields, "text"))?))
     JsonString("resume") when exact_fields(fields, ["kind", "seq", "thread_id", "after_seq"]) ->
-      Ok(Resume(seq, uuid(thread)?, integer(Map.get(fields, "after_seq"), 0, 1_200_000)?))
+      Ok(Resume(seq, uuid(thread)?, integer(Map.get(fields, "after_seq"), 0, 9_007_199_254_740_991)?))
     JsonString("confirm") when exact_fields(fields, ["kind", "seq", "thread_id", "action_id"]) ->
       Ok(Confirm(seq, uuid(thread)?, uuid(Map.get(fields, "action_id"))?))
     JsonString("cancel") when exact_fields(fields, ["kind", "seq", "thread_id", "turn_id"]) ->

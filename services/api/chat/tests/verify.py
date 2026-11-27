@@ -29,6 +29,7 @@ PEER, OUTSIDER = str(uuid4()), str(uuid4())
 OWNER_TOKEN, SECOND_TOKEN, PEER_TOKEN, OTHER_TOKEN = (uuid4().hex * 2 for _ in range(4))
 CHAT = MIGRATIONS / "20261127023517_chat_threads"
 ADMISSION = MIGRATIONS / "20261127093020_chat_ask_admission"
+FRAMES = MIGRATIONS / "20261127102823_chat_frames.up.sql"
 QUESTION = "How many refunds? ' \\ café\nline\t🧪"
 
 
@@ -54,6 +55,8 @@ def provision(sql, *, admission=True):
     sql("-1", "-f", CHAT.with_suffix(".up.sql"))
     if admission:
         migrate_admission(sql)
+    result_store, = MIGRATIONS.glob("*_chat_result_store.up.sql")
+    sql("-1", "-f", result_store, "-f", FRAMES)
     sql("-c", f"""
         GRANT SELECT, UPDATE (last_seen_at) ON public.sessions TO bind_api;
         GRANT SELECT ON public.memberships, public.projects TO bind_api;
@@ -140,7 +143,7 @@ def recv(ws):
     raw = ws.recv(timeout=4)
     assert isinstance(raw, str) and len(raw.encode()) <= 65_536, raw
     frame = json.loads(raw)
-    assert frame["kind"] in {"status", "done", "error"}
+    assert frame["kind"] in {"status", "done", "error", "text", "result", "item", "action"}
     assert isinstance(frame["seq"], int) and isinstance(frame["reply_to"], int)
     return frame
 
@@ -355,6 +358,53 @@ def verify_thread_cap(port, sql):
     print("PASS durable 600,000-byte thread cap, retry at capacity, and scoped cascade")
 
 
+def verify_answer_replay(port, sql):
+    first = ask(str(uuid4()), text="Saved question")
+    with socket(port, PEER_TOKEN) as ws:
+        thread = append(ws, first)["thread_id"]
+    request = first["request_id"]
+    attempt = str(uuid4())
+    sql("-c", f"""
+        INSERT INTO public.chat_frame_turns (project_id,user_id,thread_id,request_id,deadline)
+        VALUES ({PROJECT},'{PEER}','{thread}','{request}',clock_timestamp() + interval '120 seconds');
+    """)
+    parameters = f"{PROJECT},'{PEER}','{thread}','{request}','{attempt}'"
+    authorization = f"""
+        BEGIN; SET LOCAL ROLE bind_api;
+        SET LOCAL bind.org_id = '{ORG}'; SET LOCAL bind.project_id = '{PROJECT}';
+        SET LOCAL bind.user_id = '{PEER}';
+    """
+    assert sql("-c", authorization + f"SELECT status FROM public.chat_frames_claim({parameters}); COMMIT") == "claimed"
+    committed = sql("-c", authorization + f"""
+        SELECT status FROM public.chat_frames_publish({parameters}, 0, 'complete',
+            '[{{"kind":"text","text":"A stored answer."}}]', NULL);
+        COMMIT;
+    """)
+    assert committed == "committed", committed
+    with socket(port, PEER_TOKEN) as ws:
+        frames, page = replay(ws, thread, 2)
+        assert [(row["seq"], row["kind"]) for row in frames] == [(3, "text"), (4, "done")]
+        assert frames[0]["text"] == "A stored answer." and frames[1]["outcome"] == "complete"
+        assert page["next_seq"] == 4 and page["head_seq"] == 4
+        next_ask = ask(str(uuid4()), thread=thread, text="A later question")
+        assert append(ws, next_ask)["seq"] == 6
+        assert append(ws, next_ask)["seq"] == 6
+        assert sql("-c", f"SELECT count(*) FROM public.chat_frame_turns WHERE thread_id='{thread}'") == "1"
+        status, done = replay(ws, thread, 4)[0]
+        assert status["text"] == "A later question" and done["outcome"] == "stored"
+        assert (status["seq"], done["seq"]) == (5, 6)
+        sql("-c", f"UPDATE public.chat_frame_turns SET expires_ns=1 WHERE request_id='{request}'")
+        expired, *remaining = replay(ws, thread, 2)[0]
+        assert expired == dict(kind="status", status="expired", seq=3, reply_to=2,
+                               thread_id=thread, request_id=request), expired
+        assert [row["seq"] for row in remaining] == [4, 5, 6]
+        send(ws, resume(thread, 9_007_199_254_740_991))
+        error(ws, "invalid_cursor", 2)
+        send(ws, resume(thread, 9_007_199_254_740_992))
+        error(ws, "invalid_frame", 0)
+    print("PASS replayed answer frames and accepted later receipt-only asks on the same sequence")
+
+
 def verify_config(work, api, stock, url):
     http, ws = open_port(), open_port()
     while ws == http:
@@ -417,6 +467,7 @@ def main():
             with chat_api(work, binary, url) as (port, http):
                 verify_thread_cap(port, sql)
                 verify(port, http, sql, thread, initial)
+                verify_answer_replay(port, sql)
     print("PASS stopped all Mesh processes and PostgreSQL and removed disposable build and data")
 
 

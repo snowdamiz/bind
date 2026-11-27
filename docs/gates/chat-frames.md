@@ -24,7 +24,7 @@ through the frame operation. [Mesh interface](../../services/api/chat/frames/cha
 
 | Operation | Contract |
 | --- | --- |
-| `prepare_chat_frame_ask(conn, scope)` | Call before the existing `append_chat_message` in its transaction. This enables a turn for a newly inserted ask. A retry of a pre-existing ask keeps its current eligibility. |
+| `prepare_chat_frame_ask(conn, scope, start_turn)` | Call before `append_chat_message` in its transaction. `true` makes the new ask eligible for a model turn. `false` allocates receipts on the same sequence without creating a turn. A retry keeps the stored eligibility. |
 | `chat_frame_ask_receipt(conn, ask, reply_to)` | Call after append in the same transaction. Send the two frames after commit. `done/stored` acknowledges the question. |
 | `claim_chat_frame_turn(conn, ask, attempt_id)` | Use a server-generated UUID. Only a committed `FrameClaimed(epoch)` authorizes one run. `FrameInFlight` and `FrameClosed` grant no execution permission. Start the model outside the transaction. Check that the result turn uses the claimed deletion epoch. |
 | `commit_chat_frame_answer(conn, ask, attempt_id, epoch, answer)` | Pass checked `GroundedSentence` values and public events projected from the owned turn's artifacts. `FrameCommitted` carries inclusive `first_seq` and `last_seq`. An exact retry with the same attempt, projected content, outcome, and source expiry returns the same range. A different projected answer returns `FramePublicationConflict`. A missing, stale, or unowned attempt returns `FramePublicationClosed`. Return either value normally from the transaction callback so a timeout transition can commit. |
@@ -91,8 +91,8 @@ browser decoder for the new frame kinds and drain legacy WebSocket readers and
 writers before enabling new turns. An old writer encounters a database error
 if its computed sequence would differ from the allocated sequence. The down
 migration refuses to discard upgraded turn state or an independent thread
-head. Keep the new replay reader available if turn execution is disabled
-after activation.
+head. The updated WebSocket reader can replay those threads and accept new
+receipt-only questions when turn execution is disabled.
 
 ## Verification
 
@@ -122,6 +122,7 @@ MESHC=/path/to/pinned/meshc \
   python3 -B services/api/chat/frames/fixture/verify.py
 ```
 
-The fixture exercises the compiled methods and PostgreSQL. WebSocket delivery,
-browser rendering, turn execution, and publication of pending actions belong
-to the parent integration.
+The WebSocket gate also replays a stored answer over the native listener and
+accepts a later ask on the same sequence with turn execution disabled. Browser
+rendering, live turn execution, and delivery of confirmation receipts still
+need integration. [WebSocket gate](../../services/api/chat/README.md#native-proof)

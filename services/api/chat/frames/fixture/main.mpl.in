@@ -26,7 +26,7 @@ fn run(conn :: borrow PgConn) -> String!String do
   let ask = ChatFrameAsk { scope: scope, thread_id: thread, request_id: request }
   case operation do
     "ask" | "legacy" ->
-      if operation == "ask" do prepare_chat_frame_ask(conn, scope)? end
+      if operation == "ask" do prepare_chat_frame_ask(conn, scope, true)? end
       let prior = if thread == "" do None else Some(thread) end
       let (id, message) = Result.map_err(
         append_chat_message(conn, ChatScope { project: project.id, user: session.user_id },

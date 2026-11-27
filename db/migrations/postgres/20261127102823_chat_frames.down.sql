@@ -19,7 +19,7 @@ DROP FUNCTION public.chat_frames_claim(bigint, uuid, uuid, uuid, uuid);
 DROP FUNCTION public.chat_frames_lock_ask(bigint, uuid, uuid, uuid);
 DROP FUNCTION public.chat_frames_close_stale(public.chat_frame_turns, bigint);
 DROP FUNCTION public.chat_frames_finish(public.chat_frame_turns, jsonb, jsonb, bytea, bigint);
-DROP FUNCTION public.chat_frames_prepare_ask(bigint, uuid);
+DROP FUNCTION public.chat_frames_prepare_ask(bigint, uuid, boolean);
 DROP FUNCTION public.chat_frames_lock_authority(bigint, uuid);
 DROP TRIGGER chat_frames_record_ask ON public.chat_messages;
 DROP FUNCTION public.chat_frames_record_ask();

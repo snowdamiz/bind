@@ -9,11 +9,6 @@ pub struct ChatMessage do
   content :: String
 end deriving(Row)
 
-pub struct ChatReplay do
-  head_seq :: Int
-  messages :: List<ChatMessage>
-end
-
 fn thread_args(scope :: ChatScope, thread :: String) -> List<String> do
   ["#{scope.project}", scope.user, thread]
 end
@@ -132,29 +127,6 @@ pub fn append_chat_message(conn :: borrow PgConn,
       Ok((thread, ChatMessage { ordinal: ordinal, request_id: request, content: content }))
     _ -> Err("thread_limit")
   end
-end
-
-pub fn replay_chat(conn :: borrow PgConn,
-  scope :: ChatScope,
-  thread :: String,
-  cursor :: Int) -> ChatReplay!String do
-  let count = thread_head(conn, scope, thread)?
-  if cursor > count * 2 do
-    return Err("invalid_cursor")
-  end
-  let rows = Pg.query(conn,
-    """
-    SELECT ordinal, request_id, content FROM public.chat_messages
-    WHERE (project_id, user_id, thread_id) = ($1::bigint, $2::uuid, $3::uuid)
-      AND ordinal > $4::int AND ordinal <= $5::int
-    ORDER BY ordinal
-    LIMIT 16
-    """,
-    thread_args(scope, thread) ++ ["#{cursor / 2}", "#{count}"])?
-  let messages = for row in rows do
-    ChatMessage.from_row(row)?
-  end
-  Ok(ChatReplay { head_seq: count * 2, messages: messages })
 end
 
 pub fn recent_chat_context(conn :: borrow PgConn,

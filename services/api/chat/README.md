@@ -1,6 +1,6 @@
 # Durable chat threads
 
-Chat uses `/v1/ws/chat/<project_id>` on a private Mesh WebSocket listener. The handshake requires the configured app Origin and a valid `__Host-bind_session` cookie. The API checks project access and the live deletion journal at upgrade and for each valid command. Threads belong to the authenticated user within that project. Both Postgres tables enforce the project and user scope with forced row-level security.
+Chat uses `/v1/ws/chat/<project_id>` on a private Mesh WebSocket listener. The handshake requires the configured app Origin and a valid `__Host-bind_session` cookie. The API checks project access and the live deletion journal at upgrade and for each valid command. Threads belong to the authenticated user within that project. The PostgreSQL stores enforce project and user scope.
 
 ## Protocol
 
@@ -15,11 +15,11 @@ Every client command is a JSON object in a text message of at most 65,536 bytes.
 
 An ask commits the thread and question before the server sends a `status` frame with `status: "stored"` and the question text, followed by a `done` frame with `outcome: "stored"`. Both carry `thread_id`, `request_id`, and the original thread-local sequence. The same request ID and text return the same message on retry. A different text for the same request ID returns `request_conflict`. When the first reply is lost, retry with the original request ID and a null thread ID.
 
-Each replay reproduces the stored ask frames and ends with a `status: "replayed"` control frame. Use its `next_seq` as the next cursor while `has_more` is true. `head_seq` is the highest sequence observed when the server took that page. Keep the thread ID and last contiguous sequence across reconnects. If the client clears its rendered history on reload, start at sequence 0. An ask from another connection can leave a gap. Resume from the last contiguous sequence to fill it.
+Each replay returns stored thread frames and ends with a `status: "replayed"` control frame. Use its `next_seq` as the next cursor while `has_more` is true. `head_seq` is the highest sequence observed when the server took that page. Keep the thread ID and last contiguous sequence across reconnects. If the client clears its rendered history on reload, start at sequence 0. An ask from another connection can leave a gap. Resume from the last contiguous sequence to fill it.
 
 Server frames echo the current command sequence in `reply_to`. Errors and replay controls use `seq: 0` and do not advance the replay cursor. Parse failures use `reply_to: 0`. An absent or out-of-scope thread returns `thread_not_found`. Revoked membership or session access, a project tombstone, or a pending deletion decision closes the socket with code 1008 on a valid command.
 
-`Chat.Route.load_chat_context` returns the most recent contiguous suffix of up to 24 messages and 6,000 UTF-8 bytes in chronological order. The byte limit is a conservative proxy for the recent-turn token budget. The thread accepts up to 600,000 bytes of question text. T7.1 stores questions and reconstructs the two receipt frames from each committed message. Model turns, persistent model output, and the remaining section 9 prompt components belong to later tasks.
+`Chat.Route.load_chat_context` returns the most recent contiguous suffix of up to 24 messages and 6,000 UTF-8 bytes in chronological order. The byte limit is a conservative proxy for the recent-turn token budget. The thread accepts up to 600,000 bytes of question text. The listener currently accepts receipt-only asks and replays any persisted answers using the durable frame sequence. Model turn execution remains unconfigured. [Frame store](../../../docs/gates/chat-frames.md)
 
 ## Server registration
 
@@ -38,4 +38,4 @@ MESHC=/path/to/pinned/meshc \
   python3 -B services/api/chat/tests/verify.py
 ```
 
-The proof passed on macOS arm64 with PostgreSQL 17.11, Mesh 0.1.8 from the Bind pin, and `websockets` 16.0. It runs the up, down, and up migrations and uses the same PostgreSQL data after restarting the assembled API. It checks exact 64 KiB admission, binary rejection, reconnect replay, append retries, concurrent sequencing, tenant and user isolation, deletion and membership revocation, and history bounds. The stock archive control passed as well. Set `BIND_STOCK_MESH_RT` to replay it. The runner stops the Mesh and PostgreSQL processes and removes its temporary build and database directory. Browser and deployed proxy behavior remain unverified.
+The proof passed on macOS arm64 with PostgreSQL 17.11, Mesh 0.1.8 from the Bind pin, and `websockets` 16.0. It runs the up, down, and up migrations and uses the same PostgreSQL data after restarting the assembled API. It checks exact 64 KiB admission, binary rejection, reconnect replay, append retries, concurrent sequencing, tenant and user isolation, deletion and membership revocation, and history bounds. It replays a seeded answer and its expired position, then appends a receipt-only ask on the same sequence. The stock archive control passed as well. Set `BIND_STOCK_MESH_RT` to replay it. The runner stops the Mesh and PostgreSQL processes and removes its temporary build and database directory. Browser and deployed proxy behavior remain unverified.

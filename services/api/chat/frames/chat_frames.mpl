@@ -69,10 +69,10 @@ fn frame_query(conn :: borrow PgConn, sql :: String,
 end
 
 ## Call before append_chat_message in the same authorized ask transaction.
-pub fn prepare_chat_frame_ask(conn :: borrow PgConn, scope :: ChatFrameScope) -> Unit!String do
+pub fn prepare_chat_frame_ask(conn :: borrow PgConn, scope :: ChatFrameScope, start_turn :: Bool) -> Unit!String do
   let rows = frame_query(conn, """
-    SELECT public.chat_frames_prepare_ask($1::bigint, $2::uuid) AS allowed
-    """, scope_arguments(scope))?
+    SELECT public.chat_frames_prepare_ask($1::bigint, $2::uuid, $3::boolean) AS allowed
+    """, scope_arguments(scope) ++ [Json.encode_bool(start_turn)])?
   case rows do
     [row] when Map.get(row, "allowed") == "t" -> Ok(())
     [_] -> Err("access_revoked")
