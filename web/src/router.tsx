@@ -23,6 +23,7 @@ const AlertHistoryPage = lazy(() => import("./alerts/incidents-page.tsx").then((
 const AlertIncidentPage = lazy(() => import("./alerts/incidents-page.tsx").then((page) => ({ default: page.AlertIncidentPage })));
 const NewAlertRulePage = lazy(() => import("./alerts/rule-page.tsx").then((page) => ({ default: page.NewAlertRulePage })));
 const AlertRulePage = lazy(() => import("./alerts/rule-page.tsx").then((page) => ({ default: page.AlertRulePage })));
+const DriftPage = lazy(() => import("./drift/drift-page.tsx").then((page) => ({ default: page.DriftPage })));
 
 const ChatPage = lazy(() => import("./chat/chat-page.tsx").then((page) => ({ default: page.ChatPage })));
 
@@ -56,6 +57,9 @@ export const Router = createRouter({
         { path: "/alerts/rules/:rule/edit", component: () => <AlertRulePage edit /> },
         { path: "/alerts/incidents", component: AlertHistoryPage },
         { path: "/alerts/incidents/:incident", component: AlertIncidentPage },
+        { path: "/drift", component: DriftPage },
+        { path: "/drift/repos/:repo/pulls/:pull/reports", component: DriftPage },
+        { path: "/drift/repos/:repo/pulls/:pull/reports/:report", component: DriftPage },
         { path: "/suggestions", component: DashboardSuggestionsPage },
         { path: "/changelog", component: ChangelogPage },
         { path: "/settings", component: ProjectSettingsPage },

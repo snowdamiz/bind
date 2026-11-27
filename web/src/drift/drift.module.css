@@ -1,0 +1,126 @@
+.page,
+.section,
+.identity,
+.references {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.page {
+  max-width: 56rem;
+  gap: var(--space-5);
+  overflow-wrap: anywhere;
+}
+
+.page h1 {
+  font-size: var(--text-2xl);
+}
+
+.page h2,
+.page h3 {
+  font-size: var(--text-lg);
+}
+
+.page h4 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.muted,
+.meta,
+.facts dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.row,
+.meta,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+}
+
+.row {
+  justify-content: space-between;
+}
+
+.list,
+.idList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list,
+.card {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.card {
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.badge {
+  padding: var(--space-0-5) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.info {
+  background: var(--color-info-surface);
+  color: var(--color-accent-text);
+}
+
+.warning {
+  background: var(--color-warning-surface);
+  color: var(--color-warning);
+}
+
+.breaking {
+  background: var(--color-danger-surface);
+  color: var(--color-danger);
+}
+
+.facts,
+.impact {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+
+.facts,
+.facts dd {
+  margin: 0;
+}
+
+.commits {
+  grid-template-columns: repeat(auto-fit, minmax(min(21rem, 100%), 1fr));
+}
+
+.impact {
+  align-items: start;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.idList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.page code {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}

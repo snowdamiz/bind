@@ -79,3 +79,22 @@ PASS stable, exact keyset pagination for inbox and report history
 PASS deletion epoch, unlink and relink, pending deletion, and tombstone isolation
 PASS conditional composition, API-only grants, generic HTTP errors, and report-preserving rollback
 ```
+
+## Browser gate
+
+Run from `web/` with the locked dependencies, Playwright Chromium and WebKit, and OpenSSL.
+
+```sh
+npm run typecheck
+npm run test
+npx playwright test -c fixture/drift-inbox.playwright.config.ts
+```
+
+The Playwright gate builds the production Vite app in a temporary directory and serves it over local HTTPS. The fixture checks the browser session cookie and serves synthetic responses that match the wire contract. The cases cover the following behavior.
+
+- Keyboard navigation through the project sidebar, inbox, report history and detail, with exact signed-bigint IDs and independent inbox and history cursors.
+- Current and superseded states driven by `is_current`, exact analysis-time IDs, resolved-zero and unknown impact, and bounded finding and reference samples.
+- Loading, retry, empty inbox and empty report, revoked data, expired sessions, invalid cursors, mismatched report scope, and cancellation during a project switch.
+- WCAG A and AA and best-practice axe checks in light and dark themes, with narrow viewport checks on report detail. Screenshots go to `web/test-results/drift-inbox/` by default.
+
+On macOS arm64, 12 browser cases and 186 web unit tests passed. Production requires the drift migration and route registration on the browser listener. The full T9.2 gate also requires Slack notification delivery. The browser shows that repository names, GitHub links, acknowledgement, deployment status, and notifications are unavailable.
