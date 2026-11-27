@@ -16,7 +16,7 @@ pub fn valid_relative_path(path :: String) -> Bool do
         && Bytes.length(Bytes.from_utf8(part)) <= 255 end)
 end
 
-fn skipped_directory(part :: String) -> Bool do
+pub fn skipped_directory(part :: String) -> Bool do
   List.contains([
       "node_modules",
       "dist",
@@ -30,6 +30,10 @@ fn skipped_directory(part :: String) -> Bool do
     String.to_lower(part))
 end
 
+pub fn source_name(name :: String) -> Bool do
+  Regex.is_match(~r/\A(?s:.+)\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|swift)\z/, name)
+end
+
 # Match mesh-archive's retained names and extensions, including its README stem rule.
 fn retained_parts(parts :: List<String>) -> Bool do
   case parts do
@@ -40,7 +44,7 @@ fn retained_parts(parts :: List<String>) -> Bool do
         || name == "Package.swift"
         || name == "bind.yaml"
         || String.to_lower(List.head(String.split(name, "."))) == "readme"
-        || Regex.is_match(~r/\A(?s:.+)\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|swift)\z/, name)
+        || source_name(name)
     directory :: rest -> !skipped_directory(directory) && retained_parts(rest)
     [] -> false
   end

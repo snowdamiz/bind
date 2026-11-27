@@ -109,7 +109,8 @@ end
 
 fn decode_entry(value :: JsonValue, direct :: Bool) -> GitTreeEntry!String do
   let path = string_field(value, "path")?
-  if !valid_relative_path(path) || (direct && String.contains(path, "/")) do
+  # Apply the repository-relative path policy after joining the cursor prefix.
+  if direct && String.contains(path, "/") do
     return Err("invalid GitHub tree entry path")
   end
   let sha = sha_field(value)?
@@ -196,9 +197,6 @@ pub fn read_tree(cursor :: GitTreeCursor,
     _ -> return Err("invalid GitHub tree truncation flag")
   end
   let entries = ordered_entries(value, direct)?
-  if !direct do
-    verify_ancestors(entries)?
-  end
   let scoped = for entry in entries do
     let path = if cursor.path == "" do
       entry.path
@@ -209,6 +207,9 @@ pub fn read_tree(cursor :: GitTreeCursor,
       return Err("invalid GitHub tree entry path")
     end
     GitTreeEntry { path: path, sha: entry.sha, kind: entry.kind }
+  end
+  if !direct do
+    verify_ancestors(entries)?
   end
   Ok(CompleteTree(scoped))
 end

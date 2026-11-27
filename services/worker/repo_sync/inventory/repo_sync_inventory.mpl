@@ -101,7 +101,7 @@ pub fn read_repo_sync_inventory_scope(pool :: PoolHandle, context :: String) -> 
   end)
 end
 
-fn exclusion_code(exclusion :: RepoSyncInventoryExclusion) -> String do
+pub fn exclusion_code(exclusion :: RepoSyncInventoryExclusion) -> String do
   case exclusion do
     RepoSyncInventoryExclusion.IgnoredDirectory -> "ignored_directory"
     RepoSyncInventoryExclusion.UnsupportedPath -> "unsupported_path"
