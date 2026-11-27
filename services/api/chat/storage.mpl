@@ -61,6 +61,17 @@ fn find_or_create_thread(conn :: borrow PgConn,
   end
 end
 
+fn reserve_chat_ask(conn :: borrow PgConn, scope :: ChatScope) -> Unit!String do
+  let rows = Pg.query(conn,
+    "SELECT public.chat_reserve_ask($1::uuid, $2::bigint)::text AS allowed",
+    [scope.user, "#{scope.project}"])?
+  case rows do
+    [row] when Map.get(row, "allowed") == "true" -> Ok(())
+    [row] when Map.get(row, "allowed") == "false" -> Err("rate_limited")
+    _ -> Err("storage_unavailable")
+  end
+end
+
 # The thread row lock serializes both idempotency and ordinal allocation.
 pub fn append_chat_message(conn :: borrow PgConn,
   scope :: ChatScope,
@@ -98,6 +109,7 @@ pub fn append_chat_message(conn :: borrow PgConn,
     _ -> ()
   end
   let _ = Pg.execute(conn, "SET LOCAL synchronous_commit = on", [])?
+  reserve_chat_ask(conn, scope)?
   let advanced = Pg.query(conn,
     """
     UPDATE public.chat_threads

@@ -140,6 +140,7 @@ fn public_error(error :: String) -> String do
     "thread_not_found" -> error
     "invalid_cursor" -> error
     "request_conflict" -> error
+    "rate_limited" -> error
     "thread_limit" -> error
     "no_pending_action" -> error
     "no_active_turn" -> error
