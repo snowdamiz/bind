@@ -1,5 +1,5 @@
 import {
-  fetchDashboardQuery, isLiveQuery, type DistributionResult, type GroupedResult, type QueryCell, type ScalarResult,
+  fetchDashboardQuery, isLiveQuery, type DistributionResult, type EventRowsResult, type GroupedResult, type QueryCell, type ScalarResult,
 } from "../../api/dashboard.ts";
 import { dateTime } from "../../lib/when.ts";
 import type { ResolvedItemRenderData } from "../builder/item-renderer.tsx";
@@ -13,6 +13,7 @@ export type ItemResult =
   | ScalarResult
   | GroupedResult
   | DistributionResult
+  | EventRowsResult
   | { kind: "sparkline"; value: ScalarResult; buckets: GroupedResult };
 
 export type ItemEntry = QueryExecutionEntry<ItemResult>;
@@ -143,29 +144,63 @@ function breakdown(
       } } };
     }
     case "table": {
-      if (current.length === 0) return { table: { state: { kind: "empty", reason: filter } } };
       const rows = current.map((row) => Object.fromEntries([
         ...data.group_by.map((field, index) => [field, row.is_other ? (index === 0 ? "Other" : null) : row[`d${index}`]]),
         ...data.measures.map((name, index) => [name, row[`m${index}`]]),
       ]));
-      const columns = item.config.columns.map<TableColumn<Record<string, unknown>>>((column) => {
-        const key = column.key;
-        const name = column.label ?? key;
-        const canFormat = rows.every((row) => {
-          const raw: unknown = row[key];
-          return raw === undefined || raw === null || (typeof raw === "string" || typeof raw === "number")
-            && number(raw) !== null && (!/^-?\d+$/.test(String(raw)) || Number.isSafeInteger(Number(raw)));
-        });
-        if (column.format && canFormat) {
-          return { id: key, label: name, kind: "number", format: column.format,
-            value: (row) => typeof row[key] === "number" || typeof row[key] === "string" ? number(row[key]) : null };
-        }
-        return { id: key, label: name, kind: "text",
-          value: (row) => row[key] === undefined || row[key] === null ? null : String(row[key]) };
-      });
-      return { table: { state: { kind: "ready", rows }, columns } };
+      return tableResult(item, rows, filter);
     }
   }
+}
+
+function exactInteger(value: unknown): bigint | null {
+  if (typeof value === "number") return Number.isSafeInteger(value) ? BigInt(value) : null;
+  return typeof value === "string" && /^-?(0|[1-9]\d{0,18})$/.test(value) ? BigInt(value) : null;
+}
+
+function tableResult(
+  item: Extract<ItemSpec, { primitive: "table" }>,
+  rows: readonly Record<string, unknown>[],
+  filter: string,
+  wire?: EventRowsResult,
+): ResolvedItemRenderData {
+  if (!rows.length) return { table: { state: { kind: "empty", reason: filter } } };
+  const columns = item.config.columns.map<TableColumn<Record<string, unknown>>>((column) => {
+    const key = column.key;
+    const name = column.label ?? key;
+    if (wire && key === "ts") {
+      return {
+        id: key, label: name, kind: "text",
+        value(row) {
+          const ns = exactInteger(row[key]);
+          return ns === null ? null : new Date(Number(ns / 1_000_000n)).toISOString();
+        },
+        sortValue: (row) => exactInteger(row[key]),
+      };
+    }
+    const canFormat = rows.every((row) => {
+      const raw = row[key];
+      return raw === undefined || raw === null || (typeof raw === "string" || typeof raw === "number")
+        && number(raw) !== null && (!/^-?\d+$/.test(String(raw)) || Number.isSafeInteger(Number(raw)));
+    });
+    if (column.format && canFormat) {
+      return { id: key, label: name, kind: "number", format: column.format,
+        value: (row) => typeof row[key] === "number" || typeof row[key] === "string" ? number(row[key]) : null };
+    }
+    const numericText = wire && rows.every((row) => row[key] == null || exactInteger(row[key]) !== null);
+    return {
+      id: key, label: name, kind: "text",
+      value: (row) => row[key] == null ? null : String(row[key]),
+      ...(numericText ? { sortValue: (row: Record<string, unknown>) => exactInteger(row[key]) } : {}),
+    };
+  });
+  return { table: {
+    state: { kind: "ready", rows }, columns,
+    ...(wire ? {
+      orderedBy: { column: wire.sort.field, direction: wire.sort.direction === "asc" ? "ascending" : "descending" },
+      pageSize: 50,
+    } : {}),
+  } };
 }
 
 function note(item: Extract<ItemSpec, { primitive: "note" }>, entry: (id: string) => ItemEntry | undefined): ResolvedItemRenderData {
@@ -212,6 +247,9 @@ export function resolveLiveItem(
   if (item.primitive === "metric_tile") return metric(item, data, filter);
   if (item.primitive === "distribution" && data.kind === "distribution") {
     return { distribution: distribution(data, filter) };
+  }
+  if (item.primitive === "table" && data.kind === "rows") {
+    return tableResult(item, data.rows, filter, data);
   }
   if (item.primitive === "timeseries" && data.kind === "series") {
     const series = lineSeries(data);

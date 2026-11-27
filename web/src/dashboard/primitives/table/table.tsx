@@ -1,10 +1,11 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { formatNumber, type NumberFormat } from "../../charts/format";
 import styles from "./table.module.css";
 
 export type TableColumn<Row> = {
   id: string;
   label: string;
+  sortValue?: (row: Row) => string | number | bigint | null;
 } & (
   | { kind: "text"; value: (row: Row) => string | null }
   | { kind: "number"; value: (row: Row) => number | null; format?: NumberFormat }
@@ -24,18 +25,23 @@ export interface TableProps<Row> {
   columns: readonly TableColumn<Row>[];
   state: TableState<Row>;
   sort?: TableSort;
+  orderedBy?: TableSort;
+  pageSize?: number;
   rowLink?: { label: (row: Row) => string; open: (row: Row) => void };
 }
 
 const collator = new Intl.Collator("en-US", { numeric: true });
 
 function compare<Row>(column: TableColumn<Row>, left: Row, right: Row, direction: TableSort["direction"]) {
-  const a = column.value(left);
-  const b = column.value(right);
-  const missing = (value: string | number | null) => value === null || (typeof value === "number" && !Number.isFinite(value));
+  const value = column.sortValue ?? column.value;
+  const a = value(left);
+  const b = value(right);
+  const missing = (value: string | number | bigint | null) => value === null || (typeof value === "number" && !Number.isFinite(value));
   if (missing(a)) return missing(b) ? 0 : 1;
   if (missing(b)) return -1;
-  const order = typeof a === "number" && typeof b === "number" ? a - b : collator.compare(String(a), String(b));
+  const order = typeof a === "number" && typeof b === "number" ? a - b
+    : typeof a === "bigint" && typeof b === "bigint" ? a === b ? 0 : a < b ? -1 : 1
+      : collator.compare(String(a), String(b));
   return direction === "ascending" ? order : -order;
 }
 
@@ -49,19 +55,27 @@ function display<Row>(column: TableColumn<Row>, row: Row) {
 
 export function Table<Row>(props: TableProps<Row>) {
   const [selection, setSelection] = createSignal<TableSort>();
-  const sort = () => selection() ?? props.sort;
+  const [page, setPage] = createSignal(0);
+  const sort = () => selection() ?? props.sort ?? props.orderedBy;
   const rows = createMemo(() => {
     const state = props.state;
     if (!("rows" in state)) return [];
     const current = sort();
+    if (current?.column === props.orderedBy?.column && current?.direction === props.orderedBy?.direction) return state.rows;
     const column = props.columns.find((column) => column.id === current?.column);
     return column && current
       ? [...state.rows].sort((a, b) => compare(column, a, b, current.direction))
       : state.rows;
   });
+  const pageSize = () => props.pageSize ?? Math.max(1, rows().length);
+  const pageIndex = () => Math.min(page(), Math.max(0, Math.ceil(rows().length / pageSize()) - 1));
+  const start = () => pageIndex() * pageSize();
+  const end = () => Math.min(start() + pageSize(), rows().length);
+  createEffect(() => props.state, () => { setPage(0); });
   const toggle = (column: string) => {
     const current = sort();
     setSelection({ column, direction: current?.column === column && current.direction === "ascending" ? "descending" : "ascending" });
+    setPage(0);
   };
   const notice = () => {
     const state = props.state;
@@ -82,6 +96,13 @@ export function Table<Row>(props: TableProps<Row>) {
         <p class={styles.notice} data-state={props.state.kind} role={props.state.kind === "error" ? "alert" : "status"}>{notice()}</p>
       </Show>
       <Show when={"rows" in props.state}>
+        <Show when={rows().length > pageSize()}>
+          <div class={styles.pagination}>
+            <span role="status">Rows {start() + 1}–{end()} of {rows().length}</span>
+            <button type="button" disabled={pageIndex() === 0} onClick={() => setPage(pageIndex() - 1)}>Previous page</button>
+            <button type="button" disabled={end() === rows().length} onClick={() => setPage(pageIndex() + 1)}>Next page</button>
+          </div>
+        </Show>
         <div class={styles.scroll}>
           <table aria-label={props.label}>
             <thead>
@@ -98,7 +119,7 @@ export function Table<Row>(props: TableProps<Row>) {
               </tr>
             </thead>
             <tbody>
-              <For each={rows()}>{(row) => (
+              <For each={rows().slice(start(), end())}>{(row) => (
                 <tr>
                   <For each={props.columns}>{(column) => (
                     <td class={column.kind === "number" ? styles.numeric : undefined}>{display(column, row)}</td>

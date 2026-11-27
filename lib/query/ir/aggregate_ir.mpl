@@ -2,6 +2,13 @@ from Catalog.QueryCatalog import CatalogRequest
 from Ir.Series.Formula import decode_formula
 from Kinds.Breakdown.Compiler import BreakdownDirection
 from Kinds.Distribution.Compile import DistributionOptions
+from Kinds.Rows.Rows import (
+  RowsColumn,
+  RowsDirection,
+  RowsSelection,
+  RowsSelectionColumn,
+  selection_name
+)
 from Kinds.Series.Series import (
   SeriesAggregation,
   SeriesColumn,
@@ -36,6 +43,7 @@ pub type AggregateKind do
   Scalar
   Breakdown(BreakdownOptions)
   Distribution(DistributionSelection)
+  Rows(RowsSelection)
 end
 
 pub struct BreakdownOptions do
@@ -409,6 +417,59 @@ fn distribution_selection(value :: JsonValue) -> DistributionSelection!String do
   })
 end
 
+fn row_selection_column(value :: JsonValue) -> RowsSelectionColumn!String do
+  let name = string(value)?
+  case name do
+    "ts" -> Ok(RowsSelectionColumn.Time)
+    "event" -> Ok(RowsSelectionColumn.Event)
+    "env" -> Ok(RowsSelectionColumn.Builtin(RowsColumn.Env))
+    "service" -> Ok(RowsSelectionColumn.Builtin(RowsColumn.Service))
+    "release" -> Ok(RowsSelectionColumn.Builtin(RowsColumn.Release))
+    "severity" -> Ok(RowsSelectionColumn.Builtin(RowsColumn.Severity))
+    "actor" -> Ok(RowsSelectionColumn.Builtin(RowsColumn.Actor))
+    "account" -> Ok(RowsSelectionColumn.Builtin(RowsColumn.Account))
+    _ when Regex.is_match(~r/\Afld_[A-Za-z0-9]{4,64}\z/,
+      name) -> Ok(RowsSelectionColumn.Registry(name))
+    _ -> Err("Unsupported rows column.")
+  end
+end
+
+fn rows_selection(value :: JsonValue) -> RowsSelection!String do
+  let columns = for cell in array(member(value, "fields")?, 1, 32)? do
+    row_selection_column(cell)?
+  end
+  if Set.size(Set.from_list(List.map(columns, selection_name))) != List.length(columns) do
+    return Err("Rows columns must be unique.")
+  end
+  let (sort, direction) = case member(value, "sort") do
+    Err(_) -> (RowsSelectionColumn.Time, RowsDirection.Descending)
+    Ok(sort) ->
+      closed(sort, ["field", "direction"])?
+      let field = row_selection_column(member(sort, "field")?)?
+      let direction = case string_member(sort, "direction")? do
+        "asc" -> RowsDirection.Ascending
+        "desc" -> RowsDirection.Descending
+        _ -> return Err("Rows sort direction must be asc or desc.")
+      end
+      (field, direction)
+  end
+  let limit = case member(value, "limit") do
+    Err(_) -> 100
+    Ok(JsonNumber(token)) ->
+      case String.to_float(token) do
+        Some(number) when number >= 1.0 && number <= 10000.0 ->
+          let integer = Float.to_int(number)
+          if Int.to_float(integer) != number do
+            return Err("Rows limit must be an integer.")
+          end
+          integer
+        _ -> return Err("Rows limit must be between 1 and 10000.")
+      end
+    _ -> return Err("Rows limit must be an integer.")
+  end
+  Ok(RowsSelection { columns: columns, sort: sort, direction: direction, limit: limit })
+end
+
 pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String do
   let value = parse_json_value(body)?
   let common = ["kind", "source", "filters", "measures", "time"]
@@ -429,7 +490,10 @@ pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String 
     "distribution" ->
       closed(value, ["kind", "source", "field", "filters", "buckets", "percentiles", "time"])?
       AggregateKind.Distribution(distribution_selection(value)?)
-    _ -> return Err("Use kind scalar, series, breakdown, or distribution.")
+    "rows" ->
+      closed(value, ["kind", "source", "fields", "filters", "sort", "limit", "time"])?
+      AggregateKind.Rows(rows_selection(value)?)
+    _ -> return Err("Use kind scalar, series, breakdown, distribution, or rows.")
   end
   let events = source_events(member(value, "source")?)?
   let event_source = List.length(events) > 0
@@ -438,6 +502,11 @@ pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String 
     AggregateKind.Distribution(_) ->
       if !event_source do
         return Err("Distribution requires an event source.")
+      end
+      ([], 32, 64)
+    AggregateKind.Rows(_) ->
+      if !event_source do
+        return Err("Rows require an event source.")
       end
       ([], 32, 64)
     _ -> (optional_array(value, "group_by", 0, 2)?, 16, 32)
@@ -456,6 +525,7 @@ pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String 
   end
   let measure_values = case kind do
     AggregateKind.Distribution(_) -> []
+    AggregateKind.Rows(_) -> []
     _ -> array(member(value, "measures")?, 1, 16)?
   end
   let measures = for item in measure_values do
@@ -474,6 +544,10 @@ pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String 
       let time = member(value, "time")?
       closed(time, time_keys)?
       time
+    AggregateKind.Rows(_) ->
+      let time = member(value, "time")?
+      closed(time, ["range", "from", "until", "from_ns", "until_ns"])?
+      time
     _ ->
       case member(value, "time") do
         Ok(time) ->
@@ -488,6 +562,12 @@ pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String 
     ++ List.flat_map(measures, measure_columns)
   let requested_fields = case kind do
     AggregateKind.Distribution(distribution) -> [distribution.field_id] ++ field_ids(refs)
+    AggregateKind.Rows(selection) -> field_ids(refs)
+      ++ List.flat_map(selection.columns ++ [selection.sort],
+        fn column -> case column do
+          RowsSelectionColumn.Registry(id) -> [id]
+          _ -> []
+        end end)
     _ -> field_ids(refs)
   end
   let fields = List.sort(Set.to_list(Set.from_list(requested_fields)),

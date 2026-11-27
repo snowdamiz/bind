@@ -11,7 +11,10 @@ Each `EventRow` carries the event ID and a cursor with its Unix nanosecond times
 
 Pages sort by timestamp and record sequence, both descending. The limit accepts 1 through 200 rows. `next_cursor` exists when a further row is visible. Pass it as `page_after` with the same event selection and absolute window to continue. Each page uses the visibility and deletion decisions supplied for that call.
 
-The shared IR adapter and schema still need to map an external rows request to these types, including shared filters and the public cursor and result representation. [Query IR](../../../../docs/plan/07-dashboard-primitives.md#the-query-ir)
+The dashboard API uses `compile_rows_selection` for external Rows Query IR.
+It applies typed filters and ordering, returns only the selected columns,
+and accepts a result limit from 1 to 10,000. The dashboard pages through
+that bounded result in the browser. [Dashboard verification](../../../../docs/gates/dashboard-rows.md)
 
 ## Verification
 
@@ -24,7 +27,7 @@ python3 -B lib/query/kinds/rows/fixture/verify.py
 The fixture compares the first and continuation SQL against the goldens, then runs the compiled Mesh reader against ClickHouse with the committed migrations and dashboard role. The fixture creates and removes its own container and volume.
 
 ```text
-PASS: first and next golden SQL, typed bindings, narrow projection, compiler rejections
+PASS: first, next, and dashboard golden SQL, typed bindings, narrow projection, compiler rejections
 PASS: ClickHouse 26.3.72.6, bind.events ReplicatedMergeTree
 PASS: cutover, pending/orphan/superseded visibility, typed aliases, exact 64-bit values, and tied keysets
 PASS: both tenants, record and whole-project deletion, half-open range, and unrequested fields absent

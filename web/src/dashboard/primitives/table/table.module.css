@@ -31,6 +31,17 @@
 .panel th button span { margin-inline-start: var(--space-2); }
 .panel button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .panel .link { color: var(--color-accent-text); text-decoration: underline; }
+.pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 0 var(--space-4) var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+.pagination span { margin-inline-end: auto; }
+.pagination button:disabled { cursor: default; opacity: 0.55; }
 .notice {
   margin: 0;
   padding: var(--space-4);

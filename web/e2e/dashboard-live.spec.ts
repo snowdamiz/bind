@@ -163,6 +163,48 @@ test("renders distribution counts and percentiles for both saved periods", async
   await expect(previous.getByRole("img", { name: "fld_Basket histogram" })).toBeVisible();
 });
 
+test("pages saved event rows and sorts signed integers without losing precision", async ({ page }) => {
+  const time = { from: absolute.from, until: absolute.until };
+  const sort = { field: "fld_Basket", direction: "desc" };
+  const fields = ["ts", "event", "fld_Basket"];
+  const query = { kind: "rows", source: event, fields, time, sort, limit: 100 };
+  const item = {
+    id: "itm_OrderRows", title: "Latest orders", primitive: "table", ownership, layout: { w: 12, h: 6 },
+    config: { columns: [
+      { key: "ts", label: "Time", format: "timestamp" },
+      { key: "event", label: "Event" },
+      { key: "fld_Basket", label: "Amount", format: "integer" },
+    ] },
+    query,
+  };
+  const largest = "9007199254740995";
+  const smallest = "-9223372036854775808";
+  const amounts = [largest, ...Array.from({ length: 50 }, (_, index) => String(50 - index)), smallest];
+  const rows = amounts.map((value) => ({ ts: String(BigInt(measuredAt) * 1_000_000n), event: event.event, fld_Basket: value }));
+  const requests: unknown[] = [];
+  await page.route(`**${api}/query`, (route) => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { rows, columns: fields, row_count: rows.length, sort, queried_at_ms: measuredAt } });
+  });
+  await openDashboard(page, [{
+    id: "pg_RowTable", title: "Orders", sections: [{ id: "sec_Rows", title: "Order records", items: [item.id] }],
+  }], [item]);
+  const card = page.getByRole("region", { name: "Latest orders" });
+  const table = card.getByRole("table", { name: "Latest orders" });
+  await expect(table.getByRole("row")).toHaveCount(51);
+  await expect(table.getByRole("row").nth(1)).toContainText(largest);
+  await expect(table.getByRole("row").nth(1)).toContainText(new Date(measuredAt).toISOString());
+  await expect(table.getByRole("columnheader", { name: "Amount" })).toHaveAttribute("aria-sort", "descending");
+  await card.getByRole("button", { name: "Next page" }).click();
+  await expect(card.getByRole("status")).toHaveText("Rows 51–52 of 52");
+  await expect(table.getByRole("row")).toHaveCount(3);
+  await expect(table.getByRole("cell", { name: smallest })).toBeVisible();
+  await table.getByRole("button", { name: "Amount" }).click();
+  await expect(table.getByRole("row").nth(1)).toContainText(smallest);
+  await expect(card.getByRole("status")).toHaveText("Rows 1–50 of 52");
+  expect(requests).toEqual([query]);
+});
+
 test("limits live requests and waits for offscreen items", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 720 });
   const items = Array.from({ length: 9 }, (_, index) => metric(`itm_Tile${index}`, `Tile ${index}`, {

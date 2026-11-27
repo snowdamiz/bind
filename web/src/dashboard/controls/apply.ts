@@ -559,13 +559,13 @@ export function applyControlsToQuery<Q extends QueryIr>(
       break;
     }
     case "rows": {
-      const time = buildTimeRangeSpec(state.time.selection);
+      const timed = hasTimeControl ? { ...base, time: buildTimeRangeSpec(state.time.selection) } : base;
       const filters = mergeFilters<EventFilter>(
         base.filters,
         [...scopeFilters, ...fieldFilters],
         MAX_EVENT_FILTERS,
       );
-      updated = filters !== undefined ? { ...base, time, filters } : { ...base, time };
+      updated = filters !== undefined ? { ...timed, filters } : timed;
       break;
     }
     case "logs": {

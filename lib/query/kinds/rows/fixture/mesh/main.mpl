@@ -6,17 +6,23 @@ from EventVisibility import (
   PublishedEventMember
 )
 from Events import ClickHouseEventReader
-from QueryRelation import QueryWindow, ParserFieldEra, ReadFieldSlot, ReadFieldType, ResolvedReadField
+from Kinds.Breakdown.Compiler import BreakdownColumn, BreakdownComparison, BreakdownFilter, BreakdownPredicate, BreakdownValue
+from QueryRelation import QueryWindow, ParserFieldEra, ReadFieldSlot, ReadFieldType, RelationSource, ResolvedReadField
 from Kinds.Rows.Rows import (
   EventRow,
   RowsColumn,
   RowsColumnValue,
   RowsCursor,
+  RowsDirection,
   RowsPage,
   RowsQuery,
   RowsScope,
+  RowsSelection,
+  RowsSelectionColumn,
+  RowsSelectionScope,
   RowsValue,
   compile_rows,
+  compile_rows_selection,
   read_rows
 )
 
@@ -124,6 +130,27 @@ fn golden(fixture :: String) do
     "param_rows_after_seq=18446744073709551615",
     "param_rows_fetch_limit=3"
   ], "wrong next-page bindings")
+  let selection_scope = RowsSelectionScope {
+    project_id: source.project_id, window: source.window,
+    source: RelationSource.EventRows(source.visibility, source.event_ids),
+    journal: source.journal, fields: query.fields,
+    event_refs: [("evt_Test", event_id()), ("evt_Other", id("9007199254740993"))]
+  }
+  let amount = RowsSelectionColumn.Registry("fld_amount")
+  let selection = RowsSelection {
+    columns: [RowsSelectionColumn.Time, RowsSelectionColumn.Event, amount],
+    sort: amount, direction: RowsDirection.Ascending, limit: 10000
+  }
+  let filter = BreakdownFilter {
+    column: BreakdownColumn.Severity,
+    predicate: BreakdownPredicate.Compare(BreakdownComparison.Gte, BreakdownValue.IntegerValue(17))
+  }
+  let dashboard = require(compile_rows_selection(selection_scope, selection, [filter]))
+  check(String.trim(dashboard.sql) == String.trim(require(File.read("#{fixture}/selection.sql"))),
+    "dashboard selection SQL changed:\n#{dashboard.sql}")
+  check(List.map(dashboard.parameters, fn p -> "#{p.name}=#{p.value}" end) == read_bounds ++ [
+    "param_rows_filter_0=17", "param_rows_event_0=evt_Test", "param_rows_event_1=evt_Other", "param_rows_limit=10000"
+  ], "wrong dashboard rows bindings")
   let narrow = require(compile_rows(source, %{query | columns: [], fields: []}))
   check(List.head(String.split(narrow.sql, "\n")) ==
     "SELECT toString(toUnixTimestamp64Nano(r.ts)) AS ts_ns, toString(r.rec_seq) AS rec_seq, toString(r.event_id) AS event_id",
@@ -138,7 +165,7 @@ fn golden(fixture :: String) do
     "query and deletion journal require the same authorized project")
   rejected(%{source | event_ids: [id("9007199254740993")]}, query,
     "registry field is outside the selected event source")
-  println("PASS: first and next golden SQL, typed bindings, narrow projection, compiler rejections")
+  println("PASS: first, next, and dashboard golden SQL, typed bindings, narrow projection, compiler rejections")
 end
 
 fn sequences(page :: RowsPage) -> List<String> do

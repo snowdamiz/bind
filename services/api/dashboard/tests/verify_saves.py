@@ -410,6 +410,68 @@ def verify_distribution(port, cookie, csrf, sql, current, observed):
     print("PASS distribution authorization, era filters, prior period, empty results and saved evidence")
 
 
+def verify_event_rows(port, cookie, csrf, sql, current, observed, ch, ids):
+    path = f"/v1/projects/{PROJECT}/dashboard"
+    event_id, template_id, _, _ = ids
+    stamp = current.strftime("%Y-%m-%d %H:%M:%S")
+    control = {"ts": stamp, "ingest_ts": stamp, "retention_days": 396, "project_id": int(PROJECT),
+               "event_id": event_id, "template_id": template_id, "parser_version": 1, "rec_seq": 63,
+               "service": "checkout", "i01": 9007199254740997}
+    ch.execute("INSERT INTO bind.events FORMAT JSONEachRow\n" + "\n".join(map(json.dumps, [
+        control, control | {"rec_seq": 64, "ts": stamp + ".001", "i01": 12345},
+    ])), user="logs_seed")
+    columns = ["ts", "event", "service", PRICE, PLAN, "actor"]
+    time = {"from": current.isoformat(), "until": (current + timedelta(milliseconds=1)).isoformat()}
+    query = {"kind": "rows", "source": {"event": EVENT}, "fields": columns, "time": time, "limit": 10000,
+             "sort": {"field": PRICE, "direction": "desc"}}
+
+    def read(body):
+        return call(port, "POST", path + "/query", body, cookie=cookie, csrf=csrf)
+
+    before = len(observed)
+    for bad in (
+        query | {"limit": 10001}, query | {"limit": 2.5}, query | {"fields": []},
+        query | {"fields": ["ts", "ts"]}, query | {"fields": ["project_id"]},
+        query | {"fields": [PRICE, "fld_Foreign"]}, query | {"fields": ["fld_Retired"]},
+        query | {"sort": {"field": "fld_Foreign", "direction": "desc"}},
+        query | {"sort": {"field": "ts", "direction": "reverse"}},
+        query | {"time": time | {"compare": "previous_period"}}, query | {"source": {"scope": "project"}},
+    ):
+        status(read(bad), 400, "invalid_dashboard_query")
+    assert len(observed) == before, observed[before:]
+    _, result = status(read(query), 200)
+    assert result["columns"] == columns and result["sort"] == query["sort"] and result["row_count"] == 3, result
+    assert [row[PRICE] for row in result["rows"]] == ["9007199254740997", "42", "15"], result
+    ts_ns = str(int(current.timestamp()) * 1_000_000_000)
+    for row in result["rows"]:
+        assert set(row) == set(columns) and row["event"] == EVENT and row["ts"] == ts_ns and row["service"] == "checkout"
+    assert [row[PLAN] for row in result["rows"]] == [None, "growth", None]
+    assert observed[-1][1]["SQL_bind_project"] == PROJECT and observed[-1][2] == 200
+    _, ascending = status(read(query | {"sort": {"field": "ts", "direction": "asc"}}), 200)
+    assert [row[PRICE] for row in ascending["rows"]] == ["42", "15", "9007199254740997"]
+    _, filtered = status(read(query | {
+        "fields": ["service"], "limit": 1, "filters": [{"field": PLAN, "op": "eq", "value": "growth"}],
+    }), 200)
+    assert filtered["rows"] == [{"service": "checkout"}], filtered
+    _, empty = status(read(query | {"filters": [{"field": "env", "op": "eq", "value": "unseen"}]}), 200)
+    assert empty["rows"] == [] and empty["row_count"] == 0
+
+    item = json.loads((ROOT / "lib/query/schema/fixtures/valid/item-table-rows.json").read_text())
+    item["query"] = query
+    item["config"]["columns"] = [{"key": "ts", "label": "Time", "format": "timestamp"},
+                                 {"key": PRICE, "label": "Amount", "format": "integer"}]
+    item["config"].pop("sort")
+    candidate = fixture(current)
+    candidate["items"] = [item]
+    candidate["pages"][0]["sections"][0]["items"] = [item["id"]]
+    assert status(call(port, "POST", path, {"expected_revision": "8", "snapshot": candidate},
+                       cookie=cookie, csrf=csrf), 200)[1] == {"revision": "9"}
+    saved = json.loads(sql("-c", f"SELECT snapshot FROM dashboard_revisions WHERE project_id = {PROJECT} AND revision = 9"))
+    evidence, = saved["items"][0]["validation"]["queries"]
+    assert evidence["sample_rows"] == result["rows"], evidence
+    print("PASS rows authorized projection, exact ordered values, tied timestamps, filters and saved evidence")
+
+
 def main():
     with TemporaryDirectory(prefix="bind-dashboard-save-api-") as temp:
         work = Path(temp)
@@ -448,6 +510,7 @@ def main():
                     verify_reverts(port, cookie, csrf, sql, current, observed, ready, release)
                     verify_breakdown_save(port, cookie, csrf, sql, current)
                     verify_distribution(port, cookie, csrf, sql, current, observed)
+                    verify_event_rows(port, cookie, csrf, sql, current, observed, ch, ids)
 
 
 if __name__ == "__main__":

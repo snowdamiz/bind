@@ -8,6 +8,7 @@ from Ir.BreakdownIr import resolve_breakdown_ir, resolve_event_filters
 from Ir.ScalarIr import resolve_scalar_ir
 from Kinds.Breakdown.Compiler import CompiledBreakdown, compile_breakdown_periods
 from Kinds.Distribution.Compile import DistributionQuerySpec, compile_distribution_query
+from Kinds.Rows.Rows import RowsDirection, RowsSelection, RowsSelectionScope, compile_rows_selection, selection_name
 from Kinds.Scalar.Scalar import ScalarScope, compile_scalar_relation
 from Kinds.Series.Series import SeriesInterval, compile_series
 from QueryExecution import (
@@ -193,6 +194,20 @@ fn prepare_distribution(ir :: AggregateIr,
   })
 end
 
+fn prepare_rows(ir :: AggregateIr,
+  selection :: RowsSelection,
+  scope :: RowsSelectionScope,
+  now_ms :: Int) -> Result<PreparedQuery, DashboardQueryError> do
+  let bucket = unavailable(query_bucket(now_ms, 30_000))?
+  let window = invalid(align_window(scope.window, bucket, ir.relative, now_ms))?
+  let filters = invalid(resolve_event_filters(ir, scope.fields))?
+  let statement = invalid(compile_rows_selection(%{scope | window: window}, selection, filters))?
+  Ok(PreparedQuery {
+    query: ScopedQuery { statement: statement, from_ns: window.from_ns, bucket: Some(bucket) },
+    interval_seconds: None
+  })
+end
+
 fn grouped_response(ir :: AggregateIr,
   interval :: Option<Int>,
   rows :: Json,
@@ -301,6 +316,24 @@ fn distribution_response(selection :: DistributionSelection,
   }))
 end
 
+fn rows_response(selection :: RowsSelection, rows :: Json, result :: QueryResult) -> String do
+  let direction = case selection.direction do
+    RowsDirection.Ascending -> "asc"
+    RowsDirection.Descending -> "desc"
+  end
+  let sort = json { field: selection_name(selection.sort), direction: direction }
+  Json.encode(json {
+    rows: rows,
+    columns: List.map(selection.columns, selection_name),
+    sort: sort,
+    row_count: result.rows,
+    cache_hit: result.cache_hit,
+    queried_at_ms: result.queried_at_ms,
+    age_ms: result.age_ms,
+    expires_at_ms: result.expires_at_ms
+  })
+end
+
 pub fn prepare_dashboard_query(
   pool :: PoolHandle,
   org_id :: String,
@@ -322,6 +355,13 @@ pub fn prepare_dashboard_query(
     AggregateKind.Scalar -> prepare_scalar(ir, source, journal, fields, now_ms)
     AggregateKind.Breakdown(options) -> prepare_breakdown(ir, options, source, journal, fields, now_ms)
     AggregateKind.Distribution(selection) -> prepare_distribution(ir, selection, source, journal, fields, now_ms)
+    AggregateKind.Rows(selection) ->
+      let time :: QueryTime = ir.timing
+      let scope = RowsSelectionScope {
+        project_id: project_id, window: time.window, source: source, journal: journal,
+        fields: fields, event_refs: List.zip(ir.catalog_request.events, catalog.event_ids)
+      }
+      prepare_rows(ir, selection, scope, now_ms)
   end
 end
 
@@ -360,6 +400,7 @@ pub fn run_dashboard_query(executor :: QueryExecutor,
     AggregateKind.Distribution(selection) ->
       let time :: QueryTime = ir.timing
       unavailable(distribution_response(selection, time.compare_previous, rows, result))?
+    AggregateKind.Rows(selection) -> rows_response(selection, rows, result)
     _ -> unavailable(grouped_response(ir, prepared.interval_seconds, rows, result))?
   end
   let latest_epoch = unavailable(registry_epoch(pool, org_id, project_id))?

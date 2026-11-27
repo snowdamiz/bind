@@ -27,6 +27,7 @@ fn compile_save_query(pool :: PoolHandle,
       let query = plan.query
       let shape = case ir.kind do
         AggregateKind.Distribution(_) -> DashboardResultShape.DistributionPeriods
+        AggregateKind.Rows(_) -> DashboardResultShape.EventRows
         _ -> DashboardResultShape.AggregateRows
       end
       Ok(DashboardCompiledQuery {
@@ -143,6 +144,12 @@ fn execute_save_query(executor :: Option<QueryExecutor>,
   let (health, groups) = case plan.result_shape do
     DashboardResultShape.AggregateRows -> display_health(rows)?
     DashboardResultShape.DistributionPeriods -> distribution_health(rows)?
+    DashboardResultShape.EventRows ->
+      if List.length(rows) > 0 do
+        (HasData, List.length(rows))
+      else
+        (NoData, 0)
+      end
   end
   Ok(DashboardExecution {
     duration_ms: result.age_ms,

@@ -3,7 +3,7 @@ import { ApiFailure, readBody, readError, send, unexpectedStatus, type ApiPath }
 import { DashboardRevisionSchema } from "./dashboard-history.ts";
 import type { DashboardBuilderAdapter, DashboardDocument } from "../dashboard/builder/adapter.ts";
 import { parseBuilderCatalog, validateDashboardSnapshot } from "../dashboard/builder/validation.ts";
-import type { QueryIr } from "../dashboard/controls/query-ir.ts";
+import { isFieldId, type QueryIr } from "../dashboard/controls/query-ir.ts";
 
 const Snapshot = v.object({
   spec_version: v.literal(1),
@@ -128,10 +128,11 @@ export function createDashboardEditorAdapter(session: {
   };
 }
 
-export type LiveQuery = Extract<QueryIr, { kind: "scalar" | "series" | "breakdown" | "distribution" }>;
+export type LiveQuery = Extract<QueryIr, { kind: "scalar" | "series" | "breakdown" | "distribution" | "rows" }>;
 
 export function isLiveQuery(query: QueryIr): query is LiveQuery {
-  return query.kind === "scalar" || query.kind === "series" || query.kind === "breakdown" || query.kind === "distribution";
+  return query.kind === "scalar" || query.kind === "series" || query.kind === "breakdown"
+    || query.kind === "distribution" || query.kind === "rows";
 }
 
 const Freshness = {
@@ -157,6 +158,22 @@ const Grouped = v.pipe(
   }),
   v.check((value) => value.rows.length === value.row_count, "The row count does not match the results."),
 );
+
+const builtinRowColumns: ReadonlySet<string> = new Set(["ts", "event", "env", "service", "release", "severity", "actor", "account"]);
+const RowColumn = v.pipe(v.string(), v.check((column) => builtinRowColumns.has(column) || isFieldId(column), "Unexpected row column."));
+const EventRows = v.pipe(v.object({
+  rows: v.pipe(v.array(Row), v.maxLength(10_000)),
+  columns: v.pipe(v.array(RowColumn), v.minLength(1), v.maxLength(32)),
+  sort: v.object({ field: RowColumn, direction: v.picklist(["asc", "desc"]) }),
+  row_count: v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(10_000)),
+  ...Freshness,
+}), v.check(({ rows, columns, row_count }) => {
+  const expected = new Set(columns);
+  return rows.length === row_count && expected.size === columns.length && rows.every((row) => {
+    const keys = Object.keys(row);
+    return keys.length === expected.size && keys.every((key) => expected.has(key));
+  });
+}, "Event rows do not match their declared columns and count."));
 
 const Count = v.pipe(
   v.union([v.number(), v.pipe(v.string(), v.regex(/^(0|[1-9][0-9]*)$/), v.transform(Number))]),
@@ -191,13 +208,14 @@ export type QueryRow = v.InferOutput<typeof Row>;
 export type ScalarResult = { kind: "scalar" } & v.InferOutput<typeof Scalar>;
 export type GroupedResult = { kind: "series" | "breakdown" } & v.InferOutput<typeof Grouped>;
 export type DistributionResult = { kind: "distribution" } & v.InferOutput<typeof Distribution>;
+export type EventRowsResult = { kind: "rows" } & v.InferOutput<typeof EventRows>;
 
 export async function fetchDashboardQuery(options: {
   project: string;
   query: LiveQuery;
   csrfToken: string;
   signal: AbortSignal;
-}): Promise<ScalarResult | GroupedResult | DistributionResult> {
+}): Promise<ScalarResult | GroupedResult | DistributionResult | EventRowsResult> {
   const path: ApiPath = `${dashboardPath(options.project)}/query`;
   const response = await send(path, {
     method: "POST",
@@ -215,6 +233,9 @@ export async function fetchDashboardQuery(options: {
   }
   if (options.query.kind === "distribution") {
     return { kind: "distribution", ...await readBody(path, response, Distribution) };
+  }
+  if (options.query.kind === "rows") {
+    return { kind: "rows", ...await readBody(path, response, EventRows) };
   }
   return { kind: options.query.kind, ...await readBody(path, response, Grouped) };
 }
