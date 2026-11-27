@@ -27,6 +27,8 @@ end
 pub type ReadFieldSlot do
   FixedSlot(Int)
   ExtraSlot
+  ActorSlot
+  AccountSlot
 end
 
 pub struct ParserFieldEra do
@@ -104,8 +106,17 @@ fn era_projection(field :: ResolvedReadField, era :: ParserFieldEra) -> String!S
   let value = case era.slot do
     FixedSlot(index) -> fixed_column(field.field_type, index)?
     ExtraSlot -> overflow_column(field)
+    ActorSlot -> entity_projection(field.field_type, "actor")?
+    AccountSlot -> entity_projection(field.field_type, "account")?
   end
   Ok("template_id = #{U64.to_string(era.template_id)} AND parser_version = #{era.parser_version}, #{value}")
+end
+
+fn entity_projection(kind :: ReadFieldType, column :: String) -> String!String do
+  case kind do
+    TextField -> Ok("nullIf(#{column}, '')")
+    _ -> Err("registry entity slots require a text field")
+  end
 end
 
 fn field_projection(field :: ResolvedReadField, index :: Int) -> String!String do
@@ -161,14 +172,33 @@ pub fn compile_relation(project_id :: Int,
   source :: RelationSource,
   journal :: EventDeletionJournal,
   fields :: List<ResolvedReadField>) -> ScopedRelation!String do
+  if List.length(fields) > 32 do
+    return Err("query relation may select up to 32 registry fields")
+  end
+  compile_scoped_relation(project_id, window, source, journal, fields)
+end
+
+## An event-wide aggregate uses the SQL byte budget instead of the interactive
+## projection limit. It still reads one event type under the same predicates.
+pub fn compile_event_statistics_relation(project_id :: Int,
+  window :: QueryWindow,
+  snapshot :: EventVisibilitySnapshot,
+  journal :: EventDeletionJournal,
+  event_id :: U64,
+  fields :: List<ResolvedReadField>) -> ScopedRelation!String do
+  compile_scoped_relation(project_id, window, EventRows(snapshot, [event_id]), journal, fields)
+end
+
+fn compile_scoped_relation(project_id :: Int,
+  window :: QueryWindow,
+  source :: RelationSource,
+  journal :: EventDeletionJournal,
+  fields :: List<ResolvedReadField>) -> ScopedRelation!String do
   if project_id < 1 || project_id > 4294967295 || journal.project_id != project_id do
     return Err("query and deletion journal require the same authorized project")
   end
   if window.from_ns >= window.until_ns do
     return Err("query requires a nonempty half-open time window")
-  end
-  if List.length(fields) > 32 do
-    return Err("query relation may select up to 32 registry fields")
   end
   let (table, extra_columns, predicate, time_fn, start, stop) = case source do
     LogRows ->

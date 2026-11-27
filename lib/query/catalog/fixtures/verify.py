@@ -131,19 +131,31 @@ def verify(binary, db, publisher, ch):
     minute = int(time.time() // 60 * 60000)
     row = VISIBILITY["row"]
     VISIBILITY["insert"](ch, minute, [
-        dict(row("a-fixed", TEMPLATE_A, 1, seq=1, event=EVENT_A), i01=11, i02=91, extra={"fld_value": "911"}),
-        dict(row("a-missing", TEMPLATE_A, 2, seq=2, event=EVENT_A), i01=92, i02=93, extra={"fld_value": "922"}),
-        dict(row("a-moved", TEMPLATE_A, 3, seq=3, event=EVENT_A), i01=94, i02=13, extra={"fld_value": "933"}),
-        dict(row("a-overflow", TEMPLATE_A, 4, seq=4, event=EVENT_A), i01=95, i02=96, extra={"fld_value": "14"}),
+        dict(row("a-fixed", TEMPLATE_A, 1, seq=1, event=EVENT_A), actor="member-1",
+             i01=11, i02=91, extra={"fld_value": "911"}),
+        dict(row("a-missing", TEMPLATE_A, 2, seq=2, event=EVENT_A), actor="",
+             i01=92, i02=93, extra={"fld_value": "922"}),
+        dict(row("a-moved", TEMPLATE_A, 3, seq=3, event=EVENT_A), actor="member-3",
+             i01=94, i02=13, extra={"fld_value": "933"}),
+        dict(row("a-overflow", TEMPLATE_A, 4, seq=4, event=EVENT_A), actor="member-4",
+             i01=95, i02=96, extra={"fld_value": "14"}),
         dict(row("b-fixed", TEMPLATE_B, 1, seq=5, event=EVENT_B), i01=21),
-        dict(row("foreign", TEMPLATE_FOREIGN_A, 1, seq=6, event=EVENT_FOREIGN_A, project=2), i12=31),
+        dict(row("foreign", TEMPLATE_FOREIGN_A, 1, seq=6, event=EVENT_FOREIGN_A, project=2),
+             actor="different-role", account="account-2", i12=31),
     ])
     assert run(fields=("fld_value", "fld_score"), clickhouse=True, minute=minute) == [
         "a-fixed\t11\tnull", "a-missing\tnull\tnull", "a-moved\t13\tnull",
         "a-overflow\t14\tnull", "b-fixed\tnull\t21",
     ]
     assert run(events=(A,), fields=("fld_value",), project=2, clickhouse=True, minute=minute) == ["foreign\t31"]
+    assert run(events=(A,), fields=("fld_usera",), clickhouse=True, minute=minute) == [
+        "a-fixed\tmember-1", "a-missing\tnull", "a-moved\tmember-3", "a-overflow\tmember-4",
+    ]
+    assert run(events=(A,), fields=("fld_usera",), project=2, clickhouse=True, minute=minute) == [
+        "foreign\taccount-2",
+    ]
     print("PASS compiled ClickHouse relation resolves fixed, absent, moved and overflow values per parser and tenant")
+    print("PASS built-in entity fields keep their parser-era slots and represent unset values as null")
 
     db.query("UPDATE registry_templates SET status = 'retired' WHERE project_id = 1 AND id = 'tpl_Alpha'")
     run(templates=("tpl_Alpha",), error="tpl_Alpha is retired")

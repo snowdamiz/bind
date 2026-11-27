@@ -276,7 +276,8 @@ pub fn relation_fields(catalog :: QueryCatalog) -> List<ResolvedReadField>!Strin
       let slot = case era.slot do
         NumberedSlot(index) -> ReadFieldSlot.FixedSlot(index)
         OverflowSlot -> ReadFieldSlot.ExtraSlot
-        EntitySlot(_) -> return Err("registry field #{field.id} uses a built-in entity column")
+        EntitySlot(ActorColumn) -> ReadFieldSlot.ActorSlot
+        EntitySlot(AccountColumn) -> ReadFieldSlot.AccountSlot
       end
       ParserFieldEra { template_id: era.template_id, parser_version: era.parser_version, slot: slot }
     end
