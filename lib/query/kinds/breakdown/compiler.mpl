@@ -1,4 +1,6 @@
 from EventVisibility import EventDeletionJournal
+from HistoricalGrid import HistoricalGrid, expand_history
+from Kinds.Scalar.Scalar import ScalarScope
 from QueryRelation import (
   QueryParameter,
   QueryWindow,
@@ -437,6 +439,28 @@ fn with_formulas(sql :: String, measures :: List<(Int, CompiledMeasure)>) -> Str
     end)
 end
 
+fn state_projections(measures :: List<(Int, CompiledMeasure)>) -> (List<String>, List<String>) do
+  let states = List.flat_map(measures,
+    fn entry do
+      let (index, measure) = entry
+      case measure do
+        CompiledMeasure.State(state) -> ["#{state.initialize} AS s#{index}"]
+        CompiledMeasure.Calculated(_) -> []
+      end
+    end)
+  let finals = List.flat_map(measures,
+    fn entry do
+      let (index, measure) = entry
+      case measure do
+        CompiledMeasure.State(state) -> [
+          "#{state_value(state, "finalizeAggregation(s#{index})")} AS m#{index}"
+        ]
+        CompiledMeasure.Calculated(_) -> []
+      end
+    end)
+  (states, finals)
+end
+
 fn render_sql(relation :: ScopedRelation,
   groups :: List<ResolvedBreakdownColumn>,
   filters :: Expression,
@@ -458,24 +482,7 @@ fn render_sql(relation :: ScopedRelation,
       let (index, _) = entry
       "m#{index}"
     end)
-  let states = List.flat_map(measures,
-    fn entry do
-      let (index, measure) = entry
-      case measure do
-        CompiledMeasure.State(state) -> ["#{state.initialize} AS s#{index}"]
-        CompiledMeasure.Calculated(_) -> []
-      end
-    end)
-  let finals = List.flat_map(measures,
-    fn entry do
-      let (index, measure) = entry
-      case measure do
-        CompiledMeasure.State(state) -> [
-          "#{state_value(state, "finalizeAggregation(s#{index})")} AS m#{index}"
-        ]
-        CompiledMeasure.Calculated(_) -> []
-      end
-    end)
+  let (states, finals) = state_projections(measures)
   let where_clause = if filters.sql == "" do
     ""
   else
@@ -580,6 +587,76 @@ ORDER BY #{period_projection}output_position
 """
 end
 
+fn measure_parameters(measures :: List<(Int, CompiledMeasure)>) -> List<QueryParameter> do
+  List.flat_map(measures,
+    fn entry do
+      let (_, measure) = entry
+      case measure do
+        CompiledMeasure.State(state) -> state.parameters
+        CompiledMeasure.Calculated(formula) -> formula.parameters
+      end
+    end)
+end
+
+## Groups remain stable across the replay. The reader refuses an over-limit
+## history instead of silently applying a different top-N set every window.
+pub fn compile_breakdown_history(scope :: ScalarScope,
+  spec :: BreakdownSpec,
+  grid :: HistoricalGrid,
+  measure :: String) -> ScopedRelation!String do
+  let names = List.map(spec.measures, fn item -> item.name end)
+  let index = measure_index(names, measure)?
+  let group = case spec.dimensions do
+    [ref] -> resolve_column(ref, scope.fields)?
+    _ -> return Err("Historical breakdown requires exactly one dimension.")
+  end
+  if group.value_type == JsonColumn do
+    return Err("Historical breakdown cannot group by a JSON field.")
+  end
+  let base = compile_relation(scope.project_id,
+    scope.window,
+    scope.source,
+    scope.journal,
+    scope.fields)?
+  let relation = expand_history(base, grid)
+  let filters = compile_filters(spec.filters, scope.fields, "breakdown_where", 32)?
+  let measures = for (index, item) in List.enumerate(spec.measures) do
+    (index, compile_measure(item, index, names, scope.fields)?)
+  end
+  let (states, finals) = state_projections(measures)
+  let where_clause = if filters.sql == "" do
+    ""
+  else
+    "WHERE #{filters.sql}"
+  end
+  let grouped = """
+SELECT #{String.join([
+      "history_slot",
+      "history_period",
+      "#{group.sql} AS history_group"
+    ]
+      ++ states,
+    ", ")}
+FROM (#{relation.sql}) AS scoped
+#{where_clause}
+GROUP BY history_slot, history_period, history_group
+"""
+  let calculated = with_formulas("SELECT #{String.join(["*"] ++ finals, ", ")} FROM (#{grouped})",
+    measures)
+  let sql = """
+SELECT toJSONString([hex(toString(history_group))]) AS history_key,
+  history_slot, history_period, toString(m#{index}) AS history_value
+FROM (#{calculated})
+"""
+  Ok(%{relation |
+    sql: sql,
+    parameters: relation.parameters
+      ++ filters.parameters
+      ++ measure_parameters(measures)
+      ++ [parameter("breakdown_from_ns", "0"), parameter("breakdown_until_ns", "#{grid.window_ns}")]
+  })
+end
+
 pub fn compile_breakdown(project_id :: Int,
   window :: QueryWindow,
   source :: RelationSource,
@@ -682,14 +759,7 @@ pub fn compile_breakdown_periods(project_id :: Int,
   let measures = for (index, measure) in List.enumerate(spec.measures) do
     (index, compile_measure(measure, index, names, fields)?)
   end
-  let measure_parameters = List.flat_map(measures,
-    fn entry do
-      let (_, measure) = entry
-      case measure do
-        CompiledMeasure.State(state) -> state.parameters
-        CompiledMeasure.Calculated(formula) -> formula.parameters
-      end
-    end)
+  let parameters_for_measures = measure_parameters(measures)
   let has_rate = List.any(measures,
     fn entry do
       let (_, measure) = entry
@@ -708,7 +778,7 @@ pub fn compile_breakdown_periods(project_id :: Int,
   end
   let parameters = relation.parameters
     ++ filters.parameters
-    ++ measure_parameters
+    ++ parameters_for_measures
     ++ time_parameters
     ++ (if compare_previous do
       [parameter("breakdown_split", "#{window.from_ns}")]

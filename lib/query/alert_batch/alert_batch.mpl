@@ -1,5 +1,6 @@
 from DeletionJournal import DeletionDecision
 from EventVisibility import EventDeletions
+from HistoricalGrid import HistoricalGrid, expand_history
 from Logs import ClickHouseLogReader, scoped_log_request
 from QueryRelation import QueryParameter, ScopedRelation
 
@@ -148,10 +149,10 @@ fn name_order(a :: String, b :: String) -> Int do
 end
 
 fn eligible(project_id :: Int, read :: AlertRead) -> EligibleRead!FallbackReason do
-  let (source, dimensions) = case read.metric do
-    OtherQuery -> return Err(UnsupportedRule)
-    ActiveActors -> (EventActors, ["env", "event"])
-    _ -> (TemplateCounts, ["env", "service", "event", "template", "severity"])
+  let source = rollup_source(read.metric)?
+  let dimensions = case source do
+    EventActors -> ["env", "event"]
+    TemplateCounts -> ["env", "service", "event", "template", "severity"]
   end
   let scope_names = List.map(read.scope, fn((name, _)) -> name end)
   if Set.size(Set.from_list(scope_names)) != List.length(scope_names)
@@ -254,6 +255,73 @@ WHERE project_id = {project:UInt32}
   AND minute < toDateTime({end:UInt32}, 'UTC')#{suffix}
 """
   Ok(ScopedRelation { project_id: range.project_id, sql: sql, parameters: parameters })
+end
+
+pub fn rollup_source(metric :: AlertMetric) -> RollupSource!FallbackReason do
+  case metric do
+    OtherQuery -> Err(FallbackReason.UnsupportedRule)
+    ActiveActors -> Ok(RollupSource.EventActors)
+    _ -> Ok(RollupSource.TemplateCounts)
+  end
+end
+
+## The caller checks coverage and deletion before executing this fixed rollup plan.
+pub fn compile_rollup_history(project :: Int,
+  read :: AlertRead,
+  grid :: HistoricalGrid) -> ScopedRelation!String do
+  let item = Result.map_err(eligible(project, read), fn reason -> "#{reason}" end)?
+  if grid.window_ns % 60_000_000_000 != 0
+    || Option.unwrap_or(grid.comparison_offset_ns, 0) % 60_000_000_000 != 0 do
+    return Err("Historical rollups require whole-minute windows and offsets.")
+  end
+  let table = case item.range.source do
+    TemplateCounts -> "template_counts_1m"
+    EventActors -> "event_counts_1m"
+  end
+  let bindings = Map.from_list(List.map(List.enumerate(item.filters),
+    fn((index, filter)) -> ((filter.kind, filter.value), "history_filter#{index}") end))
+  let group_columns = List.map(read.groups, column)
+  let group_key = if group_columns == [] do
+    "''"
+  else
+    let fields = List.map(group_columns, fn name -> "hex(toString(#{name}))" end)
+    "toJSONString([#{String.join(fields, ", ")}])"
+  end
+  let columns = case item.range.source do
+    TemplateCounts -> "record_count, env, service, severity, event_id, template_id"
+    EventActors -> "event_count, actors_hll, env, event_id"
+  end
+  let sql = """
+SELECT toDateTime64(minute, 9, 'UTC') AS ts, #{columns}
+FROM bind.#{table}
+WHERE project_id = {project:UInt32}
+  AND minute >= toDateTime({start:UInt32}, 'UTC')
+  AND minute < toDateTime({end:UInt32}, 'UTC')
+  AND #{predicate(item,
+    bindings)}
+"""
+  let parameters = [
+    bind("project", "#{project}"),
+    bind("start", "#{read.from_ns / 1_000_000_000}"),
+    bind("end", "#{read.horizon_ns / 1_000_000_000}")
+  ]
+    ++ (for ((_, value), name) in Map.to_list(bindings) do
+      bind(name, value)
+    end)
+  let relation = expand_history(ScopedRelation {
+      project_id: project,
+      sql: sql,
+      parameters: parameters
+    },
+    grid)
+  let sql = """
+SELECT #{group_key} AS history_key, history_slot, history_period,
+  toString(#{aggregate(read.metric,
+    "1")}) AS history_value
+FROM (#{relation.sql})
+GROUP BY history_key, history_slot, history_period
+"""
+  Ok(%{relation | sql: sql})
 end
 
 fn fetch(reader :: ClickHouseLogReader, relation :: ScopedRelation, limit :: Int) -> Json!String do
