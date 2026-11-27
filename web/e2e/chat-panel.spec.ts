@@ -7,6 +7,7 @@ const threadId = "00000000-0000-4000-8000-000000000001";
 const anotherThread = "00000000-0000-4000-8000-000000000002";
 const foreignRequest = "00000000-0000-4000-8000-000000000003";
 const actionId = "00000000-0000-4000-8000-000000000004";
+const previewId = "00000000-0000-4000-8000-000000000005";
 
 type Frame = Record<string, unknown>;
 
@@ -74,8 +75,8 @@ test("authenticated chat retries the exact ask and fills receipt gaps across rec
       const last = receipt(command, history.length + 1);
       history.push(...last);
       for (const frame of last) send(socket, { ...frame, reply_to: command.seq });
-      send(socket, { kind: "text", text: "Unsupported assistant frame", seq: history.length + 1,
-        thread_id: threadId, request_id: command.request_id, reply_to: command.seq });
+      send(socket, { kind: "text", text: "Wrong thread answer", seq: history.length + 1,
+        thread_id: anotherThread, request_id: command.request_id, reply_to: command.seq });
     }
   }));
 
@@ -117,7 +118,7 @@ test("authenticated chat retries the exact ask and fills receipt gaps across rec
   expect(asks).toHaveLength(3);
   await expect(page.getByRole("list", { name: "Conversation, newest question first" }).getByRole("listitem")).toHaveCount(18);
   await expect(page.getByText("Show checkout errors.", { exact: true })).toHaveCount(1);
-  await expect(page.getByText("Unsupported assistant frame")).toHaveCount(0);
+  await expect(page.getByText("Wrong thread answer")).toHaveCount(0);
 
   await page.getByRole("button", { name: /switch project/ }).click();
   await page.getByRole("link", { name: "Payments API" }).click();
@@ -127,7 +128,75 @@ test("authenticated chat retries the exact ask and fills receipt gaps across rec
   expect(cursors).toEqual([1, 2, 34, 0, 32]);
 });
 
-test("keyboard ask, streamed answer, chart, Inspect and confirmed Save survive reload (synthetic content and result)", async ({ page, browserName }) => {
+test("the app restores native terminal outcomes and masks content across a replay page boundary", async ({ page }) => {
+  const question = "What happened to checkout?";
+  const history: Frame[] = [];
+  const cursors: unknown[] = [];
+  let asks = 0;
+
+  function append(requestId: unknown, payload: Frame) {
+    history.push({ ...payload, thread_id: threadId, request_id: requestId, seq: history.length + 1 });
+  }
+
+  await page.routeWebSocket(socketPath, (socket) => listen(socket, (command) => {
+    if (command.kind === "resume") {
+      cursors.push(command.after_seq);
+      replayPage(socket, command, history);
+      return;
+    }
+
+    expect(command.kind).toBe("ask");
+    asks++;
+    const requestId = command.request_id;
+    send(socket, {
+      kind: "done", outcome: "failed", seq: 1, thread_id: anotherThread, request_id: requestId, reply_to: command.seq,
+    });
+    history.push(...receipt(command, 1));
+    append(requestId, { kind: "text", text: "Check" });
+    append(requestId, { kind: "text", text: "out recovered." });
+    append(requestId, { kind: "done", outcome: "complete" });
+    for (const frame of history) send(socket, { ...frame, reply_to: command.seq });
+  }));
+
+  await signInWithGitHub(page, "/acme/storefront/chat");
+  await questionBox(page).fill(question);
+  await sendButton(page).click();
+  const answer = page.getByRole("log", { name: "Answer text" });
+  await expect(answer).toHaveText("Checkout recovered.");
+  await expect(sendButton(page)).toBeEnabled();
+
+  for (let index = 0; index < 12; index++) {
+    const id = `10000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+    history.push(...receipt({ request_id: id, text: `Earlier question ${index + 1}` }, history.length + 1));
+  }
+  const expiring = "00000000-0000-4000-8000-000000000006";
+  history.push(...receipt({ request_id: expiring, text: "Which records are pending?" }, history.length + 1));
+  append(expiring, { kind: "text", text: "Visible on the first replay page. " }); // seq 32
+  append(expiring, { kind: "status", status: "expired" }); // seq 33
+  append(expiring, { kind: "done", outcome: "complete" });
+
+  const timedOut = "00000000-0000-4000-8000-000000000007";
+  history.push(...receipt({ request_id: timedOut, text: "How long did imports take?" }, history.length + 1));
+  append(timedOut, { kind: "done", outcome: "failed", code: "turn_timeout" });
+  const cancelled = "00000000-0000-4000-8000-000000000008";
+  history.push(...receipt({ request_id: cancelled, text: "Which imports failed?" }, history.length + 1));
+  append(cancelled, { kind: "done", outcome: "cancelled" });
+
+  await page.reload();
+  await expect(sendButton(page)).toBeEnabled();
+  expect(cursors).toEqual([0, 32]);
+  expect(asks).toBe(1);
+  await expect(answer).toHaveText("Checkout recovered.");
+  await expect(page.getByRole("listitem").filter({ hasText: "Which records are pending?" }))
+    .toContainText("Answer content expired.");
+  await expect(page.getByText("Visible on the first replay page.")).toHaveCount(0);
+  await expect(page.getByRole("listitem").filter({ hasText: "How long did imports take?" }))
+    .toContainText("The answer timed out.");
+  await expect(page.getByRole("listitem").filter({ hasText: "Which imports failed?" }))
+    .toContainText("Answer cancelled.");
+});
+
+test("native answer references drive the chart, Inspect and fixture Save across reload", async ({ page, browserName }) => {
   const title = "Errors by service";
   const sql = "SELECT service, count() AS errors FROM logs GROUP BY service";
   const question = "Which service had the most errors?";
@@ -181,13 +250,14 @@ test("keyboard ask, streamed answer, chart, Inspect and confirmed Save survive r
   await expect(page.getByText(question, { exact: true })).toBeVisible();
   expect(commands).toEqual([{ kind: "ask", seq: 1, thread_id: null, request_id: expect.any(String), text: question }]);
 
-  publish({ kind: "text", text: "Checkout had the most errors." });
+  publish({ kind: "result", result_id: "r1" });
+  publish({ kind: "item", result_id: "r1", item_id: previewId });
+  publish({ kind: "action", action_id: actionId });
+  publish({ kind: "text", text: "Checkout had the most errors. " });
   const answer = page.getByRole("log", { name: "Answer text" });
   await expect(answer).toHaveText("Checkout had the most errors.");
   publish({ kind: "text", text: "It recorded 14 errors." });
-  publish({ kind: "result", resultId: "r1" });
-  publish({ kind: "item", resultId: "r1", itemId: "itm_chaterrors", title });
-  publish({ kind: "action", offer: { actionId, itemId: "itm_chaterrors", title, page: "Operations" } });
+  publish({ kind: "done", outcome: "complete" });
 
   const chart = page.getByRole("img", { name: title });
   await expect(answer).toHaveText("Checkout had the most errors. It recorded 14 errors.");
@@ -249,8 +319,22 @@ test("keyboard ask, streamed answer, chart, Inspect and confirmed Save survive r
 
   await page.reload();
   await expect(page.getByText("Saved to Operations.")).toBeVisible();
+  await expect(chart).toBeVisible();
   await expect(page.getByRole("button", { name: `Saved ${title}` })).toBeDisabled();
   expect(commands.map((command) => command.kind)).toEqual(["ask", "resume", "confirm", "resume"]);
   const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
   expect(violations).toEqual([]);
+
+  for (const [index, frame] of history.entries()) {
+    if (frame.kind === "result" || frame.kind === "item" || frame.kind === "action" || frame.kind === "text") {
+      history[index] = { ...answerContext, seq: frame.seq, kind: "status", status: "expired" };
+    }
+  }
+  await page.reload();
+  await expect(sendButton(page)).toBeEnabled();
+  await expect(page.getByText("Answer content expired.")).toBeVisible();
+  await expect(answer).toHaveCount(0);
+  await expect(chart).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Save(d)? Errors by service/ })).toHaveCount(0);
+  expect(fetches).toBe(3);
 });

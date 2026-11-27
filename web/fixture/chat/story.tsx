@@ -2,7 +2,7 @@ import { render } from "@solidjs/web";
 import * as v from "valibot";
 import { QueryInspection } from "../../src/api/query-inspection.ts";
 import { ChatPanel } from "../../src/chat/chat-panel.tsx";
-import { ActionId, chatAdapter, RequestId, ThreadId, type ChatAdapter } from "../../src/chat/protocol.ts";
+import { ActionId, chatAdapter, PreviewId, RequestId, ThreadId, type ChatAdapter } from "../../src/chat/protocol.ts";
 import type { ItemSpec } from "../../src/dashboard/builder/spec.ts";
 import { inspectDashboardItem } from "../../src/dashboard/live/inspection.ts";
 import { resolveLiveItem, type ItemEntry } from "../../src/dashboard/live/results.ts";
@@ -10,16 +10,11 @@ import "../../src/styles/tokens.css";
 import "../../src/styles/base.css";
 
 const PosInt = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
-const Fields = { seq: PosInt, reply_to: PosInt, thread_id: ThreadId, request_id: RequestId };
-const Frame = v.variant("kind", [
-  v.object({ ...Fields, kind: v.literal("text"), text: v.string() }),
-  v.object({ ...Fields, kind: v.literal("result"), resultId: v.string() }),
-  v.object({ ...Fields, kind: v.literal("item"), itemId: v.string(), resultId: v.string(), title: v.string() }),
-  v.object({ ...Fields, kind: v.literal("action"), offer: v.object({
-    actionId: ActionId, title: v.string(), page: v.string(), itemId: v.string(),
-  }) }),
-  v.object({ ...Fields, kind: v.literal("saved"), actionId: ActionId }),
-]);
+const Saved = v.object({
+  seq: PosInt, reply_to: PosInt, thread_id: ThreadId, request_id: RequestId,
+  kind: v.literal("saved"), actionId: ActionId,
+});
+const previewId = v.parse(PreviewId, "00000000-0000-4000-8000-000000000005");
 
 const fixtureItem = {
   id: "itm_chaterrors",
@@ -40,23 +35,32 @@ const ResultRows = v.object({
   inspection: QueryInspection,
 });
 const catalog = { events: [], entities: [], alertRules: [] };
+const offer = {
+  actionId: v.parse(ActionId, "00000000-0000-4000-8000-000000000004"),
+  itemId: previewId,
+  title: fixtureItem.title,
+  page: "Operations",
+};
 
 const adapter: ChatAdapter = {
   ...chatAdapter,
   content: {
-    decode(frame) {
-      const parsed = v.safeParse(Frame, frame);
+    decodeSaved(frame) {
+      const parsed = v.safeParse(Saved, frame);
       return parsed.success ? parsed.output : null;
     },
+    saveOffer(actionId) {
+      return actionId === offer.actionId ? offer : undefined;
+    },
     async loadResult({ threadId, resultId, itemId, signal }) {
-      if (itemId !== fixtureItem.id) throw new Error("Unknown fixture item");
+      if (itemId !== previewId) throw new Error("Unknown fixture preview");
       const response = await fetch(`/__fixture/chat/${threadId}/results/${encodeURIComponent(resultId)}`, { signal });
       if (!response.ok) throw new Error("Fixture result unavailable");
       const { rows, inspection } = v.parse(ResultRows, await response.json());
       const entry: ItemEntry = {
         status: "ready", runCount: 1,
         request: {
-          requestId: resultId, itemId, bindingKey: null, primitive: "bar",
+          requestId: resultId, itemId: fixtureItem.id, bindingKey: null, primitive: "bar",
           query: fixtureItem.query, requestKey: resultId, activeFilterSummary: "",
         },
         data: {
@@ -64,7 +68,7 @@ const adapter: ChatAdapter = {
           row_count: rows.length, queried_at_ms: Date.UTC(2026, 10, 27), inspection,
         },
       };
-      const read = (id: string) => id === itemId ? entry : undefined;
+      const read = (id: string) => id === fixtureItem.id ? entry : undefined;
       return {
         item: fixtureItem, catalog, data: resolveLiveItem(fixtureItem, read, ""),
         inspection: inspectDashboardItem(fixtureItem, read),

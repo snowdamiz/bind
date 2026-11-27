@@ -39,8 +39,7 @@ export function ChatPanel(props: {
       case "blocked": return "Chat is unavailable.";
       case "ready":
         if (thread.pending()) return "Sending question…";
-        if (props.adapter.content) return "";
-        return thread.turns().length > 0 ? "Question saved. Answers are unavailable." : "Answers are unavailable.";
+        return thread.turns()[0]?.content().length === 0 ? "Question saved." : "";
     }
   };
 
@@ -95,14 +94,10 @@ export function ChatPanel(props: {
                   <h2>You</h2>
                   <p>{turn.question}</p>
                 </div>
-                <Show when={props.adapter.content}>
-                  {(content) => (
-                    <TurnAnswer
-                      thread={thread} turn={turn} loadResult={content().loadResult}
-                      onInspect={(item, trigger) => setInspect({ item, trigger })}
-                    />
-                  )}
-                </Show>
+                <TurnAnswer
+                  thread={thread} turn={turn} adapter={props.adapter}
+                  onInspect={(item, trigger) => setInspect({ item, trigger })}
+                />
               </li>
             )}
           </For>
@@ -115,14 +110,32 @@ export function ChatPanel(props: {
   );
 }
 
-type LoadResult = NonNullable<ChatAdapter["content"]>["loadResult"];
+type LoadResult = NonNullable<NonNullable<ChatAdapter["content"]>["loadResult"]>;
 
-function TurnAnswer(props: { thread: Thread; turn: Turn; loadResult: LoadResult; onInspect: Inspect }) {
+function TurnAnswer(props: { thread: Thread; turn: Turn; adapter: ChatAdapter; onInspect: Inspect }) {
   const frames = () => props.turn.content();
+  const loadResult = props.adapter.content?.loadResult;
   const sentences = createMemo(() => frames().filter((frame) => frame.kind === "text"));
   const items = createMemo(() => frames().filter((frame) => frame.kind === "item"));
-  const offers = createMemo(() => frames().flatMap((frame) => frame.kind === "action" ? [frame.offer] : []));
-  const hasAnswer = () => sentences().length > 0 || items().length > 0 || offers().length > 0;
+  const offers = createMemo(() => frames().flatMap((frame) => {
+    const offer = frame.kind === "action" ? props.adapter.content?.saveOffer?.(frame.action_id) : undefined;
+    return offer ? [offer] : [];
+  }));
+  const feedback = createMemo(() => {
+    if (frames().some((frame) => frame.kind === "status" && frame.status === "expired")) {
+      return "Answer content expired.";
+    }
+    const terminal = frames().findLast((frame) => frame.kind === "done");
+    if (!terminal || terminal.outcome === "complete") return null;
+    if (terminal.outcome === "cancelled") return "Answer cancelled.";
+    switch (terminal.code) {
+      case "turn_timeout": return "The answer timed out.";
+      case "authority_changed": return "Data access changed before the answer was ready.";
+      case "source_expired": return "The source data expired before the answer was ready.";
+      default: return "Could not complete the answer.";
+    }
+  });
+  const hasAnswer = () => sentences().length > 0 || (loadResult && items().length > 0) || offers().length > 0 || feedback();
 
   function Save(propsForSave: { offer: SaveOffer }) {
     return <SaveAction thread={props.thread} offer={propsForSave.offer}
@@ -133,24 +146,26 @@ function TurnAnswer(props: { thread: Thread; turn: Turn; loadResult: LoadResult;
   return (
     <div class={hasAnswer() ? styles.answer : undefined}>
       <Show when={hasAnswer()}><h3>Answer</h3></Show>
-      <div role="log" aria-label="Answer text" aria-relevant="additions" class={styles.sentences}>
-        <For each={sentences()}>{(frame) => <span>{frame.text}{" "}</span>}</For>
-      </div>
-      <For each={items()}>
+      <Show when={sentences().length > 0}>
+        <div role="log" aria-label="Answer text" aria-relevant="additions" class={styles.sentences}>
+          <For each={sentences()}>{(frame) => <span>{frame.text}</span>}</For>
+        </div>
+      </Show>
+      <Show when={feedback()}>{(message) => <p role="status" class={styles.status}>{message()}</p>}</Show>
+      {loadResult && <For each={items()}>
         {(item) => (
-          <Show when={frames().some((frame) => frame.kind === "result" && frame.resultId === item.resultId)
-            && props.thread.threadId()}>
+          <Show when={props.thread.threadId()}>
             {(threadId) => (
               <div class={styles.card}>
-                <ResultCard item={item} threadId={threadId()} loadResult={props.loadResult} onInspect={props.onInspect} />
-                <For each={offers().filter((offer) => offer.itemId === item.itemId)}>
+                <ResultCard item={item} threadId={threadId()} loadResult={loadResult} onInspect={props.onInspect} />
+                <For each={offers().filter((offer) => offer.itemId === item.item_id)}>
                   {(offer) => <Save offer={offer} />}
                 </For>
               </div>
             )}
           </Show>
         )}
-      </For>
+      </For>}
       <For each={offers().filter((offer) => offer.itemId === undefined)}>
         {(offer) => <Save offer={offer} />}
       </For>
@@ -162,7 +177,7 @@ function ResultCard(props: { item: ItemFrame; threadId: ThreadId; loadResult: Lo
   const [state, setState] = createSignal<"loading" | "error" | ChatResult>("loading");
   const controller = new AbortController();
   void props.loadResult({
-    threadId: props.threadId, itemId: props.item.itemId, resultId: props.item.resultId, signal: controller.signal,
+    threadId: props.threadId, itemId: props.item.item_id, resultId: props.item.result_id, signal: controller.signal,
   }).then(
     (result) => {
       if (!controller.signal.aborted) setState(result);
@@ -180,8 +195,8 @@ function ResultCard(props: { item: ItemFrame; threadId: ThreadId; loadResult: Lo
 
   return (
     <Show when={loaded()} fallback={
-      <Show when={state() === "error"} fallback={<p class={styles.resultStatus} role="status">Loading {props.item.title}…</p>}>
-        <Notice tone="danger" title={`Could not load ${props.item.title}`} />
+      <Show when={state() === "error"} fallback={<p class={styles.resultStatus} role="status">Loading result…</p>}>
+        <Notice tone="danger" title="Could not load result" />
       </Show>
     }>
       {(result) => (

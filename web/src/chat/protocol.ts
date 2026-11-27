@@ -8,9 +8,13 @@ const Uuid = v.pipe(v.string(), v.regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 export const ThreadId = v.pipe(Uuid, v.brand("ChatThreadId"));
 export const RequestId = v.pipe(Uuid, v.brand("ChatRequestId"));
 export const ActionId = v.pipe(Uuid, v.brand("ChatActionId"));
+const ResultId = v.pipe(v.string(), v.regex(/^r[1-9][0-9]{0,8}$/), v.brand("ChatResultId"));
+export const PreviewId = v.pipe(Uuid, v.brand("ChatPreviewId"));
 export type ThreadId = v.InferOutput<typeof ThreadId>;
 export type RequestId = v.InferOutput<typeof RequestId>;
 export type ActionId = v.InferOutput<typeof ActionId>;
+type ResultId = v.InferOutput<typeof ResultId>;
+type PreviewId = v.InferOutput<typeof PreviewId>;
 
 export const QUESTION_BYTES = 6_000;
 
@@ -46,6 +50,17 @@ const Replay = v.object({
   thread_id: ThreadId, next_seq: Cursor, head_seq: Cursor, has_more: v.boolean(),
 });
 const ErrorFrame = v.object({ kind: v.literal("error"), seq: v.literal(0), reply_to: Cursor, code: v.string() });
+const Answer = v.variant("kind", [
+  v.object({ ...Sequenced, kind: v.literal("text"), text: v.string() }),
+  v.object({ ...Sequenced, kind: v.literal("result"), result_id: ResultId }),
+  v.object({ ...Sequenced, kind: v.literal("item"), result_id: ResultId, item_id: PreviewId }),
+  v.object({ ...Sequenced, kind: v.literal("action"), action_id: ActionId }),
+  v.object({ ...Sequenced, kind: v.literal("status"), status: v.literal("expired") }),
+  v.object({
+    ...Sequenced, kind: v.literal("done"), outcome: v.picklist(["complete", "failed", "cancelled"]),
+    code: v.optional(v.picklist(["turn_timeout", "authority_changed", "source_expired"])),
+  }),
+]);
 
 type Receipt = v.InferOutput<typeof Receipt>;
 type Replay = v.InferOutput<typeof Replay>;
@@ -55,17 +70,11 @@ export type SaveOffer = {
   actionId: ActionId;
   title: string;
   page: string;
-  itemId?: string;
+  itemId?: PreviewId;
 };
 
-// Adapter output for later server capabilities. These are UI types, independent of the future wire shape.
-export type ContentFrame = v.InferOutput<typeof SequencedFrame> & (
-  | { kind: "text"; text: string }
-  | { kind: "result"; resultId: string }
-  | { kind: "item"; itemId: string; resultId: string; title: string }
-  | { kind: "action"; offer: SaveOffer }
-  | { kind: "saved"; actionId: ActionId }
-);
+type SavedAction = v.InferOutput<typeof SequencedFrame> & { kind: "saved"; actionId: ActionId };
+export type ContentFrame = v.InferOutput<typeof Answer> | SavedAction;
 
 export type ChatResult = {
   item: ItemSpec;
@@ -77,9 +86,10 @@ export type ChatResult = {
 export type ChatAdapter = {
   connect: (projectId: string) => WebSocket;
   content?: {
-    decode: (frame: unknown) => ContentFrame | null;
-    loadResult: (request: {
-      threadId: ThreadId; resultId: string; itemId: string; signal: AbortSignal;
+    decodeSaved?: (frame: unknown) => SavedAction | null;
+    saveOffer?: (actionId: ActionId) => SaveOffer | undefined;
+    loadResult?: (request: {
+      threadId: ThreadId; resultId: ResultId; itemId: PreviewId; signal: AbortSignal;
     }) => Promise<ChatResult>;
   };
 };
@@ -102,5 +112,7 @@ export function decodeChatFrame(message: unknown, adapter: ChatAdapter): Receipt
   if (replay.success) return replay.output;
   const error = v.safeParse(ErrorFrame, body);
   if (error.success) return error.output;
-  return adapter.content?.decode(body) ?? null;
+  const answer = v.safeParse(Answer, body);
+  if (answer.success) return answer.output;
+  return adapter.content?.decodeSaved?.(body) ?? null;
 }
