@@ -12,3 +12,4 @@ bind-query = { path = "../../lib/query" }
 bind-record = { path = "../../lib/record" }
 bind-dashboard-save = { path = "dashboard_save" }
 bind-dashboard-annotations = { path = "dashboard/annotations" }
+bind-dashboard-patches = { path = "../worker/dashboard/patches" }

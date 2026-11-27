@@ -20,7 +20,7 @@ Build the companion from applied operations after assembly and validation. For `
 
 At the load stage, use `read_dashboard_negative_signals` on the scoped transaction. Pass `suppressions` to `RankingInput` and `suppressed_renames` to `PatchEvidence`. Refresh the inputs after obtaining the publication locks when scoring or patch assembly used an earlier read. The existing suggestion staging authority also checks active candidate suppressions. [Mesh reader](../../services/worker/dashboard/negative_signals/dashboard_negative_signals.mpl)
 
-Wiring the automatic publisher and suggestion acceptance remains integration work. The current acceptance API has offer-level candidate keys and lacks a validated per-item binding and exact applied-title metadata. Acceptance needs the same resolved-operation evidence when its publisher is wired. Revisions published without a companion supply no new bindings or revert signals. The settings action for lifting a permanent suppression remains separate.
+Suggestion acceptance stores the companion in the same transaction as the revision. The acceptance migration matches the changelog to the trusted stored operations and checks candidate bindings and rename titles against the published snapshots. The browser gate verifies the rename companion for an accepted suggestion. Automatic publisher wiring and the settings action for lifting a permanent suppression remain open. [Suggestion acceptance gate](dashboard-suggestions.md)
 
 ## Verification
 

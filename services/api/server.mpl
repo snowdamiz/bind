@@ -308,7 +308,7 @@ fn database_url() -> Result<String, String> do
   Ok(url)
 end
 
-pub fn run(configure :: ConfigureGithub) -> Result<Unit, String> do
+pub fn run_api_server(configure :: ConfigureGithub) -> Result<Unit, String> do
   let url = database_url()?
   if url == "" do
     serve_health("api", 8082)

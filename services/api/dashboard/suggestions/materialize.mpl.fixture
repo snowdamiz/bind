@@ -1,0 +1,27 @@
+from AcceptedPatchWire import read_suggestion_base, write_accepted_patch
+from PatchEvidence import PatchBase
+from PatchSnapshot import read_layout
+from RecordJson import JsonValue, parse_json_value
+
+fn materialize() -> String!String do
+  let project = Option.ok_or(String.to_int(Env.get("FIXTURE_PROJECT", "")), "missing project")?
+  let head = Env.get("FIXTURE_HEAD", "")
+  let revision = if head == "" do None else Some(head) end
+  let base = PatchBase { project_id: project, run: Env.get("FIXTURE_RUN", ""),
+    revision: revision, snapshot: Env.get("FIXTURE_BASE", "") }
+  let (snapshot, original) = read_suggestion_base(base)?
+  let updated = read_layout(parse_json_value(Env.get("FIXTURE_DRAFT", ""))?)?
+  let ops = case parse_json_value(Env.get("FIXTURE_OPS", ""))? do
+    JsonArray(ops) -> ops
+    _ -> return Err("fixture operations must be an array")
+  end
+  let patch = write_accepted_patch(base, snapshot, original, updated, ops)?
+  Ok(Json.encode(patch))
+end
+
+fn main() do
+  case materialize() do
+    Ok(patch) -> println(patch)
+    Err(error) -> panic(error)
+  end
+end

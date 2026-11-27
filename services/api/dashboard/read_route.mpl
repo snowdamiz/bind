@@ -100,7 +100,15 @@ fn suggestions_json(conn :: borrow PgConn, project :: String, user_id :: String)
         'expected_revision', offer->'expected_revision',
         'expires_at', to_char((offer->>'expires_at')::timestamptz AT TIME ZONE 'UTC',
                               'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
-        'operation_count', jsonb_array_length(offer #> '{patch,ops}')
+        'operation_count', jsonb_array_length(offer #> '{patch,ops}'),
+        'can_accept', coalesce(offer #> '{patch,version}' = '1'::jsonb, false)
+          AND offer ->> 'expected_revision' IS NOT DISTINCT FROM
+              (SELECT head_revision::text FROM public.dashboards WHERE project_id = $1::bigint),
+        'preview', (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+          'summary', left(op ->> 'summary', 500), 'title', left(op ->> 'rename_to', 160)
+        )) ORDER BY ordinal), '[]'::jsonb)
+        FROM jsonb_array_elements(offer #> '{patch,ops}') WITH ORDINALITY AS details(op, ordinal)
+        WHERE offer #> '{patch,version}' = '1'::jsonb AND jsonb_typeof(op -> 'summary') = 'string')
       ) ORDER BY position), '[]'::jsonb)
       FROM jsonb_array_elements(offers) WITH ORDINALITY AS stored(offer, position)
     ))::text END AS body FROM inbox

@@ -11,6 +11,8 @@ const Suggestion = v.object({
   expected_revision: v.nullable(DashboardRevisionSchema),
   expires_at: Instant,
   operation_count: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(128)),
+  can_accept: v.boolean(),
+  preview: v.pipe(v.array(v.object({ summary: v.string(), title: v.optional(v.string()) })), v.maxLength(128)),
 });
 const Inbox = v.object({ suggestions: v.pipe(v.array(Suggestion), v.maxLength(10)) });
 
@@ -32,4 +34,11 @@ export async function dismissDashboardSuggestion(projectId: string, id: Dashboar
   const response = await send(path, { method: "POST", csrfToken, json: {} });
   if (!response.ok) throw unexpectedStatus(path, response, await readError(response));
   return readBody(path, response, v.object({ status: v.literal("dismissed") }));
+}
+
+export async function acceptDashboardSuggestion(projectId: string, suggestion: DashboardSuggestion, csrfToken: string) {
+  const path: ApiPath = `${suggestionsPath(projectId)}/${suggestion.id}/accept`;
+  const response = await send(path, { method: "POST", csrfToken, json: { expected_revision: suggestion.expected_revision } });
+  if (!response.ok) throw unexpectedStatus(path, response, await readError(response));
+  return readBody(path, response, v.object({ revision: DashboardRevisionSchema }));
 }

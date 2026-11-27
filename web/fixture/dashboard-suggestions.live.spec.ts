@@ -7,7 +7,7 @@ const origin = process.env.BIND_SUGGESTIONS_ORIGIN;
 const cookie = process.env.BIND_SUGGESTIONS_COOKIE;
 const work = process.env.BIND_SUGGESTIONS_WORK;
 
-test("opens the real dashboard inbox and dismisses a suggestion by keyboard", async ({ page, context }, info) => {
+test("opens the real dashboard inbox and decides suggestions by keyboard", async ({ page, context }, info) => {
   if (!origin || !cookie || !work) {
     throw new Error("Start this fixture with services/api/dashboard/suggestions/verify.py --browser.");
   }
@@ -44,6 +44,29 @@ test("opens the real dashboard inbox and dismisses a suggestion by keyboard", as
     await expect(page.getByRole("status").filter({ hasText: "Suggestion dismissed" })).toBeVisible();
     await expect(card).toHaveCount(0);
     await expect(heading).toBeFocused();
+
+    const blank = info.project.name === "chromium";
+    const target = `${origin}/acme/${blank ? "empty" : "rename"}`;
+    await page.goto(`${target}/suggestions`);
+    const offer = page.getByRole("listitem").filter({
+      hasText: blank ? "Add an order overview." : "Rename the order overview.",
+    });
+    const review = offer.getByRole("button", { name: "Review" });
+    await review.focus();
+    await page.keyboard.press("Enter");
+    const acceptance = page.getByRole("dialog", { name: "Accept this suggestion?" });
+    await expect(acceptance).toContainText(blank ? "Add the order overview." : "Name the order overview.");
+    await expect(acceptance.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await acceptance.getByRole("button", { name: "Accept suggestion" }).focus();
+    const posted = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/accept"));
+    await page.keyboard.press("Enter");
+    const response = await posted;
+    expect(response.ok(), await response.text()).toBe(true);
+    await expect(page.getByRole("status").filter({ hasText: `Suggestion accepted in revision ${blank ? 1 : 2}` })).toBeVisible();
+    await expect(offer).toHaveCount(0);
+    await expect(heading).toBeFocused();
+    await page.goto(`${target}/dashboards`);
+    await expect(page.getByRole("heading", { name: "Order overview" })).toBeVisible();
   } finally {
     await server.close();
   }

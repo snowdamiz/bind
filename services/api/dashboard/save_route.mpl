@@ -1,3 +1,4 @@
+from AcceptedPatchWire import apply_dashboard_suggestion
 from BrowserHttp import browser_error, browser_post_rejection, browser_response
 from Dashboard.Revisions.Inverse import DashboardInverse
 from Dashboard.Revisions.Revert import (
@@ -15,6 +16,7 @@ from DashboardSave import (
 from DashboardValidation import DashboardRefreshBudget
 from DeletionJournal import read_project_deletions
 from LogsAccess import VisibleProject, logs_project_id, visible_project_scope
+from PatchEvidence import PatchBase
 from QueryExecution import QueryExecutor, QueryScope
 from RecordJson import JsonValue, encode_json_value, parse_json_value
 from Session import (
@@ -40,6 +42,12 @@ type DashboardWrite do
   SaveDashboard
   RevertRevision
   DismissSuggestion
+  AcceptSuggestion
+end
+
+type SuggestionPreparation do
+  SuggestionReplay(Int)
+  SuggestionDraft(String, String, String)
 end
 
 fn decimal_revision(text :: String) -> Option<Int> do
@@ -191,18 +199,23 @@ fn manual_changes(conn :: borrow PgConn,
   end
 end
 
-fn authorize_publication(conn :: borrow PgConn,
-  token :: String,
-  basis :: SaveBasis) -> Unit!String do
+fn reauthorize_editor(conn :: borrow PgConn, token :: String, basis :: SaveBasis) -> Unit!String do
   let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
   let session = Option.ok_or(authenticate_session(conn, token)?, "unauthenticated")?
   let project = require_editor(conn, session, "#{basis.project.id}")?
   if session.user_id != basis.user || project.org_id != basis.project.org_id do
     return Err("dashboard_edit_denied")
   end
+  Ok(())
+end
+
+fn authorize_publication(conn :: borrow PgConn,
+  token :: String,
+  basis :: SaveBasis) -> Unit!String do
+  reauthorize_editor(conn, token, basis)?
   let rows = Pg.query(conn,
     "SELECT public.dashboard_lock_save_basis($1::bigint, $2::bigint, $3::bigint) AS locked",
-    ["#{project.id}", "#{basis.registry}", "#{basis.deletion}"])?
+    ["#{basis.project.id}", "#{basis.registry}", "#{basis.deletion}"])?
   case rows do
     [row] when Map.get(row, "locked") == "t" -> Ok(())
     _ -> Err("dashboard_save_authority_changed")
@@ -235,6 +248,14 @@ fn failure(request :: Request, origin :: String, reason :: String) -> Response d
     "suggestion_not_open" -> (409,
       reason,
       "This suggestion is no longer open.",
+      "Refresh the suggestions inbox.")
+    "invalid_suggestion_acceptance" -> (400,
+      reason,
+      "The acceptance request is invalid.",
+      "Supply the expected_revision as a decimal string or null.")
+    "suggestion_stale" -> (409,
+      reason,
+      "The suggestion cannot be applied to this dashboard revision.",
       "Refresh the suggestions inbox.")
     "invalid_dashboard_save" -> (400,
       reason,
@@ -416,10 +437,7 @@ fn dismiss_suggestion(request :: Request,
   Repo.transaction(pool,
     fn(conn :: borrow PgConn) do
       let (project, user) = request_editor(conn, request, origin, token, requested)?
-      let suggestion = Option.unwrap_or(Request.param(request, "suggestion"), "")
-      if !Regex.is_match(~r/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/, suggestion) do
-        return Err("suggestion_not_found")
-      end
+      let suggestion = suggestion_id(request)?
       if Bytes.length(Request.body_bytes(request)) > 64 do
         return Err("invalid_suggestion_request")
       end
@@ -443,6 +461,138 @@ fn dismiss_suggestion(request :: Request,
     end)
 end
 
+fn suggestion_id(request :: Request) -> String!String do
+  let suggestion = Option.unwrap_or(Request.param(request, "suggestion"), "")
+  if Regex.is_match(~r/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/, suggestion) do
+    Ok(suggestion)
+  else
+    Err("suggestion_not_found")
+  end
+end
+
+fn suggestion_expected_head(request :: Request) -> Option<Int>!String do
+  if Bytes.length(Request.body_bytes(request)) > 128 do
+    return Err("invalid_suggestion_acceptance")
+  end
+  case parse_json_value(Request.body(request)) do
+    Ok(JsonObject([("expected_revision", value)])) ->
+      Result.map_err(revision(value), fn _ -> "invalid_suggestion_acceptance" end)
+    _ -> Err("invalid_suggestion_acceptance")
+  end
+end
+
+fn suggestion_failure(status :: String) -> String do
+  case status do
+    "not_found" -> "suggestion_not_found"
+    "not_open" -> "suggestion_not_open"
+    "stale_revision" -> "suggestion_stale"
+    "stale_basis" -> "dashboard_save_authority_changed"
+    _ -> "dashboard_save_unavailable"
+  end
+end
+
+fn suggestion_revision(row :: Map<String, String>) -> Int!String do
+  Option.ok_or(decimal_revision(Map.get(row, "revision")), "dashboard_save_unavailable")
+end
+
+fn load_suggestion(pool :: PoolHandle,
+  basis :: SaveBasis,
+  id :: String,
+  head :: String) -> SuggestionPreparation!String do
+  Repo.transaction(pool,
+    fn(conn :: borrow PgConn) do
+      let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
+      let _ = Pg.query(conn,
+        "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)",
+        [basis.project.org_id, "#{basis.project.id}"])?
+      let rows = Pg.query(conn,
+        """
+      SELECT receipt->>'status' AS status, receipt->>'revision' AS revision,
+        receipt->>'run' AS run, (receipt->'patch')::text AS patch, (receipt->'snapshot')::text AS snapshot
+      FROM (SELECT public.dashboard_prepare_suggestion_acceptance($1::bigint, $2::uuid,
+          $3::uuid, nullif($4, '')::bigint) AS receipt) AS prepared
+      """,
+        ["#{basis.project.id}", basis.user, id, head])?
+      case rows do
+        [row] ->
+          let status = Map.get(row, "status")
+          case status do
+            "accepted" -> Ok(SuggestionReplay(suggestion_revision(row)?))
+            "ready" -> Ok(SuggestionDraft(Map.get(row, "run"),
+              Map.get(row, "patch"),
+              Map.get(row, "snapshot")))
+            _ -> Err(suggestion_failure(status))
+          end
+        _ -> Err("dashboard_save_unavailable")
+      end
+    end)
+end
+
+fn accept_suggestion(request :: Request,
+  pool :: PoolHandle,
+  executor :: Option<QueryExecutor>,
+  token :: String,
+  basis :: SaveBasis) -> Int!String do
+  let id = suggestion_id(request)?
+  let expected = suggestion_expected_head(request)?
+  let base_revision = Option.map(expected, fn head -> "#{head}" end)
+  let head = Option.unwrap_or(base_revision, "")
+  let (run, patch, previous) = case load_suggestion(pool, basis, id, head)? do
+    SuggestionReplay(saved) -> return Ok(saved)
+    SuggestionDraft(run, patch, snapshot) -> (run, patch, snapshot)
+  end
+  let base = PatchBase {
+    project_id: basis.project.id,
+    run: run,
+    revision: base_revision,
+    snapshot: previous
+  }
+  let stored = Result.map_err(Json.parse(patch), fn _ -> "suggestion_stale" end)?
+  let draft = Result.map_err(apply_dashboard_suggestion(base, stored),
+    fn _ -> "suggestion_stale" end)?
+  let candidate = DashboardSaveRequest {
+    project_id: basis.project.id,
+    expected_head: expected,
+    snapshot: draft.snapshot,
+    author: DashboardSaveActor.User,
+    actor_id: basis.user,
+    trigger: "suggestion_accepted",
+    summary: "Accepted dashboard suggestion.",
+    suggested: 0
+  }
+  let validated = validate_edit(pool, executor, basis, candidate)?
+  Repo.transaction(pool,
+    fn(conn :: borrow PgConn) do
+      reauthorize_editor(conn, token, basis)?
+      let rows = Pg.query(conn,
+        """
+      SELECT receipt->>'status' AS status, receipt->>'revision' AS revision
+      FROM (SELECT public.dashboard_accept_suggestion($1::bigint, $2::uuid, $3::uuid, nullif($4, '')::bigint,
+        $5::bigint, $6::bigint, $7::jsonb, $8::jsonb) AS receipt) AS published
+      """,
+        [
+          "#{basis.project.id}",
+          basis.user,
+          id,
+          head,
+          "#{basis.registry}",
+          "#{basis.deletion}",
+          validated,
+          draft.changes
+        ])?
+      case rows do
+        [row] ->
+          let status = Map.get(row, "status")
+          if status == "accepted" do
+            suggestion_revision(row)
+          else
+            Err(suggestion_failure(status))
+          end
+        _ -> Err("dashboard_save_unavailable")
+      end
+    end)
+end
+
 fn write_dashboard(request :: Request,
   pool :: PoolHandle,
   origin :: String,
@@ -457,6 +607,7 @@ fn write_dashboard(request :: Request,
       let basis = open_save(pool, request, origin, token, requested)?
       let revision = case write do
         RevertRevision -> revert(request, pool, executor, token, basis, ip_header)?
+        AcceptSuggestion -> accept_suggestion(request, pool, executor, token, basis)?
         _ -> save(request, pool, executor, token, basis)?
       end
       Ok(json { revision: "#{revision}" })
@@ -489,5 +640,12 @@ pub fn register_dashboard_write_routes(router :: Router,
         origin,
         executor,
         DismissSuggestion,
+        ip_header) end)
+    |> HTTP.on_post("/v1/projects/:project_id/dashboard/suggestions/:suggestion/accept",
+      fn(request :: Request) -> respond(request,
+        pool,
+        origin,
+        executor,
+        AcceptSuggestion,
         ip_header) end)
 end

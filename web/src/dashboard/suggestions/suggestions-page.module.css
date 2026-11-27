@@ -36,7 +36,8 @@
 }
 
 .meta,
-.actions {
+.actions,
+.offerActions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -60,4 +61,11 @@
 
 .actions {
   justify-content: end;
+}
+
+.preview {
+  max-height: 16rem;
+  overflow: auto;
+  margin: 0;
+  padding-inline-start: var(--space-5);
 }

@@ -1,5 +1,5 @@
 from GithubProvider import GithubOAuth, github_oauth_from_environment
-from Server import run
+from Server import run_api_server
 
 fn mock_github(app_origin :: String, api_origin :: String) -> GithubOAuth!String do
   let github = github_oauth_from_environment(app_origin, api_origin)?
@@ -16,7 +16,7 @@ fn mock_github(app_origin :: String, api_origin :: String) -> GithubOAuth!String
 end
 
 fn main() do
-  case run(mock_github) do
+  case run_api_server(mock_github) do
     Ok(_) -> ()
     Err(error) ->
       io_eprintln("api fixture: #{error}")
