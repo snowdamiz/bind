@@ -40,6 +40,20 @@ uvx ansible-lint
 uvx --from ansible-core python3 scripts/validate.py
 ```
 
+## Chat WebSocket ingress
+
+After the chat migration is applied and the API release carries the strict Mesh WebSocket runtime, set `bind_services_api_chat_ws_ports` in the app-host inventory. For example, `{a: 8291, b: 8292}` enables both API slots. The same map sets each API's `BIND_CHAT_WS_PORT` and the corresponding Envoy endpoint on loopback.
+
+Envoy routes `/v1/ws/chat/<project_id>` with the configured app Origin to the chat listener. An empty port map keeps the chat namespace closed. The existing WebSocket route handles other paths. The upgrade filter chain uses the router without the HTTP body filters, so upgraded frames can pass through. [Envoy HTTP upgrades](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/http/upgrades)
+
+To test the staging template and locally replay a chat through Envoy, set `MESHC`, `MESH_RT_LIB_PATH`, and `PG_BINDIR` as described in the [native chat gate](../../services/api/chat/README.md). Use the cached Envoy image from `scripts/verify_clickhouse_logs_proxy.py`.
+
+```sh
+uv run --with ansible-core --with 'websockets==16.0' python -B scripts/verify_chat_envoy.py
+```
+
+On Docker Desktop, the gate passed with Envoy 1.39.6, pinned Mesh, and disposable PostgreSQL 17.11. It verified authenticated replay, Origin and tenant denial, the disabled route, and the existing WebSocket route. It validates the exact staging templates before adapting the upstream addresses for the container fixture.
+
 ## Bootstrap Safety Notes
 
 - `disk_encryption_format_allow` defaults to `false` so re-running playbooks cannot destructively format an NVMe device unless an operator explicitly opts in during initial host provisioning.

@@ -182,6 +182,8 @@ def gen_ca(out_dir: Path, name: str, cn: str) -> tuple[Path, Path]:
             "basicConstraints=critical,CA:TRUE",
             "-addext",
             "keyUsage=critical,keyCertSign,cRLSign",
+            "-addext",
+            "subjectKeyIdentifier=hash",
         ]
     )
     os.chmod(crt, 0o644)
@@ -223,6 +225,8 @@ def gen_leaf(
     ext.write_text(
         f"basicConstraints=critical,CA:FALSE\n"
         f"keyUsage=critical,digitalSignature\n"
+        f"subjectKeyIdentifier=hash\n"
+        f"authorityKeyIdentifier=keyid:always,issuer\n"
         f"extendedKeyUsage={eku}\n"
         f"subjectAltName={san_ext}\n"
     )

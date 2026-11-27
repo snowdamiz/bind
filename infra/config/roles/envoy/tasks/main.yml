@@ -120,6 +120,26 @@
       certificate or per-host self-signed placeholder.
   when: envoy_clickhouse_logs_loopback_enabled | bool
 
+- name: Validate configured chat listener slots and ports
+  vars:
+    chat_ports: "{{ bind_services_api_chat_ws_ports | default({}) }}"
+    reserved_ports: >-
+      {{ (envoy_api_instances | map(attribute='http_port') | list)
+      + (envoy_api_instances | map(attribute='ws_port') | list)
+      + (envoy_gateway_instances | map(attribute='port') | list)
+      + [443, bind_envoy_admin_port, bind_envoy_metrics_port, bind_postgres_port]
+      + ([envoy_clickhouse_logs_loopback_port] if (envoy_clickhouse_logs_loopback_enabled | bool) else []) }}
+  ansible.builtin.assert:
+    that:
+      - chat_ports is mapping
+      - (chat_ports.keys() | list | difference(envoy_api_instances | map(attribute='name') | list) | length) == 0
+      - (chat_ports.values() | reject('integer') | list | length) == 0
+      - (chat_ports.values() | reject('ge', 1) | list | length) == 0
+      - (chat_ports.values() | reject('le', 65535) | list | length) == 0
+      - (chat_ports.values() | unique | list | length) == (chat_ports | length)
+      - (chat_ports.values() | list | intersect(reserved_ports | map('int') | list) | length) == 0
+    fail_msg: Each chat listener must use a distinct private port on a configured API slot.
+
 - name: Render and validate Envoy configuration
   ansible.builtin.template:
     src: envoy.yaml.j2

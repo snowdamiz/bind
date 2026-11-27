@@ -16,6 +16,7 @@ bind_services_api_http_ports:
 bind_services_api_ws_ports:
   a: 8191
   b: 8192
+bind_services_api_chat_ws_ports: {}
 
 bind_services_users:
   - bind-gateway
