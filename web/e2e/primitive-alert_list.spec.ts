@@ -2,7 +2,6 @@ import { expect, test } from "@playwright/test";
 
 for (const colorScheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
   test(`alert list states in ${colorScheme}`, async ({ page }, testInfo) => {
-    test.skip(!testInfo.config.metadata.alertListFixture, "Run with the alert-list fixture config until the shared fixture entry is registered.");
     await page.emulateMedia({ colorScheme });
     await page.goto("/fixture/primitives/alert_list/index.html");
     await expect(page.getByRole("region", { name: "loading" })).toHaveAttribute("aria-busy", "true");
