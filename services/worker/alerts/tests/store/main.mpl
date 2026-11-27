@@ -1,6 +1,6 @@
 from AlertEvaluator import evaluate_metric
 from AlertTypes import Decision, MetricObservation, MetricPlan, WorkerError
-from MetricPublish import NotificationTarget, NotificationTransport, publish_metric_attempt
+from MetricPublish import publish_metric_attempt
 from MetricRule import MetricRuleSource
 from MetricStore import (
   MetricAttempt,
@@ -50,13 +50,7 @@ fn evaluate(pool :: PoolHandle,
   else
     Some(value)
   end
-  let email = NotificationTarget { id: "fixture-email", transport: NotificationTransport.Email }
-  let targets = if mode == "rollback" do
-    [email, NotificationTarget { id: "zzz-invalid ", transport: NotificationTransport.Slack }]
-  else
-    [email]
-  end
-  case publish_metric_attempt(pool, attempt, commit, labels, sample, targets)? do
+  case publish_metric_attempt(pool, attempt, commit, labels, sample)? do
     MetricCommitResult.Superseded -> Ok("superseded")
     MetricCommitResult.AuthorityChanged -> Ok("authority_changed")
     MetricCommitResult.Committed(notices) -> Ok("committed #{List.length(notices)}")

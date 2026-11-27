@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 DATABASE = runpy.run_path(str(ROOT / "db/tests/migrations/event_visibility/verify.py"))
 MIGRATION = "20261127073600_alert_metric_instances"
+CHANNELS = "20261127075000_notification_channel_authority"
 MINUTE = 60_000_000_000
 USER = "10000000-0000-0000-0000-000000000001"
 RULE = "alr_checkout"
@@ -29,6 +30,16 @@ def org(project):
 def seed(db, now):
     db.query(f"""
         INSERT INTO users (id) VALUES ('{USER}');
+        INSERT INTO memberships (org_id, user_id, role) VALUES ('{org(1)}', '{USER}', 'member');
+        INSERT INTO identities (provider, subject, user_id, email, email_verified)
+        VALUES ('email', 'z', '{USER}', 'secondary@bind.example', true),
+               ('email', 'a', '{USER}', 'primary@bind.example', true);
+        INSERT INTO alert_channels (project_id, id, transport, email, member_user_id)
+        VALUES (1, 'chn_A', 'email', 'primary@bind.example', '{USER}'),
+               (1, 'chn_Z', 'email', 'secondary@bind.example', '{USER}');
+        INSERT INTO alert_channel_defaults VALUES (1, 'critical', 'chn_A'), (1, 'critical', 'chn_Z');
+        INSERT INTO notification_outbox_channels (project_id, channel_id, transport)
+        VALUES (1, 'chn_Z', 'slack');
         INSERT INTO loader_shards (shard_id, watermark_ns) VALUES (7, {now + 100 * MINUTE});
         INSERT INTO alert_rules VALUES (1, '{RULE}', 1), (2, '{RULE}', 1);
         INSERT INTO alert_rule_versions (project_id, rule_id, version, spec, validation, actor_user_id)
@@ -98,10 +109,12 @@ def verify(db, fixture):
     assert pending["phase"] == "pending" and pending["since"] == fixture.now - MINUTE
     step("checkout", 1, 12, "skipped")
     assert inspect("checkout") == pending
-    step("checkout", 2, HIGH, "alert notification enqueue was refused: invalid_message", mode="rollback", fails=True)
+    step("checkout", 2, HIGH, "alert notification enqueue was refused: channel_transport_conflict", fails=True)
     assert inspect("checkout") == pending
     assert db.query("SELECT count(*) FROM incidents") == "0"
     assert db.query("SELECT count(*) FROM notification_outbox") == "0"
+    assert db.query("SELECT count(*) FROM notification_outbox_channels WHERE channel_id = 'chn_A'") == "0"
+    db.query("UPDATE alert_channels SET disabled = true WHERE project_id = 1 AND id = 'chn_Z'")
     step("checkout", 2, HIGH, "committed 1")
     firing = inspect("checkout")
     assert firing["phase"] == "firing" and firing["horizon"] == fixture.now + MINUTE
@@ -181,7 +194,7 @@ def main():
         binary = scratch / "fixture"
         subprocess.run([os.getenv("MESHC", "meshc"), "build", package, "-o", binary], check=True, timeout=120)
         with DATABASE["POSTGRES"](scratch) as db:
-            DATABASE["bootstrap"](db, through=MIGRATION)
+            DATABASE["bootstrap"](db, through=CHANNELS)
             here = ROOT / "db/migrations/postgres"
             subprocess.run([*db.psql("bind_migrator", "bind_test"), "-1", "-f", here / f"{MIGRATION}.down.sql",
                             "-f", here / f"{MIGRATION}.up.sql"], check=True, timeout=20)
