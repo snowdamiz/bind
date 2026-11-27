@@ -1,0 +1,7 @@
+[package]
+name = "bind-github-app-connect"
+version = "0.1.0"
+
+[dependencies]
+bind-oauth = { path = "../../oauth" }
+bind-record = { path = "../../record" }
