@@ -1,0 +1,7 @@
+[package]
+name = "bind-drain-eval"
+version = "0.1.0"
+
+[dependencies]
+bind-miner = { path = "../../../lib/miner" }
+bind-record = { path = "../../../lib/record" }
