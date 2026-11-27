@@ -17,6 +17,13 @@ pub struct ActionStamp do
   draft_digest :: String
 end
 
+pub struct StagedAction do
+  call_index :: Int
+  action_id :: String
+  kind :: String
+  target_id :: String
+end
+
 pub struct PendingAction do
   stamp :: ActionStamp
   turn :: ResultTurn
@@ -133,7 +140,6 @@ fn existing_slot(conn :: borrow PgConn, slot :: List<String>, digest :: String) 
 end
 
 fn allocate(conn :: borrow PgConn, slot :: List<String>, digest :: String, draft :: EncodedDraft) -> String!String do
-  durable_result_write(conn)?
   let _ = Pg.execute(conn, """
     INSERT INTO public.chat_pending_actions
       (project_id, user_id, thread_id, turn_id, call_index, draft_digest, kind, target_id, base_revision, draft)
@@ -143,14 +149,24 @@ fn allocate(conn :: borrow PgConn, slot :: List<String>, digest :: String, draft
   Option.ok_or(existing_slot(conn, slot, digest)?, "action_store_unavailable")
 end
 
-## Idempotency uses the server's per-turn call index. The same checked draft
-## returns the original UUID, including after the draft has been cleared.
-pub fn stage_action(pool :: PoolHandle, session_token :: String, source :: ResultTurn, call_index :: Int,
-  draft :: ActionDraft) -> String!String do
-  if call_index < 0 || call_index > 9 do return Err("action_invalid") end
-  let encoded = encode_draft(draft)?
-  let digest = Crypto.sha256_hex(Bytes.from_utf8(
-    "#{encoded.kind}:#{encoded.target_id}:#{encoded.base_revision}:#{encoded.body}"))
+## Stage one turn's drafts together. Results are ordered by the per-turn call index.
+pub fn stage_actions(pool :: PoolHandle, session_token :: String, source :: ResultTurn,
+  drafts :: List<(Int, ActionDraft)>) -> List<StagedAction>!String do
+  if List.length(drafts) == 0 do
+    return Ok([])
+  end
+  let indexes = List.map(drafts, fn ((index, _)) -> index end)
+  if List.length(indexes) > 10 || Set.size(Set.from_list(indexes)) != List.length(indexes)
+    || List.any(indexes, fn index -> index < 0 || index > 9 end) do
+    return Err("action_invalid")
+  end
+  let ordered = List.sort(drafts, fn ((left, _), (right, _)) -> left - right end)
+  let prepared = for (index, draft) in ordered do
+    let encoded = encode_draft(draft)?
+    let digest = Crypto.sha256_hex(Bytes.from_utf8(
+      "#{encoded.kind}:#{encoded.target_id}:#{encoded.base_revision}:#{encoded.body}"))
+    (index, encoded, digest)
+  end
   let thread = result_thread(source.scope)
   let result = Repo.transaction(pool, fn(conn :: borrow PgConn) do
     let current = authorize(conn, session_token, thread)?
@@ -158,16 +174,31 @@ pub fn stage_action(pool :: PoolHandle, session_token :: String, source :: Resul
     if turn.scope.cutoff_ns != source.scope.cutoff_ns || !matching_basis(turn.basis, source.basis) do
       return Err("action_authority_changed")
     end
-    let slot = thread_params(thread) ++ [turn.scope.turn_id, "#{call_index}"]
-    case existing_slot(conn, slot, digest)? do
-      Some(id) -> Ok(id)
-      None ->
-        if !matching_basis(turn.basis, current) do return Err("action_authority_changed") end
-        require_base(conn, thread.project_id, encoded.kind, encoded.base_revision)?
-        allocate(conn, slot, digest, encoded)
+    durable_result_write(conn)?
+    let scope = thread_params(thread) ++ [turn.scope.turn_id]
+    let staged = for (index, encoded, digest) in prepared do
+      let slot = scope ++ ["#{index}"]
+      let id = case existing_slot(conn, slot, digest)? do
+        Some(id) -> id
+        None ->
+          if !matching_basis(turn.basis, current) do return Err("action_authority_changed") end
+          require_base(conn, thread.project_id, encoded.kind, encoded.base_revision)?
+          allocate(conn, slot, digest, encoded)?
+      end
+      StagedAction { call_index: index, action_id: id, kind: encoded.kind, target_id: encoded.target_id }
     end
+    Ok(staged)
   end)
   Result.map_err(result, action_error)
+end
+
+## A retry of the same draft returns its original UUID, including after confirmation.
+pub fn stage_action(pool :: PoolHandle, session_token :: String, source :: ResultTurn, call_index :: Int,
+  draft :: ActionDraft) -> String!String do
+  case stage_actions(pool, session_token, source, [(call_index, draft)])? do
+    [staged] -> Ok(staged.action_id)
+    _ -> Err("action_store_unavailable")
+  end
 end
 
 fn action_params(key :: ActionKey) -> List<String> do

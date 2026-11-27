@@ -183,6 +183,20 @@ def verify(binary, url, sql):
     another_project = stage(0, **(foreign_turn | dict(project=FOREIGN, org=HIDDEN_ORG)))
     assert len({first, another_thread, another_ask, another_user, another_project}) == 5
 
+    batch_scope = next_turn | dict(ask=NEXT, body=body)
+    stage(3, **(batch_scope | dict(body=compact(changed_snapshot))))
+    check({"error": "action_call_conflict"}, "stage_batch", **(batch_scope | dict(index=2, second_index=3)))
+    assert sql("-c", f"SELECT count(*) FROM chat_pending_actions WHERE turn_id='{NEXT}' AND call_index=2") == "0"
+    check({"error": "action_invalid"}, "stage_batch", **(batch_scope | dict(index=1, second_index=1)))
+    staged, staged_replay = parallel(
+        lambda: call("stage_batch", **(batch_scope | dict(index=2, second_index=1))),
+        lambda: call("stage_batch", **(batch_scope | dict(index=1, second_index=2, token=SECOND_TOKEN))),
+    )
+    assert staged == staged_replay and [row["index"] for row in staged] == [1, 2], staged
+    assert all(UUID(row["id"]).version == 4 and row["target"] == ITEM and row["kind"] == "save_item"
+               for row in staged), staged
+    print("PASS atomic draft batch, ordered concurrent replay, and rollback on a conflicting slot", flush=True)
+
     for mismatch in (dict(token=PEER_TOKEN), dict(token="ff" * 32), dict(user=PEER, token=PEER_TOKEN),
                      dict(thread=OTHER_THREAD), dict(ask=NEXT), dict(project=FOREIGN, org=HIDDEN_ORG),
                      dict(org=HIDDEN_ORG), dict(id=first.upper())):

@@ -1,5 +1,7 @@
 from Chat.Dispatch import ChatDispatchArtifact, ChatDispatchConfig
 from Chat.Turn import ChatTurnConfig, ChatTurnOptions, ChatTurnOutput, ChatTurnRoute, run_chat_turn
+from Chat.TurnActions import stage_turn_actions
+from ChatActions import StagedAction
 from ChatResultStore import open_result_turn
 from ChatReadBudget import ChatReadBudget
 from ChatToolScope import ChatToolScope
@@ -10,9 +12,10 @@ from LlmClient import LlmRoute
 from Logs import ClickHouseLogReader
 from QueryExecution import start_query_executor
 from ResultAuthority import ResultBasis, ResultThread, ResultTurn
+from SaveItem import SaveItemDraft
 from SearchLogs import SearchLogsConfig
 
-fn render(output :: ChatTurnOutput) -> String do
+fn render(output :: ChatTurnOutput, staged :: List<StagedAction>) -> String do
   let sentences = List.map(output.sentences, fn sentence -> Json.encode(json {
     text: sentence.text, bindings: List.length(sentence.sources)
   }) end)
@@ -21,6 +24,7 @@ fn render(output :: ChatTurnOutput) -> String do
       DispatchedQuery(id) -> ("query", id)
       DispatchedPreview(id, _, _) -> ("preview", id)
       DispatchedLogs(_) -> ("logs", "")
+      DispatchedSave(draft) -> ("save", draft.item_id)
       DispatchedUpdate(draft) -> ("update", draft.idempotency_key)
       _ -> ("other", "")
     end
@@ -29,8 +33,11 @@ fn render(output :: ChatTurnOutput) -> String do
   let status = Json.encode(json { outcome: output.outcome, models: output.budget.model_calls_left,
     tools: output.budget.tools_left, repairs: output.budget.repairs_left,
     strong: output.budget.strong_tier, unseen: output.unseen_tool_artifacts })
+  let offers = for action in staged do
+    Json.encode(json { action_id: action.action_id, call_index: action.call_index, kind: action.kind, target_id: action.target_id })
+  end
   "{\"status\":" <> status <> ",\"sentences\":[" <> String.join(sentences, ",")
-    <> "],\"artifacts\":[" <> String.join(artifacts, ",") <> "]}"
+    <> "],\"artifacts\":[" <> String.join(artifacts, ",") <> "],\"actions\":[" <> String.join(offers, ",") <> "]}"
 end
 
 fn execute(pool :: PoolHandle, meter :: PoolHandle) -> String!String do
@@ -63,7 +70,13 @@ fn execute(pool :: PoolHandle, meter :: PoolHandle) -> String!String do
     fn ms -> Monotonic.now_nanos() + ms * 1_000_000 end)
   let options = ChatTurnOptions { try_harder: Env.get("FIXTURE_STRONG", "") == "1", deadline_ns: deadline }
   let output = run_chat_turn(config, authority, options)?
-  Ok(render(output))
+  let token = Env.get("FIXTURE_SESSION", "")
+  let staged = stage_turn_actions(pool, token, authority, output.artifacts)?
+  let replay = stage_turn_actions(pool, token, authority, output.artifacts)?
+  if List.map(staged, fn row -> row.action_id end) != List.map(replay, fn row -> row.action_id end) do
+    return Err("action_ids_changed_on_replay")
+  end
+  Ok(render(output, staged))
 end
 
 fn main() do

@@ -19,3 +19,5 @@ MESHC=/path/to/pinned/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
 ```
 
 The fixture builds a disposable source copy with the provider endpoint set to loopback. It uses the Bind Mesh pin `61f423a8`, native PostgreSQL 17.11, and cached ClickHouse 26.3.72.6. It checks scoped execution, ledger commit before the next model call, exact UInt64 and Decimal substitution, denied citation of a truncated row, sentence repair, and budget exhaustion. It also checks tier routing, private drafts, the hostile data canary, authority changes during a read, and zero provider connections when admission fails. [Fixture](../../services/api/chat/turn/fixture/verify.py)
+
+The turn fixture stages an update and recovers the same action ID on replay. An unrecognized session receives `action_scope_denied`. [Pending action contract](chat-pending-actions.md)

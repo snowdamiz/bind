@@ -17,6 +17,13 @@ the registry epoch, deletion epoch, and cutoff. Reading or confirming a
 pending draft requires the original epochs and dashboard base. The alert publisher requires an absent
 rule head and locks the eligibility rows for every selected channel.
 
+`Chat.TurnActions.stage_turn_actions` takes the checked artifacts from the
+guarded turn. It checks their stored ask, scope, epochs, and call indexes.
+The actions commit together, in call-index order. An exact retry returns the
+same action IDs. A conflict on any slot rolls back the batch. The returned
+action IDs, kinds, and target IDs identify offers for
+the browser. The private drafts stay in the store.
+
 1. Open the result turn before running the tool. Pass the checked tool draft's
    scope and epochs as a `ResultTurn` to `stage_action`. Use the dispatcher's
    zero-based call index.
@@ -70,6 +77,8 @@ non-superuser without `BYPASSRLS` and ran the repository as `bind_api`.
 
 - Exact staging retries, scoped call slots, and denied access across project,
   user, thread, and ask boundaries.
+- Concurrent staging of the same batch in different orders returned the same
+  IDs. A conflict after the first insert rolled back that insert.
 - Confirmation by action UUID resolved the original ask, reused a connection
   during validation, and returned the same receipt on retry. A validator
   denial left the action pending and the dashboard unchanged.

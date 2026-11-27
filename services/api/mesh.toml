@@ -25,5 +25,6 @@ bind-chat-update-item = { path = "chat/tools/update_item/.mesh-package" }
 bind-chat-tool-create-alert = { path = "chat/tools/create_alert" }
 bind-chat-explain-item = { path = "chat/tools/explain_item" }
 bind-chat-result-store = { path = "chat/result_store" }
+bind-chat-actions = { path = "chat/actions" }
 bind-chat-grounding = { path = "chat/grounding" }
 bind-llm-transport = { path = "../../lib/llm/transport" }
