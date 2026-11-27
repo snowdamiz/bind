@@ -183,6 +183,16 @@ fn expected_text(value :: String) -> String do
     <> "}}}"
 end
 
+test("casting a scaled integer hole to string uses the canonical decimal spelling") do
+  let spec = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v","class":"int"}]},"fields":[
+      {"name":"value","from":{"hole":"v"},"type":"string","transforms":[
+        {"op":"scale","div":2},{"op":"cast","to":"string"}]}]}
+    """
+  verify(check(spec, TextInput("9223372036854775808"), expected_text("4611686018427388000")))
+  verify(check(spec, TextInput("+00043"), expected_text("21.5")))
+end
+
 fn simple_text_spec(class :: String) -> String do
   """{"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v","class":"""
     <> Json.encode_string(class)

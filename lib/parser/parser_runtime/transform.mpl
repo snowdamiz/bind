@@ -315,7 +315,7 @@ end
 fn string_cast(value :: FieldValue) -> String!String do
   case value do
     IntValue(n) -> Ok(Int.to_string(n))
-    FloatValue(n) -> Ok(String.from(n))
+    FloatValue(n) -> canonical_float_text(n)
     BoolValue(b) -> Ok(Json.encode_bool(b))
     TimestampValue(n) -> Ok(Int.to_string(n))
     JsonField(JsonNumber(text)) -> Ok(text)
@@ -476,7 +476,7 @@ fn fixed_decimal(mantissa :: String, exponent :: Int) -> String do
   end
 end
 
-fn hash_double(n :: Float) -> String!String do
+fn canonical_float_text(n :: Float) -> String!String do
   if n - n != 0.0 do
     return Err("type_mismatch")
   end
@@ -509,12 +509,12 @@ end
 fn hashed(value :: FieldValue, kind :: String, context :: ParserContext) -> String!String do
   let text = case value do
     IntValue(n) -> Int.to_string(n)
-    FloatValue(n) -> hash_double(n)?
+    FloatValue(n) -> canonical_float_text(n)?
     BoolValue(b) -> Json.encode_bool(b)
     TimestampValue(n) -> Int.to_string(n)
     JsonField(JsonNumber(raw)) ->
       case parse_float(raw) do
-        Ok(n) -> hash_double(n)?
+        Ok(n) -> canonical_float_text(n)?
         Err(_) -> return Err("type_mismatch")
       end
     JsonField(JsonBool(b)) -> Json.encode_bool(b)
