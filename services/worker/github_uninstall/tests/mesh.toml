@@ -1,0 +1,6 @@
+[package]
+name = "bind-github-uninstall-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-github-uninstall = { path = ".." }
