@@ -1,0 +1,8 @@
+[package]
+name = "bind-chat-run-query"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-tools = { path = "../.." }
+bind-query = { path = "../../../../../../lib/query" }
+bind-dashboard-validation = { path = "../../../../../../lib/query/dashboard_validation" }
