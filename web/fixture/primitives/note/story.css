@@ -1,0 +1,12 @@
+#fixture {
+  padding: var(--space-6);
+  display: grid;
+  gap: var(--space-4);
+  max-width: 520px;
+}
+#fixture h2 {
+  font-size: var(--text-sm);
+  margin-bottom: var(--space-2);
+  text-transform: capitalize;
+  color: var(--color-text-muted);
+}

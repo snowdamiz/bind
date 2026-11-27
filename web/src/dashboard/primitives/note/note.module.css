@@ -1,0 +1,29 @@
+.note {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+}
+.body {
+  white-space: pre-wrap;
+  line-height: var(--leading-normal);
+}
+.value {
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+.status {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+.status[data-state="partial"], .status[data-state="stale"] {
+  color: var(--color-warning);
+}
+.status[data-state="error"] {
+  color: var(--color-danger);
+}
