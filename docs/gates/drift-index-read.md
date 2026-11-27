@@ -10,6 +10,10 @@ Each request takes up to 64 distinct relative paths. It returns `DriftIndexTooLa
 
 The native gate passed on Mesh `61f423a8` and PostgreSQL 17.11 under `bind_worker`. It applied the repository migrations and published real manifests for two projects with overlapping repository, file, and site identifiers. It checked exact commit and extractor selection, empty and unindexed files, numeric ID ordering, result bounds, and a deletion committed while the query waited on a lock. [Fixture](../../services/worker/drift/index_read/tests/verify.py)
 
+The fixture also decodes the indexed base and head through `DriftSites` and
+pairs a renamed file through `DriftPairing`. It reports a removed field and
+an added call when the original statement survives on the new path.
+
 ```sh
 MESHC=/path/to/pinned/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
 	PG_BINDIR=/path/to/postgresql-17/bin \

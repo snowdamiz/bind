@@ -21,6 +21,7 @@ COMMIT = "a" * 40
 OLDER = "b" * 40
 BLOB = "c" * 40
 PATH = "src/commande 'é'.ts"
+OLD_PATH = "legacy/orders.ts"
 MAX_ID = "18446744073709551615"
 
 
@@ -94,8 +95,12 @@ def verify(db, executable):
     )""")
     large_body = index_file(db, "src/large.ts", f"""jsonb_build_array({literal(two)}::jsonb ||
         jsonb_build_object('skeleton', jsonb_build_array(jsonb_build_object('lit', repeat('x', 790000)))))""")
+    prior_site = json.loads(site(MAX_ID, "order complete "))
+    prior_site.update(skeleton=[{"lit": "order complete "}, {"hole": 0}],
+                      holes=[{"n": 0, "expr": "order.amount", "type_hint": "float"}], skeleton_hash="20")
+    prior_index = index_file(db, OLD_PATH, literal(json.dumps([prior_site])) + "::jsonb")
     publish(db, COMMIT, [file_index, zero_calls, oversized, large_body])
-    publish(db, OLDER, [zero_calls])
+    publish(db, OLDER, [zero_calls, prior_index])
     publish(db, COMMIT, [foreign], project=72)
 
     def settings(**overrides):
@@ -120,6 +125,10 @@ def verify(db, executable):
     assert read(PROJECT="72", ORG=FOREIGN_ORG)["files"][0]["callsites"][0]["skeleton"] == [{"lit": "foreign order"}]
     assert read(PROJECT="72") == read(ORG=FOREIGN_ORG) == read(REPO="902") == {"status": "unverified"}
     assert read(DATABASE=db.url("bind_test_admin", "bind_test")) == {"status": "unverified"}
+    findings = read(OLD_PATH=OLD_PATH, OLD_COMMIT=OLDER)["findings"]
+    assert ["field_removed", "warning"] in findings and ["callsite_added", "info"] in findings, findings
+    assert all(kind != "callsite_removed" for kind, _ in findings), findings
+    print("PASS real indexed base and head decode and classify a renamed file", flush=True)
     for paths in ([PATH, PATH], [], [f"src/{i}.ts" for i in range(65)], ["../src/x.ts"], ["a" * 4097]):
         assert read(PATHS=json.dumps(paths))["status"] == "error", paths
     for path in ("src/dense.ts", "src/large.ts"):
@@ -170,6 +179,7 @@ version = "0.1.0"
 
 [dependencies]
 bind-drift-index-read = {{ path = {json.dumps(str(HERE.parent))} }}
+bind-drift-analysis = {{ path = {json.dumps(str(HERE.parent.parent / "analysis"))} }}
 """)
         executable = work / "gate"
         subprocess.run([os.environ.get("MESHC", "meshc"), "build", fixture, "-o", executable],

@@ -1,4 +1,7 @@
 from DriftIndexRead import DriftIndexRequest, DriftIndexFile, DriftIndexRead, read_drift_index
+from DriftAnalysis import classify_file, empty_reference_facts, finding_kind_name, finding_level_name
+from DriftPairing import MappedFile, pair_file
+from DriftSites import IndexedCallSite, decode_callsites
 
 fn encode_file(value :: DriftIndexFile) -> Json do
   case value do
@@ -6,6 +9,26 @@ fn encode_file(value :: DriftIndexFile) -> Json do
       callsites: file.callsites }
     UnindexedDriftPath(path) -> json { path: path }
   end
+end
+
+fn sites(pool :: PoolHandle, request :: DriftIndexRequest) -> Map<String, List<IndexedCallSite>>!String do
+  case read_drift_index(pool, request)? do
+    DriftIndexFiles([IndexedDriftPath(file)]) ->
+      Ok(Map.from_list([(file.path, decode_callsites(Json.encode(file.callsites))?)]))
+    _ -> Err("the fixture needs an indexed file at the requested commit")
+  end
+end
+
+fn analyze_rename(pool :: PoolHandle, request :: DriftIndexRequest, old_path :: String) -> Json!String do
+  let current = List.get(request.paths, 0)
+  let previous = %{request | commit_sha: Env.get("OLD_COMMIT", ""), paths: [old_path]}
+  let base = sites(pool, previous)?
+  let head = sites(pool, request)?
+  let pairs = pair_file(Renamed(old_path, current), base, head, None)?
+  let findings = for finding in classify_file(pairs, empty_reference_facts()) do
+    (finding_kind_name(finding.kind), finding_level_name(finding.level))
+  end
+  Ok(json { findings: findings })
 end
 
 fn run(pool :: PoolHandle) -> Json!String do
@@ -17,8 +40,13 @@ fn run(pool :: PoolHandle) -> Json!String do
   let repo = Option.ok_or(String.to_int(Env.get("REPO", "")), "expected repo")?
   let version = Option.ok_or(String.to_int(Env.get("VERSION", "")), "expected version")?
   let epoch = Option.ok_or(String.to_int(Env.get("EPOCH", "")), "expected epoch")?
-  case read_drift_index(pool, DriftIndexRequest { org_id: Env.get("ORG", ""), project_id: project,
-    repo_id: repo, commit_sha: Env.get("COMMIT", ""), extractor_version: version, deletion_epoch: epoch, paths: paths })? do
+  let request = DriftIndexRequest { org_id: Env.get("ORG", ""), project_id: project,
+    repo_id: repo, commit_sha: Env.get("COMMIT", ""), extractor_version: version, deletion_epoch: epoch, paths: paths }
+  let old_path = Env.get("OLD_PATH", "")
+  if old_path != "" do
+    return analyze_rename(pool, request, old_path)
+  end
+  case read_drift_index(pool, request)? do
     DriftIndexFiles(value) ->
       let rows = String.join(List.map(value, fn file -> Json.encode(encode_file(file)) end), ",")
       Json.parse("{\"status\":\"read\",\"files\":[#{rows}]}")
