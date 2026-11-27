@@ -101,6 +101,11 @@ test("bounds and closed edits reject invalid tool inputs") do
     """{"rule":{},"channel_ids":["chn_A","chn_A"]}""",
     "invalid_argument",
     "arguments.channel_ids")
+  refused("create_alert", """{"rule":{}}""", "invalid_argument", "arguments.channel_ids")
+  refused("create_alert",
+    """{"rule":{},"channel_ids":[]}""",
+    "invalid_argument",
+    "arguments.channel_ids")
   refused("get_schema", String.repeat(" ", 65_537), "arguments_too_large", "arguments")
   refused("get_schema",
     "{\"query\":\"" <> String.repeat("界", 172) <> "\"}",

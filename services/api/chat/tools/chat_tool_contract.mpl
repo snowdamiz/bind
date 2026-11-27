@@ -29,7 +29,7 @@ pub struct ChatToolCall do
   arguments :: Map<String, JsonValue>
 end
 
-type Shape do
+type ChatArgumentShape do
   Text(Int, Int)
   Pattern(String)
   Choice(List<String>)
@@ -44,7 +44,7 @@ end
 
 struct Field do
   name :: String
-  shape :: Shape
+  shape :: ChatArgumentShape
   required :: Bool
 end
 
@@ -56,21 +56,23 @@ struct Tool do
   alternatives :: List<String>
 end
 
-fn field(name :: String, shape :: Shape) -> Field = Field {
+fn field(name :: String, shape :: ChatArgumentShape) -> Field = Field {
   name: name,
   shape: shape,
   required: true
 }
 
-fn optional(name :: String, shape :: Shape) -> Field = Field {
+fn optional(name :: String, shape :: ChatArgumentShape) -> Field = Field {
   name: name,
   shape: shape,
   required: false
 }
 
-fn custom_id(prefix :: String) -> Shape = Shape.Pattern("^" <> prefix <> "[A-Za-z0-9]{4,64}$")
+fn custom_id(prefix :: String) -> ChatArgumentShape = ChatArgumentShape.Pattern("^"
+  <> prefix
+  <> "[A-Za-z0-9]{4,64}$")
 
-fn uuid() -> Shape = Shape.Pattern("^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+fn uuid() -> ChatArgumentShape = ChatArgumentShape.Pattern("^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 
 fn tool(kind :: ChatToolKind,
   name :: String,
@@ -139,7 +141,7 @@ fn tools() -> List<Tool> do
     tool(CreateAlert,
       "create_alert",
       "Prepare a reviewed alert rule and its backtest.",
-      [field("rule", Object), optional("channel_ids", Channels)],
+      [field("rule", Object), field("channel_ids", Channels)],
       []),
     tool(ExplainItem,
       "explain_item",
@@ -149,7 +151,7 @@ fn tools() -> List<Tool> do
   ]
 end
 
-fn shape_schema(shape :: Shape) -> String do
+fn shape_schema(shape :: ChatArgumentShape) -> String do
   case shape do
     Text(minimum, maximum) -> "{\"type\":\"string\",\"minLength\":#{minimum},\"maxLength\":#{maximum}}"
     Pattern(pattern) -> "{\"type\":\"string\",\"pattern\":" <> Json.encode_string(pattern) <> "}"
@@ -160,7 +162,7 @@ fn shape_schema(shape :: Shape) -> String do
     Flag -> "{\"type\":\"boolean\"}"
     Object -> "{\"type\":\"object\"}"
     ArrayBound(maximum) -> "{\"type\":\"array\",\"maxItems\":#{maximum}}"
-    Channels -> "{\"type\":\"array\",\"maxItems\":16,\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"pattern\":\"^chn_[A-Za-z0-9]{1,64}$\"}}"
+    Channels -> "{\"type\":\"array\",\"minItems\":1,\"maxItems\":16,\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"pattern\":\"^chn_[A-Za-z0-9]{1,64}$\"}}"
     DraftItem -> "{\"type\":\"object\",\"not\":{\"required\":[\"id\"]}}"
     ItemPatch -> "{\"type\":\"object\",\"minProperties\":1,\"additionalProperties\":false,\"properties\":{"
       <> "\"title\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":160},"
@@ -237,7 +239,7 @@ fn valid_channel(value :: JsonValue) -> Bool do
   end
 end
 
-fn valid_shape(shape :: Shape, value :: JsonValue) -> Bool do
+fn valid_shape(shape :: ChatArgumentShape, value :: JsonValue) -> Bool do
   case (shape, value) do
     (Text(low, high), JsonString(text)) -> bounded_text(text, low, high)
     (Pattern(pattern), JsonString(text)) ->
@@ -259,7 +261,8 @@ fn valid_shape(shape :: Shape, value :: JsonValue) -> Bool do
           JsonString(id) -> [id]
           _ -> []
         end end)
-      List.length(entries) <= 16
+      entries != []
+        && List.length(entries) <= 16
         && List.all(entries, valid_channel)
         && Set.size(Set.from_list(ids)) == List.length(ids)
     (DraftItem, JsonObject(entries)) -> !List.any(entries, fn((key, _)) -> key == "id" end)

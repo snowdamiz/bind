@@ -1,8 +1,7 @@
 # Chat run_query verification
 
-Add `services/api/chat/tools/run_query/.package` as the `bind-chat-run-query` dependency.
-The pinned Mesh test runner copies nested sources without their manifests. The hidden package
-directory keeps those sources out of the parent contract tests.
+The API manifest links `services/api/chat/tools/run_query/.package` as `bind-chat-run-query`.
+The tool uses the query executor’s chat entry point with its dedicated reader roles and per-read limits.
 
 ## Turn handoff
 

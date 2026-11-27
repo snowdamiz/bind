@@ -122,7 +122,7 @@ def verify(executable, url, sql):
     for channel in ("chn_Foreign", "chn_Missing", "chn_Disabled", "chn_External", "chn_Pending"):
         error("channel_ineligible", "arguments.channel_ids", channels=("chn_A", channel))
     for channels in (None, []):
-        error("invalid_channel_ids", "arguments.channel_ids", channels=channels)
+        error("invalid_argument", "arguments.channel_ids", channels=channels)
     for channels in (["chn_A"] * 2, [f"chn_{i}" for i in range(17)], ["https://example.test"]):
         error("invalid_argument", "arguments.channel_ids", channels=channels)
     error("invalid_rule", "arguments.rule", rule=RULE | {"window": "67s"})

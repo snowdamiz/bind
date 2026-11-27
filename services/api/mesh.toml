@@ -13,3 +13,14 @@ bind-record = { path = "../../lib/record" }
 bind-dashboard-save = { path = "dashboard_save" }
 bind-dashboard-annotations = { path = "dashboard/annotations" }
 bind-dashboard-patches = { path = "../worker/dashboard/patches" }
+bind-chat-tools = { path = "chat/tools" }
+bind-chat-get-schema = { path = "chat/tools/get_schema" }
+bind-chat-run-query = { path = "chat/tools/run_query/.package" }
+bind-chat-search-logs = { path = "chat/tools/search_logs" }
+bind-chat-search-code = { path = "chat/tools/search_code" }
+bind-chat-get-dashboard = { path = "chat/tools/get_dashboard" }
+bind-chat-preview-item = { path = "chat/tools/preview_item" }
+bind-chat-save-item = { path = "chat/tools/save_item/.mesh-package" }
+bind-chat-update-item = { path = "chat/tools/update_item/.mesh-package" }
+bind-chat-tool-create-alert = { path = "chat/tools/create_alert" }
+bind-chat-explain-item = { path = "chat/tools/explain_item" }
