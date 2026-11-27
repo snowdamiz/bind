@@ -16,12 +16,13 @@ HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parents[1] / "tests"))
 from verify_logs import (CLIENT_HEADER, FOREIGN, ORIGIN, PROJECT, RESTRICTED, ROOT, TEMPLATE, USER_ID, VISIBLE_ORG,
-                         api_process, append_deletion, call, cors, database, login, mock_email, open_port,
+                         api_process, append_deletion, call, clickhouse, cors, database, login, mock_email, open_port,
                          provision, provision_logs_authority, seed, status)
 from native_clickhouse import native_clickhouse
 
 EVENT = "evt_01JD8Q2KZZ"
 PRICE = "fld_01JD8Q2M9B"
+PLAN = "fld_01JD8Q2M9F"
 
 
 def prepare_registry(sql, current):
@@ -31,6 +32,7 @@ def prepare_registry(sql, current):
         ({PROJECT}, '{EVENT}', 'order.paid'), ({FOREIGN}, 'evt_Foreign', 'Foreign');
       INSERT INTO registry_fields (project_id, id, event_type_id, name, field_type, slot, retired_at) VALUES
         ({PROJECT}, '{PRICE}', '{EVENT}', 'price', 'int', 'i01', NULL),
+        ({PROJECT}, '{PLAN}', '{EVENT}', 'plan', 'string', 's01', NULL),
         ({PROJECT}, 'fld_Retired', '{EVENT}', 'old_price', 'int', 'i03', now()),
         ({FOREIGN}, 'fld_Foreign', 'evt_Foreign', 'private', 'int', 'i02', NULL);
       INSERT INTO registry_templates (project_id, id, event_type_id, status, source, match_pattern)
@@ -39,7 +41,9 @@ def prepare_registry(sql, current):
         SELECT {PROJECT}, 'tpl_Orders', '{EVENT}', version,
           jsonb_build_object('template', 'tpl_Orders', 'version', version,
             'origin', 'user', 'status', 'active', 'match', '{{"kind":"text"}}'::jsonb,
-            'fields', '[{{"id":"{PRICE}","type":"int"}}]'::jsonb, 'tests', '[]'::jsonb)
+            'fields', '[{{"id":"{PRICE}","type":"int"}}]'::jsonb ||
+              CASE WHEN version = 2 THEN '[{{"id":"{PLAN}","type":"string"}}]'::jsonb ELSE '[]'::jsonb END,
+            'tests', '[]'::jsonb)
         FROM generate_series(1, 2) AS version;
       INSERT INTO registry_project_snapshots (project_id, bundle)
       SELECT {PROJECT}, jsonb_build_object('specs', jsonb_agg(p.spec::text ORDER BY p.version), 'storage',
@@ -47,7 +51,10 @@ def prepare_registry(sql, current):
           'template_id', t.id, 'parser_version', p.version, 'event_type_id', e.id,
           'template_storage_id', t.storage_id::text, 'event_type_storage_id', e.storage_id::text,
           'fields', jsonb_build_array(jsonb_build_object('field_id', '{PRICE}', 'type', 'int', 'pii', 'none',
-            'slot', CASE WHEN p.version = 1 THEN 'i01' ELSE 'i02' END))) ORDER BY p.version)))
+            'slot', CASE WHEN p.version = 1 THEN 'i01' ELSE 'i02' END)) ||
+              CASE WHEN p.version = 2 THEN
+                '[{{"field_id":"{PLAN}","type":"string","pii":"none","slot":"s01"}}]'::jsonb
+              ELSE '[]'::jsonb END) ORDER BY p.version)))
       FROM registry_parser_specs p JOIN registry_templates t ON (t.project_id, t.id) = (p.project_id, p.template_id)
         JOIN registry_event_types e ON (e.project_id, e.id) = (p.project_id, p.event_type_id)
       WHERE p.project_id = {PROJECT};
@@ -79,7 +86,7 @@ def seed_events(ch, ids, current, previous):
                     event_id=event, template_id=template, parser_version=1, rec_seq=seq,
                     severity=17, env="production", service="checkout", i01=price) | changes
 
-    rows = [row(1, 999), row(1, 999, parser_version=2, gen=published, i02=42), row(2, 15),
+    rows = [row(1, 999), row(1, 999, parser_version=2, gen=published, i02=42, s01="growth"), row(2, 15),
             row(3, 999), row(4, 999, parser_version=2, gen=pending, i02=999),
             row(5, 9007199254740995, env="staging"),
             row(6, 999, project_id=int(FOREIGN)), row(7, 10, at=previous, severity=9),
@@ -97,6 +104,111 @@ def order_query(start, end):
     return {"kind": "series", "source": {"event": EVENT},
             "time": {"from": start.isoformat(), "until": end.isoformat(), "interval": "1h"},
             "measures": [{"name": "orders", "agg": "count"}]}
+
+
+def verify_breakdown(post, sql, ch, current, logs_base):
+    start = current - timedelta(days=15)
+    end = current + timedelta(hours=1)
+    window = {"from": start.isoformat(), "until": end.isoformat()}
+    query = {
+        "kind": "breakdown", "source": {"event": EVENT}, "group_by": ["env"], "time": window,
+        "measures": [{"name": "revenue", "agg": "sum", "field": PRICE},
+                     {"name": "orders", "agg": "count"},
+                     {"name": "aov", "formula": "revenue / orders"}],
+    }
+    baseline = dashboard_selects(ch)
+    for bad in (
+        query | {"limit": 201},
+        query | {"limit": 1.1},
+        query | {"other_bucket": "true"},
+        query | {"group_by": []},
+        query | {"group_by": ["env", "env"]},
+        query | {"group_by": ["env", "service", "release"]},
+        query | {"sort": {"by": "severity", "direction": "asc"}},
+        query | {"sort": {"by": "orders", "direction": "random"}},
+        query | {"sort": {"by": "orders", "direction": "desc", "project_id": FOREIGN}},
+        query | {"group_by": ["fld_Foreign"]},
+        query | {"time": window | {"interval": "1d"}},
+    ):
+        status(post(bad), 400, "invalid_dashboard_query")
+    assert dashboard_selects(ch) == baseline
+
+    _, sorted_dimensions = status(post(query | {"sort": {"by": "env", "direction": "asc"}}), 200)
+    assert sorted_dimensions["group_by"] == ["env"] and sorted_dimensions["interval_seconds"] is None
+    assert [(row["d0"], int(row["m0"])) for row in sorted_dimensions["rows"]] == [
+        ("production", 57), ("staging", 9007199254740995),
+    ], sorted_dimensions
+    assert sorted_dimensions["sample"] == sorted_dimensions["rows"]
+    _, sorted_measure = status(post(query | {"limit": 1.0, "sort": {"by": "aov", "direction": "asc"}}), 200)
+    assert [(row["d0"], row["m2"]) for row in sorted_measure["rows"]] == [("production", 28.5)]
+
+    compare = query | {"group_by": ["env", "severity"], "limit": 1,
+                       "other_bucket": True, "time": window | {"compare": "previous_period"}}
+    reads = dashboard_selects(ch)
+    _, compared = status(post(compare), 200)
+    assert dashboard_selects(ch) == reads + 1
+    assert compared["group_by"] == ["env", "severity"] and compared["row_count"] == 3
+    assert [(row["period"], row["is_other"], row["d0"], row["d1"], int(row["m0"]), int(row["m1"]))
+            for row in compared["rows"]] == [
+        (0, False, "staging", 17, 9007199254740995, 1),
+        (0, True, None, None, 57, 2),
+        (1, False, "production", 9, 10, 1),
+    ], compared
+    assert compared["rows"][1]["m2"] == 28.5
+    _, without_other = status(post(compare | {"other_bucket": False}), 200)
+    assert [row["period"] for row in without_other["rows"]] == [0, 1] and without_other["row_count"] == 2
+
+    _, null_group = status(post(query | {"group_by": [PLAN], "limit": 1, "other_bucket": True}), 200)
+    assert [(row["d0"], row["is_other"]) for row in null_group["rows"]] == [(None, False), (None, True)], null_group
+    _, omitted = status(post(query | {"filters": [{"field": PLAN, "op": "exists", "value": False}]}), 200)
+    assert sum(int(row["m0"]) for row in omitted["rows"]) == 9007199254741010, omitted
+    _, wide_in = status(post(query | {"filters": [{"field": PRICE, "op": "in", "value": list(range(10, 64))}]}), 200)
+    assert [(row["d0"], int(row["m0"])) for row in wide_in["rows"]] == [("production", 57)], wide_in
+
+    project = {"kind": "breakdown", "source": {"scope": "project"}, "group_by": ["severity"],
+               "measures": [{"name": "logs", "agg": "count"}],
+               "time": {"from_ns": str(logs_base + 1), "until_ns": str(logs_base + 3)}}
+    _, raw_logs = status(post(project), 200)
+    assert sum(int(row["m0"]) for row in raw_logs["rows"]) == 3, raw_logs
+
+    long_compare = compare | {"time": {"from": (current - timedelta(days=40)).isoformat(),
+                                      "until": end.isoformat(), "compare": "previous_period"}}
+    _, cold = status(post(long_compare), 200)
+    assert [int(row["m0"]) for row in cold["rows"] if row["period"] == 1] == [77], cold
+    ch.execute("SYSTEM FLUSH LOGS")
+    assert ch.execute("SELECT initial_user FROM system.query_log WHERE type = 'QueryFinish' "
+                      "AND query_kind = 'Select' AND initial_user IN ('bind_dash', 'bind_dash_long') "
+                      "ORDER BY event_time_microseconds DESC LIMIT 1") == "bind_dash_long"
+
+    _, initial = status(post(query), 200)
+    sql("-c", f"UPDATE registry_event_types SET name = 'Orders' WHERE project_id = {PROJECT} AND id = '{EVENT}'")
+    _, updated = status(post(query), 200)
+    assert not updated["cache_hit"] and updated["rows"] == initial["rows"], updated
+    print("PASS live breakdown sort, exact values, Other, nulls, previous periods, catalogue epochs and long-range reads")
+
+
+def verify_absolute_bucket_rollover(post, sql, query):
+    sql("-c", """
+      ALTER FUNCTION public.dashboard_save_basis(bigint) RENAME TO fixture_original_save_basis;
+      CREATE FUNCTION public.dashboard_save_basis(p_project bigint)
+      RETURNS TABLE(registry_epoch bigint, deletion_epoch bigint, decision text)
+      LANGUAGE plpgsql STABLE AS $$
+      BEGIN
+        PERFORM pg_sleep(1.05);
+        RETURN QUERY SELECT * FROM public.fixture_original_save_basis(p_project);
+      END;
+      $$;
+    """)
+    try:
+        _, data = status(post(query), 200)
+        assert [int(row["m0"]) for row in data["rows"]] == [3]
+        assert not data["cache_hit"] and data["expires_at_ms"] is None
+    finally:
+        sql("-c", """
+          DROP FUNCTION public.dashboard_save_basis(bigint);
+          ALTER FUNCTION public.fixture_original_save_basis(bigint) RENAME TO dashboard_save_basis;
+        """)
+    print("PASS an absolute one-second Series request crossing a cache bucket still returns the scoped rows")
 
 
 def verify(port, cookie, csrf, sql, ch, logs_base, current, cold_query):
@@ -219,6 +331,8 @@ def verify(port, cookie, csrf, sql, ch, logs_base, current, cold_query):
     logs_route = f"/v1/projects/{PROJECT}/logs/query"
     _, logs = status(post(logs_query, route=logs_route), 200)
     assert set(logs) == {"rows", "next_cursor"} and len(logs["rows"]) == 1 and logs["next_cursor"], logs
+    verify_breakdown(post, sql, ch, current, logs_base)
+    verify_absolute_bucket_rollover(post, sql, project_query)
 
     # Neither registry epoch refresh nor deletion invalidation relies on a process restart.
     sql("-c", f"INSERT INTO registry_project_snapshots (project_id, bundle) VALUES ({PROJECT}, '{{}}')")
@@ -261,12 +375,15 @@ def main():
         work = Path(temp)
         api = work / "api"
         subprocess.run([meshc, "build", ROOT / "services/api", "-o", api], check=True, timeout=150)
-        with database(work) as (url, sql), mock_email() as mail, native_clickhouse(work) as ch:
+        engine = native_clickhouse(work) if os.environ.get("CLICKHOUSE_BIN") else clickhouse()
+        with database(work) as (url, sql), mock_email() as mail, engine as ch:
             print(f"PostgreSQL {sql('-c', 'SHOW server_version')} / ClickHouse {ch.execute('SELECT version()')}")
             provision(sql)
             today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
             current, previous = today - timedelta(days=2), today - timedelta(days=32)
             ids = prepare_registry(sql, current)
+            migration, = (ROOT / "db/migrations/postgres").glob("*_dashboard_save_authority.up.sql")
+            sql("-1", "-f", migration)
             hot, cold = secrets.token_hex(24), secrets.token_hex(24)
             logs_base = seed(ch, hot)
             ch.execute(f"CREATE USER bind_dash_long IDENTIFIED WITH sha256_password BY '{cold}' "

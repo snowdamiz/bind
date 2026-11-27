@@ -41,6 +41,7 @@ pub type SeriesFilter do
   In(SeriesColumn, List<SeriesValue>)
   Contains(SeriesColumn, String)
   Exists(SeriesColumn)
+  Missing(SeriesColumn)
 end
 
 pub type SeriesAggregation do
@@ -231,6 +232,9 @@ fn compile_filter(fields :: Map<String, Column>, filter :: SeriesFilter, name ::
     SeriesFilter.Exists(ref) ->
       let column = resolve_column(fields, ref)?
       Ok(Expression { sql: "isNotNull(#{column.sql})", parameters: [] })
+    SeriesFilter.Missing(ref) ->
+      let column = resolve_column(fields, ref)?
+      Ok(Expression { sql: "isNull(#{column.sql})", parameters: [] })
   end
 end
 

@@ -9,10 +9,12 @@ from Kinds.Breakdown.Compiler import (
   BreakdownAggregation,
   BreakdownColumn,
   BreakdownComparison,
+  BreakdownDirection,
   BreakdownFilter,
   BreakdownFormulaTerm,
   BreakdownMeasure,
   BreakdownMeasureExpression,
+  BreakdownOrder,
   BreakdownPredicate,
   BreakdownSpec,
   BreakdownValue,
@@ -122,7 +124,7 @@ fn event_spec(mode :: String) -> BreakdownSpec do
           BreakdownFormulaTerm.Divide
         ])
     ],
-    rank_by: "total",
+    order: BreakdownOrder.Measure("total", BreakdownDirection.Descending),
     top: 2,
     other_bucket: true
   }
@@ -138,7 +140,7 @@ fn event_spec(mode :: String) -> BreakdownSpec do
       %{spec |
         dimensions: [BreakdownColumn.Env],
         measures: [total, rank],
-        rank_by: "rank",
+        order: BreakdownOrder.Measure("rank", BreakdownDirection.Descending),
         other_bucket: false
       }
     "null" -> %{spec |
@@ -147,7 +149,7 @@ fn event_spec(mode :: String) -> BreakdownSpec do
         aggregate("high", BreakdownAggregation.Count, None, [severity_at_least(60)]),
         mean
       ],
-      rank_by: "high",
+      order: BreakdownOrder.Measure("high", BreakdownDirection.Descending),
       top: 1
     }
     "typed" ->
@@ -186,7 +188,7 @@ fn event_spec(mode :: String) -> BreakdownSpec do
       %{spec |
         dimensions: [BreakdownColumn.Env],
         measures: [formula("fixed", terms), formula("same", terms)],
-        rank_by: "fixed"
+        order: BreakdownOrder.Measure("fixed", BreakdownDirection.Descending)
       }
     "unknown-field" -> %{spec | dimensions: [BreakdownColumn.RegistryField("fld_missing")]}
     "wrong-type" -> %{spec |
@@ -240,7 +242,7 @@ fn fixture_query(mode :: String) -> ScopedRelation!String do
         }
       ],
       measures: [aggregate("logs", BreakdownAggregation.Count, Some(BreakdownColumn.Service), [])],
-      rank_by: "logs",
+      order: BreakdownOrder.Measure("logs", BreakdownDirection.Descending),
       top: 2,
       other_bucket: false
     }

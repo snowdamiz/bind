@@ -1,5 +1,6 @@
 from Catalog.QueryCatalog import CatalogRequest
 from Ir.Series.Formula import decode_formula
+from Kinds.Breakdown.Compiler import BreakdownDirection
 from Kinds.Series.Series import (
   SeriesAggregation,
   SeriesColumn,
@@ -21,6 +22,7 @@ type IrFilter do
   In(SeriesColumn, List<Json>)
   Contains(SeriesColumn, String)
   Exists(SeriesColumn)
+  Missing(SeriesColumn)
 end
 
 type IrMeasure do
@@ -31,6 +33,13 @@ end
 pub type AggregateKind do
   Series
   Scalar
+  Breakdown(BreakdownOptions)
+end
+
+pub struct BreakdownOptions do
+  top :: Int
+  other_bucket :: Bool
+  sort :: Option<(String, BreakdownDirection)>
 end
 
 pub struct AggregateIr do
@@ -187,7 +196,7 @@ fn filter_operand(ref :: SeriesColumn, input :: JsonValue, ordered :: Bool) -> J
   Ok(value)
 end
 
-fn decode_filter(value :: JsonValue, event_source :: Bool) -> IrFilter!String do
+fn decode_filter(value :: JsonValue, event_source :: Bool, in_limit :: Int) -> IrFilter!String do
   closed(value, ["field", "op", "value"])?
   let field = string_member(value, "field")?
   let ref = column(field, event_source)?
@@ -201,14 +210,15 @@ fn decode_filter(value :: JsonValue, event_source :: Bool) -> IrFilter!String do
     case member(value, "value") do
       Ok(JsonNull) -> return Ok(IrFilter.Exists(ref))
       Ok(JsonBool(true)) -> return Ok(IrFilter.Exists(ref))
+      Ok(JsonBool(false)) -> return Ok(IrFilter.Missing(ref))
       Err(_) -> return Ok(IrFilter.Exists(ref))
-      _ -> return Err("Exists accepts an omitted, null, or true value.")
+      _ -> return Err("Exists accepts an omitted, null, or boolean value.")
     end
   end
   let rhs = member(value, "value")?
   case op do
     "in" ->
-      let items = for item in array(rhs, 1, 32)? do
+      let items = for item in array(rhs, 1, in_limit)? do
         filter_operand(ref, item, false)?
       end
       Ok(IrFilter.In(ref, items))
@@ -245,7 +255,7 @@ fn aggregation(name :: String) -> SeriesAggregation!String do
   end
 end
 
-fn decode_measure(value :: JsonValue, event_source :: Bool) -> IrMeasure!String do
+fn decode_measure(value :: JsonValue, event_source :: Bool, in_limit :: Int) -> IrMeasure!String do
   let name = string_member(value, "name")?
   if !Regex.is_match(~r/\A[a-z][a-z0-9_]{0,63}\z/, name) do
     return Err("Use a snake-case measure name.")
@@ -272,7 +282,7 @@ fn decode_measure(value :: JsonValue, event_source :: Bool) -> IrMeasure!String 
     _ -> return Err("The aggregation requires a registry field.")
   end
   let where_filters = for item in optional_array(value, "where", 1, 16)? do
-    decode_filter(item, event_source)?
+    decode_filter(item, event_source, in_limit)?
   end
   Ok(IrMeasure.Aggregate(name, agg, field, where_filters))
 end
@@ -291,6 +301,7 @@ fn filter_column(filter :: IrFilter) -> SeriesColumn do
     IrFilter.In(ref, _) -> ref
     IrFilter.Contains(ref, _) -> ref
     IrFilter.Exists(ref) -> ref
+    IrFilter.Missing(ref) -> ref
   end
 end
 
@@ -313,6 +324,41 @@ fn measure_name(measure :: IrMeasure) -> String do
   end
 end
 
+fn breakdown_options(value :: JsonValue) -> BreakdownOptions!String do
+  let top = case member(value, "limit") do
+    Err(_) -> 50
+    Ok(JsonNumber(token)) ->
+      case String.to_float(token) do
+        Some(value) when value >= 1.0 && value <= 200.0 ->
+          let integer = Float.to_int(value)
+          if Int.to_float(integer) != value do
+            return Err("Breakdown limit must be an integer from 1 to 200.")
+          end
+          integer
+        _ -> return Err("Breakdown limit must be an integer from 1 to 200.")
+      end
+    _ -> return Err("Breakdown limit must be an integer from 1 to 200.")
+  end
+  let other_bucket = case member(value, "other_bucket") do
+    Err(_) -> false
+    Ok(JsonBool(flag)) -> flag
+    _ -> return Err("Breakdown other_bucket must be true or false.")
+  end
+  let sort = case member(value, "sort") do
+    Err(_) -> None
+    Ok(sort) ->
+      closed(sort, ["by", "direction"])?
+      let key = string_member(sort, "by")?
+      let direction = case string_member(sort, "direction")? do
+        "asc" -> BreakdownDirection.Ascending
+        "desc" -> BreakdownDirection.Descending
+        _ -> return Err("Breakdown sort direction must be asc or desc.")
+      end
+      Some((key, direction))
+  end
+  Ok(BreakdownOptions { top: top, other_bucket: other_bucket, sort: sort })
+end
+
 pub fn measure_names(ir :: AggregateIr) -> List<String> do
   List.map(ir.measures, measure_name)
 end
@@ -331,24 +377,31 @@ pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String 
     "scalar" ->
       closed(value, common)?
       AggregateKind.Scalar
-    _ -> return Err("Use kind scalar or series.")
+    "breakdown" ->
+      closed(value, common ++ ["group_by", "limit", "sort", "other_bucket"])?
+      AggregateKind.Breakdown(breakdown_options(value)?)
+    _ -> return Err("Use kind scalar, series, or breakdown.")
   end
   let events = source_events(member(value, "source")?)?
   let event_source = List.length(events) > 0
-  let groups = for item in optional_array(value, "group_by", 0, 2)? do
+  let (group_values, filter_limit, in_limit) = case kind do
+    AggregateKind.Breakdown(_) -> (array(member(value, "group_by")?, 1, 2)?, 32, 64)
+    _ -> (optional_array(value, "group_by", 0, 2)?, 16, 32)
+  end
+  let groups = for item in group_values do
     string(item)?
   end
   if Set.size(Set.from_list(groups)) != List.length(groups) do
-    return Err("Series group columns must be unique.")
+    return Err("Query group columns must be unique.")
   end
   let group_columns = for group in groups do
     column(group, event_source)?
   end
-  let filters = for item in optional_array(value, "filters", 0, 16)? do
-    decode_filter(item, event_source)?
+  let filters = for item in optional_array(value, "filters", 0, filter_limit)? do
+    decode_filter(item, event_source, in_limit)?
   end
   let measures = for item in array(member(value, "measures")?, 1, 16)? do
-    decode_measure(item, event_source)?
+    decode_measure(item, event_source, in_limit)?
   end
   if Set.size(Set.from_list(List.map(measures, measure_name))) != List.length(measures) do
     return Err("Measure names must be unique.")
@@ -359,7 +412,7 @@ pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String 
       let time = member(value, "time")?
       closed(time, time_keys ++ ["interval"])?
       time
-    AggregateKind.Scalar ->
+    _ ->
       case member(value, "time") do
         Ok(time) ->
           closed(time, time_keys)?
@@ -426,6 +479,7 @@ end
 fn resolve_filter(filter :: IrFilter, fields :: List<ResolvedReadField>) -> SeriesFilter!String do
   case filter do
     IrFilter.Exists(ref) -> Ok(SeriesFilter.Exists(ref))
+    IrFilter.Missing(ref) -> Ok(SeriesFilter.Missing(ref))
     IrFilter.Contains(ref, text) ->
       let kind = filter_type(ref, fields)?
       case kind do

@@ -70,6 +70,7 @@ fn lower_filter(filter :: SeriesFilter) -> ScalarFilter!String do
       Ok(ScalarFilter.In(column(ref), values))
     SeriesFilter.Contains(ref, needle) -> Ok(ScalarFilter.Contains(column(ref), needle))
     SeriesFilter.Exists(ref) -> Ok(ScalarFilter.Exists(column(ref)))
+    SeriesFilter.Missing(ref) -> Ok(ScalarFilter.Missing(column(ref)))
   end
 end
 

@@ -8,9 +8,10 @@ decision, and resolved registry fields as for `QueryRelation.compile_relation`.
 Use the returned project ID for both `SQL_bind_project` and `quota_key` in the
 read-only request. [QueryRelation contract](../../../../docs/gates/query-relation.md)
 
-`BreakdownSpec` takes one or two distinct dimensions, a list of filters,
-named measures, the name of the ranking measure, a top limit of 1 to 500,
-and an optional other bucket. Built-in columns are event, template,
+`BreakdownSpec` takes one or two distinct dimensions, filters, named measures,
+an ascending or descending sort, a top limit of 1 to 500, and an optional
+Other bucket. The sort names a measure or selects a dimension by index.
+Built-in columns are event, template,
 environment, service, release, and severity. `RegistryField(id)` resolves the
 field ID against the same field list passed to `compile_relation`.
 The compiler binds filter operands and finite formula constants as typed
@@ -19,7 +20,7 @@ and Unicode. JSON fields support the `Exists` predicate.
 
 The result columns are `is_other`, `d0` and optionally `d1`, and one `mN`
 per requested measure. The dimension and measure columns follow request
-order. The ranking measure sorts descending. Ties sort by the dimensions in
+order. Ties sort by the dimensions in
 request order, ascending. Nulls sort last. When groups are omitted and other
 is enabled, the compiler appends one row with `is_other = true` and null
 dimensions. A real null dimension has `is_other = false`.
@@ -38,9 +39,13 @@ all omitted groups, then evaluates formulas on the merged results. This
 preserves weighted averages, exact percentiles, and distinct counts across
 groups with overlapping values.
 
-The shared Query IR adapter still needs to map external source, field,
-filter, and measure definitions to these typed inputs. It also owns any
-previous-period orchestration. The compiler takes one resolved time window.
+The dashboard query and save API resolve external Query IR into this compiler.
+Relative ranges use 30-second cache buckets. The default limit is 50 and
+the default sort is the first measure descending. The HTTP limit is 200.
+For `previous_period`, the compiler scans both windows in one statement.
+The result includes `period` with `0` for current and `1` for previous.
+Each period gets its own sort, limit, and Other row.
+[Dashboard query contract](../../../../docs/gates/dashboard-series-query.md)
 
 ## Verification
 

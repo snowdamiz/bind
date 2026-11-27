@@ -33,6 +33,7 @@ pub type ScalarFilter do
   In(ScalarColumn, List<ScalarValue>)
   Contains(ScalarColumn, String)
   Exists(ScalarColumn)
+  Missing(ScalarColumn)
 end
 
 pub type ScalarAggregate do
@@ -218,6 +219,9 @@ fn compile_filter(fields :: List<ResolvedReadField>,
     ScalarFilter.Exists(column) ->
       let projection = resolve_column(fields, column)?
       Ok(Expression { sql: "isNotNull(#{projection.sql})", parameters: [] })
+    ScalarFilter.Missing(column) ->
+      let projection = resolve_column(fields, column)?
+      Ok(Expression { sql: "isNull(#{projection.sql})", parameters: [] })
   end
 end
 

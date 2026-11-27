@@ -42,6 +42,7 @@ pub type BreakdownPredicate do
   In(List<BreakdownValue>)
   Contains(String)
   Exists
+  Missing
 end
 
 pub struct BreakdownFilter do
@@ -82,13 +83,28 @@ pub struct BreakdownMeasure do
   expression :: BreakdownMeasureExpression
 end
 
+pub type BreakdownDirection do
+  Ascending
+  Descending
+end
+
+pub type BreakdownOrder do
+  Measure(String, BreakdownDirection)
+  Dimension(Int, BreakdownDirection)
+end
+
 pub struct BreakdownSpec do
   dimensions :: List<BreakdownColumn>
   filters :: List<BreakdownFilter>
   measures :: List<BreakdownMeasure>
-  rank_by :: String
+  order :: BreakdownOrder
   top :: Int
   other_bucket :: Bool
+end
+
+pub struct CompiledBreakdown do
+  statement :: ScopedRelation
+  from_ns :: Int
 end
 
 type BreakdownValueType do
@@ -209,8 +225,8 @@ fn compile_filter(filter :: BreakdownFilter,
       let bound = bind_value(input, column.value_type, name)?
       Ok(%{bound | sql: "#{value} #{comparison_sql(operator)} #{bound.sql}"})
     BreakdownPredicate.In(inputs) ->
-      if List.length(inputs) < 1 || List.length(inputs) > 16 do
-        return Err("breakdown IN filter requires 1 to 16 values")
+      if List.length(inputs) < 1 || List.length(inputs) > 64 do
+        return Err("breakdown IN filter requires 1 to 64 values")
       end
       let bounds = for index in 0..List.length(inputs) do
         bind_value(List.get(inputs, index), column.value_type, "#{name}_#{index}")?
@@ -225,14 +241,17 @@ fn compile_filter(filter :: BreakdownFilter,
       Ok(%{bound | sql: "position(#{value}, #{bound.sql}) > 0"})
     BreakdownPredicate.Exists ->
       Ok(Expression { sql: "isNotNull(#{value})", parameters: [] })
+    BreakdownPredicate.Missing ->
+      Ok(Expression { sql: "isNull(#{value})", parameters: [] })
   end
 end
 
 fn compile_filters(filters :: List<BreakdownFilter>,
   fields :: List<ResolvedReadField>,
-  name :: String) -> Expression!String do
-  if List.length(filters) > 16 do
-    return Err("breakdown supports up to 16 filters per predicate list")
+  name :: String,
+  limit :: Int) -> Expression!String do
+  if List.length(filters) > limit do
+    return Err("breakdown supports up to #{limit} filters in this predicate list")
   end
   let terms = for (index, condition) in List.enumerate(filters) do
     compile_filter(condition, fields, "#{name}_#{index}")?
@@ -267,7 +286,7 @@ fn compile_state(op :: BreakdownAggregation,
   let (function, level) = aggregate_function(op)
   let is_count = function == "count"
   let numeric = !is_count && function != "uniqExact"
-  let filter = compile_filters(filters, fields, name)?
+  let filter = compile_filters(filters, fields, name, 16)?
   let argument = case input do
     None ->
       if !is_count do
@@ -410,8 +429,9 @@ fn render_sql(relation :: ScopedRelation,
   groups :: List<ResolvedBreakdownColumn>,
   filters :: Expression,
   measures :: List<(Int, CompiledMeasure)>,
-  rank :: Int,
-  other :: Bool) -> String do
+  order :: String,
+  other :: Bool,
+  compare_previous :: Bool) -> String do
   let keys = for (index, _) in List.enumerate(groups) do
     "key#{index}"
   end
@@ -449,15 +469,23 @@ fn render_sql(relation :: ScopedRelation,
   else
     "WHERE #{filters.sql}\n"
   end
-  let order = String.join(["m#{rank} DESC NULLS LAST"]
-      ++ List.map(keys, fn key -> "#{key} ASC NULLS LAST" end),
-    ", ")
+  let period = if compare_previous do
+    ["period"]
+  else
+    []
+  end
+  let classify = if compare_previous do
+    ["toUInt8(ts < fromUnixTimestamp64Nano({breakdown_split:Int64}, 'UTC')) AS period"]
+  else
+    []
+  end
   let grouped = """
 WITH grouped AS (
-SELECT #{String.join(dimensions ++ states,
+SELECT #{String.join(classify ++ dimensions ++ states,
     ", ")}
 FROM (#{relation.sql}) AS scoped
-#{where_clause}GROUP BY #{String.join(keys, ", ")}
+#{where_clause}GROUP BY #{String.join(period ++ keys,
+    ", ")}
 )
 """
   let ranked_input = with_formulas("SELECT #{String.join(["*"] ++ finals, ", ")} FROM grouped",
@@ -466,14 +494,26 @@ FROM (#{relation.sql}) AS scoped
     let projected_keys = for (index, key) in List.enumerate(keys) do
       "#{key} AS d#{index}"
     end
+    let partition_order = if compare_previous do
+      "period ASC, " <> order
+    else
+      order
+    end
+    let by_period = if compare_previous do
+      " BY period"
+    else
+      ""
+    end
     return """
 #{String.trim(grouped)}
-SELECT false AS is_other, #{String.join(projected_keys
+SELECT #{String.join(period
+        ++ ["false AS is_other"]
+        ++ projected_keys
         ++ measured,
       ", ")}
 FROM (#{ranked_input})
-ORDER BY #{order}
-LIMIT {breakdown_top:UInt64}
+ORDER BY #{partition_order}
+LIMIT {breakdown_top:UInt64}#{by_period}
 """
   end
   let collapsed_keys = for (index, key) in List.enumerate(keys) do
@@ -489,33 +529,42 @@ LIMIT {breakdown_top:UInt64}
         CompiledMeasure.Calculated(_) -> []
       end
     end)
+  let partition_by = if compare_previous do
+    "PARTITION BY period "
+  else
+    ""
+  end
+  let period_projection = if compare_previous do
+    "period, "
+  else
+    ""
+  end
   let collapsed = """
-SELECT toBool(group_rank > {breakdown_top:UInt64}) AS is_other,
+SELECT #{period_projection}toBool(group_rank > {breakdown_top:UInt64}) AS is_other,
        #{String.join(collapsed_keys
       ++ merged,
     ", ")},
        min(group_rank) AS output_position
 FROM ranked
-GROUP BY #{String.join([
-      "is_other"
-    ]
+GROUP BY #{String.join(period
+      ++ ["is_other"]
       ++ outputs,
     ", ")}
 """
   """
 #{String.trim(grouped)},
 ranked AS (
-SELECT *, row_number() OVER (ORDER BY #{order}) AS group_rank
+SELECT *, row_number() OVER (#{partition_by}ORDER BY #{order}) AS group_rank
 FROM (#{ranked_input})
 )
-SELECT #{String.join([
-      "is_other"
-    ]
+SELECT #{String.join(period
+      ++ ["is_other"]
       ++ outputs
       ++ measured,
     ", ")}
-FROM (#{with_formulas(String.trim(collapsed), measures)})
-ORDER BY output_position
+FROM (#{with_formulas(String.trim(collapsed),
+    measures)})
+ORDER BY #{period_projection}output_position
 """
 end
 
@@ -525,6 +574,60 @@ pub fn compile_breakdown(project_id :: Int,
   journal :: EventDeletionJournal,
   fields :: List<ResolvedReadField>,
   spec :: BreakdownSpec) -> ScopedRelation!String do
+  let compiled = compile_breakdown_periods(project_id,
+    window,
+    false,
+    source,
+    journal,
+    fields,
+    spec)?
+  Ok(compiled.statement)
+end
+
+fn order_clause(order :: BreakdownOrder,
+  names :: List<String>,
+  group_count :: Int) -> String!String do
+  let (key, direction) = case order do
+    BreakdownOrder.Measure(name, direction) -> ("m#{measure_index(names, name)?}", direction)
+    BreakdownOrder.Dimension(index, direction) ->
+      if index < 0 || index >= group_count do
+        return Err("breakdown sort needs a grouped dimension")
+      end
+      ("key#{index}", direction)
+  end
+  let direction_sql = case direction do
+    BreakdownDirection.Ascending -> "ASC"
+    BreakdownDirection.Descending -> "DESC"
+  end
+  let ties = for index in 0..group_count when "key#{index}" != key do
+    "key#{index} ASC NULLS LAST"
+  end
+  Ok(String.join(["#{key} #{direction_sql} NULLS LAST"] ++ ties, ", "))
+end
+
+fn previous_start(window :: QueryWindow) -> Int!String do
+  let minimum = -9_223_372_036_854_775_808
+  let maximum = 9_223_372_036_854_775_807
+  if window.from_ns < 0 && window.until_ns > maximum + window.from_ns do
+    return Err("Breakdown period is outside Int64 nanoseconds.")
+  end
+  let span = window.until_ns - window.from_ns
+  if window.from_ns < minimum + span do
+    return Err("Breakdown previous period starts outside Int64 nanoseconds.")
+  end
+  Ok(window.from_ns - span)
+end
+
+pub fn compile_breakdown_periods(project_id :: Int,
+  window :: QueryWindow,
+  compare_previous :: Bool,
+  source :: RelationSource,
+  journal :: EventDeletionJournal,
+  fields :: List<ResolvedReadField>,
+  spec :: BreakdownSpec) -> CompiledBreakdown!String do
+  if window.from_ns >= window.until_ns do
+    return Err("breakdown requires a nonempty half-open time window")
+  end
   if List.length(spec.dimensions) < 1 || List.length(spec.dimensions) > 2 do
     return Err("breakdown requires one or two dimensions")
   end
@@ -538,7 +641,12 @@ pub fn compile_breakdown(project_id :: Int,
     || Set.size(Set.from_list(names)) != List.length(names) do
     return Err("breakdown requires 1 to 16 distinct, nonempty measure names of up to 128 bytes")
   end
-  let relation = compile_relation(project_id, window, source, journal, fields)?
+  let scan = if compare_previous do
+    %{window | from_ns: previous_start(window)?}
+  else
+    window
+  end
+  let relation = compile_relation(project_id, scan, source, journal, fields)?
   if Set.size(Set.from_list(List.map(fields,
     fn field -> field.field_id end))) != List.length(fields) do
     return Err("breakdown relation has duplicate registry field IDs")
@@ -554,8 +662,8 @@ pub fn compile_breakdown(project_id :: Int,
     fn column -> column.sql end))) != List.length(groups) do
     return Err("breakdown dimensions must be distinct")
   end
-  let rank = measure_index(names, spec.rank_by)?
-  let filters = compile_filters(spec.filters, fields, "breakdown_where")?
+  let order = order_clause(spec.order, names, List.length(groups))?
+  let filters = compile_filters(spec.filters, fields, "breakdown_where", 32)?
   let measures = for (index, measure) in List.enumerate(spec.measures) do
     (index, compile_measure(measure, index, names, fields)?)
   end
@@ -587,6 +695,11 @@ pub fn compile_breakdown(project_id :: Int,
     ++ filters.parameters
     ++ measure_parameters
     ++ time_parameters
+    ++ (if compare_previous do
+      [parameter("breakdown_split", "#{window.from_ns}")]
+    else
+      []
+    end)
     ++ [parameter("breakdown_top", "#{spec.top}")]
   let size = List.reduce(parameters,
     0,
@@ -594,9 +707,18 @@ pub fn compile_breakdown(project_id :: Int,
   if size > 6000 do
     return Err("breakdown parameters exceed 6000 bytes")
   end
-  let sql = render_sql(relation, groups, filters, measures, rank, spec.other_bucket)
+  let sql = render_sql(relation,
+    groups,
+    filters,
+    measures,
+    order,
+    spec.other_bucket,
+    compare_previous)
   if Bytes.length(Bytes.from_utf8(sql)) > 196608 do
     return Err("breakdown exceeds the ClickHouse SQL body budget")
   end
-  Ok(%{relation | sql: sql, parameters: parameters})
+  Ok(CompiledBreakdown {
+    statement: %{relation | sql: sql, parameters: parameters},
+    from_ns: scan.from_ns
+  })
 end

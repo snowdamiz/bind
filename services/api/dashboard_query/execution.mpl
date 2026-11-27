@@ -1,8 +1,10 @@
 from Catalog.QueryCatalog import read_query_catalog, relation_fields
 from DeletionJournal import read_project_deletions
 from EventVisibility import EventDeletionJournal, read_event_visibility
-from Ir.AggregateIr import AggregateIr, AggregateKind, measure_names, resolve_series_ir
+from Ir.AggregateIr import AggregateIr, AggregateKind, BreakdownOptions, measure_names, resolve_series_ir
+from Ir.BreakdownIr import resolve_breakdown_ir
 from Ir.ScalarIr import resolve_scalar_ir
+from Kinds.Breakdown.Compiler import CompiledBreakdown, compile_breakdown_periods
 from Kinds.Scalar.Scalar import ScalarScope, compile_scalar_relation
 from Kinds.Series.Series import SeriesInterval, compile_series
 from QueryExecution import (
@@ -39,7 +41,7 @@ fn catalog_error(error :: String) -> DashboardQueryError do
   end
 end
 
-fn registry_version(pool :: PoolHandle, org_id :: String, project_id :: Int) -> Int!String do
+fn registry_epoch(pool :: PoolHandle, org_id :: String, project_id :: Int) -> Int!String do
   Repo.transaction(pool,
     fn(conn :: borrow PgConn) do
       let project = "#{project_id}"
@@ -49,19 +51,15 @@ fn registry_version(pool :: PoolHandle, org_id :: String, project_id :: Int) -> 
         [org_id, project])?
       let rows = Pg.query(conn,
         """
-      SELECT coalesce(
-        (SELECT max(snapshot_version) FROM public.registry_project_snapshots WHERE project_id = $1::bigint),
-        (SELECT min(version) FROM public.registry_snapshots)
-      )::text AS version
-      WHERE public.event_visibility_project() = $1::bigint
-        AND row_security_active('public.registry_project_snapshots'::regclass)
+      SELECT registry_epoch::text AS epoch
+      FROM public.dashboard_save_basis($1::bigint)
       """,
         [project])?
       case rows do
         [row] ->
-          case String.to_int(Map.get(row, "version")) do
+          case String.to_int(Map.get(row, "epoch")) do
             Some(version) when version > 0 -> Ok(version)
-            _ -> Err("registry has no version")
+            _ -> Err("registry has no dashboard epoch")
           end
         _ -> Err("registry scope unavailable")
       end
@@ -150,8 +148,28 @@ fn prepare_scalar(ir :: AggregateIr,
   })
 end
 
-fn series_response(ir :: AggregateIr,
-  interval :: Int,
+fn prepare_breakdown(ir :: AggregateIr,
+  options :: BreakdownOptions,
+  source :: RelationSource,
+  journal :: EventDeletionJournal,
+  fields :: List<ResolvedReadField>,
+  now_ms :: Int) -> Result<PreparedQuery, DashboardQueryError> do
+  let bucket = unavailable(query_bucket(now_ms, 30_000))?
+  let time :: QueryTime = ir.timing
+  let window = invalid(align_window(time.window, bucket, ir.relative, now_ms))?
+  let spec = invalid(resolve_breakdown_ir(ir, options, fields))?
+  let compiled :: CompiledBreakdown = invalid(compile_breakdown_periods(journal.project_id,
+    window, time.compare_previous, source, journal, fields, spec))?
+  Ok(PreparedQuery {
+    query: ScopedQuery {
+      statement: compiled.statement, from_ns: compiled.from_ns, bucket: Some(bucket)
+    },
+    interval_seconds: None
+  })
+end
+
+fn grouped_response(ir :: AggregateIr,
+  interval :: Option<Int>,
   rows :: Json,
   result :: QueryResult) -> String!String do
   let size = if result.rows < 5 do
@@ -235,6 +253,20 @@ pub fn prepare_dashboard_query(
   case ir.kind do
     AggregateKind.Series -> prepare_series(ir, source, journal, fields, now_ms)
     AggregateKind.Scalar -> prepare_scalar(ir, source, journal, fields, now_ms)
+    AggregateKind.Breakdown(options) -> prepare_breakdown(ir, options, source, journal, fields, now_ms)
+  end
+end
+
+fn execute_dashboard_plan(executor :: QueryExecutor,
+  scope :: QueryScope,
+  query :: ScopedQuery,
+  relative :: Bool) -> QueryResult!String do
+  let attempted = execute(executor, scope, query)
+  case attempted do
+    Err(reason) when !relative && reason == "query requires the current cache bucket" ->
+      # Absolute SQL has no bucket-aligned time bindings to rebuild.
+      execute(executor, scope, %{query | bucket: None})
+    _ -> attempted
   end
 end
 
@@ -244,24 +276,24 @@ pub fn run_dashboard_query(executor :: QueryExecutor,
   project_id :: Int,
   ir :: AggregateIr,
   now_ms :: Int) -> Result<String, DashboardQueryError> do
-  let version = unavailable(registry_version(pool, org_id, project_id))?
+  let epoch = unavailable(registry_epoch(pool, org_id, project_id))?
   let deletion = unavailable(read_project_deletions(pool, org_id, project_id))?
   let prepared = prepare_dashboard_query(pool, org_id, deletion.journal, ir, now_ms)?
   let scope = QueryScope {
     project_id: project_id,
-    registry_snapshot: version,
+    registry_snapshot: epoch,
     deletion_epoch: deletion.epoch
   }
-  let result = unavailable(execute(executor, scope, prepared.query))?
+  let result = unavailable(execute_dashboard_plan(executor, scope, prepared.query, ir.relative))?
   let data = unavailable(Json.parse(result.body))?
   let rows = unavailable(Json.object_get(data, "data"))?
-  let response = case prepared.interval_seconds do
-    Some(interval) -> unavailable(series_response(ir, interval, rows, result))?
-    None -> unavailable(scalar_response(ir, rows, result))?
+  let response = case ir.kind do
+    AggregateKind.Scalar -> unavailable(scalar_response(ir, rows, result))?
+    _ -> unavailable(grouped_response(ir, prepared.interval_seconds, rows, result))?
   end
-  let latest_version = unavailable(registry_version(pool, org_id, project_id))?
+  let latest_epoch = unavailable(registry_epoch(pool, org_id, project_id))?
   let latest_deletion = unavailable(read_project_deletions(pool, org_id, project_id))?
-  if latest_version != version || latest_deletion.epoch != deletion.epoch do
+  if latest_epoch != epoch || latest_deletion.epoch != deletion.epoch do
     return Err(DashboardQueryError.QueryUnavailable)
   end
   Ok(response)

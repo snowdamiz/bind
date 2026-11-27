@@ -50,7 +50,12 @@ fn numeric_cell(value :: JsonValue) -> Option<Float>!String do
 end
 
 fn display_health(rows :: List<JsonValue>) -> (DashboardDataHealth, Int)!String do
-  let measured = for row in rows do
+  let current = List.filter(rows,
+    fn row -> case (member(row, "is_other"), member(row, "period")) do
+      (JsonBool(_), JsonNumber("1")) -> false
+      _ -> true
+    end end)
+  let measured = for row in current do
     let fields = case row do
       JsonObject(fields) -> fields
       _ -> return Err("unexpected dashboard row shape")
@@ -60,7 +65,7 @@ fn display_health(rows :: List<JsonValue>) -> (DashboardDataHealth, Int)!String 
       return Err("dashboard row has no measure columns")
     end
     let group_fields = List.filter(fields,
-      fn((name, _)) -> Regex.is_match(~r/\Ag[0-9]+\z/, name) end)
+      fn((name, _)) -> name == "is_other" || Regex.is_match(~r/\A[gd][0-9]+\z/, name) end)
     let group = encode_json_value(JsonObject(group_fields))?
     let values = for (_, cell) in cells do
       numeric_cell(cell)?

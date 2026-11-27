@@ -19,7 +19,7 @@ from urllib.parse import parse_qsl, urlsplit
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parents[1] / "dashboard_query/tests"))
-from verify import PRICE, order_query, prepare_registry, seed_events
+from verify import EVENT, PLAN, PRICE, order_query, prepare_registry, seed_events
 from verify_logs import (
     CLIENT_HEADER, FOREIGN, ORIGIN, PROJECT, RESTRICTED, ROOT, TEMPLATE, USER_ID, VISIBLE_ORG,
     api_process, append_deletion, call, clickhouse, cors, database, login, mock_email, open_port,
@@ -311,6 +311,41 @@ def verify_reverts(port, cookie, csrf, sql, current, observed, ready, release):
     print("PASS revert audit and agent signal, stale-head and journal races, and audit rollback")
 
 
+def verify_breakdown_save(port, cookie, csrf, sql, current):
+    candidate = fixture(current)
+    base = ROOT / "lib/query/schema/fixtures/valid"
+    items = []
+    time = {"from": (current - timedelta(hours=1)).isoformat(),
+            "until": (current + timedelta(hours=1)).isoformat()}
+    for primitive, groups, limit, other in (("bar", [PLAN], 1, True),
+                                            ("heatmap", ["env", "severity"], 50, False)):
+        item = json.loads((base / f"item-{primitive}.json").read_text())
+        item["ownership"]["origin"] = "user"
+        item["query"] = {
+            "kind": "breakdown", "source": {"event": EVENT}, "group_by": groups, "time": time,
+            "limit": limit, "other_bucket": other,
+            "measures": [{"name": "revenue", "agg": "sum", "field": PRICE}],
+        }
+        if primitive == "bar":
+            item["config"]["limit"] = limit
+        else:
+            item["config"]["x"], item["config"]["y"] = groups
+        items.append(item)
+    candidate["items"] = items
+    candidate["pages"][0]["sections"][0]["items"] = [item["id"] for item in items]
+    path = f"/v1/projects/{PROJECT}/dashboard"
+    body = {"expected_revision": "6", "snapshot": candidate}
+    response = status(call(port, "POST", path, body, cookie=cookie, csrf=csrf), 200)[1]
+    assert response == {"revision": "7"}
+    saved = json.loads(sql("-c", f"SELECT snapshot FROM dashboard_revisions WHERE project_id = {PROJECT} AND revision = 7"))
+    bar, heatmap = [item["validation"]["queries"][0]["sample_rows"] for item in saved["items"]]
+    assert [(row["d0"], row["is_other"], int(row["m0"])) for row in bar] == [
+        ("growth", False, 42), (None, True, 15),
+    ], bar
+    assert [(row["d0"], row["d1"], int(row["m0"])) for row in heatmap] == [("production", 17, 57)], heatmap
+    print("PASS saved bar and heatmap with live scoped breakdown evidence")
+
+
 def main():
     with TemporaryDirectory(prefix="bind-dashboard-save-api-") as temp:
         work = Path(temp)
@@ -347,6 +382,7 @@ def main():
                     verify(port, cookie, csrf, sql, current, observed, ready, release)
                     cookie, csrf = login(port, mail)
                     verify_reverts(port, cookie, csrf, sql, current, observed, ready, release)
+                    verify_breakdown_save(port, cookie, csrf, sql, current)
 
 
 if __name__ == "__main__":

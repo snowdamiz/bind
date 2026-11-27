@@ -13,7 +13,7 @@ in one section of one page.
 A successful save returns `200` with `{"revision":"1"}` for the first revision.
 A stale head or a change in the registry or deletion journal during validation
 returns `409`. The route uses the configured dashboard ClickHouse readers for
-scalar and Series queries. Other query kinds return a validation error.
+scalar, Series, and breakdown queries. Other query kinds return a validation error.
 
 `DashboardSave.validate_dashboard_save` runs before the publication transaction
 and adds the execution evidence to each ItemSpec. The route then rechecks the
