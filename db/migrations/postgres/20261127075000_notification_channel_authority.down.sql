@@ -1,0 +1,14 @@
+DROP FUNCTION public.notification_channel_lookup(bigint, text, text);
+DROP FUNCTION public.notification_channel_select(bigint, text, jsonb);
+DROP FUNCTION public.notification_channel_set_defaults(bigint, text, jsonb);
+DROP FUNCTION public.notification_channel_set_enabled(bigint, text, boolean);
+DROP FUNCTION public.notification_channel_create(bigint, text, text, text);
+DROP FUNCTION public.notification_channel_list(bigint);
+DROP FUNCTION public.notification_channel_audit(bigint, text, text, jsonb);
+DROP FUNCTION public.notification_channel_owner_routes(bigint);
+DROP FUNCTION public.notification_channel_routes(bigint, text[]);
+DROP FUNCTION public.notification_channel_member_email(bigint, uuid, text);
+DROP FUNCTION public.notification_channel_actor_denial(bigint, boolean);
+DROP TABLE public.alert_channel_defaults;
+DROP TABLE public.alert_channels;
+DROP FUNCTION public.notification_email_valid(text);

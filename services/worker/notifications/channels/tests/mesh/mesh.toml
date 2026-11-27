@@ -1,0 +1,7 @@
+[package]
+name = "bind-notification-channels-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-notification-channels = { path = "../.." }
+bind-notification-outbox = { path = "../../../outbox" }
