@@ -1,3 +1,4 @@
+from ChatFixture import fixture_chat
 from Guard import GuardBlock, GuardPolicy, GuardValue, PiiClass, ContextLimit, model_host
 from LlmClient import LlmRoute, LlmTier, PreparationError, PromptRole, production_endpoint
 from LlmMetering import LlmAttemptKey, LlmDenial
@@ -111,8 +112,13 @@ fn error_name(error :: TransportError) -> String do
 end
 
 fn run(mode :: String, run_id :: String, corpus :: String) -> String!String do
-  let request = input(mode, corpus)?
   let pool = Pool.open(Env.get("BIND_LLM_TEST_DATABASE_URL", ""), 1, 1, 10_000)?
+  if String.starts_with(mode, "chat-") do
+    let result = fixture_chat(pool, route(mode), policy(mode), mode, run_id)
+    Pool.close(pool)
+    return result
+  end
+  let request = input(mode, corpus)?
   let budget = CallBudget {
     key: LlmAttemptKey { project_id: 1, run_id: run_id, turn: 0 },
     purpose: "structure.enrich",

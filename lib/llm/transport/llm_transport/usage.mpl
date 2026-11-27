@@ -144,14 +144,15 @@ fn with_usage(result :: LlmFinalCall, response :: HttpResponse, model :: String)
   })
 end
 
-pub fn response_call(response :: HttpResponse,
+pub fn response_call_with_finish(response :: HttpResponse,
   model :: String,
   failure :: Option<ReplyFailure>,
-  latency :: Int) -> LlmFinalCall do
+  latency :: Int,
+  completed_finish :: String) -> LlmFinalCall do
   let unknown = %{empty_call(CallProviderError, latency) | http_status: Some(response.status)}
   let (status, reason) = case failure do
-    None -> (CallOk, "stop")
-    Some(InvalidContent) -> (CallInvalidJson, "stop")
+    None -> (CallOk, completed_finish)
+    Some(InvalidContent) -> (CallInvalidJson, completed_finish)
     Some(Truncated) -> (CallLength, "length")
     Some(HttpStatus(code)) -> return %{unknown | http_status: Some(code)}
     Some(ProviderInterrupted) -> return %{unknown | finish_reason: Some("error")}
@@ -163,4 +164,11 @@ pub fn response_call(response :: HttpResponse,
     Ok(usage) -> usage
     Err(_) -> observed
   end
+end
+
+pub fn response_call(response :: HttpResponse,
+  model :: String,
+  failure :: Option<ReplyFailure>,
+  latency :: Int) -> LlmFinalCall do
+  response_call_with_finish(response, model, failure, latency, "stop")
 end

@@ -106,19 +106,19 @@ fn closed_object_schema(schema :: Json) -> Bool do
   end
 end
 
+pub fn valid_llm_session_id(session_id :: String) -> Bool do
+  Regex.is_match(~r/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/, session_id)
+end
+
 fn valid_input(input :: CompletionInput) -> Bool do
-  let session = ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/
   let name = ~r/\A[A-Za-z0-9_-]{1,64}\z/
   List.length(input.messages) > 0
-    && Regex.is_match(session, input.session_id)
+    && valid_llm_session_id(input.session_id)
     && Regex.is_match(name, input.schema_name)
     && closed_object_schema(input.schema)
 end
 
-## Build the wire envelope. Only the transport may send a Stage 4 seal.
-pub fn encode_request(route :: LlmRoute,
-  input :: CompletionInput,
-  processing_enabled :: Bool) -> String!PreparationError do
+pub fn validate_llm_route(route :: LlmRoute, processing_enabled :: Bool) -> Unit!PreparationError do
   if !processing_enabled do
     return Err(ProcessingDisabled)
   end
@@ -128,6 +128,24 @@ pub fn encode_request(route :: LlmRoute,
   if !valid_model(route) || !valid_endpoints(route.endpoints) do
     return Err(InvalidRoute)
   end
+  Ok(())
+end
+
+pub fn llm_provider_parameters(route :: LlmRoute) -> Json do
+  json {
+    only: route.endpoints,
+    zdr: true,
+    data_collection: "deny",
+    require_parameters: true,
+    allow_fallbacks: false
+  }
+end
+
+## Build the wire envelope. Only the transport may send a Stage 4 seal.
+pub fn encode_request(route :: LlmRoute,
+  input :: CompletionInput,
+  processing_enabled :: Bool) -> String!PreparationError do
+  validate_llm_route(route, processing_enabled)?
   if !valid_input(input) do
     return Err(InvalidInput)
   end
@@ -139,13 +157,7 @@ pub fn encode_request(route :: LlmRoute,
   let body = Json.encode(json {
     model: route.model,
     messages: List.map(input.messages, encode_message),
-    provider: json {
-      only: route.endpoints,
-      zdr: true,
-      data_collection: "deny",
-      require_parameters: true,
-      allow_fallbacks: false
-    },
+    provider: llm_provider_parameters(route),
     response_format: format,
     session_id: input.session_id,
     max_tokens: 4_000,

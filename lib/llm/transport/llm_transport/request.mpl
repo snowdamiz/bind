@@ -1,14 +1,14 @@
 from Guard import GuardBlock, GuardPolicy, GuardValue, GuardedInput, guard_request, request_body
 from RecordJson import JsonValue, encode_json_value, parse_json_value
 
-fn guard_value(value :: JsonValue) -> GuardValue do
+pub fn guard_value_from_json(value :: JsonValue) -> GuardValue do
   case value do
     JsonNull -> NullValue
     JsonBool(flag) -> BoolValue(flag)
     JsonNumber(number) -> NumberValue(number)
     JsonString(text) -> TextValue(text)
-    JsonArray(values) -> ArrayValue(List.map(values, guard_value))
-    JsonObject(fields) -> ObjectValue(List.map(fields, fn((key, item)) -> (key, guard_value(item)) end))
+    JsonArray(values) -> ArrayValue(List.map(values, guard_value_from_json))
+    JsonObject(fields) -> ObjectValue(List.map(fields, fn((key, item)) -> (key, guard_value_from_json(item)) end))
   end
 end
 
@@ -50,7 +50,7 @@ pub fn seal_completion(policy :: GuardPolicy,
       ObjectValue([("role", TextValue(role)), ("content", content)])
     end)
   let fields = [("messages", ArrayValue(messages))]
-    ++ List.map(parameters, fn((key, value)) -> (key, guard_value(value)) end)
+    ++ List.map(parameters, fn((key, value)) -> (key, guard_value_from_json(value)) end)
   let sealed = guard_request(policy, ObjectValue(fields))?
   let (checked_parameters, checked_roles) = split_document(request_body(sealed))?
   let expected = Result.map_err(encode_json_value(JsonObject(parameters)), fn _ -> InvalidRequest end)?
