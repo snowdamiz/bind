@@ -232,6 +232,10 @@ fn set_catalog_scope(conn :: borrow PgConn, org_id :: String, project :: String)
   let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY", [])?
   let _ = Pg.query(conn,
     "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)", [org_id, project])?
+  Ok(())
+end
+
+fn check_catalog_scope(conn :: borrow PgConn, project :: String) -> Unit!String do
   let scope = Pg.query(conn, """
     SELECT 1 WHERE public.event_visibility_project() = $1::bigint
       AND row_security_active('public.registry_project_snapshots'::regclass)
@@ -242,10 +246,21 @@ fn set_catalog_scope(conn :: borrow PgConn, org_id :: String, project :: String)
   Ok(())
 end
 
-fn read_scoped(conn :: borrow PgConn, org_id :: String, project_id :: Int,
+## Read within the caller's scoped, repeatable-read transaction.
+pub fn read_scoped_query_catalog(conn :: borrow PgConn, project_id :: Int,
   refs :: CatalogRequest) -> QueryCatalog!String do
+  if project_id < 1 || project_id > 4294967295 do
+    return Err("authenticated project must be a positive UInt32")
+  end
+  check_ids(refs.events, "evt", 64)?
+  check_ids(refs.templates, "tpl", 64)?
+  check_ids(refs.fields, "fld", 32)?
+  check_ids(refs.entities, "ent", 32)?
+  if List.length(refs.events) == 0 && (List.length(refs.fields) != 0 || List.length(refs.entities) != 0) do
+    return Err("registry fields and entities require a selected event source")
+  end
   let project = "#{project_id}"
-  set_catalog_scope(conn, org_id, project)?
+  check_catalog_scope(conn, project)?
   let events = read_events(conn, project, refs.events)?
   let event_ids = for id in refs.events do
     lookup(events, id)?
@@ -297,8 +312,7 @@ fn entity_in_slot(conn :: borrow PgConn,
 end
 
 ## Resolve one entity across the participating events, including its approved parser eras.
-pub fn read_shared_query_entity(pool :: PoolHandle,
-  org_id :: String,
+pub fn read_scoped_shared_query_entity(conn :: borrow PgConn,
   project_id :: Int,
   events :: List<String>,
   requested :: QueryEntityRef) -> CatalogEntity!String do
@@ -307,27 +321,32 @@ pub fn read_shared_query_entity(pool :: PoolHandle,
   end
   check_ids(events, "evt", 32)?
   let project = "#{project_id}"
+  check_catalog_scope(conn, project)?
+  let (id, expected) = case requested do
+    QueryEntityRef.Actor -> (entity_in_slot(conn, project, events, "actor")?, Some(EntityColumn.ActorColumn))
+    QueryEntityRef.Account -> (entity_in_slot(conn, project, events, "account")?, Some(EntityColumn.AccountColumn))
+    QueryEntityRef.Registry(id) -> (id, None)
+  end
+  check_entities(conn, project, [id])?
+  let binding = resolve_entity(id, events, storage_eras(conn, project, encoded(events))?)?
+  case expected do
+    Some(column) when column != binding.column ->
+      Err("registry entity does not use the requested column in the approved parser eras")
+    _ -> Ok(binding)
+  end
+end
+
+pub fn read_shared_query_entity(pool :: PoolHandle, org_id :: String, project_id :: Int,
+  events :: List<String>, requested :: QueryEntityRef) -> CatalogEntity!String do
   Repo.transaction(pool, fn(conn :: borrow PgConn) do
-    set_catalog_scope(conn, org_id, project)?
-    let (id, expected) = case requested do
-      QueryEntityRef.Actor -> (entity_in_slot(conn, project, events, "actor")?, Some(EntityColumn.ActorColumn))
-      QueryEntityRef.Account -> (entity_in_slot(conn, project, events, "account")?, Some(EntityColumn.AccountColumn))
-      QueryEntityRef.Registry(id) -> (id, None)
-    end
-    check_entities(conn, project, [id])?
-    let binding = resolve_entity(id, events, storage_eras(conn, project, encoded(events))?)?
-    case expected do
-      Some(column) when column != binding.column ->
-        Err("registry entity does not use the requested column in the approved parser eras")
-      _ -> Ok(binding)
-    end
+    set_catalog_scope(conn, org_id, "#{project_id}")?
+    read_scoped_shared_query_entity(conn, project_id, events, requested)
   end)
 end
 
 ## A registry entity can occupy different columns across events. Each event
 ## must have a single unambiguous column across its approved parser eras.
-pub fn read_registered_query_entity(pool :: PoolHandle,
-  org_id :: String,
+pub fn read_scoped_registered_query_entity(conn :: borrow PgConn,
   project_id :: Int,
   events :: List<String>,
   id :: String) -> List<CatalogEntityEvent>!String do
@@ -337,37 +356,34 @@ pub fn read_registered_query_entity(pool :: PoolHandle,
   check_ids(events, "evt", 64)?
   check_ids([id], "ent", 1)?
   let project = "#{project_id}"
-  Repo.transaction(pool,
-    fn(conn :: borrow PgConn) do
-      set_catalog_scope(conn, org_id, project)?
-      check_entities(conn, project, [id])?
-      let storage_ids = read_events(conn, project, events)?
-      let eras = storage_eras(conn, project, encoded(events))?
-      let bindings = for event in events do
-        let event_id = lookup(storage_ids, event)?
-        let selected = List.filter(eras, fn era -> era.event == event end)
-        let binding = resolve_entity(id, [event], selected)?
-        CatalogEntityEvent { event_id: event_id, column: binding.column }
-      end
-      Ok(bindings)
-    end)
+  check_catalog_scope(conn, project)?
+  check_entities(conn, project, [id])?
+  let storage_ids = read_events(conn, project, events)?
+  let eras = storage_eras(conn, project, encoded(events))?
+  let bindings = for event in events do
+    let event_id = lookup(storage_ids, event)?
+    let selected = List.filter(eras, fn era -> era.event == event end)
+    let binding = resolve_entity(id, [event], selected)?
+    CatalogEntityEvent { event_id: event_id, column: binding.column }
+  end
+  Ok(bindings)
 end
 
-## Pass the organization and project from authorization. Resolve current
-## references before saving a query and again when executing a saved query.
+pub fn read_registered_query_entity(pool :: PoolHandle, org_id :: String, project_id :: Int,
+  events :: List<String>, id :: String) -> List<CatalogEntityEvent>!String do
+  Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    set_catalog_scope(conn, org_id, "#{project_id}")?
+    read_scoped_registered_query_entity(conn, project_id, events, id)
+  end)
+end
+
+## Pass the organization and project from authorization.
 pub fn read_query_catalog(pool :: PoolHandle, org_id :: String, project_id :: Int,
   refs :: CatalogRequest) -> QueryCatalog!String do
-  if project_id < 1 || project_id > 4294967295 do
-    return Err("authenticated project must be a positive UInt32")
-  end
-  check_ids(refs.events, "evt", 64)?
-  check_ids(refs.templates, "tpl", 64)?
-  check_ids(refs.fields, "fld", 32)?
-  check_ids(refs.entities, "ent", 32)?
-  if List.length(refs.events) == 0 && (List.length(refs.fields) != 0 || List.length(refs.entities) != 0) do
-    return Err("registry fields and entities require a selected event source")
-  end
-  Repo.transaction(pool, fn(conn :: borrow PgConn) -> read_scoped(conn, org_id, project_id, refs) end)
+  Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    set_catalog_scope(conn, org_id, "#{project_id}")?
+    read_scoped_query_catalog(conn, project_id, refs)
+  end)
 end
 
 ## Adapt fields in request order to the relation compiler's f0, f1, ... inputs.

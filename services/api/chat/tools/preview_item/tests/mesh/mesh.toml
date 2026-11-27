@@ -1,0 +1,6 @@
+[package]
+name = "bind-chat-preview-item-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-preview-item = { path = "../.." }

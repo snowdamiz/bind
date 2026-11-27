@@ -1,5 +1,5 @@
 from Catalog.QueryCatalog import CatalogRequest
-from DashboardQueryCompile import DashboardQueryError, prepare_dashboard_query
+from DashboardQueryCompile import DashboardQueryError, prepare_scoped_dashboard_query
 from DashboardReferences import DashboardRegistry, dashboard_member
 from DashboardRegistrySource import read_dashboard_registry
 from DashboardValidation import (
@@ -17,34 +17,37 @@ from Kinds.Logs.ScopedLogs import ScopedLogOrder, compile_logs, decode_scoped_lo
 from Logs import LogsPage, LogsQuery
 from LogsInput import decode_saved_logs_query
 from Kinds.Logs.Wire import log_row_json
-from QueryExecution import QueryExecutor, QueryScope, ScopedQuery, execute, execute_before
+from QueryExecution import QueryExecutor, QueryResult, QueryScope, ScopedQuery, execute, execute_before, execute_chat_before
 from QueryRelation import QueryWindow, ScopedRelation
 from QueryTime import QueryTime
 from RecordJson import JsonValue, encode_json_value, parse_json_value
 
-## A saved query can use the dashboard's relative bucket alignment. Candidate
-## evidence must use the exact run cutoff for every presentation and batch.
-pub fn compile_live_query(pool :: PoolHandle,
-  org :: String,
+fn compile_live_logs(journal :: EventDeletionJournal, value :: JsonValue,
+  now_ns :: Int, fixed_cutoff :: Bool) -> (DashboardCompiledQuery, List<String>)!String do
+  let query :: LogsQuery = decode_saved_logs_query(encode_json_value(value)?, now_ns)?
+  if fixed_cutoff && query.until_ns > now_ns do
+    return Err("query window extends past the run cutoff")
+  end
+  let plan = compile_logs(journal.project_id, journal, query, ScopedLogOrder.History)?
+  Ok((DashboardCompiledQuery {
+    project_id: plan.project_id,
+    sql: plan.sql,
+    parameters: plan.parameters,
+    oldest_event_read_ns: Some(query.from_ns),
+    result_shape: DashboardResultShape.LogPage(query.limit)
+  }, []))
+end
+
+## Fixed-cutoff evidence uses the caller's authorized read snapshot.
+pub fn compile_scoped_live_query(conn :: borrow PgConn,
   journal :: EventDeletionJournal,
   value :: JsonValue,
   now_ns :: Int,
   fixed_cutoff :: Bool) -> (DashboardCompiledQuery, List<String>)!String do
-  let body = encode_json_value(value)?
   if dashboard_member(value, "kind") == JsonString("logs") do
-    let query :: LogsQuery = decode_saved_logs_query(body, now_ns)?
-    if fixed_cutoff && query.until_ns > now_ns do
-      return Err("query window extends past the run cutoff")
-    end
-    let plan = compile_logs(journal.project_id, journal, query, ScopedLogOrder.History)?
-    return Ok((DashboardCompiledQuery {
-      project_id: plan.project_id,
-      sql: plan.sql,
-      parameters: plan.parameters,
-      oldest_event_read_ns: Some(query.from_ns),
-      result_shape: DashboardResultShape.LogPage(query.limit)
-    }, []))
+    return compile_live_logs(journal, value, now_ns, fixed_cutoff)
   end
+  let body = encode_json_value(value)?
   let decoded = decode_aggregate_ir(body, now_ns)?
   let timing :: QueryTime = decoded.timing
   let window :: QueryWindow = timing.window
@@ -52,7 +55,7 @@ pub fn compile_live_query(pool :: PoolHandle,
     return Err("query window extends past the run cutoff")
   end
   let ir = if fixed_cutoff do %{decoded | relative: false} else decoded end
-  case prepare_dashboard_query(pool, org, journal, ir, now_ns / 1_000_000) do
+  case prepare_scoped_dashboard_query(conn, journal, ir, now_ns / 1_000_000) do
     Ok(plan) ->
       let query = plan.query
       let catalog :: CatalogRequest = ir.catalog_request
@@ -75,6 +78,23 @@ pub fn compile_live_query(pool :: PoolHandle,
     Err(DashboardQueryError.InvalidQuery(reason)) -> Err(reason)
     Err(DashboardQueryError.QueryUnavailable) -> Err("dashboard_save_catalog_unavailable")
   end
+end
+
+pub fn compile_live_query(pool :: PoolHandle,
+  org :: String,
+  journal :: EventDeletionJournal,
+  value :: JsonValue,
+  now_ns :: Int,
+  fixed_cutoff :: Bool) -> (DashboardCompiledQuery, List<String>)!String do
+  if dashboard_member(value, "kind") == JsonString("logs") do
+    return compile_live_logs(journal, value, now_ns, fixed_cutoff)
+  end
+  Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY", [])?
+    let _ = Pg.query(conn, "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)",
+      [org, "#{journal.project_id}"])?
+    compile_scoped_live_query(conn, journal, value, now_ns, fixed_cutoff)
+  end)
 end
 
 fn numeric_cell(value :: JsonValue) -> Option<Float>!String do
@@ -190,22 +210,38 @@ fn stored_preview(row :: JsonValue, zero :: String) -> JsonValue do
   end
 end
 
-pub fn execute_live_query(executor :: QueryExecutor,
-  scope :: QueryScope,
-  plan :: DashboardCompiledQuery,
-  limits :: DashboardQueryLimits,
-  deadline_ns :: Option<Int>) -> DashboardExecution!String do
+fn scoped_live_query(plan :: DashboardCompiledQuery) -> ScopedQuery!String do
   let oldest = Option.ok_or(plan.oldest_event_read_ns, "dashboard scan bounds are unavailable")?
   let statement = ScopedRelation {
     project_id: plan.project_id,
     sql: plan.sql,
     parameters: plan.parameters
   }
-  let query = ScopedQuery { statement: statement, from_ns: oldest, bucket: None }
+  Ok(ScopedQuery { statement: statement, from_ns: oldest, bucket: None })
+end
+
+pub fn execute_live_query(executor :: QueryExecutor,
+  scope :: QueryScope,
+  plan :: DashboardCompiledQuery,
+  limits :: DashboardQueryLimits,
+  deadline_ns :: Option<Int>) -> DashboardExecution!String do
+  let query = scoped_live_query(plan)?
   let result = case deadline_ns do
     Some(deadline) -> execute_before(executor, scope, query, deadline)?
     None -> execute(executor, scope, query)?
   end
+  decode_live_result(plan, limits, result)
+end
+
+pub fn execute_live_chat_query(executor :: QueryExecutor, scope :: QueryScope,
+  plan :: DashboardCompiledQuery, limits :: DashboardQueryLimits, deadline_ns :: Int) -> DashboardExecution!String do
+  let query = scoped_live_query(plan)?
+  let result = execute_chat_before(executor, scope, query, deadline_ns)?
+  decode_live_result(plan, limits, result)
+end
+
+fn decode_live_result(plan :: DashboardCompiledQuery, limits :: DashboardQueryLimits,
+  result :: QueryResult) -> DashboardExecution!String do
   let data = parse_json_value(result.body)?
   let rows = case plan.result_shape do
     DashboardResultShape.LogPage(limit) ->

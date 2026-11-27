@@ -2,15 +2,9 @@ from Catalog.StorageHistory import field_type
 from DashboardReferences import DashboardEvent, DashboardField, DashboardRegistry
 from QueryRelation import ReadFieldType
 
-fn read_registry(conn :: borrow PgConn,
-  org_id :: String,
-  project :: Int) -> DashboardRegistry!String do
+## Read the reference inventory in the caller's scoped transaction.
+pub fn read_scoped_dashboard_registry(conn :: borrow PgConn, project :: Int) -> DashboardRegistry!String do
   let id = "#{project}"
-  let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY", [])?
-  let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
-  let _ = Pg.query(conn,
-    "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)",
-    [org_id, id])?
   let scopes = Pg.query(conn, "SELECT public.event_visibility_project()::text AS project_id", [])?
   let allowed = case scopes do
     [row] -> Map.get(row, "project_id") == id
@@ -78,5 +72,12 @@ pub fn read_dashboard_registry(pool :: PoolHandle,
   if project < 1 || project > 4_294_967_295 do
     return Err("registry requires a positive UInt32 project")
   end
-  Repo.transaction(pool, fn(conn :: borrow PgConn) -> read_registry(conn, org_id, project) end)
+  Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY", [])?
+    let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
+    let _ = Pg.query(conn,
+      "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)",
+      [org_id, "#{project}"])?
+    read_scoped_dashboard_registry(conn, project)
+  end)
 end

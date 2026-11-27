@@ -1,12 +1,12 @@
 from Catalog.QueryCatalog import (
   QueryEntityRef,
-  read_query_catalog,
-  read_registered_query_entity,
-  read_shared_query_entity,
+  read_scoped_query_catalog,
+  read_scoped_registered_query_entity,
+  read_scoped_shared_query_entity,
   relation_fields
 )
 from Catalog.StorageHistory import EntityColumn
-from EventVisibility import EventDeletionJournal, read_event_visibility
+from EventVisibility import EventDeletionJournal, read_scoped_event_visibility
 from Ir.AggregateIr import (
   AggregateIr,
   AggregateKind,
@@ -218,8 +218,7 @@ fn prepare_rows(ir :: AggregateIr,
   })
 end
 
-fn prepare_retention(pool :: PoolHandle,
-  org :: String,
+fn prepare_retention(conn :: borrow PgConn,
   ir :: AggregateIr,
   selection :: RetentionSelection,
   source :: RelationSource,
@@ -237,7 +236,7 @@ fn prepare_retention(pool :: PoolHandle,
     Some(refs) -> RetentionReturn.SelectedEvents(List.map(refs, fn ref -> Map.get(storage_ids, ref) end))
   end
   let participating = Set.to_list(Set.from_list([selection.cohort_event] ++ Option.unwrap_or(selection.return_events, events)))
-  let binding = Result.map_err(read_shared_query_entity(pool, org, journal.project_id, participating, selection.identity),
+  let binding = Result.map_err(read_scoped_shared_query_entity(conn, journal.project_id, participating, selection.identity),
     catalog_error)?
   let bucket = unavailable(query_bucket(now_ms, 30_000))?
   let time :: QueryTime = ir.timing
@@ -264,8 +263,7 @@ fn prepare_retention(pool :: PoolHandle,
   })
 end
 
-fn prepare_funnel(pool :: PoolHandle,
-  org :: String,
+fn prepare_funnel(conn :: borrow PgConn,
   ir :: AggregateIr,
   selection :: FunnelSelection,
   source :: RelationSource,
@@ -278,7 +276,7 @@ fn prepare_funnel(pool :: PoolHandle,
   end
   let storage_ids = Map.from_list(List.zip(ir.catalog_request.events, ids))
   let participating = Set.to_list(Set.from_list(List.map(selection.steps, fn step -> step.event end)))
-  let binding = Result.map_err(read_shared_query_entity(pool, org, journal.project_id, participating, selection.identity),
+  let binding = Result.map_err(read_scoped_shared_query_entity(conn, journal.project_id, participating, selection.identity),
     catalog_error)?
   let column = case binding.column do
     EntityColumn.ActorColumn -> FunnelEntityColumn.Actor
@@ -312,8 +310,7 @@ fn prepare_funnel(pool :: PoolHandle,
   })
 end
 
-fn prepare_entities(pool :: PoolHandle,
-  org :: String,
+fn prepare_entities(conn :: borrow PgConn,
   ir :: AggregateIr,
   ranking :: EntityRanking,
   source :: RelationSource,
@@ -324,7 +321,7 @@ fn prepare_entities(pool :: PoolHandle,
   let project = journal.project_id
   let entity = case ranking.identity do
     QueryEntityRef.Registry(id) ->
-      let registered = Result.map_err(read_registered_query_entity(pool, org, project, events, id),
+      let registered = Result.map_err(read_scoped_registered_query_entity(conn, project, events, id),
         catalog_error)?
       let bindings = for binding in registered do
         let slot = case binding.column do
@@ -335,8 +332,7 @@ fn prepare_entities(pool :: PoolHandle,
       end
       EntitiesTarget.Registry(ResolvedEntity { entity_id: id, bindings: bindings })
     _ ->
-      let binding = Result.map_err(read_shared_query_entity(pool,
-          org,
+      let binding = Result.map_err(read_scoped_shared_query_entity(conn,
           project,
           events,
           ranking.identity),
@@ -376,26 +372,19 @@ fn prepare_entities(pool :: PoolHandle,
   })
 end
 
-fn timeline_event_refs(pool :: PoolHandle,
-  org :: String,
+fn timeline_event_refs(conn :: borrow PgConn,
   project :: Int,
   entity :: String) -> List<String>!String do
-  Repo.transaction(pool, fn(conn :: borrow PgConn) do
-    let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
-    let _ = Pg.query(conn, "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)",
-      [org, "#{project}"])?
-    let rows = Pg.query(conn,
-      """
-      SELECT DISTINCT event_type_id FROM public.registry_fields
-      WHERE project_id = $1::bigint AND entity_id = $2 AND retired_at IS NULL
-      ORDER BY event_type_id LIMIT 65
-      """, ["#{project}", entity])?
-    Ok(List.map(rows, fn row -> Map.get(row, "event_type_id") end))
-  end)
+  let rows = Pg.query(conn,
+    """
+    SELECT DISTINCT event_type_id FROM public.registry_fields
+    WHERE project_id = $1::bigint AND entity_id = $2 AND retired_at IS NULL
+    ORDER BY event_type_id LIMIT 65
+    """, ["#{project}", entity])?
+  Ok(List.map(rows, fn row -> Map.get(row, "event_type_id") end))
 end
 
-fn prepare_timeline(pool :: PoolHandle,
-  org :: String,
+fn prepare_timeline(conn :: borrow PgConn,
   ir :: AggregateIr,
   timeline :: TimelineSelection,
   journal :: EventDeletionJournal,
@@ -405,7 +394,7 @@ fn prepare_timeline(pool :: PoolHandle,
   let scoped = case timeline.identity do
     QueryEntityRef.Registry(entity) ->
       let events = if List.length(refs.events) == 0 do
-        unavailable(timeline_event_refs(pool, org, project, entity))?
+        unavailable(timeline_event_refs(conn, project, entity))?
       else
         refs.events
       end
@@ -415,13 +404,12 @@ fn prepare_timeline(pool :: PoolHandle,
       %{refs | events: events}
     _ -> refs
   end
-  let catalog = Result.map_err(read_query_catalog(pool, org, project, scoped), catalog_error)?
+  let catalog = Result.map_err(read_scoped_query_catalog(conn, project, scoped), catalog_error)?
   let entity = case timeline.identity do
     QueryEntityRef.Actor -> TimelinePageIdentity.Builtin(TimelineEntity.Actor(timeline.value))
     QueryEntityRef.Account -> TimelinePageIdentity.Builtin(TimelineEntity.Account(timeline.value))
     QueryEntityRef.Registry(id) ->
-      let bindings = Result.map_err(read_registered_query_entity(pool,
-          org,
+      let bindings = Result.map_err(read_scoped_registered_query_entity(conn,
           project,
           scoped.events,
           id),
@@ -434,7 +422,7 @@ fn prepare_timeline(pool :: PoolHandle,
   let time :: QueryTime = ir.timing
   let bucket = unavailable(query_bucket(now_ms, 30_000))?
   let window = invalid(align_window(time.window, bucket, ir.relative, now_ms))?
-  let visibility = unavailable(read_event_visibility(pool, org, project))?
+  let visibility = unavailable(read_scoped_event_visibility(conn, project, true))?
   let fields = invalid(relation_fields(catalog))?
   let source = if List.length(catalog.event_ids) == 0 do
     invalid(compile_project_events_relation(project, window, visibility, journal))?
@@ -452,24 +440,24 @@ fn prepare_timeline(pool :: PoolHandle,
   })
 end
 
-pub fn prepare_dashboard_query(
-  pool :: PoolHandle,
-  org_id :: String,
+## Compile against the caller's authorized registry and visibility snapshot.
+pub fn prepare_scoped_dashboard_query(
+  conn :: borrow PgConn,
   journal :: EventDeletionJournal,
   ir :: AggregateIr,
   now_ms :: Int) -> Result<PreparedQuery, DashboardQueryError> do
   case ir.kind do
-    AggregateKind.EntityTimeline(timeline) -> return prepare_timeline(pool, org_id, ir, timeline, journal, now_ms)
+    AggregateKind.EntityTimeline(timeline) -> return prepare_timeline(conn, ir, timeline, journal, now_ms)
     _ -> ()
   end
   let project_id = journal.project_id
-  let catalog = Result.map_err(read_query_catalog(pool, org_id, project_id, ir.catalog_request),
+  let catalog = Result.map_err(read_scoped_query_catalog(conn, project_id, ir.catalog_request),
     catalog_error)?
   let fields = invalid(relation_fields(catalog))?
   let source = if List.length(catalog.event_ids) == 0 do
     RelationSource.LogRows
   else
-    let visibility = unavailable(read_event_visibility(pool, org_id, project_id))?
+    let visibility = unavailable(read_scoped_event_visibility(conn, project_id, true))?
     RelationSource.EventRows(visibility, catalog.event_ids)
   end
   case ir.kind do
@@ -477,10 +465,9 @@ pub fn prepare_dashboard_query(
     AggregateKind.Scalar -> prepare_scalar(ir, source, journal, fields, now_ms)
     AggregateKind.Breakdown(options) -> prepare_breakdown(ir, options, source, journal, fields, now_ms)
     AggregateKind.Distribution(selection) -> prepare_distribution(ir, selection, source, journal, fields, now_ms)
-    AggregateKind.Retention(selection) -> prepare_retention(pool, org_id, ir, selection, source, journal, fields, now_ms)
-    AggregateKind.Funnel(selection) -> prepare_funnel(pool, org_id, ir, selection, source, journal, fields, now_ms)
-    AggregateKind.Entities(ranking) -> prepare_entities(pool,
-      org_id,
+    AggregateKind.Retention(selection) -> prepare_retention(conn, ir, selection, source, journal, fields, now_ms)
+    AggregateKind.Funnel(selection) -> prepare_funnel(conn, ir, selection, source, journal, fields, now_ms)
+    AggregateKind.Entities(ranking) -> prepare_entities(conn,
       ir,
       ranking,
       source,
@@ -496,4 +483,15 @@ pub fn prepare_dashboard_query(
       prepare_rows(ir, selection, scope, now_ms)
     AggregateKind.EntityTimeline(_) -> Err(DashboardQueryError.QueryUnavailable)
   end
+end
+
+pub fn prepare_dashboard_query(pool :: PoolHandle, org_id :: String,
+  journal :: EventDeletionJournal, ir :: AggregateIr, now_ms :: Int) -> Result<PreparedQuery, DashboardQueryError> do
+  let prepared = Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY", [])?
+    let _ = Pg.query(conn, "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)",
+      [org_id, "#{journal.project_id}"])?
+    Ok(prepare_scoped_dashboard_query(conn, journal, ir, now_ms))
+  end)
+  unavailable(prepared)?
 end
