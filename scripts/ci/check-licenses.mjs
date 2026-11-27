@@ -23,6 +23,7 @@
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -335,7 +336,7 @@ function walkFiles(rootDir, callback, symlinkCallback = null) {
     const entries = fs.readdirSync(currentDir, { withFileTypes: true });
     entries.sort((a, b) => asciiCompare(a.name, b.name));
     for (const entry of entries) {
-      if (EXCLUDED_DIRS.has(entry.name)) {
+      if (entry.name === '.git') {
         continue;
       }
       const fullPath = path.join(currentDir, entry.name);
@@ -344,7 +345,12 @@ function walkFiles(rootDir, callback, symlinkCallback = null) {
         if (symlinkCallback) {
           symlinkCallback(fullPath, relPath, entry.name);
         }
-      } else if (entry.isDirectory()) {
+        continue;
+      }
+      if (EXCLUDED_DIRS.has(entry.name)) {
+        continue;
+      }
+      if (entry.isDirectory()) {
         recurse(fullPath);
       } else if (entry.isFile()) {
         callback(fullPath, relPath);
@@ -370,7 +376,7 @@ function findNpmFilesInSymlinkedDir(rootReal, startRealDir) {
     const entries = fs.readdirSync(realDir, { withFileTypes: true });
     entries.sort((a, b) => asciiCompare(a.name, b.name));
     for (const entry of entries) {
-      if (EXCLUDED_DIRS.has(entry.name)) {
+      if (entry.name === '.git') {
         continue;
       }
       const entryPath = path.join(realDir, entry.name);
@@ -379,9 +385,7 @@ function findNpmFilesInSymlinkedDir(rootReal, startRealDir) {
         found.push(relPath);
         continue;
       }
-      if (entry.isDirectory()) {
-        recurse(entryPath, relPath);
-      } else if (entry.isSymbolicLink()) {
+      if (entry.isSymbolicLink()) {
         let nestedReal;
         try {
           nestedReal = fs.realpathSync(entryPath);
@@ -412,6 +416,13 @@ function findNpmFilesInSymlinkedDir(rootReal, startRealDir) {
         if (nestedIsDir) {
           recurse(nestedReal, relPath);
         }
+        continue;
+      }
+      if (EXCLUDED_DIRS.has(entry.name)) {
+        continue;
+      }
+      if (entry.isDirectory()) {
+        recurse(entryPath, relPath);
       }
     }
   }
@@ -479,8 +490,7 @@ function isPathWithinDir(parentDir, targetPath, { allowEqual = false } = {}) {
   if (path.isAbsolute(rel)) {
     return false;
   }
-  const firstSegment = rel.split(/[\\/]/)[0];
-  return firstSegment !== '..';
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`);
 }
 
 function isInsideDir(parentDir, targetPath) {
@@ -543,6 +553,256 @@ function extractWorkspacePatterns(rootManifest) {
     return rootManifest.workspaces.packages.filter((p) => typeof p === 'string' && p.trim().length > 0);
   }
   return [];
+}
+
+function normalizeWorkspacePatternSegs(rawPattern) {
+  const trimmed = rawPattern.trim();
+  if (!trimmed || trimmed.startsWith('!')) {
+    return null;
+  }
+  const normalized = normalizeRelPosix(trimmed);
+  if (!normalized) {
+    return null;
+  }
+  const segs = normalized.split('/').filter((seg) => seg.length > 0 && seg !== '.');
+  if (segs.length === 0) {
+    return null;
+  }
+  return {
+    segs,
+    explicitNodeModules: segs.includes('node_modules'),
+  };
+}
+
+// Conservative reachability predicate: returns true whenever a workspace glob pattern
+// might match dirSegs or any descendant of dirSegs (zero false negatives).
+function patternMayReach(patSegs, dirSegs) {
+  for (let i = 0; i < dirSegs.length; i += 1) {
+    if (i >= patSegs.length) {
+      return false;
+    }
+    const pat = patSegs[i];
+    if (pat.includes('**') || pat.includes('{') || pat.includes('}')) {
+      return true;
+    }
+    if (/[*?[\]()!+@]/.test(pat)) {
+      continue;
+    }
+    if (pat !== dirSegs[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Authoritative npm dependency spec classification (before spawning npm)
+// ---------------------------------------------------------------------------
+
+let cachedNpmPackageArg;
+function loadNpmPackageArg() {
+  if (cachedNpmPackageArg !== undefined) {
+    return cachedNpmPackageArg;
+  }
+
+  const candidateDirs = [];
+  const seenCandidates = new Set();
+  const addCandidate = (candidatePath) => {
+    const resolved = path.resolve(candidatePath);
+    if (!seenCandidates.has(resolved)) {
+      seenCandidates.add(resolved);
+      candidateDirs.push(resolved);
+    }
+  };
+
+  const addCandidatesFromExecutable = (exePath) => {
+    if (!exePath) {
+      return;
+    }
+    let realExe;
+    try {
+      realExe = fs.realpathSync(exePath);
+    } catch {
+      return;
+    }
+    const exeDir = path.dirname(realExe);
+    addCandidate(path.join(exeDir, '..', 'node_modules', 'npm-package-arg'));
+    addCandidate(path.join(exeDir, '..', 'lib', 'node_modules', 'npm', 'node_modules', 'npm-package-arg'));
+    addCandidate(path.join(exeDir, 'node_modules', 'npm', 'node_modules', 'npm-package-arg'));
+  };
+
+  if (process.env.NPM_BIN) {
+    addCandidatesFromExecutable(process.env.NPM_BIN);
+  }
+  const pathEnv = process.env.PATH || '';
+  for (const dir of pathEnv.split(path.delimiter)) {
+    if (!dir) {
+      continue;
+    }
+    const candidate = path.join(dir, process.platform === 'win32' ? 'npm.cmd' : 'npm');
+    if (fs.existsSync(candidate)) {
+      addCandidatesFromExecutable(candidate);
+    }
+  }
+  addCandidatesFromExecutable(process.execPath);
+
+  const req = createRequire(import.meta.url);
+  for (const candidate of candidateDirs) {
+    if (!fs.existsSync(candidate)) {
+      continue;
+    }
+    try {
+      const mod = req(candidate);
+      if (mod && typeof mod.resolve === 'function') {
+        cachedNpmPackageArg = mod;
+        return cachedNpmPackageArg;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  cachedNpmPackageArg = null;
+  return null;
+}
+
+function hasRootDepDeclaration(rootManifest, depName) {
+  if (!isPlainObject(rootManifest) || typeof depName !== 'string' || !depName) {
+    return false;
+  }
+  return NPM_DEP_SECTIONS.some(
+    (section) => isPlainObject(rootManifest[section]) && Object.hasOwn(rootManifest[section], depName)
+  );
+}
+
+// Strict positive proof of allowed sources used only if bundled npm-package-arg is absent on disk.
+function classifyNpmSpecFallback(depName, spec, baseDir) {
+  if (spec === '' || spec === '*') {
+    return { kind: 'registry', subType: 'range' };
+  }
+  if (/^https?:\/\//i.test(spec)) {
+    return { kind: 'remote', url: spec };
+  }
+  if (spec.startsWith('npm:')) {
+    const rest = spec.slice('npm:'.length);
+    const atIdx = rest.startsWith('@')
+      ? rest.indexOf('@', rest.indexOf('/') + 1)
+      : rest.indexOf('@');
+    const targetName = atIdx === -1 ? rest : rest.slice(0, atIdx);
+    const targetSpec = atIdx === -1 ? '' : rest.slice(atIdx + 1);
+    if (!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(targetName)) {
+      return { kind: 'unsafe', reason: `invalid npm alias target "${spec}"` };
+    }
+    const inner = classifyNpmSpecFallback(targetName, targetSpec, baseDir);
+    if (inner.kind === 'registry') {
+      return { kind: 'registry', subType: 'alias' };
+    }
+    return { kind: 'unsafe', reason: `disallowed npm alias spec "${spec}"` };
+  }
+  if (spec.startsWith('file:')) {
+    const rawPath = spec.slice('file:'.length);
+    if (
+      !rawPath ||
+      rawPath.startsWith('/') ||
+      rawPath.startsWith('~') ||
+      /^[a-zA-Z]:/.test(rawPath) ||
+      /^\/\//.test(rawPath)
+    ) {
+      return { kind: 'unsafe', reason: `non-relative local file spec "${spec}"` };
+    }
+    return {
+      kind: 'local',
+      subType: /\.(?:tgz|tar\.gz|tar)$/i.test(rawPath) ? 'file' : 'directory',
+      targetAbs: path.resolve(baseDir, rawPath),
+    };
+  }
+  if (
+    !/[\\/:]/.test(spec) &&
+    !spec.startsWith('.') &&
+    !spec.startsWith('~') &&
+    !/\.(?:tgz|tar\.gz|tar)$/i.test(spec) &&
+    /^[0-9a-zA-Z.*^~<>=|\s+-]+$/.test(spec)
+  ) {
+    return { kind: 'registry', subType: 'range' };
+  }
+  if (/^~[0-9][0-9a-zA-Z.*<>=|\s+-]*$/.test(spec) && !/[\\/:]/.test(spec)) {
+    return { kind: 'registry', subType: 'range' };
+  }
+  return { kind: 'unsafe', reason: `unrecognized or non-registry dependency spec "${spec}"` };
+}
+
+function classifyNpmSpec(depName, rawSpec, baseDir, { isOverride = false, rootManifest = null } = {}) {
+  if (typeof rawSpec !== 'string') {
+    return { kind: 'unsafe', reason: `non-string dependency spec (${typeof rawSpec})` };
+  }
+  const spec = rawSpec.trim();
+
+  // In package.json overrides, "$pkg" / "$@scope/pkg" references a dependency spec from the root manifest.
+  if (isOverride && spec.startsWith('$')) {
+    const refName = spec.slice(1);
+    if (!refName || /\s/.test(refName) || refName.startsWith('$') || refName.startsWith('.')) {
+      return { kind: 'unsafe', reason: `invalid override reference "${rawSpec}"` };
+    }
+    if (!hasRootDepDeclaration(rootManifest, refName)) {
+      return {
+        kind: 'unsafe',
+        reason: `override reference "${rawSpec}" does not match any root dependency`,
+      };
+    }
+    return { kind: 'override-ref', refName };
+  }
+
+  const npa = loadNpmPackageArg();
+  if (!npa) {
+    return classifyNpmSpecFallback(depName, spec, baseDir);
+  }
+
+  let parsed;
+  try {
+    parsed = npa.resolve(depName, spec, baseDir);
+  } catch (err) {
+    return {
+      kind: 'unsafe',
+      reason: err && err.message ? err.message : `invalid npm spec "${rawSpec}"`,
+    };
+  }
+
+  if (parsed.type === 'version' || parsed.type === 'range' || parsed.type === 'tag') {
+    return { kind: 'registry', subType: parsed.type };
+  }
+  if (parsed.type === 'alias') {
+    const subType = parsed.subSpec?.type;
+    if (subType === 'version' || subType === 'range' || subType === 'tag') {
+      return { kind: 'registry', subType: 'alias' };
+    }
+    return {
+      kind: 'unsafe',
+      reason: `disallowed npm alias target type "${subType || 'unknown'}" in "${rawSpec}"`,
+    };
+  }
+  if (parsed.type === 'remote') {
+    if (
+      typeof parsed.fetchSpec === 'string' &&
+      (parsed.fetchSpec.startsWith('https://') || parsed.fetchSpec.startsWith('http://'))
+    ) {
+      return { kind: 'remote', url: parsed.fetchSpec };
+    }
+    return { kind: 'unsafe', reason: `disallowed remote spec "${rawSpec}"` };
+  }
+  if (parsed.type === 'file' || parsed.type === 'directory') {
+    if (typeof parsed.fetchSpec !== 'string' || !parsed.fetchSpec) {
+      return { kind: 'unsafe', reason: `unresolvable local spec "${rawSpec}"` };
+    }
+    return {
+      kind: 'local',
+      subType: parsed.type,
+      targetAbs: path.resolve(parsed.fetchSpec),
+    };
+  }
+  return {
+    kind: 'unsafe',
+    reason: `disallowed npm dependency source type "${parsed.type}" in "${rawSpec}"`,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -689,12 +949,15 @@ function extractPackageJsonFromTarball(archiveBytes) {
 }
 
 function inspectLocalFileArchive(lockDir, lockDirReal, pkgInfo) {
-  const rawPath = pkgInfo.resolved.slice('file:'.length);
-  const relPath = normalizeRelPosix(rawPath);
+  const cls = classifyNpmSpec('pkg', pkgInfo.resolved, lockDir);
+  if (cls.kind !== 'local' || !isInsideDir(lockDir, cls.targetAbs)) {
+    return { ok: false, reason: `unsafe local file path "${pkgInfo.resolved}"` };
+  }
+  const relPath = normalizeRelPosix(path.relative(lockDir, cls.targetAbs));
   if (!isSafeRelativeLockPath(lockDir, relPath)) {
     return { ok: false, reason: `unsafe local file path "${pkgInfo.resolved}"` };
   }
-  const absPath = path.resolve(lockDir, relPath);
+  const absPath = cls.targetAbs;
   if (!fs.existsSync(absPath)) {
     return { ok: false, reason: `local archive "${pkgInfo.resolved}" does not exist on disk` };
   }
@@ -789,22 +1052,28 @@ function extractOverridePkgName(rawKey) {
   return at === -1 ? trimmed : trimmed.slice(0, at);
 }
 
-function collectFileOverrides(overridesObj, ancestorChain, results) {
+function collectOverrideEntries(overridesObj, ancestorChain, results) {
   if (!isPlainObject(overridesObj)) {
     return;
   }
   for (const [key, value] of Object.entries(overridesObj)) {
+    if (key === '.') {
+      if (ancestorChain.length === 0) {
+        results.push({ pkgName: '.', spec: value, ancestorChain });
+      }
+      continue;
+    }
     const pkgName = extractOverridePkgName(key);
     if (typeof value === 'string') {
-      if (pkgName && value.startsWith('file:')) {
-        results.push({ pkgName, spec: value, ancestorChain });
-      }
+      results.push({ pkgName: pkgName || key, spec: value, ancestorChain });
     } else if (isPlainObject(value)) {
-      if (pkgName && typeof value['.'] === 'string' && value['.'].startsWith('file:')) {
-        results.push({ pkgName, spec: value['.'], ancestorChain });
+      if (Object.hasOwn(value, '.')) {
+        results.push({ pkgName: pkgName || key, spec: value['.'], ancestorChain });
       }
       const nextChain = pkgName ? [...ancestorChain, pkgName] : ancestorChain;
-      collectFileOverrides(value, nextChain, results);
+      collectOverrideEntries(value, nextChain, results);
+    } else {
+      results.push({ pkgName: pkgName || key, spec: value, ancestorChain });
     }
   }
 }
@@ -934,26 +1203,32 @@ function computeActiveGraphDirs(lockRecord, workspaceDirs, manifestByDir) {
       continue;
     }
     const curManifest = curRecord.manifest;
-    const fileSpecs = [];
+    const localTargets = [];
     for (const section of NPM_DEP_SECTIONS) {
       if (isPlainObject(curManifest[section])) {
-        for (const spec of Object.values(curManifest[section])) {
-          if (typeof spec === 'string' && spec.startsWith('file:')) {
-            fileSpecs.push(spec);
+        for (const [depName, spec] of Object.entries(curManifest[section])) {
+          const cls = classifyNpmSpec(depName, spec, curAbsDir);
+          if (cls.kind === 'local') {
+            localTargets.push(cls.targetAbs);
           }
         }
       }
     }
     if (curRelDir === '' && isPlainObject(curManifest.overrides)) {
-      const overrideFiles = [];
-      collectFileOverrides(curManifest.overrides, [], overrideFiles);
-      for (const item of overrideFiles) {
-        fileSpecs.push(item.spec);
+      const overrideEntries = [];
+      collectOverrideEntries(curManifest.overrides, [], overrideEntries);
+      for (const item of overrideEntries) {
+        const cls = classifyNpmSpec(item.pkgName, item.spec, curAbsDir, {
+          isOverride: true,
+          rootManifest: curManifest,
+        });
+        if (cls.kind === 'local') {
+          localTargets.push(cls.targetAbs);
+        }
       }
     }
 
-    for (const spec of fileSpecs) {
-      const targetAbs = path.resolve(curAbsDir, spec.slice('file:'.length));
+    for (const targetAbs of localTargets) {
       if (isInsideDir(lockDir, targetAbs) && manifestByDir.has(targetAbs)) {
         const targetRel = normalizeRelPosix(path.relative(lockDir, targetAbs));
         if (targetRel && !activeDirs.has(targetRel)) {
@@ -1033,12 +1308,19 @@ function validateManifestLockSources(
       );
     }
 
-    // Verify file: overrides (root-level and nested) match resolved entries when the target package is present.
+    // Verify local path overrides (root-level and nested) match resolved entries when the target package is present.
     if (isPlainObject(manifest.overrides)) {
-      const fileOverrides = [];
-      collectFileOverrides(manifest.overrides, [], fileOverrides);
-      for (const { pkgName, spec, ancestorChain } of fileOverrides) {
-        const expectedRel = normalizeRelPosix(spec.slice('file:'.length));
+      const overrideEntries = [];
+      collectOverrideEntries(manifest.overrides, [], overrideEntries);
+      for (const { pkgName, spec, ancestorChain } of overrideEntries) {
+        const cls = classifyNpmSpec(pkgName, spec, lockRecord.lockDir, {
+          isOverride: true,
+          rootManifest: manifest,
+        });
+        if (cls.kind !== 'local' || !isInsideDir(lockRecord.lockDir, cls.targetAbs)) {
+          continue;
+        }
+        const expectedRel = normalizeRelPosix(path.relative(lockRecord.lockDir, cls.targetAbs));
         const expectedPathSuffix =
           ancestorChain.length === 0
             ? `node_modules/${pkgName}`
@@ -1123,15 +1405,12 @@ function validateManifestLockSources(
         );
       }
 
-      if (
-        typeof depSpec === 'string' &&
-        depSpec.startsWith('file:') &&
-        !hasRootOverrideForPackage(rootManifest, depName)
-      ) {
-        const pkgAbsDir = pkgRelDir
-          ? path.resolve(lockRecord.lockDir, pkgRelDir)
-          : lockRecord.lockDir;
-        const targetAbs = path.resolve(pkgAbsDir, depSpec.slice('file:'.length));
+      const pkgAbsDir = pkgRelDir
+        ? path.resolve(lockRecord.lockDir, pkgRelDir)
+        : lockRecord.lockDir;
+      const depCls = classifyNpmSpec(depName, depSpec, pkgAbsDir);
+      if (depCls.kind === 'local' && !hasRootOverrideForPackage(rootManifest, depName)) {
+        const targetAbs = depCls.targetAbs;
         if (!isInsideDir(lockRecord.lockDir, targetAbs)) {
           failures.push(
             `[npm] ${relPath} ${section}.${depName} (${depSpec}) escapes lockfile root ${lockRecord.relPath}`
@@ -1437,41 +1716,317 @@ function checkNpmWorkspaces(
       unsafe = true;
     }
 
-    for (const pattern of extractWorkspacePatterns(rootManifestRec.manifest)) {
+    const rawWsPatterns = extractWorkspacePatterns(rootManifestRec.manifest);
+    const positiveWsPatterns = [];
+    for (const pattern of rawWsPatterns) {
       if (!isWorkspacePatternSafe(pattern)) {
         failures.push(
           `[npm] ${rootManifestRec.relPath} declares unsafe workspace pattern "${pattern}" escaping lockfile root`
         );
         unsafe = true;
+        continue;
+      }
+      const parsedPat = normalizeWorkspacePatternSegs(pattern);
+      if (parsedPat) {
+        positiveWsPatterns.push(parsedPat);
       }
     }
 
+    function registerManifestFromDisk(manifestPath, pkgDir) {
+      if (manifestByDir.has(pkgDir)) {
+        return manifestByDir.get(pkgDir);
+      }
+      const relPath = path.relative(rootDir, manifestPath).split(path.sep).join('/');
+      let manifest;
+      try {
+        manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      } catch (err) {
+        failures.push(`[npm] failed to parse ${relPath}: ${err.message}`);
+        unsafe = true;
+        return null;
+      }
+      if (!isPlainObject(manifest)) {
+        failures.push(`[npm] ${relPath} must contain a JSON object`);
+        unsafe = true;
+        return null;
+      }
+      const rec = { fullPath: manifestPath, relPath, pkgDir, manifest };
+      manifestByDir.set(pkgDir, rec);
+      return rec;
+    }
+
+    function inspectExistingPathContainment(absPath, labelDesc) {
+      let cur = absPath;
+      while (true) {
+        let lstat;
+        try {
+          lstat = fs.lstatSync(cur);
+        } catch (err) {
+          if (err && err.code === 'ENOENT') {
+            if (cur === lockDir) {
+              return { ok: true, exists: false, realPath: null, lstat: null };
+            }
+            const parent = path.dirname(cur);
+            if (parent === cur) {
+              return { ok: true, exists: false, realPath: null, lstat: null };
+            }
+            cur = parent;
+            continue;
+          }
+          failures.push(`[npm] ${labelDesc} cannot be inspected safely (${err.message})`);
+          unsafe = true;
+          return { ok: false, exists: false, realPath: null, lstat: null };
+        }
+
+        let curReal;
+        try {
+          curReal = fs.realpathSync(cur);
+        } catch (err) {
+          failures.push(
+            `[npm] ${labelDesc} cannot be resolved safely (${err && err.code ? err.code : 'error'})`
+          );
+          unsafe = true;
+          return { ok: false, exists: cur === absPath, realPath: null, lstat };
+        }
+
+        const withinBound =
+          cur === absPath
+            ? isInsideDir(lockDirReal, curReal) && isWithinOrEqualDir(rootReal, curReal)
+            : isWithinOrEqualDir(lockDirReal, curReal) && isWithinOrEqualDir(rootReal, curReal);
+        if (!withinBound) {
+          failures.push(
+            `[npm] ${labelDesc} resolves outside lockfile root ${lockRecord.relPath}`
+          );
+          unsafe = true;
+          return { ok: false, exists: cur === absPath, realPath: curReal, lstat };
+        }
+        return { ok: true, exists: cur === absPath, realPath: curReal, lstat };
+      }
+    }
+
+    // Inspect npm workspace-reachable directories and links even when generic inventory
+    // skips excluded generated directory names (e.g. dist/, build/, vendor/).
+    if (positiveWsPatterns.length > 0 && !unsafe) {
+      const visitedRealDirs = new Set();
+      const reportedShrinkwraps = new Set(shrinkwraps.map((s) => s.fullPath));
+
+      const inspectWsDir = (currentDir, dirSegs) => {
+        let curReal;
+        try {
+          curReal = fs.realpathSync(currentDir);
+        } catch {
+          unsafe = true;
+          return;
+        }
+        if (!isWithinOrEqualDir(lockDirReal, curReal) || !isWithinOrEqualDir(rootReal, curReal)) {
+          unsafe = true;
+          return;
+        }
+        if (visitedRealDirs.has(curReal)) {
+          return;
+        }
+        visitedRealDirs.add(curReal);
+
+        let entries;
+        try {
+          entries = fs.readdirSync(currentDir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        entries.sort((a, b) => asciiCompare(a.name, b.name));
+
+        for (const entry of entries) {
+          if (entry.name === '.git') {
+            continue;
+          }
+          const entryPath = path.join(currentDir, entry.name);
+          const relFromRoot = path.relative(rootDir, entryPath).split(path.sep).join('/');
+
+          if (NPM_MANIFEST_OR_LOCK_NAMES.has(entry.name)) {
+            if (entry.isSymbolicLink()) {
+              hasUnsafeSymlinkInventory = true;
+              unsafe = true;
+              failures.push(
+                `[npm] ${relFromRoot} is a symbolic link; symlinked npm manifests and lockfiles are disallowed`
+              );
+              continue;
+            }
+            if (entry.name === 'npm-shrinkwrap.json' && disallowShrinkwrap) {
+              unsafe = true;
+              if (!reportedShrinkwraps.has(entryPath)) {
+                reportedShrinkwraps.add(entryPath);
+                failures.push(
+                  `[npm] ${relFromRoot} is disallowed by Bind supply-chain policy (npm-shrinkwrap.json takes precedence over package-lock.json; commit package-lock.json only)`
+                );
+              }
+              continue;
+            }
+            if (entry.name === 'package.json' && entry.isFile() && dirSegs.length > 0) {
+              registerManifestFromDisk(entryPath, currentDir);
+            }
+            continue;
+          }
+
+          const childSegs = [...dirSegs, entry.name];
+          const reachable = positiveWsPatterns.some((pat) => {
+            if (!entry.isSymbolicLink() && entry.name === 'node_modules' && !pat.explicitNodeModules) {
+              return false;
+            }
+            return patternMayReach(pat.segs, childSegs);
+          });
+          if (!reachable) {
+            continue;
+          }
+
+          if (entry.isSymbolicLink()) {
+            let targetReal;
+            try {
+              targetReal = fs.realpathSync(entryPath);
+            } catch (err) {
+              if (err && err.code === 'ELOOP') {
+                hasUnsafeSymlinkInventory = true;
+                unsafe = true;
+                failures.push(
+                  `[npm] ${relFromRoot} is a cyclic symbolic link (ELOOP) and cannot be inspected`
+                );
+                continue;
+              }
+              let rawTargetOutside = true;
+              try {
+                const rawTarget = path.resolve(currentDir, fs.readlinkSync(entryPath));
+                rawTargetOutside =
+                  !isWithinOrEqualDir(lockDir, rawTarget) || !isWithinOrEqualDir(rootReal, rawTarget);
+              } catch {
+                rawTargetOutside = true;
+              }
+              if (rawTargetOutside) {
+                hasUnsafeSymlinkInventory = true;
+                unsafe = true;
+                failures.push(
+                  `[npm] ${relFromRoot} is a symbolic link targeting outside the lockfile root`
+                );
+              }
+              continue;
+            }
+            if (!isWithinOrEqualDir(lockDirReal, targetReal) || !isWithinOrEqualDir(rootReal, targetReal)) {
+              let isDir = true;
+              try {
+                isDir = fs.statSync(targetReal).isDirectory();
+              } catch {
+                isDir = true;
+              }
+              if (isDir) {
+                hasUnsafeSymlinkInventory = true;
+                unsafe = true;
+                failures.push(
+                  `[npm] ${relFromRoot} has a directory link outside the scan root or lockfile root`
+                );
+              }
+              continue;
+            }
+            let targetStat = null;
+            try {
+              targetStat = fs.statSync(targetReal);
+            } catch {
+              hasUnsafeSymlinkInventory = true;
+              unsafe = true;
+              failures.push(`[npm] ${relFromRoot} points to an uninspectable target`);
+              continue;
+            }
+            if (targetStat.isDirectory()) {
+              let hiddenNpmFiles;
+              try {
+                hiddenNpmFiles = findNpmFilesInSymlinkedDir(lockDirReal, targetReal);
+              } catch (err) {
+                hasUnsafeSymlinkInventory = true;
+                unsafe = true;
+                failures.push(
+                  `[npm] ${relFromRoot} has a directory link outside the scan root or cannot be inspected (${err.message})`
+                );
+                continue;
+              }
+              if (hiddenNpmFiles.length > 0) {
+                hasUnsafeSymlinkInventory = true;
+                unsafe = true;
+                for (const nestedRel of hiddenNpmFiles) {
+                  failures.push(
+                    `[npm] ${relFromRoot} is a symlinked directory containing ${nestedRel}; symlinked npm package directories are disallowed`
+                  );
+                }
+              }
+            }
+            continue;
+          }
+
+          if (entry.isDirectory()) {
+            inspectWsDir(entryPath, childSegs);
+          }
+        }
+      };
+
+      inspectWsDir(lockDir, []);
+    }
+
+    // Validate every dependency and override spec across all manifests under lockDir,
+    // plus any transitively referenced local directory manifests (even inside excluded dir names).
+    const manifestQueue = [];
+    const checkedManifestDirs = new Set();
     for (const manifestRec of manifestByDir.values()) {
-      if (!isWithinOrEqualDir(lockDir, manifestRec.pkgDir)) {
+      if (isWithinOrEqualDir(lockDir, manifestRec.pkgDir)) {
+        manifestQueue.push(manifestRec);
+      }
+    }
+
+    while (manifestQueue.length > 0) {
+      const manifestRec = manifestQueue.shift();
+      if (checkedManifestDirs.has(manifestRec.pkgDir)) {
         continue;
       }
-      const fileSpecs = [];
+      checkedManifestDirs.add(manifestRec.pkgDir);
+
+      const specsToCheck = [];
       for (const section of NPM_DEP_SECTIONS) {
         if (isPlainObject(manifestRec.manifest[section])) {
           for (const [depName, spec] of Object.entries(manifestRec.manifest[section])) {
-            if (typeof spec === 'string' && spec.startsWith('file:')) {
-              fileSpecs.push({ label: `${section}.${depName}`, spec });
-            }
+            specsToCheck.push({
+              depName,
+              label: `${section}.${depName}`,
+              spec,
+              isOverride: false,
+            });
           }
         }
       }
       if (manifestRec.pkgDir === lockDir && isPlainObject(manifestRec.manifest.overrides)) {
-        const overrideFiles = [];
-        collectFileOverrides(manifestRec.manifest.overrides, [], overrideFiles);
-        for (const item of overrideFiles) {
-          fileSpecs.push({
+        const overrideEntries = [];
+        collectOverrideEntries(manifestRec.manifest.overrides, [], overrideEntries);
+        for (const item of overrideEntries) {
+          specsToCheck.push({
+            depName: item.pkgName,
             label: `overrides.${[...item.ancestorChain, item.pkgName].join('.')}`,
             spec: item.spec,
+            isOverride: true,
           });
         }
       }
-      for (const { label, spec } of fileSpecs) {
-        const targetAbs = path.resolve(manifestRec.pkgDir, spec.slice('file:'.length));
+
+      for (const { depName, label, spec, isOverride } of specsToCheck) {
+        const cls = classifyNpmSpec(depName, spec, manifestRec.pkgDir, {
+          isOverride,
+          rootManifest: rootManifestRec.manifest,
+        });
+        if (cls.kind === 'unsafe') {
+          failures.push(
+            `[npm] ${manifestRec.relPath} ${label} (${typeof spec === 'string' ? spec : String(spec)}) has disallowed or unsafe dependency spec: ${cls.reason}`
+          );
+          unsafe = true;
+          continue;
+        }
+        if (cls.kind !== 'local') {
+          continue;
+        }
+
+        const targetAbs = cls.targetAbs;
         if (!isInsideDir(lockDir, targetAbs)) {
           failures.push(
             `[npm] ${manifestRec.relPath} ${label} (${spec}) escapes lockfile root ${lockRecord.relPath}`
@@ -1479,20 +2034,70 @@ function checkNpmWorkspaces(
           unsafe = true;
           continue;
         }
-        if (fs.existsSync(targetAbs)) {
+
+        const containment = inspectExistingPathContainment(
+          targetAbs,
+          `${manifestRec.relPath} ${label} (${spec})`
+        );
+        if (!containment.ok || !containment.exists || !containment.realPath) {
+          continue;
+        }
+
+        let targetStat;
+        try {
+          targetStat = fs.statSync(containment.realPath);
+        } catch {
+          failures.push(
+            `[npm] ${manifestRec.relPath} ${label} (${spec}) cannot be inspected safely`
+          );
+          unsafe = true;
+          continue;
+        }
+        if (targetStat.isDirectory()) {
+          if (containment.lstat && containment.lstat.isSymbolicLink()) {
+            hasUnsafeSymlinkInventory = true;
+            unsafe = true;
+            failures.push(
+              `[npm] ${manifestRec.relPath} ${label} (${spec}) targets a symlinked npm package directory; symlinked npm package directories are disallowed`
+            );
+            continue;
+          }
+          const nestedShrinkwrap = path.join(containment.realPath, 'npm-shrinkwrap.json');
           try {
-            const targetReal = fs.realpathSync(targetAbs);
-            if (!isInsideDir(lockDirReal, targetReal)) {
-              failures.push(
-                `[npm] ${manifestRec.relPath} ${label} (${spec}) resolves outside lockfile root ${lockRecord.relPath}`
-              );
+            fs.lstatSync(nestedShrinkwrap);
+            if (disallowShrinkwrap) {
               unsafe = true;
+              const swRel = path.relative(rootDir, nestedShrinkwrap).split(path.sep).join('/');
+              failures.push(
+                `[npm] ${swRel} is disallowed by Bind supply-chain policy (npm-shrinkwrap.json takes precedence over package-lock.json; commit package-lock.json only)`
+              );
             }
           } catch {
-            failures.push(
-              `[npm] ${manifestRec.relPath} ${label} (${spec}) cannot be resolved safely`
-            );
-            unsafe = true;
+            // No nested shrinkwrap
+          }
+          const nestedManifestPath = path.join(containment.realPath, 'package.json');
+          let nestedManifestLstat = null;
+          try {
+            nestedManifestLstat = fs.lstatSync(nestedManifestPath);
+          } catch {
+            nestedManifestLstat = null;
+          }
+          if (nestedManifestLstat) {
+            if (nestedManifestLstat.isSymbolicLink()) {
+              hasUnsafeSymlinkInventory = true;
+              unsafe = true;
+              const nmRel = path.relative(rootDir, nestedManifestPath).split(path.sep).join('/');
+              failures.push(
+                `[npm] ${nmRel} is a symbolic link; symlinked npm manifests and lockfiles are disallowed`
+              );
+              continue;
+            }
+            if (nestedManifestLstat.isFile()) {
+              const nestedRec = registerManifestFromDisk(nestedManifestPath, containment.realPath);
+              if (nestedRec && !checkedManifestDirs.has(nestedRec.pkgDir)) {
+                manifestQueue.push(nestedRec);
+              }
+            }
           }
         }
       }
@@ -1502,21 +2107,55 @@ function checkNpmWorkspaces(
       if (pkgKey === '' || !isPlainObject(pkgInfo)) {
         continue;
       }
+      if (!isSafeRelativeLockPath(lockDir, pkgKey)) {
+        failures.push(
+          `[npm] ${lockRecord.relPath}: package entry key "${pkgKey}" escapes lockfile root`
+        );
+        unsafe = true;
+        continue;
+      }
+      const isNodeModulesKey =
+        pkgKey.startsWith('node_modules/') || pkgKey.includes('/node_modules/');
       if (pkgInfo.link === true) {
         if (!isSafeRelativeLockPath(lockDir, pkgInfo.resolved)) {
           failures.push(
             `[npm] ${lockRecord.relPath}: linked package entry "${pkgKey}" has unsafe target "${typeof pkgInfo.resolved === 'string' ? pkgInfo.resolved : ''}"`
           );
           unsafe = true;
-        }
-      } else if (typeof pkgInfo.resolved === 'string' && pkgInfo.resolved.startsWith('file:')) {
-        const relArchive = normalizeRelPosix(pkgInfo.resolved.slice('file:'.length));
-        if (!isSafeRelativeLockPath(lockDir, relArchive)) {
-          failures.push(
-            `[npm] ${lockRecord.relPath}: package entry "${pkgKey}" has unsafe local file path "${pkgInfo.resolved}"`
+        } else {
+          inspectExistingPathContainment(
+            path.resolve(lockDir, pkgInfo.resolved),
+            `${lockRecord.relPath}: linked package entry "${pkgKey}" target "${pkgInfo.resolved}"`
           );
-          unsafe = true;
         }
+      } else if (typeof pkgInfo.resolved === 'string') {
+        if (!pkgInfo.resolved.startsWith('https://') && !pkgInfo.resolved.startsWith('http://')) {
+          const resCls = classifyNpmSpec('pkg', pkgInfo.resolved, lockDir);
+          if (resCls.kind !== 'local' || !isInsideDir(lockDir, resCls.targetAbs)) {
+            failures.push(
+              `[npm] ${lockRecord.relPath}: package entry "${pkgKey}" has unsafe resolved source "${pkgInfo.resolved}"`
+            );
+            unsafe = true;
+          } else {
+            const relArchive = normalizeRelPosix(path.relative(lockDir, resCls.targetAbs));
+            if (!isSafeRelativeLockPath(lockDir, relArchive)) {
+              failures.push(
+                `[npm] ${lockRecord.relPath}: package entry "${pkgKey}" has unsafe local file path "${pkgInfo.resolved}"`
+              );
+              unsafe = true;
+            } else {
+              inspectExistingPathContainment(
+                resCls.targetAbs,
+                `${lockRecord.relPath}: package entry "${pkgKey}" local path "${pkgInfo.resolved}"`
+              );
+            }
+          }
+        }
+      } else if (!isNodeModulesKey) {
+        inspectExistingPathContainment(
+          path.resolve(lockDir, pkgKey),
+          `${lockRecord.relPath}: local package entry "${pkgKey}"`
+        );
       }
     }
 
@@ -1532,6 +2171,9 @@ function checkNpmWorkspaces(
         safeLocksToValidate.push(lockRecord);
       }
     }
+  }
+  if (hasUnsafeSymlinkInventory) {
+    safeLocksToValidate.length = 0;
   }
 
   // Resolve workspaces and validate safe lockfiles using npm's own workspace/lockfile resolver
@@ -1701,7 +2343,11 @@ function checkNpmWorkspaces(
       // For local file: archives, always verify SRI integrity and inspect the embedded package.json
       // so changed or tampered same-name/version archives cannot bypass lock or license checks.
       let archiveManifest = null;
-      if (typeof pkgInfo.resolved === 'string' && pkgInfo.resolved.startsWith('file:')) {
+      if (
+        typeof pkgInfo.resolved === 'string' &&
+        !pkgInfo.resolved.startsWith('https://') &&
+        !pkgInfo.resolved.startsWith('http://')
+      ) {
         const archiveCheck = inspectLocalFileArchive(lockDir, lockDirReal, pkgInfo);
         if (!archiveCheck.ok) {
           failures.push(

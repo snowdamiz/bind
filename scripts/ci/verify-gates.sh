@@ -1477,6 +1477,256 @@ run_expect_fail "licenses: ELOOP cyclic symlink fails closed" \
   env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_ELOOP_CYCLE/repo"
 assert_npm_trace_count "licenses: ELOOP cyclic symlink triggers zero npm subprocesses" "zero"
 
+# 4b6b4. Authority-boundary preflight for unprefixed npm specs, excluded-name workspace symlinks/dirs, and POSIX backslash subdirs
+# 4b6b4a. Unprefixed local dependency paths and disallowed source specs fail closed with zero npm invocations
+LIC_UNPREFIXED_REL="$TMP_DIR/lic-unprefixed-rel"
+mkdir -p "$LIC_UNPREFIXED_REL/repo/web" "$LIC_UNPREFIXED_REL/outside-pkg"
+cat > "$LIC_UNPREFIXED_REL/outside-pkg/package.json" <<'EOF'
+{"name": "outside-pkg", "version": "1.0.0", "license": "MIT"}
+EOF
+cat > "$LIC_UNPREFIXED_REL/repo/web/package.json" <<'EOF'
+{"name": "bind-web", "version": "0.0.1", "private": true, "dependencies": {"outside-pkg": "../../outside-pkg"}}
+EOF
+cat > "$LIC_UNPREFIXED_REL/repo/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web",
+  "version": "0.0.1",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {"": {"name": "bind-web", "version": "0.0.1", "dependencies": {"outside-pkg": "../../outside-pkg"}}}
+}
+EOF
+rm -f "$NPM_TRACE_LOG"
+run_expect_fail "licenses: unprefixed relative external dep ../../outside-pkg fails closed" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_UNPREFIXED_REL/repo"
+assert_npm_trace_count "licenses: unprefixed relative external dep triggers zero npm subprocesses" "zero"
+
+LIC_UNPREFIXED_ABS="$TMP_DIR/lic-unprefixed-abs"
+mkdir -p "$LIC_UNPREFIXED_ABS/repo/web" "$LIC_UNPREFIXED_ABS/outside-pkg"
+cat > "$LIC_UNPREFIXED_ABS/outside-pkg/package.json" <<'EOF'
+{"name": "outside-pkg", "version": "1.0.0", "license": "MIT"}
+EOF
+cat > "$LIC_UNPREFIXED_ABS/repo/web/package.json" <<EOF
+{"name": "bind-web", "version": "0.0.1", "private": true, "dependencies": {"outside-pkg": "$LIC_UNPREFIXED_ABS/outside-pkg"}}
+EOF
+cat > "$LIC_UNPREFIXED_ABS/repo/web/package-lock.json" <<EOF
+{
+  "name": "bind-web",
+  "version": "0.0.1",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {"": {"name": "bind-web", "version": "0.0.1", "dependencies": {"outside-pkg": "$LIC_UNPREFIXED_ABS/outside-pkg"}}}
+}
+EOF
+rm -f "$NPM_TRACE_LOG"
+run_expect_fail "licenses: unprefixed absolute external dep fails closed" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_UNPREFIXED_ABS/repo"
+assert_npm_trace_count "licenses: unprefixed absolute external dep triggers zero npm subprocesses" "zero"
+
+LIC_TILDE_DEP="$TMP_DIR/lic-tilde-dep"
+mkdir -p "$LIC_TILDE_DEP/repo/web"
+cat > "$LIC_TILDE_DEP/repo/web/package.json" <<'EOF'
+{"name": "bind-web", "version": "0.0.1", "private": true, "dependencies": {"outside-home": "~/outside-pkg", "outside-file-home": "file:~/outside-pkg"}}
+EOF
+cat > "$LIC_TILDE_DEP/repo/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web",
+  "version": "0.0.1",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {"": {"name": "bind-web", "version": "0.0.1", "dependencies": {"outside-home": "~/outside-pkg", "outside-file-home": "file:~/outside-pkg"}}}
+}
+EOF
+rm -f "$NPM_TRACE_LOG"
+run_expect_fail "licenses: home-tilde local dep paths ~/ and file:~/ fail closed" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_TILDE_DEP/repo"
+assert_npm_trace_count "licenses: home-tilde local dep paths trigger zero npm subprocesses" "zero"
+
+LIC_GIT_FILE_DEP="$TMP_DIR/lic-git-file-dep"
+mkdir -p "$LIC_GIT_FILE_DEP/repo/web"
+cat > "$LIC_GIT_FILE_DEP/repo/web/package.json" <<EOF
+{"name": "bind-web", "version": "0.0.1", "private": true, "dependencies": {"ext-git": "git+file://$LIC_UNPREFIXED_REL/outside-pkg"}}
+EOF
+cat > "$LIC_GIT_FILE_DEP/repo/web/package-lock.json" <<EOF
+{
+  "name": "bind-web",
+  "version": "0.0.1",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {"": {"name": "bind-web", "version": "0.0.1", "dependencies": {"ext-git": "git+file://$LIC_UNPREFIXED_REL/outside-pkg"}}}
+}
+EOF
+rm -f "$NPM_TRACE_LOG"
+run_expect_fail "licenses: git+file:// dependency spec fails closed" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_GIT_FILE_DEP/repo"
+assert_npm_trace_count "licenses: git+file:// dependency spec triggers zero npm subprocesses" "zero"
+
+LIC_UNPREFIXED_OVERRIDE="$TMP_DIR/lic-unprefixed-override"
+mkdir -p "$LIC_UNPREFIXED_OVERRIDE/repo/web" "$LIC_UNPREFIXED_OVERRIDE/outside-pkg"
+cat > "$LIC_UNPREFIXED_OVERRIDE/outside-pkg/package.json" <<'EOF'
+{"name": "solid-js", "version": "2.0.0", "license": "MIT"}
+EOF
+cat > "$LIC_UNPREFIXED_OVERRIDE/repo/web/package.json" <<'EOF'
+{"name": "bind-web", "version": "0.0.1", "private": true, "dependencies": {"solid-js": "2.0.0"}, "overrides": {"solid-js": "../../outside-pkg"}}
+EOF
+cat > "$LIC_UNPREFIXED_OVERRIDE/repo/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web",
+  "version": "0.0.1",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {"name": "bind-web", "version": "0.0.1", "dependencies": {"solid-js": "2.0.0"}},
+    "node_modules/solid-js": {"version": "2.0.0", "license": "MIT"}
+  }
+}
+EOF
+rm -f "$NPM_TRACE_LOG"
+run_expect_fail "licenses: unprefixed external override ../../outside-pkg fails closed" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_UNPREFIXED_OVERRIDE/repo"
+assert_npm_trace_count "licenses: unprefixed external override triggers zero npm subprocesses" "zero"
+
+LIC_UNPREFIXED_SAFE="$TMP_DIR/lic-unprefixed-safe"
+mkdir -p "$LIC_UNPREFIXED_SAFE/repo/web/vendor-mit"
+cat > "$LIC_UNPREFIXED_SAFE/repo/web/vendor-mit/package.json" <<'EOF'
+{"name": "vendor-mit", "version": "1.0.0", "license": "MIT"}
+EOF
+cat > "$LIC_UNPREFIXED_SAFE/repo/web/package.json" <<'EOF'
+{"name": "bind-web", "version": "0.0.1", "private": true, "dependencies": {"vendor-mit": "./vendor-mit"}}
+EOF
+(cd "$LIC_UNPREFIXED_SAFE/repo/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+rm -f "$NPM_TRACE_LOG"
+run_expect_pass "licenses: safe unprefixed in-checkout local dep ./vendor-mit passes" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_UNPREFIXED_SAFE/repo"
+assert_npm_trace_count "licenses: safe unprefixed in-checkout local dep delegates to npm validation" "nonzero"
+
+# 4b6b4b. Excluded-name workspace symlinks and excluded-parent workspace trees fail closed before npm; safe excluded-name workspaces pass
+LIC_EXCL_NAME_SYM="$TMP_DIR/lic-excl-name-sym"
+mkdir -p "$LIC_EXCL_NAME_SYM/repo/web/packages/ok" "$LIC_EXCL_NAME_SYM/outside/evil"
+cat > "$LIC_EXCL_NAME_SYM/repo/web/packages/ok/package.json" <<'EOF'
+{"name": "@bind/ok", "version": "0.0.1", "private": true}
+EOF
+cat > "$LIC_EXCL_NAME_SYM/repo/web/package.json" <<'EOF'
+{"name": "bind-web-root", "version": "0.0.1", "private": true, "workspaces": ["packages/*"]}
+EOF
+(cd "$LIC_EXCL_NAME_SYM/repo/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+cat > "$LIC_EXCL_NAME_SYM/outside/evil/package.json" <<'EOF'
+{"name": "@evil/dist", "version": "1.0.0", "license": "MIT"}
+EOF
+ln -s "$LIC_EXCL_NAME_SYM/outside/evil" "$LIC_EXCL_NAME_SYM/repo/web/packages/dist"
+rm -f "$NPM_TRACE_LOG"
+run_expect_fail "licenses: excluded-name workspace symlink packages/dist -> outside fails closed" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_EXCL_NAME_SYM/repo"
+assert_npm_trace_count "licenses: excluded-name workspace symlink packages/dist triggers zero npm subprocesses" "zero"
+
+LIC_EXCL_PARENT_SYM="$TMP_DIR/lic-excl-parent-sym"
+mkdir -p "$LIC_EXCL_PARENT_SYM/repo/web/dist/ok" "$LIC_EXCL_PARENT_SYM/outside/evil"
+cat > "$LIC_EXCL_PARENT_SYM/repo/web/dist/ok/package.json" <<'EOF'
+{"name": "@bind/dist-ok", "version": "0.0.1", "private": true}
+EOF
+cat > "$LIC_EXCL_PARENT_SYM/repo/web/package.json" <<'EOF'
+{"name": "bind-web-root", "version": "0.0.1", "private": true, "workspaces": ["dist/*"]}
+EOF
+(cd "$LIC_EXCL_PARENT_SYM/repo/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+cat > "$LIC_EXCL_PARENT_SYM/outside/evil/package.json" <<'EOF'
+{"name": "@evil/outside", "version": "1.0.0", "license": "MIT"}
+EOF
+ln -s "$LIC_EXCL_PARENT_SYM/outside/evil" "$LIC_EXCL_PARENT_SYM/repo/web/dist/evil"
+rm -f "$NPM_TRACE_LOG"
+run_expect_fail "licenses: excluded-parent workspace symlink dist/evil -> outside fails closed" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_EXCL_PARENT_SYM/repo"
+assert_npm_trace_count "licenses: excluded-parent workspace symlink dist/evil triggers zero npm subprocesses" "zero"
+
+LIC_EXCL_PARENT_EXT_DEP="$TMP_DIR/lic-excl-parent-ext-dep"
+mkdir -p "$LIC_EXCL_PARENT_EXT_DEP/repo/web/dist/app" "$LIC_EXCL_PARENT_EXT_DEP/outside/evil"
+cat > "$LIC_EXCL_PARENT_EXT_DEP/outside/evil/package.json" <<'EOF'
+{"name": "evil", "version": "1.0.0", "license": "MIT"}
+EOF
+cat > "$LIC_EXCL_PARENT_EXT_DEP/repo/web/dist/app/package.json" <<'EOF'
+{"name": "@bind/dist-app", "version": "0.0.1", "private": true, "dependencies": {"evil": "../../../../outside/evil"}}
+EOF
+cat > "$LIC_EXCL_PARENT_EXT_DEP/repo/web/package.json" <<'EOF'
+{"name": "bind-web-root", "version": "0.0.1", "private": true, "workspaces": ["dist/*"]}
+EOF
+cat > "$LIC_EXCL_PARENT_EXT_DEP/repo/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web-root",
+  "version": "0.0.1",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {"": {"name": "bind-web-root", "version": "0.0.1", "workspaces": ["dist/*"]}}
+}
+EOF
+rm -f "$NPM_TRACE_LOG"
+run_expect_fail "licenses: excluded-parent workspace member with unprefixed external dep fails closed" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_EXCL_PARENT_EXT_DEP/repo"
+assert_npm_trace_count "licenses: excluded-parent workspace external dep triggers zero npm subprocesses" "zero"
+
+LIC_EXCL_PARENT_SAFE="$TMP_DIR/lic-excl-parent-safe"
+mkdir -p "$LIC_EXCL_PARENT_SAFE/repo/web/dist/app"
+cat > "$LIC_EXCL_PARENT_SAFE/repo/web/dist/app/package.json" <<'EOF'
+{"name": "@bind/dist-app", "version": "0.0.1", "private": true}
+EOF
+cat > "$LIC_EXCL_PARENT_SAFE/repo/web/package.json" <<'EOF'
+{"name": "bind-web-root", "version": "0.0.1", "private": true, "workspaces": ["dist/*"]}
+EOF
+(cd "$LIC_EXCL_PARENT_SAFE/repo/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+rm -f "$NPM_TRACE_LOG"
+run_expect_pass "licenses: safe workspace inside excluded-name directory dist/app passes" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_EXCL_PARENT_SAFE/repo"
+assert_npm_trace_count "licenses: safe excluded-name workspace delegates to npm validation" "nonzero"
+
+# 4b6b4c. POSIX literal backslash basenames and subdirs pass exact boundary containment
+LIC_POSIX_BS_LINK="$TMP_DIR/lic-posix-bs-link"
+mkdir -p "$LIC_POSIX_BS_LINK/repo/..\assets" "$LIC_POSIX_BS_LINK/repo/docs"
+printf 'bind-logo\n' > "$LIC_POSIX_BS_LINK/repo/..\assets/logo.txt"
+ln -s "../..\assets" "$LIC_POSIX_BS_LINK/repo/docs/bs-assets-link"
+run_expect_pass "licenses: POSIX literal backslash basename ..\\assets symlink passes exact boundary containment" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_POSIX_BS_LINK/repo"
+
+LIC_POSIX_BS_NPM="$TMP_DIR/lic-posix-bs-npm"
+mkdir -p "$LIC_POSIX_BS_NPM/repo/..\assets/vendor-mit" "$LIC_POSIX_BS_NPM/repo/web/packages/ok" "$LIC_POSIX_BS_NPM/repo/web/..\assets"
+cat > "$LIC_POSIX_BS_NPM/repo/..\assets/vendor-mit/package.json" <<'EOF'
+{"name": "vendor-mit", "version": "1.0.0", "license": "MIT"}
+EOF
+cat > "$LIC_POSIX_BS_NPM/repo/..\assets/package.json" <<'EOF'
+{"name": "bs-app", "version": "0.0.1", "private": true, "dependencies": {"vendor-mit": "./vendor-mit"}}
+EOF
+(cd "$LIC_POSIX_BS_NPM/repo/..\assets" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+cat > "$LIC_POSIX_BS_NPM/repo/web/packages/ok/package.json" <<'EOF'
+{"name": "@bind/ok", "version": "0.0.1", "private": true}
+EOF
+cat > "$LIC_POSIX_BS_NPM/repo/web/package.json" <<'EOF'
+{"name": "bind-web-root", "version": "0.0.1", "private": true, "workspaces": ["packages/*"]}
+EOF
+(cd "$LIC_POSIX_BS_NPM/repo/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+printf 'static\n' > "$LIC_POSIX_BS_NPM/repo/web/..\assets/note.txt"
+ln -s "./..\assets" "$LIC_POSIX_BS_NPM/repo/web/bs-assets-link"
+rm -f "$NPM_TRACE_LOG"
+run_expect_pass "licenses: POSIX literal backslash npm subdir ..\\assets and safe workspace pass" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_POSIX_BS_NPM/repo"
+assert_npm_trace_count "licenses: POSIX literal backslash npm subdir and safe workspace delegate to npm" "nonzero"
+
+LIC_OVERRIDE_DOLLAR_REF="$TMP_DIR/lic-override-dollar-ref"
+mkdir -p "$LIC_OVERRIDE_DOLLAR_REF/repo/web/vendor-mit"
+cat > "$LIC_OVERRIDE_DOLLAR_REF/repo/web/vendor-mit/package.json" <<'EOF'
+{"name": "vendor-mit", "version": "1.0.0", "license": "MIT"}
+EOF
+cat > "$LIC_OVERRIDE_DOLLAR_REF/repo/web/package.json" <<'EOF'
+{
+  "name": "bind-web",
+  "version": "0.0.1",
+  "private": true,
+  "dependencies": {"vendor-mit": "file:./vendor-mit"},
+  "overrides": {"vendor-mit": "$vendor-mit"}
+}
+EOF
+(cd "$LIC_OVERRIDE_DOLLAR_REF/repo/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+rm -f "$NPM_TRACE_LOG"
+run_expect_pass "licenses: valid npm \$dep override reference passes preflight and npm validation" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_OVERRIDE_DOLLAR_REF/repo"
+assert_npm_trace_count "licenses: valid npm \$dep override reference delegates to npm" "nonzero"
+
 # 4b6c. Authoritative npm workspace resolution supports brace patterns + active links + removed-member controls
 LIC_BRACE_WS_OK="$TMP_DIR/lic-brace-ws-ok"
 mkdir -p "$LIC_BRACE_WS_OK/web/packages/ui" "$LIC_BRACE_WS_OK/web/packages/core" "$LIC_BRACE_WS_OK/web/shared-lib"
