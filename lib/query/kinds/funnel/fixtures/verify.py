@@ -24,6 +24,8 @@ REMOVED = "18446744073709551615"
 FILTERED_REMOVED = "18446744073709551614"
 FILTERED_OFFSET_MS = 10_000
 SAME_EVENT_OFFSET_MS = 20_000
+GROUPED_OFFSET_MS = 30_000
+GROUPED_REMOVED = "18446744073709551613"
 
 
 def mesh(binary, **settings):
@@ -45,9 +47,7 @@ def verify_golden(binary):
         f"param_funnel_event_2={MIDDLE}",
         f"param_funnel_event_3={FINISH}",
     ], bindings
-    sql, bindings = mesh(binary, MODE="golden", VARIANT="filtered", SPAN_MS=2500).split("BINDINGS\n", 1)
-    assert sql == (HERE / "funnel-options.sql").read_text(), sql
-    assert bindings.splitlines() == [
+    option_bindings = [
         "param_read_from=1700000000000",
         "param_read_until=1700000002500",
         "param_funnel_window_ms=1000",
@@ -61,8 +61,13 @@ def verify_golden(binary):
         "param_funnel_step_1_0=1",
         "param_funnel_step_2_0=22656e61626c6564223a74727565",
         "param_funnel_step_3_0=true",
-    ], bindings
-    print("Standalone and options SQL goldens and ordered bindings passed", flush=True)
+    ]
+    for group, golden in [("", "funnel-options.sql"), ("plan", "funnel-grouped.sql")]:
+        sql, bindings = mesh(binary, MODE="golden", VARIANT="filtered", SPAN_MS=2500,
+                             GROUP=group).split("BINDINGS\n", 1)
+        assert sql == (HERE / golden).read_text(), sql
+        assert bindings.splitlines() == option_bindings, bindings
+    print("Standalone, ungrouped options, and grouped SQL goldens and ordered bindings passed", flush=True)
 
 
 def verify_engine_modes(ch):
@@ -212,7 +217,66 @@ def seed_options_events(ch, start_ms):
         for offset, amount in matches:
             event(actor, START, offset, base=SAME_EVENT_OFFSET_MS, i01=amount)
 
+    seed_grouped_events(event)
     ch.execute("INSERT INTO bind.events FORMAT JSONEachRow\n" + "\n".join(map(json.dumps, rows)))
+
+
+def seed_grouped_events(event):
+    def hit(actor, event_id, offset, **overrides):
+        event(actor, event_id, offset, base=GROUPED_OFFSET_MS, **({"release": "later"} | overrides))
+
+    def start(actor, offset, plan, *, score=None, **overrides):
+        extra = {} if plan is None else {"fld_Plan": plan}
+        if score is not None:
+            extra["fld_Score"] = score
+        hit(actor, START, offset, extra=extra, release="start", **overrides)
+
+    def tail(actor, middle, finish, **overrides):
+        hit(actor, MIDDLE, middle, **overrides)
+        hit(actor, FINISH, finish, **overrides)
+
+    start("restart", 0, "basic", score="nan")
+    start("restart", 1200, "pro", score="0", parser_version=2, i01=0, i02=1, s02="pro")
+    tail("restart", 1500, 2200)
+    start("multi-start", 5, "pro", score="-0")
+    start("multi-start", 20, "pro", score="0")
+    tail("multi-start", 900, 1020)
+    for actor, middle in [("tie-only", 100), ("tie-later", 101)]:
+        start(actor, 100, "tie-right")
+        start(actor, 100, "tie-left")
+        start(actor, 100, "tie-left")
+        tail(actor, middle, 102)
+
+    start("null", 0, None)
+    tail("null", 1, 2)
+    start("empty", 0, "")
+    hit("empty", MIDDLE, 1)
+    hit("empty", FINISH, 2, b01=False)
+
+    start("member-a", 0, "account-split", account="team")
+    start("member-b", 1, "account-split", account="team")
+    hit("member-b", MIDDLE, 2, account="team")
+    hit("member-c", FINISH, 3, account="team")
+
+    start("tenant", 0, "tenant")
+    hit("tenant", MIDDLE, 1)
+    start("tenant", 0, "other-tenant", project_id=2)
+    tail("tenant", 1, 2, project_id=2)
+
+    start("guarded", 0, "pending", gen=7)
+    start("guarded", 1, "deleted", rec_seq=GROUPED_REMOVED)
+    start("guarded", 2, "superseded", rec_seq="400")
+    start("guarded", 2, "replacement", rec_seq="400", gen=8, parser_version=2, i02=1, s02="replacement")
+    hit("guarded", MIDDLE, 10)
+    hit("guarded", FINISH, 20, rec_seq="410", gen=8, parser_version=2, b01=False, b02=True)
+
+    start("qualification", 0, "staging", env="staging")
+    start("qualification", 1, "below-minimum", i01=0)
+    start("qualification", 10, "qualified")
+    tail("qualification", 11, 12)
+    start("range", -1, "before")
+    tail("range", 0, 1)
+    start("range", 2500, "until")
 
 
 def verify_counts(binary, ch, start_ms, cases):
@@ -220,6 +284,39 @@ def verify_counts(binary, ch, start_ms, cases):
         actual = mesh(binary, CLICKHOUSE=ch.url, FROM_MS=start_ms, **options).splitlines()
         assert actual == [f"{step}\t{count}" for step, count in enumerate(expected, start=1)], (label, actual)
         print(f"{label}: {expected}", flush=True)
+
+
+def verify_grouped(binary, ch, start_ms):
+    def verify(label, expected, group="plan", offset=GROUPED_OFFSET_MS, **options):
+        settings = dict(VARIANT="filtered", SPAN_MS=2500) | options
+        output = mesh(binary, CLICKHOUSE=ch.url, FROM_MS=start_ms + offset, GROUP=group, **settings)
+        actual = [(key, int(step), int(entities)) for key, step, entities in map(json.loads, output.strip().splitlines())]
+        rows = [(key, step, count) for key, counts in expected.items() for step, count in enumerate(counts, 1)]
+        assert actual == rows, (label, actual, rows)
+        print(f"{label}: {expected}", flush=True)
+
+    verify("Project 1 actor breakdown", {
+        "": [1, 1, 0],
+        "account-split": [2, 1, 0],
+        "basic": [1, 0, 0],
+        "pro": [2, 2, 2],
+        "qualified": [1, 1, 1],
+        "replacement": [1, 1, 1],
+        "tenant": [1, 1, 0],
+        "tie-left": [2, 1, 1],
+        "tie-right": [2, 1, 1],
+        None: [1, 1, 1],
+    })
+    verify("Project 1 account breakdown", {"account-split": [1, 1, 1]}, ENTITY="account")
+    verify("Project 2 actor breakdown", {"other-tenant": [1, 1, 1]}, PROJECT=2)
+    verify("Mismatched breakdown scope", {}, SCOPE_PROJECT=2)
+    verify("Deleted project breakdown", {}, DELETED="yes")
+    for group, key in [("event", int(START)), ("template", 15), ("env", "production"),
+                       ("service", "api"), ("release", "start"), ("severity", 17), ("other", None)]:
+        verify(f"Breakdown by {group}", {key: [11, 9, 6]}, group=group)
+    verify("Breakdown by score", {0: [2, 2, 2], None: [10, 7, 4]}, group="score")
+    verify("Same-event steps in one breakdown group", {"": [5, 1]},
+           group="release", offset=SAME_EVENT_OFFSET_MS, VARIANT="same-event")
 
 
 def verify_funnel(binary, ch):
@@ -252,6 +349,7 @@ def verify_funnel(binary, ch):
     verify_counts(binary, ch, start_ms + SAME_EVENT_OFFSET_MS, [
         ("Both steps use the same event", [5, 1], short | dict(VARIANT="same-event")),
     ])
+    verify_grouped(binary, ch, start_ms)
 
 
 def main():
