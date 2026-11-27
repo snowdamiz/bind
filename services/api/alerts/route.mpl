@@ -139,19 +139,21 @@ fn read_rules(conn :: borrow PgConn, project :: String, id :: String,
   end
 end
 
-fn check_head(conn :: borrow PgConn, project :: String, id :: String, expected :: String) -> Unit!String do
+fn head_origin(conn :: borrow PgConn, project :: String, id :: String, expected :: String) -> String!String do
   let head = Pg.query(conn,
     """
-    SELECT r.head_version::text AS head, (v.spec IS NULL) AS deleted
+    SELECT r.head_version::text AS head, (v.spec IS NULL) AS deleted,
+      v.spec #>> '{ownership,origin}' AS origin
     FROM public.alert_rules AS r
     JOIN public.alert_rule_versions AS v ON (v.project_id, v.rule_id, v.version) =
       (r.project_id, r.id, r.head_version)
     WHERE (r.project_id, r.id) = ($1::bigint, $2)
     """, [project, id])?
   case head do
-    [] when expected == "" -> Ok(())
+    [] when expected == "" -> Ok("user")
     [row] when Map.get(row, "head") != expected -> Err("alert_head_conflict")
-    [row] when Map.get(row, "deleted") != "t" -> Ok(())
+    [row] when Map.get(row, "deleted") != "t" ->
+      Ok(if Map.get(row, "origin") == "system" do "system" else "user" end)
     _ -> Err("alert_not_found")
   end
 end
@@ -221,10 +223,10 @@ fn mutate(request :: Request, pool :: PoolHandle, origin :: String, executor :: 
     return browser_error(request, origin, 400, "invalid_alert_request",
       "The alert rule ID is invalid.", "Use an alr_ identifier.")
   end
-  let basis = case Repo.transaction(pool, fn(conn :: borrow PgConn) do
+  let (basis, rule_origin) = case Repo.transaction(pool, fn(conn :: borrow PgConn) do
     let basis = access(conn, token, project, true, request, origin)?
-    check_head(conn, project, id, input.expected)?
-    Ok(basis)
+    let rule_origin = head_origin(conn, project, id, input.expected)?
+    Ok((basis, rule_origin))
   end) do
     Ok(basis) -> basis
     Err(error) -> return failure(request, origin, error)
@@ -233,7 +235,7 @@ fn mutate(request :: Request, pool :: PoolHandle, origin :: String, executor :: 
     None -> ("", "")
     Some(candidate) ->
       let now_ns = DateTime.to_unix_ms(DateTime.utc_now()) * 1_000_000
-      let rule = case decode_rule(candidate, id, now_ns) do
+      let rule = case decode_rule(candidate, id, now_ns, rule_origin) do
         Ok(rule) -> rule
         Err(reason) -> return browser_error(request, origin, 422, "invalid_alert_rule",
           "The alert rule failed validation.", reason)
