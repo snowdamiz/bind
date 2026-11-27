@@ -1,0 +1,13 @@
+[package]
+name = "bind-drift-analyze"
+version = "0.1.0"
+
+[dependencies]
+bind-drift-analysis = { path = "../analysis" }
+bind-drift-github = { path = "../github" }
+bind-drift-index-read = { path = "../index_read" }
+bind-drift-references = { path = "../references" }
+bind-drift-reports = { path = "../reports" }
+bind-drift-service-scope = { path = "../service_scope" }
+bind-github-incremental = { path = "../../../../lib/github_app/incremental" }
+bind-repo-maintenance = { path = "../../repo_maintenance" }
