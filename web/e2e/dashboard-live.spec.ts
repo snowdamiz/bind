@@ -288,6 +288,45 @@ test("applies typed drill-down filters on another page and clears them without a
   expect(requests).toHaveLength(count);
 });
 
+test("loads parser changes in the saved chart scope and keeps values when annotations fail", async ({ page }) => {
+  const makeWindow = (from: bigint) => ({ from_ns: String(from), until_ns: "1795737600000000000" });
+  const firstWindow = makeWindow(1795651200000000001n);
+  const nextWindow = makeWindow(1795651200000000002n);
+  const item = { id: "itm_Annotations", title: "Orders over time", primitive: "timeseries", ownership,
+    layout: { w: 12, h: 5 }, config: { style: "line", annotations: ["parser_changes"] },
+    query: { kind: "series", source: event, measures: [total], time: { range: "7d", interval: "1h" } } };
+  await page.route(`**${api}/query`, (route) => route.fulfill({ json: {
+    ...grouped([{ bucket: "2026-11-26 15:00:00.000", period: 0, m0: "12" },
+      { bucket: "2026-11-26 16:00:00.000", period: 0, m0: "19" }], ["orders"], []),
+    window: route.request().postDataJSON().time.range === "7d" ? firstWindow : nextWindow,
+  } }));
+  const requested: { from: string | null; until: string | null; eventTypes: string | null }[] = [];
+  await page.route("**/v1/projects/42/annotations?*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    requested.push({ from: params.get("from"), until: params.get("until"), eventTypes: params.get("event_types") });
+    if (requested.length > 1) return route.fulfill({ status: 503, json: {} });
+    const annotation = { id: "pub_1", kind: "parser_changes", timestamp: "2026-11-26T15:30:00.123456Z",
+      specVersion: 2, templateId: "tpl_Orders", eventTypes: [event.event], summary: "Parser published" };
+    return route.fulfill({ json: { annotations: [annotation,
+      { ...annotation, id: "pub_other", eventTypes: ["evt_Other"], summary: "Unrelated publication" }], truncated: false } });
+  });
+  await openDashboard(page, [{ id: "pg_Annotations", title: "Orders",
+    filter_bar: { controls: [{ primitive: "time_range", default: "7d" }] },
+    sections: [{ id: "sec_Annotations", title: "Orders", items: [item.id] }] }], [item]);
+  const annotations = page.getByRole("list", { name: "Annotations", exact: true });
+  await expect(annotations.getByText("Parser published")).toBeVisible();
+  await expect(annotations.getByText("Unrelated publication")).toHaveCount(0);
+  const chart = page.getByRole("img", { name: "Orders over time" });
+  await expect(chart).toHaveAttribute("aria-description", /Parser published/);
+  expect(requested).toEqual([{ from: "2026-11-26T00:00:00.000000001Z", until: "2026-11-27T00:00:00Z", eventTypes: event.event }]);
+
+  await page.getByLabel("Time range", { exact: true }).selectOption("24h");
+  await expect(page.getByText("Parser changes are unavailable.")).toBeVisible();
+  await expect(annotations).toHaveCount(0);
+  await expect(chart).toBeVisible();
+  expect(requested.at(-1)?.from).toBe("2026-11-26T00:00:00.000000002Z");
+});
+
 test("renders distribution counts and percentiles for both saved periods", async ({ page }) => {
   const query = {
     kind: "distribution", source: event, field: "fld_Basket",

@@ -11,9 +11,11 @@ from GithubProvider import GithubOAuth
 from Health import serve_health
 from InstallStatus import register_install_status, start_install_live
 from Logs import ClickHouseLogReader
+from LogsAccess import authorize_logs_live, logs_project_id
 from LogsLive import start_logs_live
 from LogsRoute import logs_reader_from_environment, register_logs_route
 from MagicLink import MagicLinkConfig
+from ParserChangeAnnotations import handle_parser_changes
 from Postmark import Postmark
 from ProjectsRoutes import ProjectRoutesConfig, register_project_routes
 from QueryExecution import QueryExecutor, start_query_executor
@@ -24,6 +26,15 @@ pub type ConfigureGithub = Fun(String, String) -> Result<GithubOAuth, String>
 
 fn health(_request :: Request) -> Response do
   HTTP.response(200, json { status: "ok", name: "api" })
+end
+
+fn dashboard_annotations(request :: Request, pool :: PoolHandle, origin :: String) -> Response do
+  let raw = Option.unwrap_or(Request.param(request, "project_id"), "")
+  let project = Option.unwrap_or(logs_project_id(raw), 0)
+  handle_parser_changes(request, pool, origin, project, fn(token, id) do
+    let scope = authorize_logs_live(pool, token, id)?
+    Ok(scope.org_id)
+  end)
 end
 
 fn preflight(request :: Request, origin :: String) -> Response do
@@ -220,6 +231,8 @@ fn serve_api(config :: MagicLinkConfig,
     |> register_dashboard_read_routes(config.pool, config.app_origin)
     |> register_dashboard_write_routes(config.pool, config.app_origin, dashboard_query)
     |> register_dashboard_query_route(config.pool, config.app_origin, dashboard_query)
+    |> HTTP.on_get("/v1/projects/:project_id/annotations",
+      fn(request :: Request) do dashboard_annotations(request, config.pool, config.app_origin) end)
     |> register_alert_routes(config.pool, config.app_origin, dashboard_query)
     |> register_registry_routes(config.pool, config.app_origin, logs)
   register_install(router, config, port)?

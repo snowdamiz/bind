@@ -14,7 +14,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
@@ -77,6 +77,26 @@ def apply_dashboard_migrations(sql):
     sql("-1", "-f", audit)
     sql("-1", "-f", audit.with_name(audit.name.replace(".up.", ".down.")))
     sql("-1", "-f", audit)
+
+
+def verify_parser_annotations(port, cookie, sql, current):
+    migration, = (ROOT / "db/migrations/postgres").glob("*_registry_parser_publication_time.up.sql")
+    sql("-1", "-f", migration)
+    stamp = current + timedelta(minutes=1, microseconds=123456)
+    sql("-c", f"""
+      UPDATE registry_parser_specs SET published_at = '{stamp.isoformat()}'::timestamptz
+      WHERE project_id = {PROJECT} AND template_id = 'tpl_Orders' AND version = 2
+    """)
+    params = "?" + urlencode({"from": current.isoformat(), "until": (current + timedelta(hours=1)).isoformat(),
+                              "event_types": EVENT})
+    path = f"/v1/projects/{PROJECT}/annotations" + params
+    status(call(port, "GET", path), 401, "unauthenticated")
+    status(call(port, "GET", f"/v1/projects/{FOREIGN}/annotations" + params, cookie=cookie), 404, "project_not_found")
+    _, result = status(call(port, "GET", path, cookie=cookie), 200)
+    row, = result["annotations"]
+    assert not result["truncated"] and row["kind"] == "parser_changes" and row["eventTypes"] == [EVENT], result
+    assert row["specVersion"] == 2 and row["timestamp"] == stamp.isoformat().replace("+00:00", "Z"), row
+    print("PASS assembled authenticated annotations route, exact publication time and foreign refusal")
 
 
 def fixture(current):
@@ -951,6 +971,7 @@ def main():
                     verify_retention(port, cookie, csrf, sql, current, observed, ch, ids)
                     verify_funnel(port, cookie, csrf, sql, current, observed, ch, ids)
                     verify_ranked_entities(port, cookie, csrf, sql, current, observed, ch, ids)
+                    verify_parser_annotations(port, cookie, sql, current)
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ import grid from "../builder/builder.module.css";
 import { createInitialControlState, createPageControls, createPageQueryRunner, FilterBar, PageControlsProvider } from "../controls/index.ts";
 import type { ItemId, PageItemBinding } from "../controls/index.ts";
 import { canonicalJson, queryRequestKey } from "../controls/query-ir.ts";
-import { InspectDrawer } from "../inspect/index.ts";
+import { InspectDrawer, toTimeSeriesAnnotations } from "../inspect/index.ts";
 import { inspectDashboardItem } from "./inspection.ts";
 import { executeItem, fetchedLabel, resolveLiveItem, type ItemEntry } from "./results.ts";
 import { createDashboardLogSocket } from "./logs.ts";
@@ -28,6 +28,7 @@ import { DashboardLogTile } from "./log-tile.tsx";
 import { rankedEntityHref } from "./timeline-location.ts";
 import { liveDrillDown } from "./drill-down.ts";
 import { applyPageDrillDown, linkedTimeSelection, parsePageDrillDown, type PageDrillDown } from "./page-drill-down.ts";
+import { createParserAnnotations } from "./parser-annotations.ts";
 import styles from "./dashboard-page.module.css";
 
 const EMPTY_CATALOG: BuilderRegistryCatalog = { events: [], entities: [], alertRules: [] };
@@ -281,10 +282,18 @@ function Tile(props: {
     const [x, y] = query.group_by;
     return x && y ? { ...item, config: { ...item.config, x, y } } : item;
   });
+  const annotations = createParserAnnotations(() => props.projectId, () => props.item,
+    () => props.entryFor(props.item.id));
   const data = createMemo(() => {
     const item = itemToRender();
     const project = { slug: props.project.slug, org: { slug: props.project.org } };
     const resolved = resolveLiveItem(item, props.entryFor, props.filter || "the selected window", project);
+    const parserChanges = annotations();
+    if (resolved.timeseries?.kind === "ready" && parserChanges?.kind === "ready") {
+      return { ...resolved, timeseries: { ...resolved.timeseries, data: {
+        ...resolved.timeseries.data, annotations: toTimeSeriesAnnotations(parserChanges.prepared),
+      } } };
+    }
     if (item.primitive !== "entity_list") return resolved;
     const entry = props.entryFor(item.id);
     const link = item.config.row_link ?? item.link;
@@ -339,6 +348,12 @@ function Tile(props: {
             subscribe={props.subscribe} />}
         </Show>
         <Show when={ready()}>{(stamp) => <p class={styles.updated}>Queried {stamp()}</p>}</Show>
+        <Show when={annotations()}>{(current) => {
+          const value = current();
+          if (value.kind === "unavailable") return <p class={styles.updated}>Parser changes are unavailable.</p>;
+          const count = value.prepared.collapsedCount;
+          return count > 0 ? <p class={styles.updated}>{value.truncated ? "At least " : ""}{count} more parser changes</p> : null;
+        }}</Show>
       </Show>
     </div>
   );
