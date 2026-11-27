@@ -130,13 +130,13 @@ export function createDashboardEditorAdapter(session: {
 }
 
 export type LiveQuery = Extract<QueryIr, {
-  kind: "scalar" | "series" | "breakdown" | "distribution" | "rows" | "entity_timeline" | "retention" | "funnel";
+  kind: "scalar" | "series" | "breakdown" | "distribution" | "rows" | "entity_timeline" | "retention" | "funnel" | "entities";
 }>;
 
 export function isLiveQuery(query: QueryIr): query is LiveQuery {
   return query.kind === "scalar" || query.kind === "series" || query.kind === "breakdown"
     || query.kind === "distribution" || query.kind === "rows" || query.kind === "entity_timeline"
-    || query.kind === "retention" || query.kind === "funnel";
+    || query.kind === "retention" || query.kind === "funnel" || query.kind === "entities";
 }
 
 const Freshness = {
@@ -190,6 +190,7 @@ const TimelineKey = {
   rec_seq: decimal(U64_MAX, "UInt64"),
 };
 const TimelineCursor = v.object(TimelineKey);
+const ReadWindow = v.object({ from_ns: ExactTimelineInteger, until_ns: ExactTimelineInteger });
 const Timeline = v.pipe(v.object({
   events: v.pipe(v.array(v.object({
     ...TimelineKey,
@@ -201,11 +202,27 @@ const Timeline = v.pipe(v.object({
     severity: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(255)),
   })), v.maxLength(1000)),
   next_cursor: v.nullable(TimelineCursor),
-  window: v.object({ from_ns: ExactTimelineInteger, until_ns: ExactTimelineInteger }),
+  window: ReadWindow,
   ...Freshness,
 }), v.check(({ events, next_cursor }) => !next_cursor
   || (events.at(-1)?.ts_ms === next_cursor.ts_ms && events.at(-1)?.rec_seq === next_cursor.rec_seq),
 "The timeline cursor must identify its last event."));
+
+const RankedEntities = v.pipe(v.object({
+  rows: v.pipe(v.array(Row), v.maxLength(500)),
+  measures: v.pipe(v.array(v.pipe(v.string(), v.regex(/^[a-z][a-z0-9_]{0,63}$/))), v.minLength(1), v.maxLength(16)),
+  compared: v.boolean(),
+  window: ReadWindow,
+  ...Freshness,
+}), v.check(({ rows, measures, compared }) => {
+  const keys = measures.flatMap((_, index) => compared ? ["m" + index, "pm" + index] : ["m" + index]);
+  return new Set(measures).size === measures.length && new Set(rows.map((row) => row.entity_value)).size === rows.length
+    && rows.every((row) => typeof row.entity_value === "string" && row.entity_value.length > 0
+      && typeof row.first_seen === "string" && typeof row.last_seen === "string" && keys.every((key) => {
+        const value = row[key];
+        return value === null || typeof value === "string" && /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(value);
+      }));
+}, "Entity rankings must have distinct identities and the declared measures."));
 
 const Count = v.pipe(
   v.union([v.number(), v.pipe(v.string(), v.regex(/^(0|[1-9][0-9]*)$/), v.transform(Number))]),
@@ -285,6 +302,7 @@ export type EventRowsResult = { kind: "rows" } & v.InferOutput<typeof EventRows>
 export type TimelineResult = { kind: "entity_timeline" } & v.InferOutput<typeof Timeline>;
 export type RetentionResult = { kind: "retention" } & v.InferOutput<typeof Retention>;
 export type FunnelResult = { kind: "funnel" } & v.InferOutput<typeof Funnel>;
+export type EntitiesResult = { kind: "entities" } & v.InferOutput<typeof RankedEntities>;
 type TimelineCursor = v.InferOutput<typeof TimelineCursor>;
 
 type DashboardFetchOptions = {
@@ -295,7 +313,7 @@ type DashboardFetchOptions = {
   | { query: Extract<LiveQuery, { kind: "entity_timeline" }>; cursor: TimelineCursor });
 
 export async function fetchDashboardQuery(options: DashboardFetchOptions): Promise<
-  ScalarResult | GroupedResult | DistributionResult | EventRowsResult | TimelineResult | RetentionResult | FunnelResult
+  ScalarResult | GroupedResult | DistributionResult | EventRowsResult | TimelineResult | RetentionResult | FunnelResult | EntitiesResult
 > {
   const path: ApiPath = `${dashboardPath(options.project)}/query`;
   const response = await send(path, {
@@ -326,6 +344,9 @@ export async function fetchDashboardQuery(options: DashboardFetchOptions): Promi
   }
   if (options.query.kind === "funnel") {
     return { kind: "funnel", ...await readBody(path, response, Funnel) };
+  }
+  if (options.query.kind === "entities") {
+    return { kind: "entities", ...await readBody(path, response, RankedEntities) };
   }
   return { kind: options.query.kind, ...await readBody(path, response, Grouped) };
 }

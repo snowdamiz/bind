@@ -18,6 +18,7 @@ import { OrgIndex, ProjectIndex } from "./shell/redirects.tsx";
 
 const DashboardPage = lazy(() => import("./dashboard/live/dashboard-page.tsx").then((page) => ({ default: page.DashboardPage })));
 const DashboardEditPage = lazy(() => import("./dashboard/live/dashboard-edit-page.tsx").then((page) => ({ default: page.DashboardEditPage })));
+const EntityTimelinePage = lazy(() => import("./dashboard/live/entity-timeline-page.tsx").then((page) => ({ default: page.EntityTimelinePage })));
 
 export const Router = createRouter({
   routes: [
@@ -41,6 +42,7 @@ export const Router = createRouter({
         { path: "/changelog", component: ChangelogPage },
         { path: "/registry", component: RegistryPage },
         { path: "/registry/templates/:template", component: TemplatePage },
+        { path: "/events/entities/:entity/:identity", component: EntityTimelinePage },
         { path: "/:area/*rest", component: AreaPage, matchFilters: { area: AREA_SLUGS } },
       ],
     },

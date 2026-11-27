@@ -1,16 +1,50 @@
-from Catalog.QueryCatalog import QueryEntityRef, read_query_catalog, read_shared_query_entity, relation_fields
+from Catalog.QueryCatalog import (
+  QueryEntityRef,
+  read_query_catalog,
+  read_registered_query_entity,
+  read_shared_query_entity,
+  relation_fields
+)
 from Catalog.StorageHistory import EntityColumn
+from DashboardReferences import member
 from DeletionJournal import read_project_deletions
 from EventVisibility import EventDeletionJournal, read_event_visibility
 from Ir.AggregateIr import (
-  AggregateIr, AggregateKind, BreakdownOptions, DistributionSelection, FunnelSelection, RetentionSelection, TimelineSelection,
-  measure_names, resolve_series_ir
+  AggregateIr,
+  AggregateKind,
+  BreakdownOptions,
+  DistributionSelection,
+  EntityRanking,
+  FunnelSelection,
+  RetentionSelection,
+  TimelineSelection,
+  measure_names,
+  resolve_series_ir
 )
 from Ir.BreakdownIr import breakdown_column, resolve_breakdown_ir, resolve_event_filters, resolve_predicates
+from Ir.EntitiesIr import resolve_entity_measures
 from Ir.ScalarIr import resolve_scalar_ir
-from Kinds.Breakdown.Compiler import CompiledBreakdown, compile_breakdown_periods
+from Kinds.Breakdown.Compiler import (
+  CompiledBreakdown,
+  compile_breakdown_periods,
+  previous_query_start
+)
 from Kinds.Distribution.Compile import DistributionQuerySpec, compile_distribution_query
-from Kinds.EntityTimeline.Compiler import TimelineEntity, TimelinePage, compile_timeline_page
+from Kinds.Entities.Entities import (
+  EntitiesSpec,
+  EntitiesTarget,
+  EntityEventBinding,
+  EntitySlot,
+  ResolvedEntity,
+  compile_entities_options
+)
+from Kinds.Entities.Wire import ranked_entity_wire_row
+from Kinds.EntityTimeline.Compiler import (
+  TimelineEntity,
+  TimelinePage,
+  TimelinePageIdentity,
+  compile_timeline_page
+)
 from Kinds.Funnel.Compiler import FunnelEntityColumn, FunnelSpec, FunnelStep, FunnelStepSpec, compile_funnel_periods
 from Kinds.Retention.Retention import RetentionEntityRef, RetentionQuerySpec, RetentionReturn, compile_retention_periods
 from Kinds.Rows.Rows import RowsDirection, RowsSelection, RowsSelectionScope, compile_rows_selection, selection_name
@@ -29,6 +63,7 @@ from QueryRelation import (
   QueryWindow, RelationSource, ResolvedReadField, ScopedRelation, compile_project_events_relation, compile_relation
 )
 from QueryTime import QueryTime
+from RecordJson import JsonValue, encode_json_value, parse_json_value
 
 pub type DashboardQueryError do
   InvalidQuery(String)
@@ -307,6 +342,69 @@ fn prepare_funnel(pool :: PoolHandle,
   })
 end
 
+fn prepare_entities(pool :: PoolHandle,
+  org :: String,
+  ir :: AggregateIr,
+  ranking :: EntityRanking,
+  source :: RelationSource,
+  journal :: EventDeletionJournal,
+  fields :: List<ResolvedReadField>,
+  now_ms :: Int) -> Result<PreparedQuery, DashboardQueryError> do
+  let events = ir.catalog_request.events
+  let project = journal.project_id
+  let entity = case ranking.identity do
+    QueryEntityRef.Registry(id) ->
+      let registered = Result.map_err(read_registered_query_entity(pool, org, project, events, id),
+        catalog_error)?
+      let bindings = for binding in registered do
+        let slot = case binding.column do
+          EntityColumn.ActorColumn -> EntitySlot.Actor
+          EntityColumn.AccountColumn -> EntitySlot.Account
+        end
+        EntityEventBinding { event_id: binding.event_id, slot: slot }
+      end
+      EntitiesTarget.Registry(ResolvedEntity { entity_id: id, bindings: bindings })
+    _ ->
+      let binding = Result.map_err(read_shared_query_entity(pool,
+          org,
+          project,
+          events,
+          ranking.identity),
+        catalog_error)?
+      let slot = case binding.column do
+        EntityColumn.ActorColumn -> EntitySlot.Actor
+        EntityColumn.AccountColumn -> EntitySlot.Account
+      end
+      EntitiesTarget.Builtin(slot)
+  end
+  let time :: QueryTime = ir.timing
+  let bucket = unavailable(query_bucket(now_ms, 30_000))?
+  let window = invalid(align_window(time.window, bucket, ir.relative, now_ms))?
+  let spec = EntitiesSpec {
+    entity: entity,
+    limit: ranking.limit,
+    order: ranking.order,
+    compare_previous: time.compare_previous,
+    filters: invalid(resolve_event_filters(ir, fields))?,
+    measures: invalid(resolve_entity_measures(ir, fields))?
+  }
+  let compiled = invalid(compile_entities_options(project, window, source, journal, fields, spec))?
+  let earliest = if time.compare_previous do
+    invalid(previous_query_start(window))?
+  else
+    window.from_ns
+  end
+  let relation = ScopedRelation {
+    project_id: compiled.project_id,
+    sql: compiled.sql,
+    parameters: compiled.parameters
+  }
+  Ok(PreparedQuery {
+    query: ScopedQuery { statement: relation, from_ns: earliest, bucket: Some(bucket) },
+    interval_seconds: None
+  })
+end
+
 fn timeline_event_refs(pool :: PoolHandle,
   org :: String,
   project :: Int,
@@ -343,22 +441,24 @@ fn prepare_timeline(pool :: PoolHandle,
       if List.length(events) == 0 || List.length(events) > 64 do
         return Err(DashboardQueryError.InvalidQuery("Select one to 64 events with a registered binding for this entity."))
       end
-      %{refs | events: events, entities: [entity]}
+      %{refs | events: events}
     _ -> refs
   end
   let catalog = Result.map_err(read_query_catalog(pool, org, project, scoped), catalog_error)?
   let entity = case timeline.identity do
-    QueryEntityRef.Actor -> TimelineEntity.Actor(timeline.value)
-    QueryEntityRef.Account -> TimelineEntity.Account(timeline.value)
-    QueryEntityRef.Registry(_) ->
-      case catalog.entities do
-        [resolved] ->
-          case resolved.column do
-            EntityColumn.ActorColumn -> TimelineEntity.Actor(timeline.value)
-            EntityColumn.AccountColumn -> TimelineEntity.Account(timeline.value)
-          end
-        _ -> return Err(DashboardQueryError.QueryUnavailable)
+    QueryEntityRef.Actor -> TimelinePageIdentity.Builtin(TimelineEntity.Actor(timeline.value))
+    QueryEntityRef.Account -> TimelinePageIdentity.Builtin(TimelineEntity.Account(timeline.value))
+    QueryEntityRef.Registry(id) ->
+      let bindings = Result.map_err(read_registered_query_entity(pool,
+          org,
+          project,
+          scoped.events,
+          id),
+        catalog_error)?
+      let actors = for binding in bindings when binding.column == EntityColumn.ActorColumn do
+        binding.event_id
       end
+      TimelinePageIdentity.Registered(timeline.value, actors)
   end
   let time :: QueryTime = ir.timing
   let bucket = unavailable(query_bucket(now_ms, 30_000))?
@@ -506,6 +606,29 @@ fn rows_response(selection :: RowsSelection, rows :: Json, result :: QueryResult
   })
 end
 
+fn entities_response(ir :: AggregateIr, result :: QueryResult, now_ms :: Int) -> String!String do
+  let time :: QueryTime = ir.timing
+  let bucket = query_bucket(now_ms, 30_000)?
+  let window = align_window(time.window, bucket, ir.relative, now_ms)?
+  let rows = case member(parse_json_value(result.body)?, "data") do
+    JsonArray(rows) -> for row in rows do
+      ranked_entity_wire_row(row)
+    end
+    _ -> return Err("dashboard entity ranking has no data array")
+  end
+  let wire_rows = Json.parse(encode_json_value(JsonArray(rows))?)?
+  Ok(Json.encode(json {
+    rows: wire_rows,
+    measures: measure_names(ir),
+    compared: time.compare_previous,
+    window: json { from_ns: "#{window.from_ns}", until_ns: "#{window.until_ns}" },
+    cache_hit: result.cache_hit,
+    queried_at_ms: result.queried_at_ms,
+    age_ms: result.age_ms,
+    expires_at_ms: result.expires_at_ms
+  }))
+end
+
 fn encode_rows(rows :: List<Json>) -> Json!String do
   Json.parse("[" <> String.join(List.map(rows, Json.encode), ",") <> "]")
 end
@@ -639,6 +762,14 @@ pub fn prepare_dashboard_query(
     AggregateKind.Distribution(selection) -> prepare_distribution(ir, selection, source, journal, fields, now_ms)
     AggregateKind.Retention(selection) -> prepare_retention(pool, org_id, ir, selection, source, journal, fields, now_ms)
     AggregateKind.Funnel(selection) -> prepare_funnel(pool, org_id, ir, selection, source, journal, fields, now_ms)
+    AggregateKind.Entities(ranking) -> prepare_entities(pool,
+      org_id,
+      ir,
+      ranking,
+      source,
+      journal,
+      fields,
+      now_ms)
     AggregateKind.Rows(selection) ->
       let time :: QueryTime = ir.timing
       let scope = RowsSelectionScope {
@@ -692,6 +823,7 @@ pub fn run_dashboard_query(executor :: QueryExecutor,
       let time :: QueryTime = ir.timing
       unavailable(retention_response(time.compare_previous, rows, result))?
     AggregateKind.Funnel(selection) -> unavailable(funnel_response(ir, selection, rows, result))?
+    AggregateKind.Entities(_) -> unavailable(entities_response(ir, result, now_ms))?
     _ -> unavailable(grouped_response(ir, prepared.interval_seconds, rows, result))?
   end
   let latest_epoch = unavailable(registry_epoch(pool, org_id, project_id))?

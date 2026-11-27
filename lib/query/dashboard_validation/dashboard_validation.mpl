@@ -18,6 +18,7 @@ pub type DashboardResultShape do
   RetentionPeriods
   FunnelPeriods
   EventRows
+  EntityRanking
   LogPage(Int)
   TimelinePage(Int)
 end

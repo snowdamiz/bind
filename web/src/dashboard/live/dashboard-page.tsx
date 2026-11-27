@@ -22,6 +22,7 @@ import { executeItem, fetchedLabel, resolveLiveItem, type ItemEntry } from "./re
 import { createDashboardLogSocket } from "./logs.ts";
 import { DashboardTimelineTile } from "./timeline-tile.tsx";
 import { DashboardLogTile } from "./log-tile.tsx";
+import { rankedEntityHref } from "./timeline-location.ts";
 import styles from "./dashboard-page.module.css";
 
 const EMPTY_CATALOG: BuilderRegistryCatalog = { events: [], entities: [], alertRules: [] };
@@ -223,9 +224,18 @@ function Tile(props: {
     const [x, y] = query.group_by;
     return x && y ? { ...item, config: { ...item.config, x, y } } : item;
   });
-  const data = createMemo(() =>
-    resolveLiveItem(itemToRender(), props.entryFor, props.filter || "the selected window"),
-  );
+  const data = createMemo(() => {
+    const item = itemToRender();
+    const resolved = resolveLiveItem(item, props.entryFor, props.filter || "the selected window");
+    if (item.primitive !== "entity_list") return resolved;
+    const entry = props.entryFor(item.id);
+    const link = item.config.row_link;
+    if (link?.to !== "entity_timeline" || entry?.status !== "ready"
+      || entry.data.kind !== "entities" || entry.request.query.kind !== "entities") return resolved;
+    const project = { slug: props.project.slug, org: { slug: props.project.org } };
+    const { data, request: { query } } = entry;
+    return { ...resolved, entityHref: (entity: typeof query.entity, id: string) => rankedEntityHref(project, link, query, data, entity, id) };
+  });
   const ready = createMemo(() => {
     const entry = props.entryFor(props.item.id);
     return entry?.status === "ready" ? fetchedLabel(entry.data) : undefined;
@@ -258,7 +268,7 @@ function Tile(props: {
             <ItemRenderer item={itemToRender()} data={data()} catalog={EMPTY_CATALOG}
               activeFilterSummary={props.filter} project={props.project} />
           }>
-            {(value) => <DashboardTimelineTile item={value.item} query={value.query} initial={value.initial}
+            {(value) => <DashboardTimelineTile title={value.item.title} query={value.query} initial={value.initial}
               project={props.projectId} filter={props.filter || "the selected window"}
               token={props.token} onExpired={props.onExpired} />}
           </Show>

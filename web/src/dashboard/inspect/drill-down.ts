@@ -138,12 +138,13 @@ function isValidProject(project: DrillDownProject): boolean {
   );
 }
 
-function isValidEntityKind(kind: string): boolean {
+export function isValidEntityKind(kind: string): kind is EntityRef {
   return kind === "actor" || kind === "account" || ENTITY_ID_PATTERN.test(kind);
 }
 
-function isValidEntityValue(value: string): boolean {
-  return value.length > 0 && value.length <= 256 && !/[\p{Cc}\r\n/\\]/u.test(value);
+export function isValidEntityValue(value: string): boolean {
+  return value !== "." && value !== ".." && value.length > 0
+    && [...value].length <= 256 && !/[\p{Cc}\p{Cs}/\\]/u.test(value);
 }
 
 function isTextField(field: string): field is TextField {
@@ -498,8 +499,8 @@ export function createTableRowDrillDown<Row>(options: {
 export function createEntityListHrefResolver(options: {
   readonly link: EntityTimelineItemLink;
   readonly baseContext: Omit<DrillDownContext, "entity">;
-  readonly isAuthorized?: ((entity: "actor" | "account", id: string) => boolean) | undefined;
-}): (entity: "actor" | "account", id: string) => string | null {
+  readonly isAuthorized?: ((entity: EntityRef, id: string) => boolean) | undefined;
+}): (entity: EntityRef, id: string) => string | null {
   return (entity, id) => {
     if (options.isAuthorized && !options.isAuthorized(entity, id)) return null;
     const resolved = resolveDrillDown(options.link, {

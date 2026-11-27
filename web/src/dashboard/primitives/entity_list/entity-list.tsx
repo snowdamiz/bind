@@ -1,8 +1,9 @@
 import { For, Show } from "solid-js";
 import { formatNumber, type NumberFormat } from "../../charts/format";
+import type { EntityRef } from "../../controls/query-ir.ts";
 import styles from "./entity-list.module.css";
 
-export type EntityKind = "actor" | "account";
+export type EntityKind = EntityRef;
 
 export type EntityColumn = {
   measure: string;
@@ -13,8 +14,11 @@ export type EntityColumn = {
 export type EntityRow = {
   id: string;
   rank: number;
-  measures: Readonly<Record<string, number | null>>;
+  measures: Readonly<Record<string, EntityValue>>;
+  previous?: Readonly<Record<string, EntityValue>>;
 };
+
+export type EntityValue = number | bigint | string | null;
 
 export type EntityListConfig = {
   entity: EntityKind;
@@ -61,7 +65,7 @@ function status(state: EntityListState): string | null {
 }
 
 export function EntityList(props: EntityListProps) {
-  const label = () => props.config.entity === "account" ? "Account" : "Actor";
+  const label = () => props.config.entity === "account" ? "Account" : props.config.entity === "actor" ? "Actor" : "Entity";
   const ranked = () => rows(props.state).slice().sort((a, b) => a.rank - b.rank);
   const hasResults = () => ["ready", "partial", "stale"].includes(props.state.kind);
   return (
@@ -100,7 +104,12 @@ export function EntityList(props: EntityListProps) {
                     </th>
                     <For each={props.config.columns}>{column => {
                       const value = () => row.measures[column.measure];
-                      return <td class={styles.metric}>{formatNumber(value() ?? NaN, column.format)}</td>;
+                      return <td class={styles.metric}>
+                        {formatValue(value(), column.format)}
+                        <Show when={row.previous && Object.hasOwn(row.previous, column.measure)}>
+                          <small class={styles.previous}>Previous {formatValue(row.previous?.[column.measure], column.format)}</small>
+                        </Show>
+                      </td>;
                     }}</For>
                   </tr>
                 );
@@ -112,4 +121,8 @@ export function EntityList(props: EntityListProps) {
       </Show>
     </section>
   );
+}
+
+function formatValue(value: EntityValue | undefined, format: NumberFormat) {
+  return typeof value === "string" ? value : formatNumber(value ?? NaN, format);
 }

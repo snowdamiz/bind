@@ -6,8 +6,8 @@ import type { InspectItem } from "../inspect/index.ts";
 import { AlertList, type AlertListState, type IncidentState } from "../primitives/alert_list/alert-list.tsx";
 import { Bar, type BarState } from "../primitives/bar/bar.tsx";
 import { Distribution, type DistributionState } from "../primitives/distribution/index.tsx";
-import { EntityList, type EntityKind, type EntityListState } from "../primitives/entity_list/entity-list.tsx";
-import { EntityTimeline, type EntityTimelineConfig, type EntityTimelineState } from "../primitives/entity_timeline/index.tsx";
+import { EntityList, type EntityListProps, type EntityListState } from "../primitives/entity_list/entity-list.tsx";
+import { EntityTimeline, type EntityTimelineState } from "../primitives/entity_timeline/index.tsx";
 import { Funnel, type FunnelState } from "../primitives/funnel/funnel.tsx";
 import { Heatmap, type HeatmapState } from "../primitives/heatmap/heatmap.tsx";
 import { LogStream, type LogColumn, type LogStreamState } from "../primitives/log_stream/log-stream.tsx";
@@ -35,8 +35,8 @@ export type ResolvedItemRenderData = {
   readonly log_stream?: LogStreamState;
   readonly logControls?: { readonly loadOlder: (cursor: LogCursor) => void; readonly loadingOlder: boolean };
   readonly entity_list?: EntityListState;
+  readonly entityHref?: EntityListProps["authorizedEntityHref"];
   readonly entity_timeline?: EntityTimelineState;
-  readonly timelineConfig?: EntityTimelineConfig;
   readonly alert_list?: AlertListState;
   readonly note?: NoteState;
   readonly inspect?: InspectItem;
@@ -66,10 +66,6 @@ function mapIncidentState(state: string): IncidentState | null {
   if (state === "firing" || state === "acknowledged" || state === "resolved") return state;
   if (state === "open" || state === "pending") return "firing";
   return null;
-}
-
-function toEntityKind(ref: string): EntityKind {
-  return ref === "account" ? "account" : "actor";
 }
 
 export function ItemRenderer(props: ItemRendererProps) {
@@ -221,12 +217,11 @@ export function ItemRenderer(props: ItemRendererProps) {
         );
       }
       case "entity_list": {
-        const kind = toEntityKind(item.config.entity);
         return (
           <EntityList
             title={item.title}
             config={{
-              entity: kind,
+              entity: item.query.entity,
               columns: item.config.columns.map((c) => ({
                 measure: c.key,
                 label: c.label ?? c.key,
@@ -235,24 +230,19 @@ export function ItemRenderer(props: ItemRendererProps) {
               row_link: item.config.row_link?.to === "entity_timeline" ? "entity_timeline" : null,
             }}
             state={props.data.entity_list ?? { kind: "empty", filter: emptyReason() }}
-            authorizedEntityHref={(entity, id) => {
-              const proj = props.project;
-              if (!proj) return null;
-              return `/${proj.org}/${proj.slug}/events/entities/${entity}/${encodeURIComponent(id)}`;
-            }}
+            authorizedEntityHref={props.data.entityHref ?? (() => null)}
           />
         );
       }
       case "entity_timeline": {
-        const kind = toEntityKind(item.config.entity);
         const eventTypes = props.catalog.events
           .filter((ev) => !item.config.event_types || item.config.event_types.includes(ev.id))
           .map((ev) => ({ id: ev.id, name: ev.label }));
         return (
           <EntityTimeline
             title={item.title}
-            config={props.data.timelineConfig ?? {
-              entity: { kind, id: item.query.entity_value ?? "selected" },
+            config={{
+              entity: { kind: item.query.entity, id: item.query.entity_value ?? "selected" },
               event_types: eventTypes,
             }}
             state={props.data.entity_timeline ?? { kind: "empty", filter: emptyReason() }}

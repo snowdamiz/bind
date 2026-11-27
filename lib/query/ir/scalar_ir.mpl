@@ -90,7 +90,7 @@ fn aggregation(op :: SeriesAggregation) -> ScalarAggregate do
   end
 end
 
-fn formula_term(term :: SeriesFormulaTerm) -> ScalarFormulaTerm do
+fn scalar_formula_term(term :: SeriesFormulaTerm) -> ScalarFormulaTerm do
   case term do
     SeriesFormulaTerm.Constant(number) -> ScalarFormulaTerm.Constant(number)
     SeriesFormulaTerm.MeasureRef(name) -> ScalarFormulaTerm.Reference(name)
@@ -98,6 +98,12 @@ fn formula_term(term :: SeriesFormulaTerm) -> ScalarFormulaTerm do
     SeriesFormulaTerm.Operation(SeriesArithmetic.Subtract) -> ScalarFormulaTerm.Subtract
     SeriesFormulaTerm.Operation(SeriesArithmetic.Multiply) -> ScalarFormulaTerm.Multiply
     SeriesFormulaTerm.Operation(SeriesArithmetic.Divide) -> ScalarFormulaTerm.Divide
+  end
+end
+
+pub fn scalar_formula_terms(terms :: List<SeriesFormulaTerm>) -> List<ScalarFormulaTerm> do
+  for term in terms do
+    scalar_formula_term(term)
   end
 end
 
@@ -110,10 +116,7 @@ fn lower_measure(measure :: SeriesMeasure) -> ScalarMeasure!String do
       let body = ScalarMeasureBody.Aggregate(aggregation(op), Option.map(ref, column), predicates)
       Ok(ScalarMeasure { name: name, body: body })
     SeriesMeasure.Formula(name, terms) ->
-      Ok(ScalarMeasure {
-        name: name,
-        body: ScalarMeasureBody.Formula(List.map(terms, formula_term))
-      })
+      Ok(ScalarMeasure { name: name, body: ScalarMeasureBody.Formula(scalar_formula_terms(terms)) })
   end
 end
 

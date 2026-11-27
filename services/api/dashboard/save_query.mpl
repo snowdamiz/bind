@@ -11,6 +11,7 @@ from DashboardValidation import (
 )
 from EventVisibility import EventDeletionJournal
 from Ir.AggregateIr import AggregateKind, decode_aggregate_ir
+from Kinds.Entities.Wire import ranked_entity_wire_row
 from Kinds.Logs.ScopedLogs import ScopedLogOrder, compile_logs, decode_scoped_logs_page
 from Logs import LogsPage, LogsQuery
 from LogsInput import decode_saved_logs_query
@@ -45,6 +46,7 @@ fn compile_save_query(pool :: PoolHandle,
         AggregateKind.Retention(_) -> DashboardResultShape.RetentionPeriods
         AggregateKind.Funnel(_) -> DashboardResultShape.FunnelPeriods
         AggregateKind.Rows(_) -> DashboardResultShape.EventRows
+        AggregateKind.Entities(_) -> DashboardResultShape.EntityRanking
         AggregateKind.EntityTimeline(timeline) -> DashboardResultShape.TimelinePage(timeline.limit)
         _ -> DashboardResultShape.AggregateRows
       end
@@ -201,6 +203,15 @@ fn execute_save_query(executor :: Option<QueryExecutor>,
           let zero = Bytes.to_utf8(Bytes.from_hex("00")?)?
           List.map(List.take(rows, limit), fn row -> stored_preview(row, zero) end)
         _ -> return Err("dashboard timeline result has no data array")
+      end
+    DashboardResultShape.EntityRanking ->
+      case member(data, "data") do
+        JsonArray(rows) ->
+          let zero = Bytes.to_utf8(Bytes.from_hex("00")?)?
+          for row in rows do
+            stored_preview(ranked_entity_wire_row(row), zero)
+          end
+        _ -> return Err("dashboard entity ranking has no data array")
       end
     _ ->
       case member(data, "data") do

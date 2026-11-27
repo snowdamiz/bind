@@ -2,15 +2,11 @@ import { createMemo, createSignal, onCleanup, Show } from "solid-js";
 import { ApiFailure } from "../../api/client.ts";
 import { fetchDashboardQuery, type TimelineResult } from "../../api/dashboard.ts";
 import { Button } from "../../ui/button.tsx";
-import { ItemRenderer } from "../builder/item-renderer.tsx";
-import type { ItemSpec } from "../builder/spec.ts";
 import type { EntityTimelineQuery } from "../controls/query-ir.ts";
-import type { EntityTimelineState, TimelineEvent } from "../primitives/entity_timeline/index.tsx";
-
-const emptyCatalog = { events: [], entities: [], alertRules: [] };
+import { EntityTimeline, type EntityTimelineState, type TimelineEvent } from "../primitives/entity_timeline/index.tsx";
 
 export function DashboardTimelineTile(props: {
-  item: Extract<ItemSpec, { primitive: "entity_timeline" }>;
+  title: string;
   query: EntityTimelineQuery;
   initial: TimelineResult;
   project: string;
@@ -85,7 +81,7 @@ export function DashboardTimelineTile(props: {
   });
 
   return <>
-    <ItemRenderer item={props.item} data={data()} catalog={emptyCatalog} activeFilterSummary={props.filter} />
+    <EntityTimeline title={props.title} config={data().timelineConfig} state={data().entity_timeline} />
     <Show when={timeline().next_cursor && !unavailable()}>
       <Button type="button" variant="secondary" onClick={() => void loadMore()} disabled={loading()}>
         {loading() ? "Loading events…" : "Load more events"}

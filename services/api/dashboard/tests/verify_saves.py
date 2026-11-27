@@ -662,6 +662,35 @@ def verify_retention(port, cookie, csrf, sql, current, observed, ch, ids):
     print("PASS retention role and alias, typed selectors, UTC cohorts, comparison, visibility and saved samples")
 
 
+def publish_fixture_entity_parser(sql, event, template, field, slot):
+    sql("-c", f"""
+      INSERT INTO registry_templates (project_id, id, event_type_id, status, source, match_pattern)
+        VALUES ({PROJECT}, '{template}', '{event}', 'active', '{{"kind":"mined"}}', '{{"kind":"text"}}');
+      INSERT INTO registry_parser_specs (project_id, template_id, event_type_id, version, spec)
+        VALUES ({PROJECT}, '{template}', '{event}', 1,
+          '{{"template":"{template}","version":1,"origin":"user","status":"active","match":{{"kind":"text"}},
+             "fields":[{{"id":"{field}","type":"string"}}],"tests":[]}}');
+      WITH published AS (
+        INSERT INTO registry_project_snapshots (project_id, bundle)
+        SELECT p.project_id, jsonb_build_object('specs', jsonb_build_array(p.spec::text), 'storage',
+          jsonb_build_object('version', 1, 'parsers', jsonb_build_array(jsonb_build_object(
+            'template_id', t.id, 'parser_version', p.version, 'event_type_id', e.id,
+            'template_storage_id', t.storage_id::text, 'event_type_storage_id', e.storage_id::text,
+            'fields', '[{{"field_id":"{field}","type":"string","pii":"none","slot":"{slot}"}}]'::jsonb))))
+        FROM registry_parser_specs p JOIN registry_templates t
+          ON (p.project_id, p.template_id) = (t.project_id, t.id)
+        JOIN registry_event_types e ON (p.project_id, p.event_type_id) = (e.project_id, e.id)
+        WHERE p.project_id = {PROJECT} AND p.template_id = '{template}'
+        RETURNING project_id, snapshot_version
+      )
+      INSERT INTO registry_live_versions (project_id, template_id, parser_version, published_snapshot_version)
+      SELECT project_id, '{template}', 1, snapshot_version FROM published;
+    """)
+    event_id = int(sql("-c", f"SELECT storage_id FROM registry_event_types WHERE project_id = {PROJECT} AND id = '{event}'"))
+    template_id = int(sql("-c", f"SELECT storage_id FROM registry_templates WHERE project_id = {PROJECT} AND id = '{template}'"))
+    return event_id, template_id
+
+
 def verify_funnel(port, cookie, csrf, sql, current, observed, ch, ids):
     path = f"/v1/projects/{PROJECT}/dashboard"
     event, template, _, pending = ids
@@ -744,31 +773,7 @@ def verify_funnel(port, cookie, csrf, sql, current, observed, ch, ids):
     no_reads = len(observed)
     status(read(two_events), 400, "invalid_dashboard_query")
     assert len(observed) == no_reads
-    sql("-c", f"""
-      INSERT INTO registry_templates (project_id, id, event_type_id, status, source, match_pattern)
-        VALUES ({PROJECT}, 'tpl_Later', 'evt_Later', 'active', '{{"kind":"mined"}}', '{{"kind":"text"}}');
-      INSERT INTO registry_parser_specs (project_id, template_id, event_type_id, version, spec)
-        VALUES ({PROJECT}, 'tpl_Later', 'evt_Later', 1,
-          '{{"template":"tpl_Later","version":1,"origin":"user","status":"active","match":{{"kind":"text"}},
-             "fields":[{{"id":"fld_LaterAccount","type":"string"}}],"tests":[]}}');
-      WITH published AS (
-        INSERT INTO registry_project_snapshots (project_id, bundle)
-        SELECT p.project_id, jsonb_build_object('specs', jsonb_build_array(p.spec::text), 'storage',
-          jsonb_build_object('version', 1, 'parsers', jsonb_build_array(jsonb_build_object(
-            'template_id', t.id, 'parser_version', p.version, 'event_type_id', e.id,
-            'template_storage_id', t.storage_id::text, 'event_type_storage_id', e.storage_id::text,
-            'fields', '[{{"field_id":"fld_LaterAccount","type":"string","pii":"none","slot":"account"}}]'::jsonb))))
-        FROM registry_parser_specs p JOIN registry_templates t
-          ON (p.project_id, p.template_id) = (t.project_id, t.id)
-        JOIN registry_event_types e ON (p.project_id, p.event_type_id) = (e.project_id, e.id)
-        WHERE p.project_id = {PROJECT} AND p.template_id = 'tpl_Later'
-        RETURNING project_id, snapshot_version
-      )
-      INSERT INTO registry_live_versions (project_id, template_id, parser_version, published_snapshot_version)
-      SELECT project_id, 'tpl_Later', 1, snapshot_version FROM published;
-    """)
-    shipped = int(sql("-c", f"SELECT storage_id FROM registry_event_types WHERE project_id = {PROJECT} AND id = 'evt_Later'"))
-    shipped_template = int(sql("-c", f"SELECT storage_id FROM registry_templates WHERE project_id = {PROJECT} AND id = 'tpl_Later'"))
+    shipped, shipped_template = publish_fixture_entity_parser(sql, "evt_Later", "tpl_Later", "fld_LaterAccount", "account")
     later_rows = [
         row(256, 5, "acct_a", 0, event_id=shipped, template_id=shipped_template),
         row(257, 110, "acct_c", 0, event_id=shipped, template_id=shipped_template),
@@ -791,6 +796,102 @@ def verify_funnel(port, cookie, csrf, sql, current, observed, ch, ids):
     evidence, = saved["items"][0]["validation"]["queries"]
     assert evidence["sample_rows"] == (result["current"] + result["previous"])[:10], evidence
     print("PASS grouped, ungrouped and two-event funnels, typed steps, shared entities, visibility, comparison and saved samples")
+
+
+def verify_ranked_entities(port, cookie, csrf, sql, current, observed, ch, ids):
+    path = f"/v1/projects/{PROJECT}/dashboard"
+    event, template, _, pending = ids
+    start = current.replace(minute=0, second=0, microsecond=0) - timedelta(days=16)
+    end = start + timedelta(hours=2)
+    sql("-c", f"""
+      INSERT INTO registry_event_types (project_id, id, name) VALUES ({PROJECT}, 'evt_ActorFollowup', 'account.followup');
+      INSERT INTO registry_fields (project_id, id, event_type_id, name, field_type, slot, entity_id)
+        VALUES ({PROJECT}, 'fld_ActorFollowup', 'evt_ActorFollowup', 'linked_account', 'string', 'actor', 'ent_Timeline');
+    """)
+    followup, followup_template = publish_fixture_entity_parser(
+        sql, "evt_ActorFollowup", "tpl_ActorFollowup", "fld_ActorFollowup", "actor")
+
+    def row(seq, minute, account, price, **changes):
+        stamp = (start + timedelta(minutes=minute)).strftime("%Y-%m-%d %H:%M:%S")
+        return {"ts": stamp, "ingest_ts": stamp, "retention_days": 396, "project_id": int(PROJECT),
+                "event_id": event, "template_id": template, "parser_version": 1,
+                "rec_seq": seq, "service": "checkout", "env": "production", "account": account,
+                "actor": "user_a", "i01": price} | changes
+
+    wide = 9_007_199_254_740_997
+    rows = [
+        row(310, -10, "acct_a", 3),
+        row(311, -9, "previous_only", 900),
+        row(312, 1, "acct_a", wide),
+        row(313, 2, "physical_account", 0, actor="acct_a", event_id=followup, template_id=followup_template),
+        row(314, 2, "acct_b", 1),
+        row(315, 3, "acct_c", 1),
+        row(316, 4, "acct_a", 100, env="staging"),
+        row(317, 5, "acct_a", 100, parser_version=2, gen=pending, i02=100),
+        row(318, 6, "acct_a", 100, project_id=int(FOREIGN)),
+        row(319, 7, "acct_a", 100),
+    ]
+    ch.execute("INSERT INTO bind.events FORMAT JSONEachRow\n" + "\n".join(map(json.dumps, rows)), user="logs_seed")
+    assert append_deletion(sql, 6, "record_ids", [319])
+    source = {"events": [EVENT, "evt_ActorFollowup"]}
+    window = {"from": start.isoformat(), "until": end.isoformat()}
+    query = {"kind": "entities", "source": source, "entity": "ent_Timeline",
+             "time": window | {"compare": "previous_period"},
+             "sort": {"by": "amount", "direction": "desc"}, "limit": 3,
+             "filters": [{"field": "env", "op": "eq", "value": "production"}],
+             "measures": [{"name": "ratio", "formula": "positive / records"},
+                          {"name": "amount", "agg": "sum", "field": PRICE},
+                          {"name": "records", "agg": "count"},
+                          {"name": "positive", "agg": "count", "where": [{"field": PRICE, "op": "gt", "value": 0}]},
+                          {"name": "actors", "agg": "count_distinct", "field": "actor"}]}
+
+    def read(body):
+        return call(port, "POST", path + "/query", body, cookie=cookie, csrf=csrf)
+
+    before = len(observed)
+    for bad in (
+        query | {"limit": 501}, query | {"limit": 3.5}, query | {"entity": "ent_Missing"},
+        query | {"entity": "account"}, query | {"source": {"scope": "project"}},
+        query | {"source": {"events": [EVENT, "evt_Foreign"]}},
+        query | {"sort": {"by": "missing", "direction": "asc"}},
+        query | {"measures": [{"name": "v", "agg": "sum", "field": "actor"}]},
+        query | {"measures": [{"name": "v", "formula": "v / 2"}]},
+        query | {"measures": [{"name": "old", "agg": "count_distinct", "field": "fld_Retired"}]},
+    ):
+        status(read(bad), 400, "invalid_dashboard_query")
+    assert len(observed) == before, observed[before:]
+
+    _, got = status(read(query), 200)
+    assert len(observed) == before + 1 and observed[-1][1]["SQL_bind_project"] == PROJECT
+    assert [row["entity_value"] for row in got["rows"]] == ["acct_a", "acct_b", "acct_c"], got
+    assert got["compared"] and got["measures"] == ["ratio", "amount", "records", "positive", "actors"], got
+    first, second, _ = got["rows"]
+    assert [first["m1"], int(first["m2"]), int(first["m3"]), int(first["m4"])] == [str(wide), 2, 1, 2], first
+    assert float(first["m0"]) == 0.5 and int(first["pm1"]) == 3 and second["pm1"] is None, got
+    _, recent = status(read(query | {"sort": {"by": "last_seen", "direction": "desc"}, "limit": 1}), 200)
+    assert [row["entity_value"] for row in recent["rows"]] == ["acct_c"], recent
+    _, builtin = status(read(query | {"entity": "account", "source": {"event": EVENT}, "time": window}), 200)
+    assert int(builtin["rows"][0]["m2"]) == 1 and not builtin["compared"] and "pm2" not in builtin["rows"][0], builtin
+
+    timeline = {"kind": "entity_timeline", "entity": query["entity"], "entity_value": first["entity_value"],
+                "source": source, "time": got["window"], "filters": query["filters"], "order": "asc"}
+    _, history = status(read(timeline), 200)
+    assert [item["rec_seq"] for item in history["events"]] == ["312", "313"], history
+
+    item = json.loads((ROOT / "lib/query/schema/fixtures/valid/item-entity-list.json").read_text())
+    item["ownership"]["origin"] = "user"
+    item["query"] = query
+    item["config"] = {"entity": query["entity"], "columns": [{"key": "amount", "format": "integer"}],
+                      "row_link": {"to": "entity_timeline", "entity": query["entity"], "filters_from": ["time", "filters"]}}
+    candidate = fixture(current)
+    candidate["items"] = [item]
+    candidate["pages"][0]["sections"][0]["items"] = [item["id"]]
+    assert status(call(port, "POST", path, {"expected_revision": "13", "snapshot": candidate},
+                       cookie=cookie, csrf=csrf), 200)[1] == {"revision": "14"}
+    saved = json.loads(sql("-c", f"SELECT snapshot FROM dashboard_revisions WHERE project_id = {PROJECT} AND revision = 14"))
+    evidence, = saved["items"][0]["validation"]["queries"]
+    assert evidence["sample_rows"] == got["rows"], evidence
+    print("PASS ranked entities, named measures, exact values, comparison, mixed-slot timelines and saved samples")
 
 
 def main():
@@ -836,6 +937,7 @@ def main():
                     verify_entity_timeline(port, cookie, csrf, sql, current, observed, ch, ids)
                     verify_retention(port, cookie, csrf, sql, current, observed, ch, ids)
                     verify_funnel(port, cookie, csrf, sql, current, observed, ch, ids)
+                    verify_ranked_entities(port, cookie, csrf, sql, current, observed, ch, ids)
 
 
 if __name__ == "__main__":

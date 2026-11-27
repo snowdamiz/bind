@@ -399,6 +399,56 @@ test("renders grouped funnel conversions and their previous period", async ({ pa
   await expect(card.getByRole("region", { name: "(missing)" }).getByRole("listitem").nth(1)).toContainText("0% of previous");
 });
 
+test("drills from an exact entity ranking into its scoped timeline", async ({ page }) => {
+  const identity = "acct_雪";
+  const entity = "ent_Customer";
+  const filters = [{ field: "env", op: "eq", value: "production" },
+    { field: "fld_Trial", op: "eq", value: true }];
+  const window = { from_ns: "1795651200000000001", until_ns: "1795737600000000000" };
+  const query = { kind: "entities", source: event, entity, time: absolute, filters,
+    measures: [{ name: "amount", agg: "sum", field: "fld_Amount" }] };
+  const item = { id: "itm_Ranks", title: "Ranked customers", primitive: "entity_list", ownership,
+    layout: { w: 12, h: 4 }, config: { entity, columns: [{ key: "amount", format: "integer", label: "Amount" }],
+      row_link: { to: "entity_timeline", entity, filters_from: ["time", "filters"] } }, query };
+  const posted: unknown[] = [];
+  await page.route("**" + api + "/query", (route) => {
+    const body = route.request().postDataJSON();
+    posted.push(body);
+    if (body.kind === "entities") {
+      return route.fulfill({ json: {
+        rows: [
+          { entity_value: identity, first_seen: "2026-11-26 15:30:00.000", last_seen: "2026-11-26 15:30:00.000",
+            m0: "9007199254740997", pm0: "3" },
+          { entity_value: "acct_b", first_seen: "2026-11-26 15:30:00.001", last_seen: "2026-11-26 15:30:00.001",
+            m0: "1", pm0: null },
+        ], measures: ["amount"], compared: true, window, queried_at_ms: measuredAt,
+      } });
+    }
+    return route.fulfill({ json: {
+      events: [{ event: event.event, name: "Order paid", ts_ms: String(measuredAt), rec_seq: "18446744073709551615",
+        env: "production", service_name: "checkout", release: "", severity: 9 }],
+      next_cursor: null, window, queried_at_ms: measuredAt,
+    } });
+  });
+  await openDashboard(page, [{ id: "pg_Ranks", title: "Customers",
+    sections: [{ id: "sec_Ranks", title: "Ranking", items: [item.id] }] }], [item]);
+  const table = page.getByRole("table");
+  await expect(table.getByText("9,007,199,254,740,997", { exact: false })).toBeVisible();
+  await expect(table.getByText("Previous 3", { exact: true })).toBeVisible();
+  await expect(table.getByText("Previous —", { exact: true })).toBeVisible();
+  await table.getByRole("link", { name: identity, exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Entity timeline" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Events in time order" }).getByText("Order paid")).toBeVisible();
+  expect(posted).toEqual([query, { kind: "entity_timeline", entity, entity_value: identity,
+    source: { events: [event.event] }, time: window, order: "desc", filters }]);
+
+  const invalid = new URL(page.url());
+  invalid.searchParams.set("predicates", JSON.stringify([{ field: "project_id", op: "eq", value: "9" }]));
+  await page.goto(invalid.href);
+  await expect(page.getByText("Invalid timeline link")).toBeVisible();
+  expect(posted).toHaveLength(2);
+});
+
 test("limits live requests and waits for offscreen items", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 720 });
   const items = Array.from({ length: 9 }, (_, index) => metric(`itm_Tile${index}`, `Tile ${index}`, {

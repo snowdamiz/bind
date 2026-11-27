@@ -2,6 +2,7 @@ from Catalog.QueryCatalog import CatalogRequest, QueryEntityRef
 from Ir.Series.Formula import decode_formula
 from Kinds.Breakdown.Compiler import BreakdownDirection
 from Kinds.Distribution.Compile import DistributionOptions
+from Kinds.Entities.Entities import EntitiesDirection, EntitiesOrder, EntitySlot
 from Kinds.EntityTimeline.Compiler import TimelineCursor, TimelineOrder
 from Kinds.Retention.Retention import RetentionPeriod
 from Kinds.Rows.Rows import (
@@ -35,8 +36,9 @@ pub type IrFilter do
   Missing(SeriesColumn)
 end
 
-type IrMeasure do
+pub type IrMeasure do
   Aggregate(String, SeriesAggregation, Option<SeriesColumn>, List<IrFilter>)
+  EntityDistinct(String, EntitySlot, List<IrFilter>)
   Formula(String, List<SeriesFormulaTerm>)
 end
 
@@ -49,6 +51,7 @@ pub type AggregateKind do
   EntityTimeline(TimelineSelection)
   Retention(RetentionSelection)
   Funnel(FunnelSelection)
+  Entities(EntityRanking)
 end
 
 pub struct BreakdownOptions do
@@ -90,6 +93,12 @@ pub struct FunnelSelection do
   identity :: QueryEntityRef
   window :: String
   steps :: List<FunnelSelectionStep>
+end
+
+pub struct EntityRanking do
+  identity :: QueryEntityRef
+  order :: Option<EntitiesOrder>
+  limit :: Int
 end
 
 pub struct AggregateIr do
@@ -305,7 +314,10 @@ fn aggregation(name :: String) -> SeriesAggregation!String do
   end
 end
 
-fn decode_measure(value :: JsonValue, event_source :: Bool, in_limit :: Int) -> IrMeasure!String do
+fn decode_measure(value :: JsonValue,
+  event_source :: Bool,
+  in_limit :: Int,
+  ranked :: Bool) -> IrMeasure!String do
   let name = string_member(value, "name")?
   if !Regex.is_match(~r/\A[a-z][a-z0-9_]{0,63}\z/, name) do
     return Err("Use a snake-case measure name.")
@@ -318,6 +330,20 @@ fn decode_measure(value :: JsonValue, event_source :: Bool, in_limit :: Int) -> 
   end
   closed(value, ["name", "agg", "field", "where"])?
   let agg = aggregation(string_member(value, "agg")?)?
+  let where_filters = for item in optional_array(value, "where", 1, 16)? do
+    decode_filter(item, event_source, in_limit)?
+  end
+  if ranked && agg == SeriesAggregation.CountDistinct do
+    case member(value, "field") do
+      Ok(JsonString("actor")) -> return Ok(IrMeasure.EntityDistinct(name,
+        EntitySlot.Actor,
+        where_filters))
+      Ok(JsonString("account")) -> return Ok(IrMeasure.EntityDistinct(name,
+        EntitySlot.Account,
+        where_filters))
+      _ -> ()
+    end
+  end
   let field = case member(value, "field") do
     Err(_) -> None
     Ok(field) -> Some(column(string(field)?, event_source)?)
@@ -330,9 +356,6 @@ fn decode_measure(value :: JsonValue, event_source :: Bool, in_limit :: Int) -> 
     (SeriesAggregation.CountDistinct, Some(_)) -> ()
     (_, Some(SeriesColumn.Field(_))) -> ()
     _ -> return Err("The aggregation requires a registry field.")
-  end
-  let where_filters = for item in optional_array(value, "where", 1, 16)? do
-    decode_filter(item, event_source, in_limit)?
   end
   Ok(IrMeasure.Aggregate(name, agg, field, where_filters))
 end
@@ -364,12 +387,14 @@ fn measure_columns(measure :: IrMeasure) -> List<SeriesColumn> do
       end
       own ++ List.map(filters, filter_column)
     IrMeasure.Formula(_, _) -> []
+    IrMeasure.EntityDistinct(_, _, filters) -> List.map(filters, filter_column)
   end
 end
 
 fn measure_name(measure :: IrMeasure) -> String do
   case measure do
     IrMeasure.Aggregate(name, _, _, _) -> name
+    IrMeasure.EntityDistinct(name, _, _) -> name
     IrMeasure.Formula(name, _) -> name
   end
 end
@@ -626,6 +651,39 @@ fn funnel_selection(value :: JsonValue) -> FunnelSelection!String do
   Ok(FunnelSelection { identity: identity, window: window, steps: steps })
 end
 
+fn entity_ranking(value :: JsonValue) -> EntityRanking!String do
+  let identity = decode_entity_ref(string_member(value, "entity")?)?
+  let order = case member(value, "sort") do
+    Err(_) -> None
+    Ok(sort) ->
+      closed(sort, ["by", "direction"])?
+      let direction = case string_member(sort, "direction")? do
+        "asc" -> EntitiesDirection.Ascending
+        "desc" -> EntitiesDirection.Descending
+        _ -> return Err("Entity ranking direction must be asc or desc.")
+      end
+      let key = string_member(sort, "by")?
+      Some(case key do
+        "first_seen" -> EntitiesOrder.FirstSeen(direction)
+        "last_seen" -> EntitiesOrder.LastSeen(direction)
+        _ -> EntitiesOrder.Measure(key, direction)
+      end)
+  end
+  let limit = case member(value, "limit") do
+    Err(_) -> 50
+    Ok(JsonNumber(token)) ->
+      case String.to_float(token) do
+        Some(number) when number >= 1.0
+          && number <= 500.0
+          && Int.to_float(Float.to_int(number)) == number ->
+          Float.to_int(number)
+        _ -> return Err("Entity ranking limit must be an integer from 1 to 500.")
+      end
+    _ -> return Err("Entity ranking limit must be an integer from 1 to 500.")
+  end
+  Ok(EntityRanking { identity: identity, order: order, limit: limit })
+end
+
 pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String do
   decode_ir_value(parse_json_value(body)?, now_ns)
 end
@@ -661,7 +719,10 @@ fn decode_ir_value(value :: JsonValue, now_ns :: Int) -> AggregateIr!String do
     "funnel" ->
       closed(value, ["kind", "source", "entity", "steps", "window", "filters", "group_by", "time"])?
       AggregateKind.Funnel(funnel_selection(value)?)
-    _ -> return Err("Use kind scalar, series, breakdown, distribution, rows, entity_timeline, retention, or funnel.")
+    "entities" ->
+      closed(value, common ++ ["entity", "sort", "limit"])?
+      AggregateKind.Entities(entity_ranking(value)?)
+    _ -> return Err("Use kind scalar, series, breakdown, distribution, rows, entity_timeline, retention, funnel, or entities.")
   end
   let events = source_events(member(value, "source")?)?
   let event_source = List.length(events) > 0
@@ -689,6 +750,11 @@ fn decode_ir_value(value :: JsonValue, now_ns :: Int) -> AggregateIr!String do
         return Err("Funnel steps must use events in the query source.")
       end
       (optional_array(value, "group_by", 0, 1)?, 32, 64)
+    AggregateKind.Entities(_) ->
+      if !event_source do
+        return Err("Entity ranking requires an event source.")
+      end
+      ([], 32, 64)
     _ -> (optional_array(value, "group_by", 0, 2)?, 16, 32)
   end
   let groups = for item in group_values do
@@ -711,8 +777,12 @@ fn decode_ir_value(value :: JsonValue, now_ns :: Int) -> AggregateIr!String do
     AggregateKind.Funnel(_) -> []
     _ -> array(member(value, "measures")?, 1, 16)?
   end
+  let ranked = case kind do
+    AggregateKind.Entities(_) -> true
+    _ -> false
+  end
   let measures = for item in measure_values do
-    decode_measure(item, event_source, in_limit)?
+    decode_measure(item, event_source, in_limit, ranked)?
   end
   if Set.size(Set.from_list(List.map(measures, measure_name))) != List.length(measures) do
     return Err("Measure names must be unique.")
@@ -732,6 +802,10 @@ fn decode_ir_value(value :: JsonValue, now_ns :: Int) -> AggregateIr!String do
       closed(time, time_keys)?
       time
     AggregateKind.Funnel(_) ->
+      let time = member(value, "time")?
+      closed(time, time_keys)?
+      time
+    AggregateKind.Entities(_) ->
       let time = member(value, "time")?
       closed(time, time_keys)?
       time
@@ -883,6 +957,7 @@ pub fn resolve_aggregate_inputs(ir :: AggregateIr,
       IrMeasure.Aggregate(name, agg, ref, predicates) ->
         let local_filters = resolve_filter_inputs(predicates, fields)?
         SeriesMeasure.Aggregate(name, agg, ref, local_filters)
+      IrMeasure.EntityDistinct(_, _, _) -> return Err("Entity role measures require an entity ranking.")
       IrMeasure.Formula(name, terms) -> SeriesMeasure.Formula(name, terms)
     end
   end

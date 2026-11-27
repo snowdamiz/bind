@@ -32,6 +32,11 @@ pub struct CatalogEntity do
   column :: EntityColumn
 end
 
+pub struct CatalogEntityEvent do
+  event_id :: U64
+  column :: EntityColumn
+end
+
 pub type QueryEntityRef do
   Actor
   Account
@@ -306,6 +311,35 @@ pub fn read_shared_query_entity(pool :: PoolHandle,
       _ -> Ok(binding)
     end
   end)
+end
+
+## A registry entity can occupy different columns across events. Each event
+## must have a single unambiguous column across its approved parser eras.
+pub fn read_registered_query_entity(pool :: PoolHandle,
+  org_id :: String,
+  project_id :: Int,
+  events :: List<String>,
+  id :: String) -> List<CatalogEntityEvent>!String do
+  if project_id < 1 || project_id > 4_294_967_295 || List.length(events) == 0 do
+    return Err("registry entity requires an authorized project and selected events")
+  end
+  check_ids(events, "evt", 64)?
+  check_ids([id], "ent", 1)?
+  let project = "#{project_id}"
+  Repo.transaction(pool,
+    fn(conn :: borrow PgConn) do
+      set_catalog_scope(conn, org_id, project)?
+      check_entities(conn, project, [id])?
+      let storage_ids = read_events(conn, project, events)?
+      let eras = storage_eras(conn, project, encoded(events))?
+      let bindings = for event in events do
+        let event_id = lookup(storage_ids, event)?
+        let selected = List.filter(eras, fn era -> era.event == event end)
+        let binding = resolve_entity(id, [event], selected)?
+        CatalogEntityEvent { event_id: event_id, column: binding.column }
+      end
+      Ok(bindings)
+    end)
 end
 
 ## Pass the organization and project from authorization. Resolve current

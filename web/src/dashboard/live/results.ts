@@ -1,12 +1,13 @@
 import {
   fetchDashboardQuery, isLiveQuery, type DistributionResult, type EventRowsResult, type GroupedResult, type QueryCell,
-  type FunnelResult, type RetentionResult, type ScalarResult, type TimelineResult,
+  type EntitiesResult, type FunnelResult, type RetentionResult, type ScalarResult, type TimelineResult,
 } from "../../api/dashboard.ts";
 import { dateTime } from "../../lib/when.ts";
 import type { ResolvedItemRenderData } from "../builder/item-renderer.tsx";
 import type { ItemSpec } from "../builder/spec.ts";
 import type { EffectiveItemRequest, QueryExecutionEntry } from "../controls/index.ts";
 import type { DistributionData, DistributionState } from "../primitives/distribution/index.tsx";
+import type { EntityListState, EntityValue } from "../primitives/entity_list/entity-list.tsx";
 import type { FunnelData, FunnelState, FunnelStep, FunnelSteps } from "../primitives/funnel/funnel.tsx";
 import type { RetentionCohort, RetentionState } from "../primitives/retention/retention.tsx";
 import type { TableColumn } from "../primitives/table/table.tsx";
@@ -21,6 +22,7 @@ export type ItemResult =
   | TimelineResult
   | RetentionResult
   | FunnelResult
+  | EntitiesResult
   | LogHistoryResult
   | { kind: "sparkline"; value: ScalarResult; buckets: GroupedResult };
 
@@ -251,6 +253,7 @@ export function resolveLiveItem(
       case "entity_timeline": return { entity_timeline: state };
       case "retention": return { retention: state };
       case "funnel": return { funnel: state };
+      case "entity_list": return { entity_list: state };
       case "heatmap": return { heatmap: state };
       case "metric_tile": return { metric_tile: state };
       case "timeseries": return { timeseries: state };
@@ -269,6 +272,9 @@ export function resolveLiveItem(
   }
   if (item.primitive === "funnel" && data.kind === "funnel") {
     return { funnel: funnel(data, filter) };
+  }
+  if (item.primitive === "entity_list" && data.kind === "entities") {
+    return { entity_list: entities(data, filter) };
   }
   if (item.primitive === "table" && data.kind === "rows") {
     return tableResult(item, data.rows, filter, data);
@@ -357,4 +363,26 @@ function funnel(result: FunnelResult, filter: string): FunnelState {
   if (data) return { kind: "ready", data, ...(result.previous === null ? {} : { previous }) };
   if (previous) return { kind: "ready", data: null, previous };
   return { kind: "empty", filter };
+}
+
+function entities(result: EntitiesResult, filter: string): EntityListState {
+  function measure(value: QueryCell | undefined): EntityValue {
+    return typeof value === "string" && /^-?(0|[1-9]\d{0,38})$/.test(value) ? BigInt(value) : number(value);
+  }
+  function seenAt(value: QueryCell | undefined): EntityValue {
+    const timestamp = bucketTime(value);
+    return timestamp === null ? null : new Date(timestamp).toISOString().replace("T", " ").replace("Z", " UTC");
+  }
+  const rows = result.rows.flatMap((row, index) => {
+    if (typeof row.entity_value !== "string") return [];
+    const measures = Object.fromEntries(result.measures.map((name, i) => [name, measure(row["m" + i])]));
+    return [{
+      id: row.entity_value, rank: index + 1,
+      measures: { first_seen: seenAt(row.first_seen), last_seen: seenAt(row.last_seen), ...measures },
+      ...(result.compared ? {
+        previous: Object.fromEntries(result.measures.map((name, i) => [name, measure(row["pm" + i])])),
+      } : {}),
+    }];
+  });
+  return rows.length ? { kind: "ready", rows } : { kind: "empty", filter };
 }
