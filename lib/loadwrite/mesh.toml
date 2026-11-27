@@ -1,0 +1,8 @@
+[package]
+name = "bind-loadwrite"
+version = "0.1.0"
+
+[dependencies]
+bind-loadmeta = { path = "../loadmeta" }
+bind-loadplan = { path = "../loadplan" }
+bind-record = { path = "../record" }

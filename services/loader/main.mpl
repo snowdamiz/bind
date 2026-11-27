@@ -2,11 +2,17 @@ from Health import serve_health
 from LoadMeta import LoaderLease
 from ShardLoader import ShardConfig, run_shard
 from StreamRegistration import with_stream_registration
+from Writer import prepared_write_processor
 
 fn claim_only(_lease :: LoaderLease) -> Unit!String = Ok(())
 
-actor claim_shard(config :: ShardConfig) do
-  case run_shard(config, claim_only) do
+actor claim_shard(config :: ShardConfig, request_writes :: Bool) do
+  let processor = if request_writes do
+    prepared_write_processor(config.database_url)
+  else
+    claim_only
+  end
+  case run_shard(config, processor) do
     Ok(_) -> ()
     Err(reason) ->
       io_eprintln("loader: #{reason}")
@@ -29,6 +35,11 @@ end
 fn run(database_url :: String, registration_url :: String, token :: String) -> Unit!String do
   let port = required_int("HTTP_PORT", "8083", 1, 65535)?
   let shard = required_int("BIND_SHARD_ID", "0", 0, 2147483647)?
+  let request_writes = case Env.get("BIND_LOADER_REQUEST_WRITES", "false") do
+    "true" -> true
+    "false" -> false
+    _ -> return Err("invalid BIND_LOADER_REQUEST_WRITES")
+  end
   if (registration_url == "") != (token == "") do
     return Err("stream registration requires both database URL and token")
   end
@@ -53,7 +64,7 @@ fn run(database_url :: String, registration_url :: String, token :: String) -> U
       secret_key: secret,
       use_tls: tls
     }
-    let _ = spawn(claim_shard, config)
+    let _ = spawn(claim_shard, config, request_writes)
   end
   let health = fn(_request :: Request) -> HTTP.response(200,
     json { status: "ok", name: "loader" }) end
