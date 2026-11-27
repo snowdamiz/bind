@@ -1,0 +1,23 @@
+.card {
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+.card h2 { margin: 0 0 var(--space-3); font-size: var(--text-lg); font-weight: var(--weight-semibold); }
+.plot { height: 18rem; }
+.caption { margin: var(--space-2) 0; color: var(--color-text-muted); font-size: var(--text-xs); }
+.message { min-height: 16rem; display: grid; place-items: center; text-align: center; color: var(--color-text-muted); }
+.notice, .error { padding: var(--space-3); border-radius: var(--radius-md); margin: var(--space-2) 0; font-size: var(--text-sm); }
+.notice { color: var(--color-warning); background: var(--color-warning-surface); }
+.error { color: var(--color-danger); background: var(--color-danger-surface); }
+.values { font-size: var(--text-sm); }
+.values summary { cursor: pointer; color: var(--color-accent-text); }
+.scroll { overflow: auto; }
+.values table { width: 100%; border-collapse: collapse; margin-top: var(--space-2); }
+.values th, .values td { text-align: left; padding: var(--space-2); border-bottom: 1px solid var(--color-border); white-space: nowrap; }
+.values caption { text-align: left; color: var(--color-text-muted); }
+.legend { display: flex; align-items: center; justify-content: center; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.ramp { width: 9rem; height: var(--space-2); border-radius: var(--radius-sm); background: linear-gradient(90deg, #dbeafe, #60a5fa, #1e40af); }
