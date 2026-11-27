@@ -1,0 +1,42 @@
+from DriftIndexRead import DriftIndexRequest, DriftIndexFile, DriftIndexRead, read_drift_index
+
+fn encode_file(value :: DriftIndexFile) -> Json do
+  case value do
+    IndexedDriftPath(file) -> json { path: file.path, blob_sha: file.blob_sha, language: file.language,
+      callsites: file.callsites }
+    UnindexedDriftPath(path) -> json { path: path }
+  end
+end
+
+fn run(pool :: PoolHandle) -> Json!String do
+  let parsed = Json.parse(Env.get("PATHS", ""))?
+  let paths = for index in 0..Json.array_length(parsed)? do
+    Json.as_string(Json.array_get(parsed, index)?)?
+  end
+  let project = Option.ok_or(String.to_int(Env.get("PROJECT", "")), "expected project")?
+  let repo = Option.ok_or(String.to_int(Env.get("REPO", "")), "expected repo")?
+  let version = Option.ok_or(String.to_int(Env.get("VERSION", "")), "expected version")?
+  let epoch = Option.ok_or(String.to_int(Env.get("EPOCH", "")), "expected epoch")?
+  case read_drift_index(pool, DriftIndexRequest { org_id: Env.get("ORG", ""), project_id: project,
+    repo_id: repo, commit_sha: Env.get("COMMIT", ""), extractor_version: version, deletion_epoch: epoch, paths: paths })? do
+    DriftIndexFiles(value) ->
+      let rows = String.join(List.map(value, fn file -> Json.encode(encode_file(file)) end), ",")
+      Json.parse("{\"status\":\"read\",\"files\":[#{rows}]}")
+    DriftIndexManifestMissing -> Ok(json { status: "missing" })
+    DriftIndexUnverified -> Ok(json { status: "unverified" })
+    DriftIndexTooLarge -> Ok(json { status: "too_large" })
+  end
+end
+
+fn main() do
+  let pool = case Pool.open(Env.get("DATABASE", ""), 1, 1, 5000) do
+    Ok(value) -> value
+    Err(reason) -> panic(reason)
+  end
+  let result = run(pool)
+  Pool.close(pool)
+  case result do
+    Ok(value) -> println(Json.encode(value))
+    Err(reason) -> println(Json.encode(json { status: "error", reason: reason }))
+  end
+end
