@@ -49,7 +49,14 @@ fn authorize_chat(conn :: borrow PgConn, access :: ChatConnection) -> ChatScope!
   let session = Option.ok_or(authenticate_session(conn, access.token)?, "unauthenticated")?
   let project = visible_project(conn, session, "#{access.project}")?
   let _ = Pg.query(conn, "SELECT set_config('bind.project_id', $1, true)", ["#{project}"])?
-  Ok(ChatScope { project: project, user: session.user_id })
+  let authority = Pg.query(conn,
+    "SELECT decision FROM public.deletion_read_snapshot($1::bigint)",
+    ["#{project}"])?
+  case authority do
+    [row] when Map.get(row, "decision") == "exclude_records" ->
+      Ok(ChatScope { project: project, user: session.user_id })
+    _ -> Err("project_not_found")
+  end
 end
 
 pub fn load_chat_context(pool :: PoolHandle,

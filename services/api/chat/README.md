@@ -1,6 +1,6 @@
 # Durable chat threads
 
-Chat uses `/v1/ws/chat/<project_id>` on a private Mesh WebSocket listener. The handshake requires the configured app Origin and a valid `__Host-bind_session` cookie. The API checks project access at upgrade and for each valid command. Threads belong to the authenticated user within that project. Both Postgres tables enforce the project and user scope with forced row-level security.
+Chat uses `/v1/ws/chat/<project_id>` on a private Mesh WebSocket listener. The handshake requires the configured app Origin and a valid `__Host-bind_session` cookie. The API checks project access and the live deletion journal at upgrade and for each valid command. Threads belong to the authenticated user within that project. Both Postgres tables enforce the project and user scope with forced row-level security.
 
 ## Protocol
 
@@ -17,13 +17,13 @@ An ask commits the thread and question before the server sends a `status` frame 
 
 Each replay reproduces the stored ask frames and ends with a `status: "replayed"` control frame. Use its `next_seq` as the next cursor while `has_more` is true. `head_seq` is the highest sequence observed when the server took that page. Keep the thread ID and last contiguous sequence across reconnects. If the client clears its rendered history on reload, start at sequence 0. An ask from another connection can leave a gap. Resume from the last contiguous sequence to fill it.
 
-Server frames echo the current command sequence in `reply_to`. Errors and replay controls use `seq: 0` and do not advance the replay cursor. Parse failures use `reply_to: 0`. An absent or out-of-scope thread returns `thread_not_found`. Revoked project or session access closes the socket with code 1008.
+Server frames echo the current command sequence in `reply_to`. Errors and replay controls use `seq: 0` and do not advance the replay cursor. Parse failures use `reply_to: 0`. An absent or out-of-scope thread returns `thread_not_found`. Revoked membership or session access, a project tombstone, or a pending deletion decision closes the socket with code 1008 on a valid command.
 
 `Chat.Route.load_chat_context` returns the most recent contiguous suffix of up to 24 messages and 6,000 UTF-8 bytes in chronological order. The byte limit is a conservative proxy for the recent-turn token budget. The thread accepts up to 600,000 bytes of question text. T7.1 stores questions and reconstructs the two receipt frames from each committed message. Model turns, persistent model output, and the remaining section 9 prompt components belong to later tasks.
 
 ## Server registration
 
-Call `Chat.Route.start_chat_live(pool, app_origin, port)` from the shared API startup once the migration is applied. Allocate a private listener port distinct from HTTP, install live, and logs live. Route the chat upgrade path through Envoy to that port on each API instance. The current catch-all `/v1/ws` route needs that path-specific wiring. Shared API and Envoy registration are pending.
+After applying the migration, set `BIND_CHAT_WS_PORT` on the authenticated API. Choose a private listener port distinct from `HTTP_PORT`, `BIND_INSTALL_WS_PORT`, and `BIND_LOGS_WS_PORT`. Empty configuration leaves chat off. The production Envoy routing still needs a path-specific upgrade route to each API instance's chat port.
 
 The listener requires Bind's existing strict Mesh adapter on pin `61f423a8a32eff8ab929df84c10411b17e5ff088`. It binds loopback and rejects binary input and duplicate Origin or Cookie headers. Startup probes for the adapter and refuses to enable chat with the stock Mesh runtime. See the [strict adapter build instructions](../tests/logs-live.md#run-the-gate).
 
@@ -38,4 +38,4 @@ MESHC=/path/to/pinned/meshc \
   python3 -B services/api/chat/tests/verify.py
 ```
 
-The proof passed on macOS arm64 with PostgreSQL 17.11, Mesh 0.1.8 from the Bind pin, and `websockets` 16.0. It ran the up, down, and up migrations, then used the same Postgres data across two native Mesh processes. It verified exact 64 KiB admission, binary rejection, reconnect replay, append retries, concurrent sequencing, tenant and user isolation, revocation, and history bounds. A control build with the stock pinned runtime exited at startup. The runner stops both Mesh processes and PostgreSQL and removes its temporary build and database directory. Browser and deployed proxy behavior remain unverified.
+The proof passed on macOS arm64 with PostgreSQL 17.11, Mesh 0.1.8 from the Bind pin, and `websockets` 16.0. It runs the up, down, and up migrations and uses the same PostgreSQL data after restarting the assembled API. It checks exact 64 KiB admission, binary rejection, reconnect replay, append retries, concurrent sequencing, tenant and user isolation, deletion and membership revocation, and history bounds. The stock archive control passed as well. Set `BIND_STOCK_MESH_RT` to replay it. The runner stops the Mesh and PostgreSQL processes and removes its temporary build and database directory. Browser and deployed proxy behavior remain unverified.

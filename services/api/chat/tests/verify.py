@@ -18,10 +18,12 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path.insert(0, str(ROOT))
 from lib.magiclink.tests.verify_http import (  # noqa: E402
-    MIGRATIONS, ORIGIN, USER_ID, call_api, database, digest, open_port, wait_for_fixture,
+    MIGRATIONS, ORIGIN, TEMPLATE, USER_ID, call_api, database, digest, open_port, wait_for_fixture,
 )
+sys.path.insert(0, str(ROOT / "services/api/tests"))
+from verify_logs import provision_logs_authority  # noqa: E402
 
-PROJECT, FOREIGN = 1, 2
+PROJECT, FOREIGN, DELETED = 1, 2, 3
 ORG, OTHER_ORG = str(uuid4()), str(uuid4())
 PEER, OUTSIDER = str(uuid4()), str(uuid4())
 OWNER_TOKEN, SECOND_TOKEN, PEER_TOKEN, OTHER_TOKEN = (uuid4().hex * 2 for _ in range(4))
@@ -38,6 +40,7 @@ def provision(sql):
     for name in ("projects_and_ingest", "membership_discovery"):
         migration, = MIGRATIONS.glob(f"*_{name}.up.sql")
         sql("-1", "-f", migration)
+    provision_logs_authority(sql)
     sql("-1", "-f", CHAT.with_suffix(".up.sql"))
     sql("-1", "-f", CHAT.with_suffix(".down.sql"))
     sql("-1", "-f", CHAT.with_suffix(".up.sql"))
@@ -51,7 +54,8 @@ def provision(sql):
             ('{ORG}', '{USER_ID}', 'member'), ('{ORG}', '{PEER}', 'member'),
             ('{OTHER_ORG}', '{OUTSIDER}', 'member');
         INSERT INTO public.projects (org_id, slug, name, access) VALUES
-            ('{ORG}', 'first', 'First', 'org'), ('{OTHER_ORG}', 'second', 'Second', 'org');
+            ('{ORG}', 'first', 'First', 'org'), ('{OTHER_ORG}', 'second', 'Second', 'org'),
+            ('{ORG}', 'removed', 'Removed', 'org');
         INSERT INTO public.sessions (token_hash, user_id) VALUES
             (decode('{digest(OWNER_TOKEN)}', 'hex'), '{USER_ID}'),
             (decode('{digest(SECOND_TOKEN)}', 'hex'), '{USER_ID}'),
@@ -60,13 +64,29 @@ def provision(sql):
     """)
 
 
+def api_environment(work, url, port, http, assembled):
+    database_url = url.replace("postgres@127", "bind_api@127")
+    env = {key: value for key, value in os.environ.items() if not key.startswith("BIND_")}
+    if assembled:
+        token = work / "fake-postmark-token"
+        token.write_text("unused-fixture-token\n")
+        env.update(BIND_AUTH_DATABASE_URL=database_url, HTTP_PORT=str(http), BIND_CHAT_WS_PORT=str(port),
+                   BIND_APP_ORIGIN=ORIGIN, BIND_PUBLIC_DAILY_BYTE_CAP="1048576",
+                   BIND_AUTH_EMAIL_TEMPLATE=str(TEMPLATE), BIND_AUTH_EMAIL_SENDER="login@bind.example",
+                   BIND_AUTH_SUPPORT_EMAIL="support@bind.example",
+                   BIND_AUTH_POSTMARK_ENDPOINT="http://127.0.0.1:1/email",
+                   BIND_AUTH_POSTMARK_TOKEN_FILE=str(token))
+    else:
+        env.update(DATABASE_URL=database_url, CHAT_WS_PORT=str(port), CHAT_HTTP_PORT=str(http))
+    return env
+
+
 @contextmanager
-def chat_api(work, binary, url):
+def chat_api(work, binary, url, *, assembled=False):
     port, http = open_port(), open_port()
     while port == http:
         http = open_port()
-    env = {**os.environ, "DATABASE_URL": url.replace("postgres@127", "bind_api@127"),
-           "CHAT_WS_PORT": str(port), "CHAT_HTTP_PORT": str(http)}
+    env = api_environment(work, url, port, http, assembled)
     log = work / "api.log"
     with log.open("w") as output, subprocess.Popen(
         [binary], env=env, stdout=output, stderr=subprocess.STDOUT,
@@ -312,21 +332,69 @@ def verify_thread_cap(port, sql):
     print("PASS durable 600,000-byte thread cap, retry at capacity, and scoped cascade")
 
 
+def verify_config(work, api, stock, url):
+    http, ws = open_port(), open_port()
+    while ws == http:
+        ws = open_port()
+    env = api_environment(work, url, ws, http, assembled=True)
+    for override in ({"BIND_CHAT_WS_PORT": str(http)}, {"BIND_CHAT_WS_PORT": "65536"},
+                     {"BIND_INSTALL_WS_PORT": str(ws)}, {"BIND_LOGS_WS_PORT": str(ws)}):
+        result = subprocess.run([api], env={**env, **override}, capture_output=True, text=True, timeout=8)
+        assert result.returncode == 1 and "BIND_CHAT_WS_PORT must be a private port" in result.stderr, result
+    if stock:
+        result = subprocess.run([stock], env=env, capture_output=True, text=True, timeout=8)
+        assert result.returncode == 1 and "chat requires the strict Mesh WebSocket runtime" in result.stderr, result
+    print("PASS assembled API rejects invalid and shared WebSocket listener ports")
+
+
+def verify_tombstone(port, sql, live_thread):
+    with socket(port, project=DELETED) as ws:
+        recorded = append(ws, ask(str(uuid4()), text="Disposable question"))
+        tombstone = str(uuid4())
+        sql("-c", f"""
+            BEGIN; SET LOCAL ROLE bind_worker;
+            SET LOCAL bind.org_id = '{ORG}';
+            SET LOCAL bind.project_id = '{DELETED}';
+            SELECT public.deletion_append_request({DELETED}, '{tombstone}', '{{"kind":"project"}}');
+            COMMIT;
+        """)
+        send(ws, resume(recorded["thread_id"]))
+        closed(ws, 1008)
+    with socket(port, project=DELETED) as ws:
+        closed(ws, 1008)
+    assert sql("-c", f"SELECT count(*) FROM public.chat_threads WHERE project_id = {DELETED}") == "1"
+    sql("-c", f"DELETE FROM public.chat_threads WHERE project_id = {DELETED}")
+    with socket(port) as ws:
+        frames, progress = replay(ws, live_thread, 0)
+        assert frames[0]["text"] == QUESTION and progress["next_seq"] == 2
+    print("PASS tombstone closes an established socket and a reconnect without replaying stored text")
+
+
 def main():
     meshc = os.environ.get("MESHC", "meshc")
     with TemporaryDirectory(prefix="bind-t7-1-") as temp:
         work = Path(temp)
         binary = work / "chat"
+        api = work / "api"
         subprocess.run([meshc, "build", HERE / "mesh", "-o", binary], check=True, timeout=150)
+        subprocess.run([meshc, "build", ROOT / "services/api", "-o", api], check=True, timeout=150)
+        stock_archive = os.environ.get("BIND_STOCK_MESH_RT")
+        stock = work / "api-stock" if stock_archive else None
+        if stock:
+            subprocess.run([meshc, "build", ROOT / "services/api", "-o", stock], check=True, timeout=150,
+                           env={**os.environ, "MESH_RT_LIB_PATH": stock_archive})
         with database(work) as (url, sql):
             provision(sql)
             initial = ask(str(uuid4()))
-            with chat_api(work, binary, url) as (port, _):
+            verify_config(work, api, stock, url)
+            with chat_api(work, api, url, assembled=True) as (port, _):
                 thread = create(port, sql, initial)
+            with chat_api(work, api, url, assembled=True) as (port, _):
+                verify_tombstone(port, sql, thread)
             with chat_api(work, binary, url) as (port, http):
                 verify_thread_cap(port, sql)
                 verify(port, http, sql, thread, initial)
-    print("PASS stopped both Mesh processes and PostgreSQL and removed disposable build and data")
+    print("PASS stopped all Mesh processes and PostgreSQL and removed disposable build and data")
 
 
 if __name__ == "__main__":

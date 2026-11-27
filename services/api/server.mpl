@@ -2,6 +2,7 @@ from AuthEmail import register_email_auth
 from AuthGithub import register_github_auth
 from AuthSession import register_session_auth
 from BrowserHttp import browser_response, browser_error
+from Chat.Route import start_chat_live
 from Dashboard.ReadRoute import register_dashboard_read_routes
 from DashboardQuery.Route import register_dashboard_query_route
 from GithubProvider import GithubOAuth
@@ -188,14 +189,26 @@ fn serve_api(config :: MagicLinkConfig,
   public_daily_byte_cap :: Int) -> Result<Unit, String> do
   Process.install_shutdown_signals()
   let logs_ws = Env.get("BIND_LOGS_WS_PORT", "")
+  let install_port = Option.unwrap_or(String.to_int(Env.get("BIND_INSTALL_WS_PORT", "")), 0)
+  let logs_port = Option.unwrap_or(String.to_int(logs_ws), 0)
+  let chat_ws = Env.get("BIND_CHAT_WS_PORT", "")
+  if chat_ws != "" do
+    let chat_port = Option.unwrap_or(String.to_int(chat_ws), 0)
+    if chat_port < 1
+      || chat_port > 65535
+      || chat_port == port
+      || chat_port == install_port
+      || chat_port == logs_port do
+      return Err("BIND_CHAT_WS_PORT must be a private port distinct from HTTP, install, and logs ports")
+    end
+    start_chat_live(config.pool, config.app_origin, chat_port)?
+  end
   if logs_ws != "" do
-    let ws_port = Option.unwrap_or(String.to_int(logs_ws), 0)
-    let install_port = Option.unwrap_or(String.to_int(Env.get("BIND_INSTALL_WS_PORT", "")), 0)
-    if ws_port < 1 || ws_port > 65535 || ws_port == port || ws_port == install_port do
+    if logs_port < 1 || logs_port > 65535 || logs_port == port || logs_port == install_port do
       return Err("BIND_LOGS_WS_PORT must be a private port distinct from HTTP and install WebSocket ports")
     end
     let reader = Option.ok_or(logs, "BIND_LOGS_WS_PORT requires a ClickHouse logs reader")?
-    start_logs_live(config.pool, config.app_origin, reader, ws_port)?
+    start_logs_live(config.pool, config.app_origin, reader, logs_port)?
   end
   let dashboard_query = dashboard_executor(logs)
   let router = HTTP.router()
