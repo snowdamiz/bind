@@ -1,20 +1,24 @@
 from RepoSyncAuthority import (
+  RepoSyncArgs,
   RepoSyncSelection,
   RepoSyncTarget,
   decode_repo_sync_args,
   lock_repo_sync_target_in
 )
 
-pub fn validate_repo_sync_job_target(body :: Json, target :: RepoSyncTarget) -> Unit!String do
+pub fn decode_repo_sync_job(body :: Json) -> RepoSyncArgs!String do
   let worker = Json.as_string(Json.object_get(body, "worker")?)?
   let version = Json.as_int(Json.object_get(body, "version")?)?
   let queue = Json.as_string(Json.object_get(body, "queue")?)?
-  let args = decode_repo_sync_args(Json.object_get(body, "args")?)?
-  if worker != "repo.sync"
-    || version != 1
-    || queue != "github"
-    || args.installation_id != target.installation_id
-    || args.repository_id != target.repository_id do
+  if worker != "repo.sync" || version != 1 || queue != "github" do
+    return Err("repo.sync job does not match the index target")
+  end
+  decode_repo_sync_args(Json.object_get(body, "args")?)
+end
+
+pub fn validate_repo_sync_job_target(body :: Json, target :: RepoSyncTarget) -> Unit!String do
+  let args = decode_repo_sync_job(body)?
+  if args.installation_id != target.installation_id || args.repository_id != target.repository_id do
     return Err("repo.sync job does not match the index target")
   end
   case args.selection do

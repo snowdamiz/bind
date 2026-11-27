@@ -1,0 +1,6 @@
+[package]
+name = "bind-repo-sync-driver-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-repo-sync = { path = "../.." }
