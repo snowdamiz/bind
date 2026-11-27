@@ -12,6 +12,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Barrier
+from urllib.parse import urlencode
 
 API = Path(__file__).resolve().parents[3]
 sys.dont_write_bytecode = True
@@ -67,6 +68,17 @@ def provision_incidents(sql, migration, rollback):
     apply_dashboard_migrations(sql)
     rules, = migration.parent.glob("*_alert_rules.up.sql")
     sql("-1", "-f", rules, "-f", migration, "-f", rollback, "-f", migration)
+    sql("-c", "CREATE ROLE bind_gateway LOGIN NOBYPASSRLS")
+    deletion, = migration.parent.glob("*_project_deletion_requests.up.sql")
+    outbox, = migration.parent.glob("*_notification_outbox.up.sql")
+    channels, = migration.parent.glob("*_notification_channel_authority.up.sql")
+    sql("-1", "-f", deletion, "-f", outbox, "-f", channels)
+    tests, = migration.parent.glob("*_alert_test_incidents.up.sql")
+    test_rollback = tests.with_name(tests.name.replace(".up.", ".down."))
+    sql("-1", "-f", tests, "-f", test_rollback, "-f", tests)
+    publication, = migration.parent.glob("*_registry_parser_publication_time.up.sql")
+    deploys, = migration.parent.glob("*_deploy_release_observation.up.sql")
+    sql("-1", "-f", publication, "-f", deploys)
     sql("-c", f"""
         CREATE TABLE fixture_queue (
             project_id bigint NOT NULL, incident_id uuid NOT NULL, event_sequence bigint NOT NULL,
@@ -84,6 +96,8 @@ def provision_incidents(sql, migration, rollback):
                  'alert_acknowledge_incident(bigint,uuid,uuid,integer)', 'EXECUTE')
            AND NOT has_table_privilege('bind_worker', 'incidents', 'INSERT')
            AND NOT has_table_privilege('bind_api', 'incident_events', 'UPDATE')
+           AND NOT has_table_privilege('bind_api', 'alert_test_incidents', 'INSERT')
+           AND NOT has_function_privilege('bind_worker', 'alert_fire_test_incident(bigint,text,bigint,uuid,uuid)', 'EXECUTE')
     """) == "t"
 
 
@@ -144,6 +158,7 @@ def verify_api(port, sql):
     status(request("DELETE", "/rules/" + OTHER, {"expected_version": "2"}), 200)
     assert observe(sql, "worker", 2, "resolved", rule=OTHER, version=3)["status"] == "rule_authority_changed"
     verify_retention(sql, request)
+    verify_test_fire(sql, request, publish, port, cookie)
 
     sql("-c", f"DELETE FROM memberships WHERE (org_id, user_id) = ('{HIDDEN_ORG}', '{USER_ID}')")
     status(request("GET", "/incidents", project=FOREIGN), 404, "project_not_found")
@@ -152,13 +167,123 @@ def verify_api(port, sql):
     status(request("GET", "/incidents", origin="https://outside.example"), 403, "origin_mismatch")
     append_deletion(sql, 103, "project")
     status(request("GET", "/incidents"), 404, "project_not_found")
+    status(request("POST", f"/rules/{SINGLE}/test-fire", {"expected_version": "1",
+                    "request_id": "10000000-0000-4000-8000-0000000000ff"}), 404, "project_not_found")
     assert observe(sql, "blocked", 1000)["status"] == "project_authority_changed"
     sql("-c", f"DELETE FROM projects WHERE id = {PROJECT}")
-    for relation in ("incidents", "incident_instances", "incident_events",
+    for relation in ("incidents", "incident_instances", "incident_events", "alert_test_incidents",
                      "alert_suppression_windows", "alert_incident_observations"):
         assert sql("-c", f"SELECT count(*) FROM {relation} WHERE project_id = {PROJECT}") == "0"
     assert sql("-c", f"SELECT count(*) FROM incidents WHERE project_id = {FOREIGN}") == "1"
     print("PASS project deletion fences worker and API and cascades only the deleted project's rows")
+
+
+def verify_test_fire(sql, request, publish, port, cookie):
+    rule = "alr_FixtureTest"
+    publish(rule, "instance")
+    path = f"/rules/{rule}/test-fire"
+    body = {"expected_version": "1", "request_id": "10000000-0000-4000-8000-000000000001"}
+    fresh = dict(body, request_id="10000000-0000-4000-8000-000000000002")
+    status(request("POST", path, fresh, csrf=None), 403, "csrf_mismatch")
+    status(request("POST", path, dict(fresh, expected_version="0")), 400, "invalid_test_incident")
+    status(request("POST", path, dict(fresh, expected_version="2")), 409, "alert_head_conflict")
+    status(request("POST", f"/rules/{FOREIGN_ONLY}/test-fire", fresh), 404, "alert_not_found")
+    owner = "30000000-0000-0000-0000-000000000001"
+    sql("-c", f"""
+      INSERT INTO users (id) VALUES ('{owner}');
+      INSERT INTO identities (provider, subject, user_id, email, email_verified)
+      VALUES ('email', 'test-notification-owner', '{owner}', 'test-owner@bind.example', true);
+      INSERT INTO memberships (org_id, user_id, role) VALUES ('{VISIBLE_ORG}', '{owner}', 'owner');
+    """)
+    sql("-c", f"UPDATE memberships SET role = 'viewer' "
+              f"WHERE (org_id, user_id) = ('{VISIBLE_ORG}', '{USER_ID}')")
+    status(request("POST", path, fresh), 403, "alert_edit_denied")
+    sql("-c", f"UPDATE memberships SET role = 'member' "
+              f"WHERE (org_id, user_id) = ('{VISIBLE_ORG}', '{USER_ID}')")
+
+    gate = Barrier(2)
+
+    def fire():
+        gate.wait(timeout=5)
+        return status(request("POST", path, body), 201)[1]["incident_id"]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        requests = [pool.submit(fire), pool.submit(fire)]
+        incident, replay = (reply.result(timeout=8) for reply in requests)
+    assert incident == replay
+    assert sql("-c", "SELECT count(*) FROM alert_test_incidents") == "1"
+    assert sql("-c", "SELECT count(*) FROM audit_log WHERE action = 'alert_rule.test_fire'") == "1"
+    queued = json.loads(sql("-c", f"""
+        SELECT jsonb_build_object('kind', q.kind, 'source_id', q.source_id, 'payload', q.payload,
+          'transport', c.transport, 'owner_default', c.channel_id LIKE 'chn_owner_%')
+        FROM notification_outbox AS q
+        JOIN notification_outbox_channels AS c USING (project_id, channel_id)
+        WHERE q.project_id = {PROJECT}
+    """))
+    assert queued == {"kind": "test", "source_id": incident, "transport": "email", "owner_default": True,
+                      "payload": {"test": True, "incident_id": incident, "rule_id": rule, "rule_version": "1"}}, queued
+    assert sql("-c", f"SELECT count(*) FROM incidents WHERE rule_id = '{rule}'") == "0"
+    assert sql("-c", f"SELECT count(*) FROM alert_incident_observations WHERE rule_id = '{rule}'") == "0"
+    status(request("POST", f"/rules/{SINGLE}/test-fire", body), 409, "test_request_conflict")
+
+    history = status(request("GET", "/incidents"), 200)[1]["incidents"]
+    assert history[0]["id"] == incident and history[0]["is_test"] and history[0]["resolved_at"] is None, history
+    assert any(not row["is_test"] for row in history)
+    status(request("GET", f"/incidents/{incident}", project=FOREIGN), 404, "incident_not_found")
+    live = status(request("GET", f"/incidents/{incident}"), 200)[1]
+    assert live["is_test"] and live["rule_name"] == "Synthetic incident" and live["instances"] == [], live
+    status(request("POST", f"/incidents/{incident}/acknowledge", {"expected_flaps": 0}), 404, "incident_not_found")
+    events = status(request("GET", f"/incidents/{incident}/events"), 200)[1]["events"]
+    assert [(event["kind"], event["sequence"]) for event in events] == [("firing", "1")], events
+    scope = urlencode({"sources": "alerts",
+                       "from": (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat(),
+                       "until": (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()})
+    _, annotations = status(call(port, "GET", f"/v1/projects/{PROJECT}/annotations?{scope}",
+                                 cookie=cookie), 200)
+    assert all(row["ruleId"] != rule for row in annotations["annotations"]), annotations
+
+    sql("-c", f"""
+        UPDATE alert_test_incidents
+          SET opened_at = opened_at - interval '5 minutes', resolved_after = resolved_after - interval '5 minutes'
+        WHERE id = '{incident}'
+    """)
+    resolved = status(request("GET", f"/incidents/{incident}"), 200)[1]
+    opened_at = datetime.fromisoformat(resolved["opened_at"])
+    assert datetime.fromisoformat(resolved["resolved_at"]) == opened_at + timedelta(minutes=5), resolved
+    events = status(request("GET", f"/incidents/{incident}/events?after=1"), 200)[1]["events"]
+    assert [(event["kind"], event["sequence"]) for event in events] == [("resolved", "2")], events
+
+    def filtered(**filters):
+        return status(request("GET", "/incidents?" + urlencode(filters)), 200)[1]["incidents"]
+
+    opened = opened_at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    assert [row["id"] for row in filtered(rule_id=rule, severity="critical", state="resolved",
+                                         **{"from": opened})] == [incident]
+    assert filtered(rule_id=rule, until=opened) == []
+    assert filtered(rule_id=rule, **{"from": opened[:-1] + "001Z"}) == []
+    assert filtered(rule_id=rule, state="open") == []
+    status(request("GET", f"/incidents?state=other"), 400, "invalid_incident_filters")
+    status(request("GET", "/incidents?" + urlencode({"from": opened, "until": opened})),
+           400, "invalid_incident_filters")
+    service = "cart + / worker"
+    real = observe(sql, "live-control", 103, rule=rule, labels={"service": service})["incident_id"]
+    found = filtered(rule_id=rule, severity="critical", state="open", service=service)
+    assert [row["id"] for row in found] == [real] and not found[0]["is_test"], found
+    assert filtered(rule_id=rule, severity="warning", service=service) == []
+
+    publish(rule, version="1", enabled=False)
+    assert status(request("POST", path, body), 201)[1]["incident_id"] == incident
+    status(request("POST", path, fresh), 409, "alert_head_conflict")
+    sql("-c", f"""
+      INSERT INTO alert_test_incidents(project_id, request_id, rule_id, rule_version, severity,
+        opened_at, resolved_after, requested_by)
+      SELECT {PROJECT}, gen_random_uuid(), '{rule}', 1, 'critical',
+        cutoff - interval '10 minutes', cutoff - interval '5 minutes', '{USER_ID}'
+      FROM public.alert_incident_retention_cutoff() AS cutoff
+    """)
+    assert sql("-c", scoped() + f"SELECT public.alert_prune_incident_history({PROJECT}); COMMIT") == "t"
+    assert sql("-c", "SELECT count(*) FROM alert_test_incidents") == "1"
+    print("PASS authorized test fire, one queued test notice, replay, isolated chart/state, timed resolution, and filtered history")
 
 
 def verify_grouping(sql, request, publish, queue):
@@ -381,7 +506,10 @@ def main():
             port = open_port()
             with api_process(binary, env, port):
                 verify_api(port, sql)
-            sql("-1", "-f", rollback)
+            test_rollback, = migration.parent.glob("*_alert_test_incidents.down.sql")
+            channels_rollback, = migration.parent.glob("*_notification_channel_authority.down.sql")
+            outbox_rollback, = migration.parent.glob("*_notification_outbox.down.sql")
+            sql("-1", "-f", test_rollback, "-f", channels_rollback, "-f", outbox_rollback, "-f", rollback)
             assert sql("-c", "SELECT to_regclass('incidents') IS NULL AND "
                              "to_regclass('incident_events') IS NULL "
                              f"AND EXISTS (SELECT FROM alert_rules WHERE project_id = {FOREIGN})") == "t"

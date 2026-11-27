@@ -6,10 +6,11 @@ Routes are under `/v1/projects/:project_id/alerts`. A visible project member can
 
 | Request | Result |
 | --- | --- |
-| `GET /incidents` | Lists up to 100 incidents in reverse opening order. Use `?before=<next_before>` for the next page. |
+| `GET /incidents` | Lists up to 100 incidents in reverse opening order. Use `?before=<next_before>` for the next page. Filters accept `rule_id`, `state` (`open` or `resolved`), `severity`, `service`, and RFC 3339 `from` and `until` on opening time. |
 | `GET /incidents/:id` | Returns the incident, its opening rule version, current acknowledgement, and instance list. |
 | `GET /incidents/:id/events` | Lists up to 100 events in sequence order. Use `?after=<next_after>` for the next page. |
 | `POST /incidents/:id/acknowledge` | Accepts `{"expected_flaps":0}` for the first firing cycle. Use the incident's current `flaps` value. A retry in that cycle returns the original acknowledgement. |
+| `POST /rules/:id/test-fire` | Accepts a decimal-string `expected_version` and a client-generated UUID `request_id`. Returns the same `incident_id` for retries of that request. |
 | `GET /silences` and `GET /maintenance-windows` | List the project's windows of that kind. |
 | `POST /silences` | Creates a window with `matcher`, `starts_at`, `ends_at`, and a nonblank `reason`. Timestamps use RFC 3339 with an offset or `Z`. |
 | `POST /maintenance-windows` | Creates a weekly window with `matcher`, ISO `weekday` (Monday=1), local `start_time` (`HH:MM`), elapsed `duration_minutes` (1–10080), and an IANA `time_zone` or `UTC`. |
@@ -18,6 +19,8 @@ Routes are under `/v1/projects/:project_id/alerts`. A visible project member can
 A matcher contains exactly one of `{"rule_ids":["alr_Example"]}` or `{"labels":{"env":"production","service":"checkout"}}`. Rule IDs match any listed rule. Label matchers require every supplied label to match the observation. Supported keys are `env`, `service`, and `event_type`. Windows include the start and exclude the end.
 
 Weekly windows start on the scheduled date in the named time zone. A skipped local start moves forward by the DST gap. An ambiguous local start uses the second occurrence. The duration counts elapsed minutes, including when the window crosses midnight or an offset change.
+
+Test firing leaves the live incident and evaluator state alone. History marks the test with `is_test: true` and shows the resolution at five minutes. The transaction writes an audit entry and one `test` outbox message per eligible rule channel or severity default. The fixture verified owner fallback, one receipt under concurrent retries, bounded history, and chart exclusion. It issued zero provider requests. [Test incident migration](../../db/migrations/postgres/20261127075500_alert_test_incidents.up.sql)
 
 ## Run the gate
 
