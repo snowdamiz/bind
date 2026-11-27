@@ -56,3 +56,33 @@ MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
   RUSTUP_TOOLCHAIN=1.99.0 PG_BINDIR=/path/to/postgresql17/bin \
   python3 services/worker/indexing/tests/verify.py --legacy-parser /path/to/parser-v1
 ```
+
+## Sealed manifest publication
+
+Enqueue `RepoSyncRun.repo_sync_publish_job(revision)` after resolution
+finishes. Read the exact current provider ref before opening the publication
+transaction. Call `publish_repo_sync_manifest_in` with the original Jobs
+context, the current run key, the observed SHA, the sealed inventory and
+resolution digests, and one disposition per source ordinal. Indexed sources
+carry their resolution hash. Poisoned or excluded sources carry the matching
+terminal parser outcome.
+
+PostgreSQL checks the enqueue receipt and live lease and joins the supplied
+dispositions to the sealed inventory. It matches the project, repository,
+path, blob, grammar and extractor version, then derives file-index IDs in
+sealed path order. It commits the immutable manifest and the run receipt in
+one transaction. Exact replay returns the same receipt. A legacy snapshot can
+be adopted only if its file IDs match the derived manifest in order.
+
+The native Mesh and PostgreSQL 17.11 gate uses real Jobs claims and fixture
+resolution outputs. It covers wrong claims and heads, incomplete and
+substituted coverage, terminal parser outcomes, receipt replay, a deferred
+commit failure, expired leases, and migration rollback. The resolver still
+supplies the frozen resolution digest and per-file hashes. Live phase
+scheduling and the connect-to-push CallSite gate remain pending.
+
+```sh
+MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
+  PG_BINDIR=/path/to/postgresql17/bin \
+  python3 -B services/worker/repo_sync/inventory/tests/verify_manifest.py
+```

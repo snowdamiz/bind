@@ -166,9 +166,6 @@ files has zero chunks.
 Read APIs lock the scoped run. They expose a sealed current active revision
 or an exact historical accepted revision whose manifest receipt carries the
 same digest. A chunk or manifest writer holds its own live Jobs fence and
-the current run lock in the transaction that writes its results. A manifest
-writer reads every coverage page, proves the disposition of each source
-entry, derives the ordered file-index IDs, and passes the inventory digest
-to the existing manifest acceptance API in that transaction. Manifest
-acceptance still relies on that caller to establish coverage, as described
-in the run contract. [Durable repository sync authority](repo-sync-runs.md)
+the current run lock in the transaction that writes its results. The manifest
+publisher takes one resolved disposition per source ordinal and derives the
+ordered file-index IDs inside PostgreSQL. [Sealed manifest publication](repo-sync-index-publication.md#sealed-manifest-publication)

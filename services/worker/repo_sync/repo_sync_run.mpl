@@ -22,6 +22,17 @@ pub struct RepoSyncSeal do
   resolution_digest :: String
 end
 
+pub type RepoSyncFileOutcome do
+  FileIndexHash(String)
+  ParserPoison
+  ParserExcluded
+end
+
+pub struct RepoSyncFileDisposition do
+  ordinal :: Int
+  outcome :: RepoSyncFileOutcome
+end
+
 pub type RepoSyncRunState do
   Active
   Cancelled
@@ -46,6 +57,18 @@ pub fn repo_sync_inventory_job(revision :: Int) -> Json do
   json {
     worker: "repo.sync", queue: "github", version: 1,
     request_key: "repo.sync.inventory.v1/#{revision}",
+    args: args
+  }
+end
+
+## Enqueue this phase when resolved source coverage is complete.
+pub fn repo_sync_publish_job(revision :: Int) -> Json do
+  let args = json { phase: "publish", revision: revision }
+  json {
+    worker: "repo.sync",
+    queue: "github",
+    version: 1,
+    request_key: "repo.sync.publish.v1/#{revision}",
     args: args
   }
 end
@@ -167,8 +190,7 @@ pub fn cancel_repo_sync_run_in(tx :: borrow PgConn, key :: RepoSyncRunKey) -> Bo
   end
 end
 
-## Pass the ordered file IDs from verified sealed coverage. The manifest must
-## be visible in this transaction, which also commits the receipt.
+## Receipt update for the original run schema, used in its migration gate.
 pub fn accept_repo_sync_manifest_in(tx :: borrow PgConn, key :: RepoSyncRunKey, provider_head :: String,
   seal :: RepoSyncSeal, file_index_ids :: List<Int>) -> RepoSyncRun!String do
   set_repo_sync_scope_in(tx, key.org_id, key.project_id)?
@@ -179,6 +201,44 @@ pub fn accept_repo_sync_manifest_in(tx :: borrow PgConn, key :: RepoSyncRunKey, 
   case accepted do
     Some(run) -> Ok(run)
     None -> Err("expected a repo.sync manifest receipt")
+  end
+end
+
+fn encode_disposition(file :: RepoSyncFileDisposition) -> String do
+  let value = case file.outcome do
+    FileIndexHash(hash) -> hash
+    ParserPoison -> "poison"
+    ParserExcluded -> "excluded"
+  end
+  Json.encode(json { ordinal: file.ordinal, outcome: value })
+end
+
+## Read the exact provider head before opening the transaction. Supply the
+## resolver's disposition for every source ordinal in the sealed inventory.
+pub fn publish_repo_sync_manifest_in(tx :: borrow PgConn,
+  context :: String,
+  key :: RepoSyncRunKey,
+  provider_head :: String,
+  seal :: RepoSyncSeal,
+  files :: List<RepoSyncFileDisposition>) -> RepoSyncRun!String do
+  if List.length(files) > 50000 do
+    return Err("repo.sync publication has too many file dispositions")
+  end
+  set_repo_sync_scope_in(tx, key.org_id, key.project_id)?
+  let outcomes = String.join(List.map(files, encode_disposition), ",")
+  let accepted = query_run(tx,
+    "SELECT * FROM public.repo_sync_publish_manifest($1::jsonb, $2::bigint, $3::public.repo_git_sha, $4, $5, $6::jsonb)",
+    [
+      context,
+      "#{key.revision}",
+      provider_head,
+      seal.inventory_digest,
+      seal.resolution_digest,
+      "[#{outcomes}]"
+    ])?
+  case accepted do
+    Some(run) -> Ok(run)
+    None -> Err("expected a repo.sync publication receipt")
   end
 end
 

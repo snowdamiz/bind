@@ -53,15 +53,12 @@ database that hosts the original `bind-github` Jobs namespace. Run the
    A different observed head, authority basis, or extractor version can start
    a new revision.
 4. The publisher reads the exact provider head immediately before its write
-   transaction. Use `lock_repo_sync_run_in` to get the current revision and
-   hold its lock through commit. On an active revision, verify the sealed
-   inventory and resolution inputs, derive the complete ordered file-index
-   IDs from that coverage, write the manifest, and call
-   `accept_repo_sync_manifest_in` in the same transaction. The call compares
-   the provider SHA against the locked revision and compares the actual
-   manifest against those IDs before it persists the receipt and both
-   digests. Local locks serialize authority changes through commit. GitHub
-   can move the ref after the provider read.
+   transaction. Pass the original publish Jobs context and the resolution
+   outcomes to `publish_repo_sync_manifest_in`. PostgreSQL compares the SHA
+   against the locked revision, derives the file IDs from the sealed coverage,
+   and commits the manifest with the receipt. Local locks serialize authority
+   changes through commit. GitHub can move the ref after the provider read.
+   [Sealed manifest gate](repo-sync-index-publication.md#sealed-manifest-publication)
 5. After an uncertain commit, `read_repo_sync_receipt_in` resolves acceptance
    by exact revision, including after a newer run becomes current while the
    recorded authority is still valid. The next run pins the newest accepted

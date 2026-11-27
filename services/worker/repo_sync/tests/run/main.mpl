@@ -1,8 +1,10 @@
 from RepoSyncAuthority import RepoSyncBasis, RepoSyncTarget, decode_repo_sync_args, resolve_repo_sync_page
 from RepoSyncRun import (
-  RepoSyncObservation, RepoSyncRun, RepoSyncRunKey, RepoSyncRunState, RepoSyncSeal,
+  RepoSyncFileDisposition, RepoSyncFileOutcome, RepoSyncObservation, RepoSyncRun,
+  RepoSyncRunKey, RepoSyncRunState, RepoSyncSeal,
   accept_repo_sync_manifest_in, admit_repo_sync_observation_in, cancel_repo_sync_run_in,
-  lock_repo_sync_phase_in, lock_repo_sync_run_in, read_repo_sync_receipt_in, reserve_repo_sync_observation_in
+  lock_repo_sync_phase_in, lock_repo_sync_run_in, publish_repo_sync_manifest_in,
+  read_repo_sync_receipt_in, repo_sync_publish_job, reserve_repo_sync_observation_in
 )
 
 fn number(value :: String) -> Int!String do
@@ -106,6 +108,35 @@ fn publish(conn :: borrow PgConn, key :: RepoSyncRunKey, mode :: String) -> Stri
   end
 end
 
+fn publish_sealed(conn :: borrow PgConn,
+  key :: RepoSyncRunKey,
+  args :: List<String>) -> String!String do
+  let dispositions = Json.parse(List.get(args, 7))?
+  let count = Json.array_length(dispositions)?
+  let files = for index in 0..count do
+    let file = Json.array_get(dispositions, index)?
+    let ordinal = Json.as_int(Json.object_get(file, "ordinal")?)?
+    let value = Json.as_string(Json.object_get(file, "outcome")?)?
+    let outcome = case value do
+      "poison" -> RepoSyncFileOutcome.ParserPoison
+      "excluded" -> RepoSyncFileOutcome.ParserExcluded
+      _ -> RepoSyncFileOutcome.FileIndexHash(value)
+    end
+    RepoSyncFileDisposition { ordinal: ordinal, outcome: outcome }
+  end
+  let seal = RepoSyncSeal {
+    inventory_digest: List.get(args, 5),
+    resolution_digest: List.get(args, 6)
+  }
+  let receipt = publish_repo_sync_manifest_in(conn,
+    List.get(args, 3),
+    key,
+    List.get(args, 4),
+    seal,
+    files)?
+  Ok(display(Some(receipt)))
+end
+
 fn run_command(conn :: borrow PgConn, command :: String, args :: List<String>) -> String!String do
   case command do
     "reserve-in-one-transaction" ->
@@ -135,6 +166,7 @@ fn run_command(conn :: borrow PgConn, command :: String, args :: List<String>) -
         "cancel" -> Ok(if cancel_repo_sync_run_in(conn, key)? do "true" else "false" end)
         "receipt" -> Ok(display(read_repo_sync_receipt_in(conn, key)?))
         "publish" -> publish(conn, key, List.get(args, 3))
+        "publish-sealed" -> publish_sealed(conn, key, args)
         _ -> Err("unknown fixture command")
       end
   end
@@ -200,6 +232,7 @@ fn queue(command :: String, args :: List<String>) -> String!String do
       let _ = Jobs.migrate(pool)?
       Ok("migrated")
     "enqueue" -> Jobs.enqueue(pool, List.get(args, 2), Json.parse(List.get(args, 3))?)
+    "enqueue-publish" -> Jobs.enqueue(pool, "bind-github", repo_sync_publish_job(number(List.get(args, 2))?))
     _ -> serve(pool)
   end
   Pool.close(pool)
@@ -212,6 +245,7 @@ fn main() do
   let result = case command do
     "migrate" -> queue(command, args)
     "enqueue" -> queue(command, args)
+    "enqueue-publish" -> queue(command, args)
     "serve" -> queue(command, args)
     _ -> application(command, args)
   end
