@@ -1,0 +1,9 @@
+[package]
+name = "bind-wrapper-discovery-tests"
+version = "0.1.0"
+
+[dependencies]
+bind-wrapper-discovery = { path = ".." }
+js-skeleton = { path = "../../js_skeleton" }
+bind-swift-skeleton = { path = "../../swift_skeleton" }
+mesh-treesitter = { path = "../../../../native/mesh-treesitter" }
