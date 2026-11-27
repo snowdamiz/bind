@@ -28,15 +28,15 @@ pub fn item_fields(admission :: CandidateAdmission) -> ItemFields do
 end
 
 pub fn fields_for_current(evidence :: PatchEvidence, item :: JsonValue) -> ItemFields do
-  let row = List.find(evidence.current, fn row -> row.item == value_text(item, "id") end)
-  case row do
-    Some(found) ->
-      case parse_json_value(Json.encode(found.query)) do
-        Ok(query) when same_value(query, read_query_value(item, "query")) ->
-          ItemFields { fields: found.fields, group_fields: found.group_fields }
-        _ -> ItemFields { fields: [], group_fields: [] }
-      end
-    None -> ItemFields { fields: [], group_fields: [] }
+  let matching = List.filter(evidence.current, fn row ->
+    row.item == value_text(item, "id") && case parse_json_value(Json.encode(row.query)) do
+      Ok(query) -> same_value(query, read_query_value(item, "query"))
+      Err(_) -> false
+    end
+  end)
+  case matching do
+    [row] -> ItemFields { fields: row.fields, group_fields: row.group_fields }
+    _ -> ItemFields { fields: [], group_fields: [] }
   end
 end
 
