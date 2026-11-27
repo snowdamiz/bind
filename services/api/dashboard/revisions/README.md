@@ -6,6 +6,12 @@ from the dashboard GET response as `{"expected_revision":"5"}`, with the same
 session cookie, origin, and CSRF token as a dashboard save. The response contains
 the new revision as a decimal string, for example `{"revision":"6"}`.
 
+`GET /v1/projects/:project_id/dashboard/changelog` returns the current
+`head_revision` and the caller's `can_revert` permission with each page.
+The head stays current even when the `before` cursor loads older entries.
+The web changelog uses the head it displayed when the caller opened the
+confirmation dialog.
+
 The API validates the restored snapshot against current registry references and
 the live query readers. It regenerates stored query evidence before publication.
 The publication transaction checks the session, editor role, registry and

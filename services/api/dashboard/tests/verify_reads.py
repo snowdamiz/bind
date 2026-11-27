@@ -20,8 +20,9 @@ from verify_logs import (CLIENT_HEADER, EMPTY, FOREIGN, ORIGIN, PROJECT,
 def prepare(sql):
     provision(sql)
     provision_logs_authority(sql)
-    migration, = (ROOT / "db/migrations/postgres").glob("*_dashboard_revisions.up.sql")
-    sql("-1", "-f", migration)
+    for name in ("dashboard_revisions", "dashboard_save_authority"):
+        migration, = (ROOT / "db/migrations/postgres").glob(f"*_{name}.up.sql")
+        sql("-1", "-f", migration)
     sql("-c", f"INSERT INTO projects (org_id, slug, name) VALUES ('{VISIBLE_ORG}', 'empty', 'Empty dashboard')")
 
 
@@ -70,7 +71,7 @@ def test_reads(port, cookie, sql):
     assert headers["content-type"].startswith("application/json"), headers
     assert empty == {"revision": None, "snapshot": {"spec_version": 1, "pages": [], "items": []}}, empty
     _, empty_changelog = status(read(EMPTY, "/changelog"), 200)
-    assert empty_changelog == {"entries": [], "next_before": None}, empty_changelog
+    assert empty_changelog == {"entries": [], "next_before": None, "head_revision": None, "can_revert": True}, empty_changelog
 
     headers, loaded = status(read(), 200)
     cors(headers)
@@ -89,9 +90,11 @@ def test_reads(port, cookie, sql):
     cors(headers)
     assert [entry["revision"] for entry in recent["entries"]] == [str(i) for i in range(54, 4, -1)], recent
     assert recent["next_before"] == "5", recent
+    assert recent["head_revision"] == "54" and recent["can_revert"] is True, recent
     _, earlier = status(read(suffix=f"/changelog?before={recent['next_before']}"), 200)
     assert [entry["revision"] for entry in earlier["entries"]] == ["4", "3", "2", "1"], earlier
     assert earlier["next_before"] is None, earlier
+    assert earlier["head_revision"] == "54" and earlier["can_revert"] is True, earlier
     revert, initial = earlier["entries"][-2:]
     assert revert["reverts_revision"] == "1" and revert["base_revision"] == "1", revert
     assert revert["actor"] == {"kind": "user", "id": USER_ID} and revert["trigger"] == "revert", revert
@@ -105,7 +108,8 @@ def test_reads(port, cookie, sql):
 
     sql("-c", f"UPDATE memberships SET role = 'viewer' WHERE user_id = '{USER_ID}' AND org_id = '{VISIBLE_ORG}'")
     status(read(), 200)
-    status(read(suffix="/changelog"), 200)
+    _, read_only = status(read(suffix="/changelog"), 200)
+    assert read_only["can_revert"] is False and read_only["head_revision"] == "54"
     assert append_deletion(sql, 1, "actor", value_digest="a" * 64) == "1"
     status(read(), 503, "dashboard_read_unavailable")
     status(read(suffix="/changelog"), 503, "dashboard_read_unavailable")

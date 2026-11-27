@@ -37,7 +37,10 @@ fn response_body(row :: Map<String, String>) -> String!String do
   Ok(body)
 end
 
-fn changelog_json(conn :: borrow PgConn, project :: String, before :: String) -> String!String do
+fn changelog_json(conn :: borrow PgConn,
+  project :: String,
+  before :: String,
+  user_id :: String) -> String!String do
   let rows = Pg.query(conn,
     """
     WITH candidates AS (
@@ -49,6 +52,8 @@ fn changelog_json(conn :: borrow PgConn, project :: String, before :: String) ->
     )
     SELECT CASE WHEN octet_length(body) <= 1048576 THEN body END AS body FROM (
       SELECT jsonb_build_object(
+        'head_revision', (SELECT head_revision::text FROM public.dashboards WHERE project_id = $1::bigint),
+        'can_revert', public.dashboard_user_can_edit($1::bigint, $3::uuid),
         'entries', coalesce(jsonb_agg(jsonb_build_object(
           'revision', revision::text, 'base_revision', base_revision::text,
           'reverts_revision', reverts_revision::text,
@@ -60,7 +65,7 @@ fn changelog_json(conn :: borrow PgConn, project :: String, before :: String) ->
       )::text AS body FROM page
     ) AS response
     """,
-    [project, before])?
+    [project, before, user_id])?
   case rows do
     [row] -> response_body(row)
     _ -> Err("dashboard_changelog_unavailable")
@@ -86,7 +91,7 @@ fn load_dashboard(pool :: PoolHandle,
             "exclude_records" ->
               case read do
                 Head -> head_json(conn, "#{project}")
-                Changelog(before) -> changelog_json(conn, "#{project}", before)
+                Changelog(before) -> changelog_json(conn, "#{project}", before, session.user_id)
               end
             "project_deleted" -> Err("project_not_found")
             _ -> Err("dashboard_read_unavailable")
