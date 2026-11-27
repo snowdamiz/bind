@@ -22,7 +22,7 @@ ORG = "00000000-0000-0000-0000-000000000001"
 def build(work):
     package = work / "mesh"
     (package / "alerts").mkdir(parents=True)
-    shutil.copyfile(HERE / "starter/main.mpl", package / "main.mpl")
+    shutil.copyfile(HERE / "starter/main.mpl.fixture", package / "main.mpl")
     shutil.copyfile(HERE.parent / "spec.mpl", package / "alerts/spec.mpl")
     dependencies = {
         "bind-record": ROOT / "lib/record",
