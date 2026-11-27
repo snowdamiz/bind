@@ -28,7 +28,7 @@ from DashboardValidation import (
 )
 from DeletionJournal import DeletionDecision
 from GetDashboard import get_dashboard
-from GetSchema import run_get_schema
+from GetSchema import run_get_schema_for_answer
 from Logs import ClickHouseLogReader
 from PreviewItem import PreviewDraft, PreviewTurnBudget, preview_item, preview_item_model_payload
 from QueryBudget import RunQueryBudget, reserve_run_query
@@ -541,8 +541,8 @@ fn route_tool(config :: ChatDispatchConfig,
           end
       end
     ChatToolKind.GetSchema -> read_reply(budget,
-      run_get_schema(pool, scope, invocation),
-      "schema_unavailable", UnknownSourceExpiry)
+      run_get_schema_for_answer(pool, scope, invocation, turn.basis.registry_epoch, turn.basis.deletion_epoch),
+      "schema_unavailable", NoTransientSource)
     ChatToolKind.GetDashboard ->
       let dashboard = Result.and_then(get_dashboard(pool, scope, invocation), encode_json_value)
       read_reply(budget, dashboard, "dashboard_read_unavailable", NoTransientSource)

@@ -394,12 +394,29 @@ def verify_projection(run, sql, ch, query, ir, cutoff):
         SET LOCAL bind.org_id = '{ORG}';
         SET LOCAL bind.project_id = '{PROJECT}';
         SET LOCAL bind.user_id = '{USER}';
+        INSERT INTO registry_event_types (project_id, id, name) VALUES
+            ({PROJECT}, 'evt_HighVolume', 'Inventory adjusted'),
+            ({PROJECT}, 'evt_NoStats', 'Stock reviewed');
         INSERT INTO field_stats_heads (project_id, event_type_id, cutoff_ns, source_revision, deletion_epoch,
                                        event_count, last_seen_ms)
-        SELECT project_id, '{QUERY["EVENT"]}', {cutoff}, public.field_stats_revision(project_id), epoch,
-               17, {cutoff // 1_000_000}
-        FROM deletion_project_epochs WHERE project_id={PROJECT}
+        SELECT project_id, id, {cutoff}, public.field_stats_revision(project_id), epoch,
+               count, {cutoff // 1_000_000}
+        FROM deletion_project_epochs
+        CROSS JOIN (VALUES ('{QUERY["EVENT"]}', 17), ('evt_HighVolume', 91)) AS seed(id, count)
+        WHERE project_id={PROJECT};
+        INSERT INTO field_stats (project_id, event_type_id, field_id, null_rate, distinct_count)
+        VALUES ({PROJECT}, '{QUERY["EVENT"]}', '{QUERY["PRICE"]}', 0.25, 4)
     """)
+    assert sql("-c", f"""
+        SET LOCAL ROLE bind_api;
+        SET LOCAL bind.org_id = '{ORG}';
+        SET LOCAL bind.project_id = '{PROJECT}';
+        SET LOCAL bind.user_id = '{USER}';
+        SELECT event_count, null_rates->>'{QUERY["PRICE"]}'
+        FROM read_chat_schema_stats({PROJECT}, '{THREAD}', (
+            SELECT deletion_epoch FROM dashboard_save_basis({PROJECT})
+        ), {cutoff}, '{QUERY["EVENT"]}', ARRAY['{QUERY["PRICE"]}'])
+    """) == "17|0.250000"
 
     def project(script, **kwargs):
         script = [[call | {"id": f"fixture_tool_{index}"} for index, call in enumerate(reply)]
@@ -467,15 +484,56 @@ def verify_projection(run, sql, ch, query, ir, cutoff):
         USING (project_id, user_id, thread_id, result_number) WHERE c.turn_id='{unknown_ask}'
     """) == "86400000000000"
 
-    def read_stats(request):
-        data = json.loads(messages(request, "tool")[1]["content"])["data"]
-        assert data["events"][0]["volume_7d"] == 17, data
-        return "The schema informed this answer."
+    exact_schema = tool("get_schema", {"event_id": QUERY["EVENT"]})
+    schema_text = "The catalog lists an integer price field."
 
-    schema, _ = project([[query, tool("get_schema", {"event_id": QUERY["EVENT"]})], read_stats],
-                        selects=1, FIXTURE_SOURCE_NS=further)
-    terminal_failure(schema)
-    assert schema["receipt"]["checked"] == 1, schema
+    def catalog_from(message):
+        envelope = json.loads(message["content"])
+        assert re.fullmatch(r"[a-f0-9]{4}( [a-f0-9]{4}){7}", envelope["boundary"]), envelope
+        data = envelope["data"]
+        assert data["field_columns"] == ["id", "name", "type", "semantic", "unit", "entity"], data
+        for event in data["events"]:
+            assert "volume_7d" not in event and all(len(field) == 6 for field in event["fields"]), event
+        return data
+
+    def observe_exact(message):
+        data = catalog_from(message)
+        assert data["match"] == "event_id", data
+        event, = data["events"]
+        assert (event["id"], event["name"], event["view_name"]) == (QUERY["EVENT"], "order.paid", "order_paid"), event
+        assert [QUERY["PRICE"], "price", "int", "unknown", None, None] in event["fields"], event
+        return schema_text
+
+    def mixed_prose(request):
+        return observe_exact(messages(request, "tool")[1])
+
+    mixed_schema, _ = project([[query, exact_schema], mixed_prose], selects=1, FIXTURE_SOURCE_NS=further)
+    assert mixed_schema["receipt"]["checked"] == 1 and mixed_schema["receipt"]["expires_ns"] == further, mixed_schema
+    assert [frame["kind"] for frame in mixed_schema["frames"]] == ["result", "text", "done"], mixed_schema
+    assert mixed_schema["frames"][1]["text"] == schema_text and mixed_schema["frames"][2]["outcome"] == "complete", mixed_schema
+
+    def observe_catalog(request):
+        exact, fallback, missing = messages(request, "tool")
+        observe_exact(exact)
+        ranked = catalog_from(fallback)
+        assert ranked["match"] == "catalog", ranked
+        assert [event["id"] for event in ranked["events"]] == [QUERY["EVENT"], "evt_HighVolume", "evt_NoStats"], ranked
+        unavailable = catalog_from(missing)
+        assert unavailable["match"] == "event_id" and [event["name"] for event in unavailable["events"]] == [
+            "Stock reviewed"], unavailable
+        return schema_text
+
+    fallback = tool("get_schema", {"query": "unmatched schema term"})
+    missing_stats = tool("get_schema", {"event_id": "evt_NoStats"})
+    schema, schema_ask = project([[exact_schema, fallback, missing_stats], observe_catalog])
+    schema_cursor = str(schema["receipt"]["first"] - 1)
+    assert schema["receipt"]["checked"] == 1 and schema["receipt"]["expires_ns"] == "0", schema
+    assert [(frame["kind"], frame.get("text", frame.get("outcome"))) for frame in schema["frames"]] == [
+        ("text", schema_text), ("done", "complete")], schema
+    replay, _ = run([], ask=schema_ask, FIXTURE_REPLAY_AFTER=schema_cursor)
+    assert replay == schema["frames"], replay
+    print("PASS guarded schema prose replays with and without cached stats, while mixed prose keeps the query deadline",
+          flush=True)
 
     def expire_payload(_):
         sql("-c", f"""
@@ -549,6 +607,24 @@ def verify_projection(run, sql, ch, query, ir, cutoff):
     assert all(frame["kind"] == "status" and frame["status"] == "expired" for frame in replayed[:-1]), replayed
     assert replayed[-1] == frames[-1], replayed
     print("PASS a new deletion epoch masks projected query, preview, action and text at their original cursors", flush=True)
+
+    after, _ = run([], ask=schema_ask, FIXTURE_REPLAY_AFTER=schema_cursor)
+    assert after[0]["seq"] == schema["frames"][0]["seq"] and after[0]["status"] == "expired", after
+    assert after[1] == schema["frames"][1], after
+
+    def change_registry(request):
+        text = observe_exact(messages(request, "tool")[0])
+        sql("-c", f"UPDATE registry_event_types SET name = 'Orders settled' "
+                  f"WHERE project_id = {PROJECT} AND id = '{QUERY['EVENT']}'")
+        return text
+
+    stale, stale_ask = project([[exact_schema], change_registry], FIXTURE_EXECUTE_CLAIM="1")
+    assert stale["status"] == "turn_result_unavailable" and stale["first"] == stale["last"], stale
+    after_change, _ = run([], ask=stale_ask, FIXTURE_REPLAY_AFTER=str(stale["first"] - 1))
+    assert [(frame["kind"], frame["outcome"]) for frame in after_change] == [("done", "failed")], after_change
+    assert after_change[0]["request_id"] == stale_ask, after_change
+    print("PASS a registry change during the model call blocks stale schema prose, and deletion masks published schema text",
+          flush=True)
 
 
 def main():
