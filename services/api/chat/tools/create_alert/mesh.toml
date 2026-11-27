@@ -1,0 +1,8 @@
+[package]
+name = "bind-chat-tool-create-alert"
+version = "0.1.0"
+
+[dependencies]
+# The API composition supplies Alerts.Spec. The fixture stages its source.
+bind-chat-tools = { path = ".." }
+bind-query = { path = "../../../../../lib/query" }
