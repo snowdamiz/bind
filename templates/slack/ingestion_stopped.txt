@@ -1,0 +1,17 @@
+Text: [{{severity}}] Ingestion stopped for {{service_summary}} in {{project_name}} (silent {{silent_duration}})
+Header: [{{severity}}] Ingestion stopped: {{service_summary}}
+Action: View incident | {{incident_url}}
+Action: Ingest settings | {{ingest_settings_url}}
+
+Project: {{project_name}}
+Severity: {{severity}}
+Environment: {{environment}}
+Services: {{service_summary}}
+Silent for: {{silent_duration}}
+Baseline activity: {{baseline_activity}}
+Last accepted record: {{last_accepted_at}}
+Evaluated at: {{evaluated_at}}
+Gateway rejects in window: {{gateway_rejects_summary}}
+Incident ID: {{incident_id}}
+
+Ingest count summaries only. No log bodies or sample rows are included.

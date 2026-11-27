@@ -1,0 +1,21 @@
+Subject: [{{severity}}] Alert firing: {{rule_name}} ({{project_name}})
+
+Alert firing in {{project_name}}.
+
+Rule: {{rule_name}}
+Severity: {{severity}}
+Current value: {{current_value}}
+Threshold: {{threshold}}
+Evaluation window: {{evaluation_window}}
+Instances: {{instance_summary}}
+Started at: {{started_at}}
+Evaluated at: {{evaluated_at}}
+Incident ID: {{incident_id}}
+
+View incident:
+{{incident_url}}
+
+View rule:
+{{rule_url}}
+
+This notification contains metric and scope summaries only. No log bodies or sample rows are included.

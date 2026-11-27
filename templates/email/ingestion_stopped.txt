@@ -1,0 +1,22 @@
+Subject: [{{severity}}] Ingestion stopped for {{service_summary}} in {{project_name}}
+
+No records have been accepted for {{silent_duration}} in {{project_name}}.
+
+Project: {{project_name}}
+Severity: {{severity}}
+Environment: {{environment}}
+Services: {{service_summary}}
+Silent for: {{silent_duration}}
+Baseline activity: {{baseline_activity}}
+Last accepted record: {{last_accepted_at}}
+Evaluated at: {{evaluated_at}}
+Gateway rejects in window: {{gateway_rejects_summary}}
+Incident ID: {{incident_id}}
+
+View incident:
+{{incident_url}}
+
+Check ingest keys and limits:
+{{ingest_settings_url}}
+
+This notification contains ingest count summaries only. No log bodies or sample rows are included.

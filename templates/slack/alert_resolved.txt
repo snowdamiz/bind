@@ -1,0 +1,17 @@
+Text: [resolved] Alert resolved: {{rule_name}} in {{project_name}} ({{current_value}}, duration {{duration}})
+Header: [resolved] {{rule_name}}
+Action: View incident | {{incident_url}}
+Action: View rule | {{rule_url}}
+
+Project: {{project_name}}
+Severity: {{severity}}
+Recovery value: {{current_value}}
+Recovery threshold: {{resolve_threshold}}
+Peak value: {{peak_value}}
+Instances: {{instance_summary}}
+Started at: {{started_at}}
+Resolved at: {{resolved_at}}
+Duration: {{duration}}
+Incident ID: {{incident_id}}
+
+Metric and scope summaries only. No log bodies or sample rows are included.
