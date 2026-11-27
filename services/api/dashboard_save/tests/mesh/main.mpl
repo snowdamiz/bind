@@ -1,4 +1,5 @@
-from DashboardReferences import DashboardEvent, DashboardField, DashboardRegistry, array, member, string
+from DashboardReferences import DashboardRegistry, array, member, string
+from DashboardRegistrySource import read_dashboard_registry
 from DashboardSave import DashboardSaveActor, DashboardSaveRequest, save_dashboard
 from DashboardValidation import (
   DashboardCompiledQuery, DashboardDataHealth, DashboardExecution,
@@ -23,45 +24,6 @@ fn check_shape(items :: String) -> Unit!String do
   let request = Http.build(:post, Env.get("SAVE_SHAPE", "")) |> Http.body(items) |> Http.timeout(3000)
   let response = Http.send(request)?
   if response.status == 200 do Ok(()) else Err(response.body) end
-end
-
-fn read_catalog(conn :: borrow PgConn, project :: Int) -> DashboardRegistry!String do
-  let _ = Pg.query(conn, "SELECT set_config('bind.project_id', $1, true)", ["#{project}"])?
-  let events = Pg.query(conn, "SELECT id, storage_id::text FROM public.registry_event_types", [])?
-  let fields = Pg.query(conn,
-    """
-    SELECT id, event_type_id, field_type, slot, entity_id, (retired_at IS NOT NULL)::text AS retired
-    FROM public.registry_fields
-    """, [])?
-  let entities = Pg.query(conn, "SELECT id FROM public.registry_entities", [])?
-  let decoded_events = for row in events do
-    let id = Map.get(row, "id")
-    let bindings = List.filter(fields, fn field ->
-      Map.get(field, "event_type_id") == id && Map.get(field, "entity_id") != ""
-        && Map.get(field, "retired") == "false"
-    end)
-    let roles = List.map(bindings, fn field -> (Map.get(field, "slot"), Map.get(field, "entity_id")) end)
-    let storage_id = U64.parse(Map.get(row, "storage_id"))?
-    let entry = (id, DashboardEvent { storage_id: storage_id, retired: false, entity_roles: Map.from_list(roles) })
-    entry
-  end
-  let decoded_fields = for row in fields do
-    let id = Map.get(row, "id")
-    let field_type = if Map.get(row, "field_type") == "int" do
-      ReadFieldType.IntegerField
-    else
-      ReadFieldType.TextField
-    end
-    let field = DashboardField {
-      event_id: Map.get(row, "event_type_id"), field_type: field_type, retired: Map.get(row, "retired") == "true"
-    }
-    let entry = (id, field)
-    entry
-  end
-  Ok(DashboardRegistry {
-    project_id: project, events: Map.from_list(decoded_events), fields: Map.from_list(decoded_fields),
-    entities: Set.from_list(List.map(entities, fn row -> Map.get(row, "id") end))
-  })
 end
 
 fn day() -> Int do
@@ -187,9 +149,10 @@ fn main() do
     author: author, actor_id: "fixture", trigger: "manual_edit", summary: "Save dashboard",
     changes: "[{\"op\":\"add_item\",\"item\":\"itm_AAAA\",\"reason\":\"Fixture\"}]", suggested: 0
   }
+  let org_id = Env.get("SAVE_ORG", "")
   let deps = DashboardValidation {
     check_shape: check_shape,
-    load_registry: fn id -> Repo.transaction(pool, fn(conn :: borrow PgConn) -> read_catalog(conn, id) end) end,
+    load_registry: fn id -> read_dashboard_registry(pool, org_id, id) end,
     compile: fixture_compile, execute: fixture_execute
   }
   let budget = DashboardRefreshBudget { interval_ms: 30000, query_ms: Env.get_int("SAVE_BUDGET", 1000) }

@@ -47,17 +47,21 @@ def seed_registry(db):
         INSERT INTO public.registry_event_types (project_id, id, name)
         VALUES (1, 'evt_Sales', 'Sales'), (2, 'evt_Sales', 'Other sales'), (1, 'evt_Trial', 'Trial');
         INSERT INTO public.registry_entities (project_id, id, name)
-        VALUES (1, 'ent_PersonA', 'Buyer'), (1, 'ent_PersonB', 'Prospect');
+        VALUES (1, 'ent_PersonA', 'Buyer'), (1, 'ent_PersonB', 'Prospect'), (1, 'ent_Org', 'Customer');
         INSERT INTO public.registry_fields
             (project_id, id, event_type_id, name, field_type, slot, retired_at)
         VALUES (1, 'fld_Price', 'evt_Sales', 'price', 'int', 'i01', NULL),
                (1, 'fld_OldPrice', 'evt_Sales', 'old_price', 'int', 'i02', now()),
                (1, 'fld_Text', 'evt_Sales', 'text', 'string', 's01', NULL),
+               (1, 'fld_Ratio', 'evt_Sales', 'ratio', 'float', 'f01', NULL),
+               (1, 'fld_Flag', 'evt_Sales', 'flag', 'bool', 'b01', NULL),
                (2, 'fld_OldPrice', 'evt_Sales', 'price', 'int', 'i01', NULL),
                (2, 'fld_Private', 'evt_Sales', 'private', 'int', 'i02', NULL);
         INSERT INTO public.registry_fields (project_id, id, event_type_id, name, field_type, slot, entity_id)
         VALUES (1, 'fld_Buyer', 'evt_Sales', 'buyer', 'string', 'actor', 'ent_PersonA'),
-               (1, 'fld_Prospect', 'evt_Trial', 'prospect', 'string', 'actor', 'ent_PersonB');
+               (1, 'fld_Prospect', 'evt_Trial', 'prospect', 'string', 'actor', 'ent_PersonB'),
+               (1, 'fld_SalesAccount', 'evt_Sales', 'customer', 'string', 'account', 'ent_Org'),
+               (1, 'fld_TrialAccount', 'evt_Trial', 'customer', 'string', 'account', 'ent_Org');
     """)
 
 
@@ -145,12 +149,15 @@ def clickhouse(anchor):
 
 
 def verify(binary, path, db, shape, anchor, check_clickhouse):
-    def save(spec, *, project=1, head=0, actor="user", mode="", budget=1000, ch=""):
+    organizations = dict(row.split("|") for row in db.query("SELECT id, org_id FROM public.projects").splitlines())
+
+    def save(spec, *, project=1, head=0, actor="user", mode="", budget=1000, ch="", org=None):
         path.write_text(json.dumps(spec))
         proc = subprocess.run(
             [binary], text=True, capture_output=True, check=True, timeout=21,
             env={**os.environ, "SAVE_PG_URL": db.url("bind_api", "bind_test"),
                  "SAVE_SHAPE": shape, "SAVE_SNAPSHOT": str(path), "SAVE_PROJECT": str(project),
+                 "SAVE_ORG": organizations[str(project)] if org is None else org,
                  "SAVE_HEAD": str(head), "SAVE_ACTOR": actor, "SAVE_EXECUTION": mode,
                  "SAVE_BUDGET": str(budget), "SAVE_NOW_NS": str(int(anchor.timestamp()) * 10**9),
                  "SAVE_CLICKHOUSE": ch},
@@ -181,6 +188,7 @@ def verify(binary, path, db, shape, anchor, check_clickhouse):
     reject(snapshot(note), "references", "itm_AAAA/bindings/sales: field fld_OldPrice is retired")
     reject(snapshot(series(field="fld_Private")), "references", "field fld_Private is unknown in this project")
     reject(snapshot(series(field="fld_Text")), "references", "field fld_Text must be numeric")
+    reject(snapshot(series()), "references", "registry is unavailable for the authorized project", org=organizations["2"])
     filtered = series()
     filtered["query"]["filters"] = [{"field": "fld_Price", "op": "eq", "value": True}]
     reject(snapshot(filtered), "references", "operator does not match field fld_Price")
@@ -191,10 +199,14 @@ def verify(binary, path, db, shape, anchor, check_clickhouse):
                   "window": "1d", "time": {"range": "7d"}},
     }
     reject(snapshot(funnel), "references", "must share entity actor")
+    account_funnel = funnel | {"query": funnel["query"] | {"entity": "account"}}
+    reject(snapshot(account_funnel), "compilation", "fixture compiles scalar and series only", compile_count=1)
     assert state(db) == "0|0|0|0"
     print("PASS closed ItemSpec shape and scoped references precede compilation, execution and writes", flush=True)
 
-    reject(snapshot(series(days=8)), "compilation", "fixture time range is unsupported", compile_count=1)
+    typed = series(field="fld_Ratio", days=8)
+    typed["query"]["filters"] = [{"field": "fld_Flag", "op": "eq", "value": True}]
+    reject(snapshot(typed), "compilation", "fixture time range is unsupported", compile_count=1)
     assert save(snapshot(retired), project=2)[-1] == "saved 1"
     assert state(db, 2) == "1|1|1|1" and state(db) == "0|0|0|0"
     print("PASS same field ID is accepted only in its active project", flush=True)
