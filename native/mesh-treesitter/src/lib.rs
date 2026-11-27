@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 
 use tree_sitter::{ParseOptions, ParseState, Parser, Tree};
 
-const EXTRACTOR_VERSION: u32 = 1;
 const MAX_SOURCE_BYTES: usize = 512 * 1024;
 const MAX_LINE_CHARS: usize = 2000;
 const MAX_TREE_DEPTH: usize = 256;
@@ -47,6 +46,13 @@ impl Language {
             Self::JavaScript => "js",
             Self::Jsx => "jsx",
             Self::Swift => "swift",
+        }
+    }
+
+    fn extractor_version(self) -> u32 {
+        match self {
+            Self::Swift => 2,
+            _ => 1,
         }
     }
 

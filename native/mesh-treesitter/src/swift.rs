@@ -1,9 +1,120 @@
+use serde::Serialize;
 use tree_sitter::Node;
 
 use crate::facts::{
-    child, children, semantic, string_like, Argument, CallKind, Extractor, Parameter,
+    child, children, semantic, string_like, Argument, CallKind, Extractor, Parameter, Span, Syntax,
 };
 use crate::ScanResult;
+
+#[derive(Serialize)]
+#[serde(tag = "shape", rename_all = "snake_case")]
+pub(crate) enum Expression<'a> {
+    String {
+        interpolations: Vec<Interpolation<'a>>,
+    },
+    Dictionary {
+        entries: Vec<DictionaryEntry<'a>>,
+    },
+}
+
+#[derive(Serialize)]
+pub(crate) struct Interpolation<'a> {
+    span: Span,
+    arguments: Vec<Argument<'a>>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct DictionaryEntry<'a> {
+    key: Syntax<'a>,
+    value: Syntax<'a>,
+}
+
+pub(crate) fn string_syntax<'a>(
+    extractor: &Extractor<'a>,
+    node: Node<'_>,
+) -> ScanResult<Syntax<'a>> {
+    let mut syntax = extractor.syntax(node)?;
+    if !node.has_error() {
+        let interpolations = match node.kind() {
+            "line_string_literal" | "multi_line_string_literal" => interpolations(extractor, node)?,
+            "raw_string_literal" => {
+                let mut result = Vec::new();
+                for part in children(node) {
+                    extractor.deadline.check()?;
+                    if part.kind() == "raw_str_interpolation" {
+                        result.extend(interpolations(extractor, part)?);
+                    }
+                }
+                result
+            }
+            _ => return Ok(syntax),
+        };
+        syntax.swift = Some(Expression::String { interpolations });
+    }
+    Ok(syntax)
+}
+
+fn interpolations<'a>(
+    extractor: &Extractor<'a>,
+    node: Node<'_>,
+) -> ScanResult<Vec<Interpolation<'a>>> {
+    let mut result = Vec::new();
+    let mut start = None;
+    let mut arguments = Vec::new();
+    for part in children(node) {
+        extractor.deadline.check()?;
+        match part.kind() {
+            "\\(" | "raw_str_interpolation_start" => start = Some(part),
+            "interpolated_expression" => {
+                if let Some(value) = part.child_by_field_name("value").filter(semantic) {
+                    arguments.push(Argument {
+                        label: extractor.optional_syntax(part.child_by_field_name("name"))?,
+                        value: extractor.syntax(value)?,
+                    });
+                }
+            }
+            ")" => {
+                if let Some(first) = start.take() {
+                    result.push(Interpolation {
+                        span: Span::covering(first, part),
+                        arguments: std::mem::take(&mut arguments),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(result)
+}
+
+fn argument_syntax<'a>(
+    extractor: &Extractor<'a>,
+    node: Node<'_>,
+    label: Option<Node<'_>>,
+) -> ScanResult<Syntax<'a>> {
+    let mut syntax = string_syntax(extractor, node)?;
+    if node.kind() != "dictionary_literal"
+        || node.has_error()
+        || !label.is_some_and(|name| extractor.text(name) == Ok("metadata"))
+    {
+        return Ok(syntax);
+    }
+    let mut entries = Vec::new();
+    let mut keys = node.walk();
+    let mut values = node.walk();
+    for (key, value) in node
+        .children_by_field_name("key", &mut keys)
+        .zip(node.children_by_field_name("value", &mut values))
+    {
+        extractor.deadline.check()?;
+        entries.push(DictionaryEntry {
+            key: string_syntax(extractor, key)?,
+            value: extractor.syntax(value)?,
+        });
+    }
+    syntax.swift = Some(Expression::Dictionary { entries });
+    Ok(syntax)
+}
 
 pub(crate) fn visit(extractor: &mut Extractor<'_>, node: Node<'_>) -> ScanResult<Option<usize>> {
     match node.kind() {
@@ -180,9 +291,10 @@ fn call(extractor: &mut Extractor<'_>, node: Node<'_>) -> ScanResult<()> {
                 if !has_string {
                     has_string = string_like(value, extractor.deadline)?;
                 }
+                let label = arg.child_by_field_name("name");
                 arguments.push(Argument {
-                    label: extractor.optional_syntax(arg.child_by_field_name("name"))?,
-                    value: extractor.syntax(value)?,
+                    label: extractor.optional_syntax(label)?,
+                    value: argument_syntax(extractor, value, label)?,
                 });
             }
         }

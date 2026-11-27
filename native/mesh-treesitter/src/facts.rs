@@ -1,7 +1,7 @@
 use serde::Serialize;
 use tree_sitter::Node;
 
-use crate::{Deadline, Language, ScanResult, EXTRACTOR_VERSION, MAX_TREE_DEPTH, MAX_TREE_NODES};
+use crate::{Deadline, Language, ScanResult, MAX_TREE_DEPTH, MAX_TREE_NODES};
 
 #[derive(Serialize)]
 pub(crate) struct FileFacts<'a> {
@@ -75,16 +75,29 @@ pub(crate) struct Syntax<'a> {
     kind: &'static str,
     text: &'a str,
     span: Span,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub swift: Option<crate::swift::Expression<'a>>,
 }
 
 #[derive(Serialize)]
-struct Span {
+pub(crate) struct Span {
     start_byte: usize,
     end_byte: usize,
     line: usize,
     column: usize,
     end_line: usize,
     end_column: usize,
+}
+
+impl Span {
+    pub fn covering(first: Node<'_>, last: Node<'_>) -> Self {
+        Self {
+            end_byte: last.end_byte(),
+            end_line: last.end_position().row + 1,
+            end_column: last.end_position().column + 1,
+            ..first.into()
+        }
+    }
 }
 
 impl From<Node<'_>> for Span {
@@ -121,6 +134,7 @@ impl<'a> Extractor<'a> {
             kind: node.kind(),
             text: self.text(node)?,
             span: node.into(),
+            swift: None,
         })
     }
 
@@ -154,10 +168,14 @@ impl<'a> Extractor<'a> {
     }
 
     pub fn string_constant(&mut self, declaration: usize, value: Node<'_>) -> ScanResult<()> {
-        self.facts.string_constants.push(StringConstant {
-            declaration,
-            value: self.syntax(value)?,
-        });
+        let value = if self.facts.language == "swift" {
+            crate::swift::string_syntax(self, value)?
+        } else {
+            self.syntax(value)?
+        };
+        self.facts
+            .string_constants
+            .push(StringConstant { declaration, value });
         Ok(())
     }
 
@@ -209,7 +227,7 @@ pub(crate) fn extract<'a>(
         deadline,
         source,
         facts: FileFacts {
-            extractor_version: EXTRACTOR_VERSION,
+            extractor_version: language.extractor_version(),
             language: language.tag(),
             has_syntax_errors: root.has_error(),
             declarations: Vec::new(),
