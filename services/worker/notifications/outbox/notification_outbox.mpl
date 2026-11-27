@@ -56,6 +56,15 @@ pub fn claim_notification(pool :: PoolHandle, project :: NotificationProject) ->
   scoped_query(pool, project, "SELECT public.notification_outbox_claim($1::bigint)::text AS receipt", [])
 end
 
+pub fn claim_email_notification(pool :: PoolHandle, project :: NotificationProject) -> Json!String do
+  scoped_query(pool, project, "SELECT public.notification_outbox_claim_email($1::bigint)::text AS receipt", [])
+end
+
+pub fn email_notification_due(pool :: PoolHandle, project :: NotificationProject) -> Bool!String do
+  let receipt = scoped_query(pool, project, "SELECT public.notification_outbox_email_due($1::bigint)::text AS receipt", [])?
+  Json.as_bool(Json.object_get(receipt, "due")?)
+end
+
 pub fn authorize_notification(pool :: PoolHandle, project :: NotificationProject, lease :: NotificationLease) -> Json!String do
   scoped_query(pool, project,
     "SELECT public.notification_outbox_authorize($1::bigint, $2, $3::uuid)::text AS receipt",

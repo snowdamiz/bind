@@ -18,6 +18,8 @@ The Mesh adapter runs each drain operation in a short scoped transaction. Commit
 | --- | --- |
 | `notification_outbox_read(project, key)` | Returns state, attempt count, and next attempt time, or `not_found`. |
 | `notification_outbox_claim(project)` | Claims one due row with `SKIP LOCKED`, increments its attempt count, and returns `claimed` with the key, channel ID, transport, attempt, lease token, and 30-second lease expiry. Returns `empty` if no row is claimable at that moment. |
+| `notification_outbox_claim_email(project)` | Uses the same claim and recovery logic with the email transport filter applied before any row changes. |
+| `notification_outbox_email_due(project)` | Reports whether an email row is due for a claim or expired-lease recovery in the given scope. It leaves the outbox rows untouched. |
 | `notification_outbox_authorize(project, key, token)` | Returns `authorized` with the payload and source metadata when the token owns the current lease and more than 10 seconds remain. A repeated authorization returns `already_authorized`. A missing, expired, superseded, or too-short lease returns `stale_lease`. |
 | `notification_outbox_finish(project, key, token, outcome, retry_after_seconds)` | Accepts `sent`, `retry`, or `dead`. A `sent` finish requires authorization. Retry or permanent failure can also record errors discovered before authorization. |
 
@@ -33,7 +35,7 @@ Slack reserves the project channel for the duration of the claim. After an autho
 
 Delivery across the provider boundary is at least once. If the provider accepts a request and the process dies before recording `sent`, a later attempt can send it again. Use the message key as `webhook-id` and as the email provider's idempotency key when supported. Slack incoming webhooks can deliver duplicates.
 
-The metric publisher writes immediate notices in the same transaction as the incident and instance state. The scheduled evaluator still needs to call it with resolved channels. Channel setup, provider delivery and rendering, the post-commit and periodic `notify.drain` jobs, and dead-message admin notices and channel health updates remain open. Job retries wake the drain. PostgreSQL owns the per-message schedule. [Metric publication gate](alert-metric-store.md)
+The metric publisher writes immediate notices in the same transaction as the incident and instance state. The scheduled evaluator still needs to call it with resolved channels. The trusted worker wakes the email drain from committed due work and minute cron. Slack and webhook delivery, dead-message admin notices, and channel health updates remain open. [Metric publication gate](alert-metric-store.md) · [Email drain gate](alert-email-drain.md)
 
 ## Run the gate
 

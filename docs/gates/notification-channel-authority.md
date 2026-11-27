@@ -36,4 +36,4 @@ MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
 
 The native gate passed with Mesh `61f423a8a32eff8ab929df84c10411b17e5ff088` and PostgreSQL 17.11. It covers the migration chain and rollback, database grants and read/write authority, stable creation and outbox replay, state and default selection, membership and verification revocation, credential privacy, and project deletion racing with lookup. The fixtures use local PostgreSQL and synthetic data. [Executable gate](../../services/worker/notifications/channels/tests/verify.py)
 
-Production wiring still needs the channel settings routes, evaluator and drain call sites, outside-address confirmation, provider clients, Slack OAuth, and webhook address validation and signing. Provider delivery has its own gate.
+The trusted worker runs the scoped email drain. The channel settings routes, scheduled evaluator integration, outside-address confirmation, Slack OAuth and delivery, and webhook address validation, signing, and delivery remain open. [Email drain gate](alert-email-drain.md)

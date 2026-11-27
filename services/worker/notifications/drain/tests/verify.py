@@ -73,7 +73,7 @@ def observe(db, kind, minute, value):
 
 
 @contextmanager
-def loopback_mail():
+def loopback_mail(before_reply=lambda _request: None):
     requests = []
     replies = []
 
@@ -85,6 +85,7 @@ def loopback_mail():
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append((self.path, self.headers["X-Postmark-Server-Token"], request))
             status, code = replies.pop(0) if replies else (200, 0)
+            before_reply(request)
             body = json.dumps({"ErrorCode": code, "Message": ECHO}).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -195,9 +196,11 @@ def check_test_and_failure(db, drain, requests, replies):
     forged = unsupported(channel="chn_other")
     expect_finished(drain(), forged, "source_unavailable", "dead", 1)
     slack = unsupported(channel="chn_pending", transport="slack")
-    expect_finished(drain(), slack, "unsupported_transport", "dead", 1)
     webhook = unsupported(channel="chn_hook", transport="webhook")
-    expect_finished(drain(), webhook, "unsupported_transport", "dead", 1)
+    assert drain() == {"status": "empty"}
+    for key in (slack, webhook):
+        assert db.query(f"SELECT status, attempts FROM public.notification_outbox WHERE message_key = '{key}'") \
+            == "queued|0"
     assert len(requests) == previous + 1
 
     approved_payload = {**PRIVATE, "test": True, "incident_id": incident, "rule_id": "alr_unsafe", "rule_version": "1"}
@@ -210,15 +213,17 @@ def check_test_and_failure(db, drain, requests, replies):
     expect_finished(drain(), redirected, "provider_retryable", "queued", 1)
     expect_mail(requests[-1], redirected, "test")
     assert len(requests) == previous + 3
-    print("PASS test receipt, safe subject fallback, transport refusals, permanent rejection, and no redirect", flush=True)
+    print("PASS test receipt, safe subject fallback, untouched non-email work, rejection, and no redirect", flush=True)
 
 
 def check_authority(db, drain, requests):
     previous = len(requests)
-    key = db.query("SELECT message_key FROM public.notification_outbox WHERE status = 'queued'")
+    key = db.query("""SELECT message_key FROM public.notification_outbox AS msg
+        JOIN public.notification_outbox_channels AS channel USING (project_id, channel_id)
+        WHERE msg.status = 'queued' AND channel.transport = 'email'""")
     db.query(f"UPDATE public.notification_outbox SET next_attempt_at = clock_timestamp() WHERE message_key = '{key}'")
     assert drain(org=CHANNELS["FOREIGN"]) == {"status": "scope_denied"}
-    claim = sql_receipt(db, "public.notification_outbox_claim(1)")
+    claim = sql_receipt(db, "public.notification_outbox_claim_email(1)")
     assert claim["message_key"] == key
     args = f"(1, '{key}', '{claim['lease_token']}')"
     prepare = f"public.notification_alert_email_prepare{args}"
@@ -241,7 +246,7 @@ def check_authority(db, drain, requests):
     test = db.query("SELECT id FROM public.alert_test_incidents")
     payload = {"test": True, "incident_id": test, "rule_id": "alr_unsafe", "rule_version": "1"}
     deleted = sql_receipt(db, enqueue(test, "test", channel="chn_other4", payload=payload))["message_key"]
-    claim = sql_receipt(db, "public.notification_outbox_claim(1)")
+    claim = sql_receipt(db, "public.notification_outbox_claim_email(1)")
     assert claim["message_key"] == deleted
     args = f"(1, '{deleted}', '{claim['lease_token']}')"
     assert sql_receipt(db, f"public.notification_alert_email_prepare{args}")["status"] == "prepared"
