@@ -1,0 +1,22 @@
+Subject: [{{highest_level}}] Drift finding on {{repository_name}} {{pull_request_number}} ({{project_name}})
+
+Static drift analysis detected logging changes in {{project_name}}.
+
+Repository: {{repository_name}}
+Pull request: {{pull_request_number}}
+Head commit: {{head_sha}}
+Services: {{service_summary}}
+Highest level: {{highest_level}}
+Findings ({{finding_count}}): {{finding_summary}}
+Impact: {{impact_summary}}
+Staged specs: {{staged_specs_summary}}
+Detected at: {{detected_at}}
+Incident ID: {{incident_id}}
+
+Open drift report:
+{{drift_report_url}}
+
+View incident:
+{{incident_url}}
+
+Review proposed item repairs, adjust field mappings, or acknowledge the impact in the drift inbox. No code excerpts, log bodies, or sample rows are included in notifications.

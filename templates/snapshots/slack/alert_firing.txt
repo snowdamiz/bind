@@ -1,0 +1,16 @@
+Text: [critical] Alert firing: Checkout P95 above 800 ms in Acme Storefront (942 ms)
+Header: [critical] Alert firing: Checkout P95 above 800 ms
+Action: View incident | https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB2R4M8
+Action: View rule | https://app.bind.example/projects/acme-storefront/alerts/rules/alr_01JDB2K8P0
+
+Project: Acme Storefront
+Severity: critical
+Current value: 942 ms
+Threshold: p95 > 800 ms for 5m
+Evaluation window: 5m
+Instances: env=production; service=checkout-api; customer_email: 3 groups (private labels omitted)
+Started at: 2026-11-26T18:05:00Z
+Evaluated at: 2026-11-26T18:10:00Z
+Incident ID: inc_01JDB2R4M8
+
+Metric and scope summaries only. No log bodies or sample rows are included.

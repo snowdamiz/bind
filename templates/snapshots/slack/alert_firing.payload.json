@@ -1,0 +1,52 @@
+{
+  "text": "[critical] Alert firing: Checkout P95 above 800 ms in Acme Storefront (942 ms)",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": "[critical] Alert firing: Checkout P95 above 800 ms",
+        "emoji": false
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "plain_text",
+        "text": "Project: Acme Storefront\nSeverity: critical\nCurrent value: 942 ms\nThreshold: p95 > 800 ms for 5m\nEvaluation window: 5m\nInstances: env=production; service=checkout-api; customer_email: 3 groups (private labels omitted)\nStarted at: 2026-11-26T18:05:00Z\nEvaluated at: 2026-11-26T18:10:00Z\nIncident ID: inc_01JDB2R4M8",
+        "emoji": false
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "plain_text",
+        "text": "Metric and scope summaries only. No log bodies or sample rows are included.",
+        "emoji": false
+      }
+    },
+    {
+      "type": "actions",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View incident",
+            "emoji": false
+          },
+          "url": "https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB2R4M8"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View rule",
+            "emoji": false
+          },
+          "url": "https://app.bind.example/projects/acme-storefront/alerts/rules/alr_01JDB2K8P0"
+        }
+      ]
+    }
+  ]
+}

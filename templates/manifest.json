@@ -30,6 +30,325 @@
         "expires_in_days",
         "support_email"
       ]
+    },
+    {
+      "id": "email/alert_firing",
+      "channel": "email",
+      "template": "email/alert_firing.txt",
+      "fixture": "fixtures/email/alert_firing.json",
+      "snapshot": "snapshots/email/alert_firing.txt",
+      "slots": [
+        "project_name",
+        "rule_name",
+        "severity",
+        "current_value",
+        "threshold",
+        "evaluation_window",
+        "instance_summary",
+        "started_at",
+        "evaluated_at",
+        "incident_id",
+        "incident_url",
+        "rule_url"
+      ],
+      "slot_enums": {
+        "severity": [
+          "info",
+          "warning",
+          "critical"
+        ]
+      }
+    },
+    {
+      "id": "email/alert_resolved",
+      "channel": "email",
+      "template": "email/alert_resolved.txt",
+      "fixture": "fixtures/email/alert_resolved.json",
+      "snapshot": "snapshots/email/alert_resolved.txt",
+      "slots": [
+        "project_name",
+        "rule_name",
+        "severity",
+        "current_value",
+        "resolve_threshold",
+        "peak_value",
+        "instance_summary",
+        "started_at",
+        "resolved_at",
+        "duration",
+        "incident_id",
+        "incident_url",
+        "rule_url"
+      ],
+      "slot_enums": {
+        "severity": [
+          "info",
+          "warning",
+          "critical"
+        ]
+      }
+    },
+    {
+      "id": "email/drift_finding",
+      "channel": "email",
+      "template": "email/drift_finding.txt",
+      "fixture": "fixtures/email/drift_finding.json",
+      "snapshot": "snapshots/email/drift_finding.txt",
+      "slots": [
+        "project_name",
+        "repository_name",
+        "pull_request_number",
+        "head_sha",
+        "service_summary",
+        "highest_level",
+        "finding_count",
+        "finding_summary",
+        "impact_summary",
+        "staged_specs_summary",
+        "detected_at",
+        "incident_id",
+        "drift_report_url",
+        "incident_url"
+      ],
+      "slot_enums": {
+        "highest_level": [
+          "info",
+          "warning",
+          "breaking"
+        ]
+      }
+    },
+    {
+      "id": "email/quota_threshold",
+      "channel": "email",
+      "template": "email/quota_threshold.txt",
+      "fixture": "fixtures/email/quota_threshold.json",
+      "snapshot": "snapshots/email/quota_threshold.txt",
+      "slots": [
+        "organization_name",
+        "scope_name",
+        "severity",
+        "quota_name",
+        "threshold_label",
+        "current_usage",
+        "quota_limit",
+        "usage_percent",
+        "billing_period",
+        "reset_at",
+        "enforcement_summary",
+        "evaluated_at",
+        "incident_id",
+        "usage_url",
+        "incident_url"
+      ],
+      "slot_enums": {
+        "severity": [
+          "info",
+          "warning",
+          "critical"
+        ],
+        "quota_name": [
+          "Daily ingest quota",
+          "Monthly spend cap",
+          "AI fair-use cap"
+        ],
+        "threshold_label": [
+          "50%",
+          "80%",
+          "100%",
+          "Projected 100%"
+        ]
+      }
+    },
+    {
+      "id": "email/ingestion_stopped",
+      "channel": "email",
+      "template": "email/ingestion_stopped.txt",
+      "fixture": "fixtures/email/ingestion_stopped.json",
+      "snapshot": "snapshots/email/ingestion_stopped.txt",
+      "slots": [
+        "project_name",
+        "severity",
+        "environment",
+        "service_summary",
+        "silent_duration",
+        "baseline_activity",
+        "last_accepted_at",
+        "evaluated_at",
+        "gateway_rejects_summary",
+        "incident_id",
+        "incident_url",
+        "ingest_settings_url"
+      ],
+      "slot_enums": {
+        "severity": [
+          "info",
+          "warning",
+          "critical"
+        ]
+      }
+    },
+    {
+      "id": "slack/alert_firing",
+      "channel": "slack",
+      "template": "slack/alert_firing.txt",
+      "fixture": "fixtures/slack/alert_firing.json",
+      "snapshot": "snapshots/slack/alert_firing.txt",
+      "payload_snapshot": "snapshots/slack/alert_firing.payload.json",
+      "slots": [
+        "project_name",
+        "rule_name",
+        "severity",
+        "current_value",
+        "threshold",
+        "evaluation_window",
+        "instance_summary",
+        "started_at",
+        "evaluated_at",
+        "incident_id",
+        "incident_url",
+        "rule_url"
+      ],
+      "slot_enums": {
+        "severity": [
+          "info",
+          "warning",
+          "critical"
+        ]
+      }
+    },
+    {
+      "id": "slack/alert_resolved",
+      "channel": "slack",
+      "template": "slack/alert_resolved.txt",
+      "fixture": "fixtures/slack/alert_resolved.json",
+      "snapshot": "snapshots/slack/alert_resolved.txt",
+      "payload_snapshot": "snapshots/slack/alert_resolved.payload.json",
+      "slots": [
+        "project_name",
+        "rule_name",
+        "severity",
+        "current_value",
+        "resolve_threshold",
+        "peak_value",
+        "instance_summary",
+        "started_at",
+        "resolved_at",
+        "duration",
+        "incident_id",
+        "incident_url",
+        "rule_url"
+      ],
+      "slot_enums": {
+        "severity": [
+          "info",
+          "warning",
+          "critical"
+        ]
+      }
+    },
+    {
+      "id": "slack/drift_finding",
+      "channel": "slack",
+      "template": "slack/drift_finding.txt",
+      "fixture": "fixtures/slack/drift_finding.json",
+      "snapshot": "snapshots/slack/drift_finding.txt",
+      "payload_snapshot": "snapshots/slack/drift_finding.payload.json",
+      "slots": [
+        "project_name",
+        "repository_name",
+        "pull_request_number",
+        "head_sha",
+        "service_summary",
+        "highest_level",
+        "finding_count",
+        "finding_summary",
+        "impact_summary",
+        "staged_specs_summary",
+        "detected_at",
+        "incident_id",
+        "drift_report_url",
+        "incident_url"
+      ],
+      "slot_enums": {
+        "highest_level": [
+          "info",
+          "warning",
+          "breaking"
+        ]
+      }
+    },
+    {
+      "id": "slack/quota_threshold",
+      "channel": "slack",
+      "template": "slack/quota_threshold.txt",
+      "fixture": "fixtures/slack/quota_threshold.json",
+      "snapshot": "snapshots/slack/quota_threshold.txt",
+      "payload_snapshot": "snapshots/slack/quota_threshold.payload.json",
+      "slots": [
+        "organization_name",
+        "scope_name",
+        "severity",
+        "quota_name",
+        "threshold_label",
+        "current_usage",
+        "quota_limit",
+        "usage_percent",
+        "billing_period",
+        "reset_at",
+        "enforcement_summary",
+        "evaluated_at",
+        "incident_id",
+        "usage_url",
+        "incident_url"
+      ],
+      "slot_enums": {
+        "severity": [
+          "info",
+          "warning",
+          "critical"
+        ],
+        "quota_name": [
+          "Daily ingest quota",
+          "Monthly spend cap",
+          "AI fair-use cap"
+        ],
+        "threshold_label": [
+          "50%",
+          "80%",
+          "100%",
+          "Projected 100%"
+        ]
+      }
+    },
+    {
+      "id": "slack/ingestion_stopped",
+      "channel": "slack",
+      "template": "slack/ingestion_stopped.txt",
+      "fixture": "fixtures/slack/ingestion_stopped.json",
+      "snapshot": "snapshots/slack/ingestion_stopped.txt",
+      "payload_snapshot": "snapshots/slack/ingestion_stopped.payload.json",
+      "slots": [
+        "project_name",
+        "severity",
+        "environment",
+        "service_summary",
+        "silent_duration",
+        "baseline_activity",
+        "last_accepted_at",
+        "evaluated_at",
+        "gateway_rejects_summary",
+        "incident_id",
+        "incident_url",
+        "ingest_settings_url"
+      ],
+      "slot_enums": {
+        "severity": [
+          "info",
+          "warning",
+          "critical"
+        ]
+      }
     }
   ]
 }

@@ -1,0 +1,52 @@
+{
+  "text": "[breaking] Drift finding on acme/storefront #418 in Acme Storefront (2 findings)",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": "[breaking] Drift on acme/storefront #418",
+        "emoji": false
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "plain_text",
+        "text": "Project: Acme Storefront\nRepository: acme/storefront\nPull request: #418\nHead commit: 9f3c2a1\nServices: checkout-api\nHighest level: breaking\nFindings (2): 1 field_removed (breaking), 1 severity_changed (warning)\nImpact: order.paid: 2 dashboard items, 1 alert rule\nStaged specs: 1 staged parser spec ready on merge\nDetected at: 2026-11-26T18:15:00Z\nIncident ID: inc_01JDB3B1W4",
+        "emoji": false
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "plain_text",
+        "text": "No code excerpts, log bodies, or sample rows are included.",
+        "emoji": false
+      }
+    },
+    {
+      "type": "actions",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "Open drift report",
+            "emoji": false
+          },
+          "url": "https://app.bind.example/projects/acme-storefront/drift/drf_01JDB3A9Q2"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View incident",
+            "emoji": false
+          },
+          "url": "https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB3B1W4"
+        }
+      ]
+    }
+  ]
+}
