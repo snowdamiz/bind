@@ -33,4 +33,40 @@ On success, stdout contains a JSON receipt with `repository_id` as a decimal str
 
 The trusted caller owns the protected, bounded API GET to the verified repository and commit. It must check for exactly one Location header before launching the extractor. A header map that collapses duplicates cannot establish that check. The caller passes the approved Location only through the private stdin pipe. Keep it out of durable jobs, process arguments, environment variables, and logs.
 
-Production still needs a launcher that runs the executable under the sandbox account, with a clean environment and only the intended file descriptors. The launcher owns the wall-clock deadline, crash cleanup of the attempt directory, and receipt validation against the verified repository, commit, and staging parent before use. This gate covers the standalone process over synthetic loopback. Live GitHub redirect compatibility and the sandbox launcher remain unqualified. [GitHub credential isolation](../plan/14-privacy-security-compliance.md#github-credentials)
+### Caller contract
+
+The trusted `bind-worker` sends the six lines above to `/run/bind-worker-tarball.sock` over `AF_UNIX` `SOCK_STREAM`. Use one connection per request. Call `shutdown(SHUT_WR)` after the final LF and read one LF-terminated JSON object, up to 512 bytes, followed by EOF. The socket belongs to `bind-worker` and has mode `0600`. The service allows two active connections.
+
+A success receipt contains `repository_id`, `commit_sha`, `attempt_id`, and `checkout_directory`. The caller checks that `repository_id` and `commit_sha` equal the authorized target. `attempt_id` is 32 lowercase hex digits. `checkout_directory` matches `bind-checkout-[A-Za-z0-9]{6}`. Neither name is supplied in the request.
+
+An error receipt has one `error` field with a fixed `TARBALL_HANDOFF_*` code. Input, deadline, extractor exit, receipt validation, I/O, and cleanup failures have distinct codes. Treat EOF without a complete valid receipt or a connection failure as a failed handoff. Allow for up to 145 seconds of service runtime plus manager startup and stop time. The launcher allows five seconds for request EOF and 135 seconds for the entire request and extraction. The launcher caps each response write at one second.
+
+### Sandbox launch and staging
+
+Systemd starts one `bind-worker-tarball@.service` as `bind-worker-sandbox` per accepted connection. The unit loads zero credentials and masks `/run/credentials`, the credential stores, and `/proc`. Its syscall filter blocks direct process inspection of the long-running sandbox worker under the same UID. The launcher inherits only systemd's invocation metadata. It gives the extractor an empty environment, one private input socket, bounded stdout, and discarded stderr. The extractor checks the Location, HTTP status, and framing. [Systemd execution environment](https://www.freedesktop.org/software/systemd/man/249/systemd.exec.html)
+
+The encrypted root is `{{ disk_encryption_mount_point }}/worker-sandbox`, which the sandbox worker already uses. The role prepares the `0700` `.tarball-attempts` directory under that root. The launcher creates a `0700` attempt directory using systemd's invocation ID and gives that path to the extractor. The checkout remains sandbox-owned at the following path.
+
+```text
+<sandbox root>/.tarball-attempts/<attempt_id>/<checkout_directory>/
+```
+
+The launcher checks the receipt against the request and verifies that the attempt contains exactly one real, private, sandbox-owned checkout directory. On failure it kills and reaps a timed-out extractor and removes the attempt. Systemd stops the service cgroup and calls `ExecStopPost` to retry cleanup after an abnormal exit. A clean exit preserves the attempt for sandbox-side publication. The existing index cache uses `<sandbox root>/<repository_id>/<commit_sha>/`. Its publisher must validate authority and the staged directory before admission. Recovery for staged success receipts lost by callers and for host loss remains part of later lifecycle work. [GitHub credential isolation](../plan/14-privacy-security-compliance.md#github-credentials)
+
+### Verification and deployment status
+
+```sh
+python3 -B infra/config/tests/verify_tarball_handoff.py
+MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a CARGO_NET_OFFLINE=true \
+    python3 -B infra/config/tests/verify_tarball_handoff.py --compiled
+docker run --rm --init --pull=never --network none \
+    --mount type=bind,source="$PWD",target=/source,readonly \
+    --entrypoint /usr/bin/python3 node:22.23.5-bookworm \
+    -B /source/infra/config/tests/verify_tarball_handoff.py --distinct-uids
+```
+
+The Apple Silicon socket gate covers malformed and oversized requests, tainted process output, invalid receipts, stalled input and extraction, client disconnect, reaping, and stop-hook cleanup. The compiled lane uses Mesh `61f423a8`, Rust 1.99.0, and a synthetic loopback HTTP provider. It checks source bytes, zero calls for a rejected Location, redirect rejection, and cleanup after an incomplete response. The standalone extractor gate also passed at the same pin.
+
+The cached Linux container verified socket permissions, credential file permissions, distinct process UIDs, and sandbox ownership using existing `daemon` and `nobody` accounts. The staging inventory rendered all 44 templates. `systemd-analyze verify` accepted the rendered socket and service on cached Ubuntu systemd 249, with `/usr/bin/true` in place of the image's missing Python interpreter. The container exposed a read-only cgroup and could not start a systemd manager. Live socket activation, credential masking, and service cgroup cleanup still need an authorized Linux qualification run.
+
+`bind_services_enable_tarball_handoff` defaults to `false`. Activation requires a packaged production extractor at `{{ bind_current_release_link }}/github-tarball-extractor` and explicit deployment scope. The trusted GitHub request producer, worker socket client, and sandbox checkout publisher are later integrations. Live GitHub calls, credentials, and deployment remain outside this gate.

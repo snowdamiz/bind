@@ -1,0 +1,36 @@
+[Unit]
+Description=Bind sandboxed tarball extraction
+RequiresMountsFor={{ disk_encryption_mount_point }}/worker-sandbox
+
+[Service]
+Type=exec
+User=bind-worker-sandbox
+Group=bind-worker-sandbox
+UMask=0077
+StandardInput=socket
+StandardOutput=null
+StandardError=null
+ExecStart=/usr/bin/env -i INVOCATION_ID=${INVOCATION_ID} /usr/bin/python3 -I -S -B {{ bind_config_dir }}/tarball-handoff.py serve {{ disk_encryption_mount_point }}/worker-sandbox {{ bind_current_release_link }}/github-tarball-extractor
+ExecStopPost=/usr/bin/env -i INVOCATION_ID=${INVOCATION_ID} SERVICE_RESULT=${SERVICE_RESULT} EXIT_CODE=${EXIT_CODE} EXIT_STATUS=${EXIT_STATUS} /usr/bin/python3 -I -S -B {{ bind_config_dir }}/tarball-handoff.py cleanup {{ disk_encryption_mount_point }}/worker-sandbox
+Restart=no
+TimeoutStartSec=5s
+RuntimeMaxSec=145s
+TimeoutStopSec=15s
+KillMode=control-group
+MemoryMax=2G
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=~@debug @keyring process_vm_readv process_vm_writev io_uring_setup
+# The long-running sandbox worker shares this UID and has a Postgres credential.
+InaccessiblePaths=/proc -/run/credentials -/etc/credstore -/etc/credstore.encrypted
+ReadWritePaths={{ disk_encryption_mount_point }}/worker-sandbox/.tarball-attempts

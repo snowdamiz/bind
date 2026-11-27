@@ -1,5 +1,6 @@
 ---
 bind_services_enable_units: false
+bind_services_enable_tarball_handoff: false
 bind_services_shard_count: 1
 bind_services_gateway_slots:
   - a
