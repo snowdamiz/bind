@@ -1,0 +1,7 @@
+[package]
+name = "bind-chat-get-dashboard-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-get-dashboard = { path = "../.." }
+bind-llm-guard = { path = "../../../../../../../lib/llm/guard" }

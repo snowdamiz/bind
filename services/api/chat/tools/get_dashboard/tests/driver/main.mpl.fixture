@@ -1,0 +1,55 @@
+from ChatToolContract import decode_chat_tool_call
+from ChatToolScope import ChatToolScope
+from GetDashboard import get_dashboard
+from Guard import GuardValue, GuardPolicy, guard_request, model_host, request_body
+from RecordJson import JsonValue, encode_json_value
+
+fn guard_value(value :: JsonValue) -> GuardValue do
+  case value do
+    JsonString(text) -> TextValue(text)
+    JsonNumber(number) -> NumberValue(number)
+    JsonBool(flag) -> BoolValue(flag)
+    JsonNull -> NullValue
+    JsonArray(values) -> ArrayValue(List.map(values, guard_value))
+    JsonObject(entries) -> ObjectValue(List.map(entries, fn((key, child)) -> (key, guard_value(child)) end))
+  end
+end
+
+fn fixture() -> String!String do
+  let invocation = Result.map_err(decode_chat_tool_call(Env.get("FIXTURE_TOOL", "get_dashboard"),
+    Env.get("FIXTURE_ARGS", "{}")), fn error -> error.code end)?
+  let scope = ChatToolScope {
+    project_id: Option.unwrap_or(String.to_int(Env.get("FIXTURE_PROJECT", "")), 0),
+    org_id: Env.get("FIXTURE_ORG", ""),
+    user_id: Env.get("FIXTURE_USER", ""),
+    thread_id: Env.get("FIXTURE_THREAD", ""),
+    turn_id: "00000000-0000-4000-8000-000000000001",
+    cutoff_ns: 1
+  }
+  let pool = Pool.open(Env.get("FIXTURE_DATABASE_URL", ""), 1, 1, 5000)?
+  let result = get_dashboard(pool, scope, invocation)
+  Pool.close(pool)
+  let dashboard = result?
+  if Env.get("FIXTURE_MODEL_GUARD", "0") == "0" do
+    return encode_json_value(dashboard)
+  end
+  let policy = GuardPolicy {
+    model_processing: true,
+    target_host: model_host(),
+    context: Investigate(0),
+    time_budget_ms: 3000,
+    extra_vendor_prefixes: []
+  }
+  let input = Result.map_err(guard_request(policy, ObjectValue([
+    ("provider", ObjectValue([("only", ArrayValue([TextValue("fixture/US")]))])),
+    ("dashboard", JsonText(guard_value(dashboard)))
+  ])), fn _ -> "guard_rejected" end)?
+  Ok(request_body(input))
+end
+
+fn main() -> Unit do
+  case fixture() do
+    Ok(body) -> println(body)
+    Err(code) -> println(Json.encode(json { error: code }))
+  end
+end
