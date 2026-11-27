@@ -3,6 +3,7 @@
 
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import os
 from pathlib import Path
 import runpy
@@ -84,7 +85,7 @@ class WriteWitness:
 
 
 @contextmanager
-def worker(binary, db, endpoint, minute, mode, journal, **overrides):
+def worker(binary, db, endpoint, minute, mode, **overrides):
     env = {
         **os.environ,
         "FIXTURE_WORKER_DATABASE": db.url(WORKER, "bind_test"),
@@ -92,7 +93,6 @@ def worker(binary, db, endpoint, minute, mode, journal, **overrides):
         "FIXTURE_MINUTE": str(minute),
         "FIXTURE_MODE": mode,
         "FIXTURE_ENV": OLD,
-        "FIXTURE_JOURNAL": str(journal),
         **overrides,
     }
     with subprocess.Popen([binary], env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
@@ -126,6 +126,20 @@ def mark_dirty(db, env, minute):
     """)
 
 
+def deletion_request(number, kind, records=(), *, project=1, **selector):
+    request = f"a0000000-0000-0000-0000-{number:012d}"
+    payload = PG["sql_text"](json.dumps(dict(kind=kind, **selector)))
+    sequences = ",".join(map(str, records))
+    return PG["scoped"](f"SELECT public.deletion_append_request({project}, '{request}', "
+                        f"{payload}::jsonb, ARRAY[{sequences}]::public.event_rec_seq[])", project=project)
+
+
+def verified_epoch(db, env, minute, *, project=1, scope=1):
+    sql = (f"SELECT public.event_rollup_verified_epoch({project}, {EVENT}, {PG['sql_text'](env)}, "
+           f"'{QUERY['utc'](minute)}')")
+    return db.query(PG["scoped"](sql, project=scope), role="bind_api")
+
+
 def buckets(ch, minute, generation=None, *, rollup=False, exclude=None, project=1):
     if rollup:
         sql = f"""
@@ -150,18 +164,18 @@ def buckets(ch, minute, generation=None, *, rollup=False, exclude=None, project=
             (int(row["events"]), int(row["actors"])) for row in rows}
 
 
-def await_blocked_claim(db, process):
+def await_blocked_statement(db, process, function):
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
-        assert process.poll() is None, "worker returned before the exact claim blocked"
+        assert process.poll() is None, f"worker returned before {function} blocked"
         if db.query(
             "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = 'bind_worker' "
-            "AND query LIKE '%SELECT public.event_claim_rollup_refresh%' "
+            f"AND query LIKE '%public.{function}%' "
             "AND cardinality(pg_blocking_pids(pid)) > 0)"
         ) == "t":
             return
         time.sleep(0.02)
-    raise AssertionError("exact rollup claim did not block")
+    raise AssertionError(f"{function} did not block")
 
 
 def fixture(binary, db, ch):
@@ -204,8 +218,8 @@ def fixture(binary, db, ch):
     publish = PG["publish_sql"](generation, QUERY["observed"](seed, 1, generation))
     witness = WriteWitness(ch)
     with witness.serve() as endpoint:
-        def run(mode, journal="empty", error=None, destination=endpoint, **overrides):
-            with worker(binary, db, destination, minute, mode, journal, **overrides) as process:
+        def run(mode, error=None, destination=endpoint, **overrides):
+            with worker(binary, db, destination, minute, mode, **overrides) as process:
                 return result(process, error)
 
         assert run("stage", error="waiting for the watermark") == []
@@ -213,9 +227,12 @@ def fixture(binary, db, ch):
         db.query("UPDATE loader_shards SET watermark_ns = watermark_ns + 1 WHERE shard_id = 7")
         assert run("stage", error="matching project and organization scopes",
                    FIXTURE_ORG="00000000-0000-0000-0000-000000000002") == []
-        assert run("stage", journal="unavailable", error="journal unavailable") == []
+        pending = deletion_request(1, "actor", project=2, value_digest="a" * 64)
+        assert db.query(pending, role=WORKER) == "1"
+        second_project = {"FIXTURE_PROJECT": "2", "FIXTURE_ORG": "00000000-0000-0000-0000-000000000002"}
+        assert run("stage", error="deletion resolution is pending", **second_project) == []
+        assert run("drain", error="deletion resolution is pending", **second_project) == []
         assert witness.calls == []
-        assert run("stage", journal="project") == ["staged 0"]
         assert db.query("SELECT count(*) FROM rollup_dirty") == "0"
         db.query(f"""
             INSERT INTO rollup_dirty(project_id, event_id, env, minute)
@@ -230,14 +247,15 @@ def fixture(binary, db, ch):
         assert int(revision) > 2**53
         assert run("stage") == ["staged 0"]
         assert dirty(db, OLD) == revision
-        assert run("drain", journal="unavailable", error="journal unavailable") == []
-        assert run("drain", error="journal must match", FIXTURE_JOURNAL_PROJECT="2") == []
-        assert witness.calls == ["read", "read", "read", "read"]
+        assert witness.calls == ["read", "read", "read"]
         outcomes = run("drain", destination=ch.url)
         assert outcomes == ["refreshed", "refreshed"], outcomes
         initial = buckets(seed, minute, rollup=True)
         assert initial == buckets(seed, minute) and len(initial) == 2, initial
         assert initial[(str(EVENT), OLD, minute // 1000)] == (4, 3)
+        assert verified_epoch(db, OLD, minute) == "0" and verified_epoch(db, EMPTY, minute) == "0"
+        assert verified_epoch(db, OLD, minute, scope=2) == ""
+        db.query("SELECT * FROM public.event_rollup_verified_epochs", role=WORKER, error="42501")
         print("Initial fill matches visible counts and merged HLL states at the exact watermark boundary", flush=True)
 
         revision = mark_dirty(db, OLD, minute)
@@ -249,8 +267,8 @@ def fixture(binary, db, ch):
             try:
                 assert publisher.stdout.readline().strip() == "t"
                 assert publisher.stdout.readline().strip() == "published"
-                with worker(binary, db, endpoint, minute, "one", "empty") as process:
-                    await_blocked_claim(db, process)
+                with worker(binary, db, endpoint, minute, "one") as process:
+                    await_blocked_statement(db, process, "event_claim_rollup_refresh")
                     publisher.stdin.write("COMMIT;\n\\q\n")
                     publisher.stdin.flush()
                     publisher.communicate(timeout=5)
@@ -271,7 +289,8 @@ def fixture(binary, db, ch):
         db.query("UPDATE loader_shards SET watermark_ns = watermark_ns + 60000000000 WHERE shard_id = 7")
         revision = dirty(db, OLD)
         witness.mode = "hold"
-        with worker(binary, db, endpoint, minute, "one", "empty") as process:
+        first_delete = deletion_request(1, "record_ids", [SEQ - 4])
+        with worker(binary, db, endpoint, minute, "one") as process:
             assert witness.arrived.wait(10), process.poll()
             assert dirty(db, OLD) == revision
             assert witness.calls == ["delete", "insert"]
@@ -281,12 +300,18 @@ def fixture(binary, db, ch):
                 WHERE project_id = 1 AND env = {PG['sql_text'](OLD)};
                 COMMIT
             """, error="55P03")
+            db.query(f"BEGIN; SET LOCAL lock_timeout = '150ms'; {first_delete}; COMMIT",
+                     role=WORKER, error="55P03")
             witness.release.set()
             assert result(process) == ["refreshed"]
         witness.mode = "pass"
         assert not dirty(db, OLD)
-        mark_dirty(db, EMPTY, minute)
-        assert run("drain", journal=SEQ - 4) == ["refreshed", "refreshed"]
+        assert verified_epoch(db, EMPTY, minute) == "0"
+        assert db.query(first_delete, role=WORKER) == "1"
+        assert verified_epoch(db, OLD, minute) == "" and verified_epoch(db, EMPTY, minute) == ""
+        assert (str(EVENT), EMPTY, minute // 1000) in buckets(seed, minute, rollup=True)
+        assert run("stage") == ["staged 2"]
+        assert run("drain") == ["refreshed", "refreshed", "refreshed"]
         corrected = buckets(seed, minute, rollup=True)
         assert corrected == buckets(seed, minute, generation, exclude=SEQ - 4), corrected
         assert corrected == {(str(EVENT), OLD, minute // 1000): (3, 2),
@@ -294,8 +319,37 @@ def fixture(binary, db, ch):
         assert foreign == buckets(seed, minute, rollup=True, project=2)
         assert db.query("SELECT count(*) FROM rollup_dirty") == "0"
         assert db.query("SELECT count(*) FROM event_rollup_write_attempts") == "0"
-        print("The lock survived a withheld write acknowledgment. The corrected buckets matched base events, "
-              "including the emptied bucket and unaffected tenant", flush=True)
+        assert verified_epoch(db, OLD, minute) == "1" and verified_epoch(db, EMPTY, minute) == "1"
+        print("The journal commit invalidated existing certificates. A rebuild certified the new epoch, "
+              "including the bucket emptied by deletion", flush=True)
+
+        revision = mark_dirty(db, OLD, minute)
+        assert verified_epoch(db, OLD, minute) == ""
+        witness.calls.clear()
+        with subprocess.Popen(db.psql("bind_test_admin", "bind_test"), text=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as blocker:
+            blocker.stdin.write(f"""BEGIN;
+                INSERT INTO event_rollup_write_attempts(project_id, event_id, env, minute, endpoint)
+                VALUES (1, {EVENT}, {PG['sql_text'](OLD)}, '{QUERY['utc'](minute)}', 'fixture');
+                \\echo reserved
+            """)
+            blocker.stdin.flush()
+            try:
+                assert blocker.stdout.readline().strip() == "reserved"
+                with worker(binary, db, endpoint, minute, "one") as process:
+                    await_blocked_statement(db, process, "event_reserve_rollup_write")
+                    assert db.query(deletion_request(2, "record_ids", [SEQ - 10]), role=WORKER) == "2"
+                    blocker.stdin.write("ROLLBACK;\n\\q\n")
+                    blocker.stdin.flush()
+                    assert blocker.wait(timeout=5) == 0
+                    assert result(process) == ["stale deletion"]
+            finally:
+                if blocker.poll() is None:
+                    blocker.kill()
+                    blocker.communicate()
+        assert witness.calls == [] and dirty(db, OLD) == revision
+        assert db.query("SELECT count(*) FROM event_rollup_write_attempts") == "0"
+        print("A stale deletion snapshot sent no writes and released its reservation", flush=True)
 
         revision = mark_dirty(db, OLD, minute)
         witness.calls.clear()
@@ -308,10 +362,20 @@ def fixture(binary, db, ch):
         assert run("one") == ["reserved"]
         assert witness.calls == ["delete", "insert"]
         assert db.query("SELECT count(*) FROM event_rollup_write_attempts") == "1"
+        assert verified_epoch(db, OLD, minute) == ""
         db.query("SELECT * FROM event_rollup_write_attempts", role=WORKER, error="42501")
         db.query(f"BEGIN;\n{MIGRATION.read_text()}\nCOMMIT;", error="P0001")
         print("Losing a real insert response left the dirty bucket fenced across worker restart and a newer revision",
               flush=True)
+
+        witness.mode = "pass"
+        assert db.query(deletion_request(2, "project", project=2), role=WORKER) == "2"
+        assert run("stage", **second_project) == ["staged 1"]
+        assert run("drain", **second_project) == ["refreshed"]
+        assert buckets(seed, minute, rollup=True, project=2) == {}
+        assert buckets(seed, minute, project=2)
+        assert verified_epoch(db, "tenant-control", minute, project=2, scope=2) == ""
+        print("A project tombstone removed a preexisting rollup while preserving its source rows", flush=True)
 
 
 def main():

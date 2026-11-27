@@ -1,6 +1,6 @@
+from DeletionJournal import DeletionDecision, read_project_deletions
 from EventVisibility import (
   DirtyEventBucket,
-  EventDeletionJournal,
   EventVisibilitySnapshot,
   compile_event_predicate,
   read_event_visibility
@@ -19,6 +19,7 @@ end
 pub type RollupOutcome do
   Refreshed
   StaleRevision
+  StaleDeletion
   WaitingForWatermark
   WriteReserved
 end
@@ -124,23 +125,42 @@ fn clickhouse_post(target :: RollupProject,
   end
 end
 
-## Stage every visible key in one closed minute. The caller can advance its
-## initial-fill cursor after staging commits. Existing dirty revisions win.
+fn lock_epoch(conn :: borrow PgConn, target :: RollupProject, epoch :: Int) -> Bool!String do
+  let rows = Pg.query(conn,
+    "SELECT public.event_lock_rollup_deletion_epoch($1::bigint, $2::bigint) AS locked",
+    ["#{target.project_id}", "#{epoch}"])?
+  case rows do
+    [row] ->
+      case Map.get(row, "locked") do
+        "t" -> Ok(true)
+        "f" -> Ok(false)
+        _ -> Err("invalid event rollup epoch lock response")
+      end
+    _ -> Err("missing event rollup epoch lock response")
+  end
+end
+
+## Stage visible keys and existing rollup keys in one closed minute.
+## Existing rollups must be staged even if deletion emptied the base bucket.
 pub fn stage_event_rollup_minute(pool :: PoolHandle,
   target :: RollupProject,
   watermark_ns :: Int,
-  minute_ms :: Int,
-  resolve_journal :: Fun(Int) -> Result<EventDeletionJournal, String>) -> Int!String do
+  minute_ms :: Int) -> Int!String do
   validate_target(target)?
   if !bucket_settled(minute_ms, watermark_ns)? do
     return Err("initial event rollup minute is waiting for the watermark")
   end
   let snapshot = read_event_visibility(pool, target.org_id, target.project_id)?
-  let predicate = compile_event_predicate(snapshot, resolve_journal(target.project_id)?)?
+  let deletion = read_project_deletions(pool, target.org_id, target.project_id)?
+  let predicate = compile_event_predicate(snapshot, deletion.journal)?
+  let minute = "toDateTime(#{minute_ms / 1000}, 'UTC')"
   let sql = """
 SELECT toString(event_id) AS event_id, hex(substring(env, 1, 1025)) AS env_hex
-FROM bind.events
-WHERE #{predicate.sql} AND #{time_bounds(minute_ms)}
+FROM (
+  SELECT event_id, env FROM bind.events WHERE #{predicate.sql} AND #{time_bounds(minute_ms)}
+  UNION ALL
+  SELECT event_id, env FROM bind.event_counts_1m WHERE project_id = #{target.project_id} AND minute = #{minute}
+)
 GROUP BY event_id, env
 LIMIT 1025
 FORMAT JSON
@@ -153,6 +173,9 @@ FORMAT JSON
     fn(conn :: borrow PgConn) do
       let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED", [])?
       set_project_scope(conn, target)?
+      if !lock_epoch(conn, target, deletion.epoch)? do
+        return Err("deletion journal changed during rollup discovery")
+      end
       let rows = Pg.query(conn,
         "SELECT public.event_stage_rollup_minute($1::bigint, to_timestamp(($2::bigint / 1000)::double precision), "
           <> "($3::jsonb)->'data') AS staged",
@@ -203,13 +226,11 @@ fn claim_refresh(conn :: borrow PgConn, key :: List<String>, revision :: Int) ->
   end
 end
 
-## Recompute one bucket from the snapshot's exact revision. The journal must be
-## obtained after taking the snapshot and follow the invalidation contract.
-pub fn refresh_event_rollup_bucket(pool :: PoolHandle,
+fn refresh_bucket(pool :: PoolHandle,
   target :: RollupProject,
   watermark_ns :: Int,
   snapshot :: EventVisibilitySnapshot,
-  journal :: EventDeletionJournal,
+  deletion :: DeletionDecision,
   bucket :: DirtyEventBucket) -> RollupOutcome!String do
   validate_target(target)?
   if target.project_id != snapshot.project_id
@@ -227,7 +248,7 @@ pub fn refresh_event_rollup_bucket(pool :: PoolHandle,
   if Bytes.length(env) > 1024 do
     return Err("event rollup environment exceeds 1024 bytes")
   end
-  let predicate = compile_event_predicate(snapshot, journal)?
+  let predicate = compile_event_predicate(snapshot, deletion.journal)?
   let id = U64.to_string(bucket.event_id)
   let env_filter = "event_id = #{id} AND env = unhex({rollup_env:String})"
   let minute = "toDateTime(#{bucket.minute_ms / 1000}, 'UTC')"
@@ -259,6 +280,10 @@ HAVING count() > 0
     fn(conn :: borrow PgConn) do
       let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED", [])?
       set_project_scope(conn, target)?
+      if !lock_epoch(conn, target, deletion.epoch)? do
+        release_write(conn, key, attempt)?
+        return Ok(StaleDeletion)
+      end
       if !claim_refresh(conn, key, bucket.revision)? do
         release_write(conn, key, attempt)?
         return Ok(StaleRevision)
@@ -266,26 +291,34 @@ HAVING count() > 0
       let query = "bind-event-rollup-#{attempt}"
       let _ = clickhouse_post(target, delete_sql, query <> "-delete", env_hex, 4096)?
       let _ = clickhouse_post(target, insert_sql, query <> "-insert", env_hex, 4096)?
-      release_write(conn, key, attempt)?
+      let _ = Pg.query(conn,
+        "SELECT public.event_finish_rollup_epoch_refresh($1::bigint, $2::bigint, $3, "
+          <> "to_timestamp(($4::bigint / 1000)::double precision), $5::uuid, $6::bigint)",
+        key ++ [attempt, "#{deletion.epoch}"])?
       Ok(Refreshed)
     end)
 end
 
-## Read one project snapshot, resolve its current deletion journal explicitly,
-## and attempt its dirty buckets independently.
-pub fn refresh_dirty_event_rollups(pool :: PoolHandle,
+## Recompute one exact revision using the authorized live journal.
+pub fn refresh_event_rollup_bucket(pool :: PoolHandle,
   target :: RollupProject,
   watermark_ns :: Int,
-  resolve_journal :: Fun(Int) -> Result<EventDeletionJournal, String>) -> List<BucketRefresh>!String do
+  snapshot :: EventVisibilitySnapshot,
+  bucket :: DirtyEventBucket) -> RollupOutcome!String do
+  let deletion = read_project_deletions(pool, target.org_id, target.project_id)?
+  refresh_bucket(pool, target, watermark_ns, snapshot, deletion, bucket)
+end
+
+## Read one project snapshot and attempt its dirty buckets independently.
+pub fn refresh_dirty_event_rollups(pool :: PoolHandle,
+  target :: RollupProject,
+  watermark_ns :: Int) -> List<BucketRefresh>!String do
   let snapshot = read_event_visibility(pool, target.org_id, target.project_id)?
-  let journal = resolve_journal(target.project_id)?
-  if journal.project_id != target.project_id do
-    return Err("event deletion journal must match the authorized project")
-  end
+  let deletion = read_project_deletions(pool, target.org_id, target.project_id)?
   let outcomes = for bucket in snapshot.dirty do
     BucketRefresh {
       bucket: bucket,
-      outcome: refresh_event_rollup_bucket(pool, target, watermark_ns, snapshot, journal, bucket)
+      outcome: refresh_bucket(pool, target, watermark_ns, snapshot, deletion, bucket)
     }
   end
   Ok(outcomes)

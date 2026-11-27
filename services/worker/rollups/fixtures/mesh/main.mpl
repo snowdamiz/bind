@@ -6,7 +6,7 @@ from EventRollups import (
   refresh_event_rollup_bucket,
   stage_event_rollup_minute
 )
-from EventVisibility import EventDeletionJournal, EventDeletions, read_event_visibility
+from EventVisibility import read_event_visibility
 
 fn require<T>(result :: T!String) -> T do
   case result do
@@ -17,23 +17,11 @@ fn require<T>(result :: T!String) -> T do
   end
 end
 
-fn journal(project :: Int) -> EventDeletionJournal!String do
-  let deletes = case Env.get("FIXTURE_JOURNAL", "unavailable") do
-    "empty" -> EventDeletions.ExcludeRecords([])
-    "project" -> EventDeletions.ProjectDeleted
-    "unavailable" -> return Err("fixture journal unavailable")
-    seq -> EventDeletions.ExcludeRecords([U64.parse(seq)?])
-  end
-  Ok(EventDeletionJournal {
-    project_id: Env.get_int("FIXTURE_JOURNAL_PROJECT", project),
-    deletions: deletes
-  })
-end
-
 fn report(result :: RollupOutcome!String) -> Unit do
   case result do
     Ok(Refreshed) -> println("refreshed")
     Ok(StaleRevision) -> println("stale")
+    Ok(StaleDeletion) -> println("stale deletion")
     Ok(WaitingForWatermark) -> println("waiting")
     Ok(WriteReserved) -> println("reserved")
     Err(reason) -> println("error #{reason}")
@@ -43,7 +31,7 @@ end
 fn exercise(pool :: PoolHandle, watermark :: Int) -> Unit!String do
   let target = RollupProject {
     org_id: Env.get("FIXTURE_ORG", "00000000-0000-0000-0000-000000000001"),
-    project_id: 1,
+    project_id: Env.get_int("FIXTURE_PROJECT", 1),
     endpoint: Env.get("FIXTURE_CLICKHOUSE", ""),
     user: "fixture_worker",
     password: "",
@@ -54,11 +42,10 @@ fn exercise(pool :: PoolHandle, watermark :: Int) -> Unit!String do
       let count = stage_event_rollup_minute(pool,
         target,
         watermark,
-        Env.get_int("FIXTURE_MINUTE", 0),
-        journal)?
+        Env.get_int("FIXTURE_MINUTE", 0))?
       println("staged #{count}")
     "drain" ->
-      let results = refresh_dirty_event_rollups(pool, target, watermark, journal)?
+      let results = refresh_dirty_event_rollups(pool, target, watermark)?
       for result in results do
         report(result.outcome)
       end
@@ -68,12 +55,7 @@ fn exercise(pool :: PoolHandle, watermark :: Int) -> Unit!String do
       let env = Env.get("FIXTURE_ENV", "")
       let bucket = Option.ok_or(List.find(snapshot.dirty, fn entry -> entry.env == env end),
         "fixture bucket missing")?
-      report(refresh_event_rollup_bucket(pool,
-        target,
-        watermark,
-        snapshot,
-        journal(target.project_id)?,
-        bucket))
+      report(refresh_event_rollup_bucket(pool, target, watermark, snapshot, bucket))
     _ -> return Err("invalid fixture mode")
   end
   Ok(())
