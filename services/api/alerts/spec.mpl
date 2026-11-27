@@ -154,9 +154,9 @@ fn check_storage(value :: JsonValue) -> Bool do
   end
 end
 
-fn ownership(value :: JsonValue) -> JsonValue!String do
+fn ownership(value :: JsonValue, expected_origin :: String) -> JsonValue!String do
   let entries = object(value, ["origin", "pinned", "user_modified"])?
-  let origin = pick(entries, "origin", "user", ["user"])?
+  let origin = pick(entries, "origin", expected_origin, [expected_origin])?
   let pinned = boolean(with_default(entries, "pinned", JsonBool(false)))?
   let paths = for item in array(with_default(entries, "user_modified", JsonArray([])), 64)? do
     let path = text(item, 128)?
@@ -343,7 +343,7 @@ fn extra_values(entries :: List<(String, JsonValue)>, kind :: String,
   end
 end
 
-pub fn decode_rule(value :: JsonValue, id :: String, now_ns :: Int) -> RuleSpec!String do
+pub fn decode_rule(value :: JsonValue, id :: String, now_ns :: Int, expected_origin :: String) -> RuleSpec!String do
   let fields = case value do
     JsonObject(fields) -> fields
     _ -> return Err("Expected a rule spec object.")
@@ -365,7 +365,7 @@ pub fn decode_rule(value :: JsonValue, id :: String, now_ns :: Int) -> RuleSpec!
   if channels != JsonArray([]) do
     return Err("Channel references are unavailable. Use an empty list for the project defaults.")
   end
-  let owner = ownership(with_default(fields, "ownership", JsonObject([])))?
+  let owner = ownership(with_default(fields, "ownership", JsonObject([])), expected_origin)?
   let provenance = case lookup(fields, "provenance") do
     Some(value) ->
       validate_provenance(value)?
