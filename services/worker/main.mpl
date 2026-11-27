@@ -3,6 +3,7 @@ from AppProfile import profile_database_url, start_app_profile_runner
 from DashboardRunService import start_dashboard_run_service
 from FieldStatsService import start_field_stats_service
 from Health import serve_health
+from GithubRedeliveryService import start_github_redelivery_service
 
 fn start_app_profiles() -> List<(PoolHandle, Int)>!String do
   let database = profile_database_url()?
@@ -57,13 +58,20 @@ fn serve_worker() -> Unit!String do
               let _ = stop_runners(runners)
               Err(error)
             Ok((dashboard, first_events)) ->
-              serve_health("worker", 8084)
-              let wake = case first_events do
-                Some(poller) -> Job.await(poller)
-                None -> Ok(())
+              let runners = runners ++ dashboard
+              case start_github_redelivery_service() do
+                Err(error) ->
+                  let _ = stop_runners(runners)
+                  Err(error)
+                Ok(redelivery) ->
+                  serve_health("worker", 8084)
+                  let wake = case first_events do
+                    Some(poller) -> Job.await(poller)
+                    None -> Ok(())
+                  end
+                  Result.map_err(stop_runners(runners ++ redelivery), fn _ -> "Jobs runner shutdown failed" end)?
+                  Result.map_err(wake, fn _ -> "dashboard first-events wake shutdown failed" end)
               end
-              Result.map_err(stop_runners(runners ++ dashboard), fn _ -> "Jobs runner shutdown failed" end)?
-              Result.map_err(wake, fn _ -> "dashboard first-events wake shutdown failed" end)
           end
       end
   end

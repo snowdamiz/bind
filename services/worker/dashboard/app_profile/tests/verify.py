@@ -49,10 +49,14 @@ def sql_literal(value):
 
 def build(work, port):
     for name in ("lib/health", "lib/llm", "lib/record", "lib/redact", "lib/query",
-                 "lib/github_app/incremental", "services/worker/dashboard"):
+                 "lib/github_app/incremental", "lib/github_app/redelivery", "lib/magiclink",
+                 "lib/session", "services/worker/dashboard", "services/worker/notifications"):
         shutil.copytree(ROOT / name, work / name, ignore=shutil.ignore_patterns(".mesh", "__pycache__"))
-    for name in ("main.mpl", "mesh.toml"):
+    for name in ("main.mpl", "mesh.toml", "github_redelivery_service.mpl"):
         shutil.copy2(ROOT / "services/worker" / name, work / "services/worker" / name)
+    rs256 = Path(os.environ.get("BIND_RS256_PACKAGE", ROOT / "native/mesh-rs256")).resolve()
+    (work / "native").mkdir()
+    (work / "native/mesh-rs256").symlink_to(rs256, target_is_directory=True)
     client = work / "lib/llm/client/llm_client.mpl"
     source = client.read_text()
     endpoint = "https://us.openrouter.ai/api/v1/chat/completions"
@@ -148,6 +152,7 @@ class Gate:
         url_file.write_text(db.url("bind_worker", "bind_test") + "\n")
         self.env = {**os.environ, "CREDENTIALS_DIRECTORY": str(credentials),
                     "BIND_WORKER_ROLE": "trusted", "GATE_CHECKOUTS": str(self.checkouts),
+                    "BIND_GITHUB_REDELIVERY_ENABLED": "",
                     "GATE_DATABASE_URL": db.url("bind_worker", "bind_test"),
                     "BIND_FIELD_STATS_PROJECTS_FILE": "",
                     "BIND_APP_PROFILE_DATABASE_URL_FILE": str(url_file),

@@ -202,6 +202,9 @@ def main():
         for tree in (ROOT / "services/worker", ROOT / "lib"):
             shutil.copytree(tree, work / tree.relative_to(ROOT),
                             ignore=shutil.ignore_patterns(".mesh", "build", "__pycache__"))
+        rs256 = Path(os.environ.get("BIND_RS256_PACKAGE", ROOT / "native/mesh-rs256")).resolve()
+        (work / "native").mkdir()
+        (work / "native/mesh-rs256").symlink_to(rs256, target_is_directory=True)
         binary, fixture = work / "worker", work / "fixture"
         for package, executable in ((work / "services/worker", binary),
                                     (work / DRAIN.relative_to(ROOT) / "tests/mesh", fixture)):
@@ -252,7 +255,7 @@ def main():
                        CREDENTIALS_DIRECTORY=str(credentials), BIND_APP_ORIGIN="https://app.example.test",
                        BIND_NOTIFY_POSTMARK_ENDPOINT=endpoint, BIND_NOTIFY_EMAIL_SENDER="alerts@example.test",
                        BIND_NOTIFY_DRAIN_MAX_ATTEMPTS="4", BIND_FIELD_STATS_PROJECTS_FILE="",
-                       BIND_APP_PROFILE_DATABASE_URL_FILE="")
+                       BIND_APP_PROFILE_DATABASE_URL_FILE="", BIND_GITHUB_REDELIVERY_ENABLED="")
             check_runtime(db, binary, env, jobs, requests, replies, arrivals, release, hold_mail, placements)
 
 
