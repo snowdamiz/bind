@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build and run the entities compiler against disposable migrated databases."""
 
+from datetime import datetime, timezone
 import json
 import math
 import os
@@ -39,7 +40,10 @@ def register(db):
                 ('fld_PaidAccount', 'evt_Paid', 'billing customer', 'string', 'ent_Account', 'account'),
                 ('fld_ViewAccount', 'evt_Viewed', 'visitor business', 'string', 'ent_Account', 'actor'),
                 ('fld_PaidAmount', 'evt_Paid', 'amount', 'int', NULL, 'i01'),
-                ('fld_ViewDuration', 'evt_Viewed', 'duration', 'float', NULL, 'f01')
+                ('fld_ViewDuration', 'evt_Viewed', 'duration', 'float', NULL, 'f01'),
+                ('fld_PaidFlag', 'evt_Paid', 'flag', 'bool', NULL, 'b01'),
+                ('fld_PaidTime', 'evt_Paid', 'time', 'timestamp', NULL, 't01'),
+                ('fld_PaidData', 'evt_Paid', 'data', 'json', NULL, 'extra')
             ) AS field(id, event_id, name, field_type, entity_id, slot);
     """)
 
@@ -138,6 +142,83 @@ def check_rank(rows, expected):
     assert observed == expected, rows
 
 
+def verify_options(db, endpoint, binary, minute, seed):
+    paid, paid_template, _ = binding(db, 1, "ent_User", "Paid")
+    viewed, viewed_template, _ = binding(db, 1, "ent_User", "Viewed")
+    foreign, foreign_template, _ = binding(db, 2, "ent_User", "Paid")
+
+    def paid_row(seq, actor, account, offset, **fields):
+        base = EVENT_FIXTURE["row"]("prod", event=paid, template=paid_template, seq=seq, offset=offset)
+        return dict(base, actor=actor, account=account, **fields)
+
+    def view_row(seq, actor, account, offset, duration):
+        base = EVENT_FIXTURE["row"]("prod", event=viewed, template=viewed_template, seq=seq, offset=offset)
+        return dict(base, actor=actor, account=account, f01=duration)
+
+    EVENT_FIXTURE["insert"](seed, minute, [
+        dict(paid_row(301, "alex", "acct-1", 60000, severity=17, b01=True, t01="2026-04-20 00:00:00",
+                      extra={"fld_PaidData": '{"tag":"selected"}'}), env="quote'\n"),
+        paid_row(302, "kim", "acct-1", 90000, b01=True, t01="2025-04-20 00:00:00",
+                 extra={"fld_PaidData": '{"tag":"selected"}'}),
+        paid_row(303, "later-first", "acct-4", 40000, b01=True, t01="2026-04-20 00:00:00",
+                 extra={"fld_PaidData": '{"tag":"other"}'}),
+        dict(paid_row(304, "global-filtered", "staging-account", 120000, i01=10000), env="staging"),
+        paid_row(310, "alex", "acct-1", -180000, i01=2),
+        paid_row(311, "alex", "acct-1", -120000, i01=9, severity=17, b01=False, t01="2026-04-20 00:00:00",
+                 extra={"fld_PaidData": '{"tag":"selected"}'}),
+        view_row(312, "acct-1", "alex", -1000, 8.0),
+        view_row(313, "acct-2", "kim", -60000, 1.0),
+        paid_row(314, "alex", "acct-1", -181000, i01=999),
+        dict(paid_row(315, "alex", "acct-1", -90000, i01=999), env="staging"),
+        paid_row(REMOVED, "alex", "acct-1", -90000, i01=999),
+        dict(paid_row(316, "alex", "foreign-account", -90000, i01=999), project_id=2),
+        dict(paid_row(317, "alex", "other-account", -90000, i01=500), project_id=2, event_id=foreign,
+             template_id=foreign_template),
+    ])
+
+    def rows(**params):
+        return execute(db, endpoint, binary, minute, FIXTURE_MODE="options", **params)
+
+    def identities(result):
+        return [row["entity_value"] for row in result]
+
+    def timestamp(offset):
+        utc = datetime.fromtimestamp((minute + offset) / 1000, timezone.utc)
+        return utc.strftime("%Y-%m-%d %H:%M:%S.000")
+
+    current = rows()
+    assert identities(current) == ["alex", "kim", "bob", "later-first", "zoe"], current
+    assert all(not key.startswith("pm") for key in current[0]), current[0]
+    compared = rows(FIXTURE_COMPARE="yes")
+    assert [{k: v for k, v in row.items() if not k.startswith("pm")} for row in compared] == current, compared
+    alex, kim, bob, later, zoe = compared
+    assert (alex["first_seen"], alex["last_seen"]) == (timestamp(0), timestamp(60000)), alex
+    assert (alex["m0"], int(alex["m1"]), int(alex["m2"]), alex["m3"], int(alex["m4"])) == (2.25, 7, 4, 9, 1), alex
+    assert (int(alex["m6"]), int(alex["m7"]), alex["m8"], alex["m9"], int(alex["m10"])) == (2, 2, 2.5, 1, 1), alex
+    assert (int(alex["pm1"]), int(alex["pm2"]), alex["pm3"], int(alex["pm4"])) == (9, 3, 11, 1), alex
+    assert (int(alex["pm6"]), int(alex["pm7"]), alex["pm8"], alex["pm9"], int(alex["pm10"])) == (2, 2, 8, 1, 0), alex
+    assert math.isclose(alex["pm0"], 11 / 3), alex
+    assert math.isclose(alex["m5"], 1 / 180) and math.isclose(alex["pm5"], 1 / 180), alex
+    assert (int(kim["pm2"]), int(kim["pm4"]), kim["pm5"], kim["pm0"], kim["pm9"]) == (1, 0, 0, None, None), kim
+    assert all(int(row["m10"]) == 0 for row in [kim, bob, later, zoe]), compared
+    assert all(row[f"pm{index}"] is None for row in [bob, later, zoe] for index in range(11)), compared
+    assert all(row["m9"] is None for row in [kim, bob, later, zoe]), compared
+    assert identities(rows(FIXTURE_SORT="revenue", FIXTURE_LIMIT="2")) == ["alex", "kim"]
+    assert identities(rows(FIXTURE_SORT="first")) == ["alex", "bob", "kim", "zoe", "later-first"]
+    assert identities(rows(FIXTURE_SORT="last")) == ["kim", "alex", "later-first", "bob", "zoe"]
+    assert identities(rows(FIXTURE_ROLE="actor", FIXTURE_SORT="last", FIXTURE_LIMIT="1")) == ["kim"]
+    assert identities(rows(FIXTURE_ROLE="account", FIXTURE_SORT="last", FIXTURE_LIMIT="1")) == ["acct-1"]
+    assert rows(FIXTURE_COMPARE="yes", FIXTURE_DELETE_PROJECT="yes") == []
+
+    shifted = rows(FIXTURE_COMPARE="yes", FIXTURE_NANO_OFFSET="1", FIXTURE_SORT="first")
+    assert identities(shifted) == ["later-first", "alex", "kim", "until"], shifted
+    shifted_alex = shifted[1]
+    assert (int(shifted_alex["m2"]), int(shifted_alex["pm2"]), int(shifted_alex["pm1"])) == (1, 5, 16), shifted_alex
+    other = rows(project=2, FIXTURE_COMPARE="yes")
+    assert identities(other) == ["alex"] and int(other[0]["m1"]) == 99 and int(other[0]["pm1"]) == 500, other
+    print("PASS typed filters, formulas, sort keys, exact event IDs, current ranking and aligned previous measures across tenants")
+
+
 def verify(db, endpoint, binary):
     PG["bootstrap"](db)
     register(db)
@@ -181,6 +262,7 @@ def verify(db, endpoint, binary):
     check_rank(execute(db, endpoint, binary, minute, project=2), [("alex", 2, 99)])
     assert execute(db, endpoint, binary, minute, FIXTURE_DELETE_PROJECT="yes") == []
     print("PASS stable ID after registry rename, second tenant and whole-project removal")
+    verify_options(db, endpoint, binary, minute, seed)
 
 
 def main():
@@ -201,7 +283,8 @@ def main():
             address = subprocess.check_output([*compose, "port", "clickhouse", "8123"], text=True).strip()
             endpoint = f"http://{address}"
             runner["migrate_clickhouse"](runner["ClickHouse"](endpoint, "bind", "default", ""), migrations)
-            with PG["PinnedPostgres"]() as db:
+            postgres = PG["POSTGRES"](Path(tmp)) if "PG_BINDIR" in os.environ else PG["PinnedPostgres"]()
+            with postgres as db:
                 verify(db, endpoint, binary)
         finally:
             subprocess.run([*compose, "down", "--volumes"], check=True, timeout=30)
