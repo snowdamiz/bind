@@ -19,4 +19,5 @@ def stage_worker_sources(root, destination):
 
     worker = destination / "services/worker"
     subprocess.run([worker / "repo_maintenance/build-native.sh"], check=True, timeout=30)
+    subprocess.run([destination / "lib/github_app/incremental/blob/build-native.sh"], check=True, timeout=90)
     return worker

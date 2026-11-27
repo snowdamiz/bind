@@ -7,6 +7,7 @@ import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 from threading import Thread
@@ -119,6 +120,8 @@ def run_gate(binary, cache):
             assert requests == list(fixtures), (mode, requests, list(fixtures))
 
         try:
+            assert blob_sha(FILES["src/sp ace?#%é.swift"]) == "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+            assert blob_sha(FILES["src/renamed.mjs"]) == "6eb4cdc2c67e98e0a3f54f27fe4a7478a3c76ed4"
             files = [
                 change("src/edit.ts"),
                 change("src/sp ace?#%é.swift", "added"),
@@ -167,6 +170,7 @@ def run_gate(binary, cache):
                 COMPARE: primary[COMPARE],
                 contents_target("src/edit.ts"): (200, contents("src/edit.ts", b"wrong blob")),
             })
+            verify_blob_identity(run, files, primary, cache)
             run("rate-limit", "error GitHub contents returned HTTP 429", {
                 COMPARE: primary[COMPARE],
                 contents_target("src/edit.ts"): primary[contents_target("src/edit.ts")],
@@ -194,11 +198,55 @@ def run_gate(binary, cache):
             thread.join()
 
 
+def verify_blob_identity(run, files, primary, cache):
+    good = "src/edit.ts"
+    bad = "src/renamed.mjs"
+    wrong = b"\x00\x01\xfe\\"
+    claimed = files[2]["sha"]
+    assert len(wrong) == len(FILES[bad]) and blob_sha(wrong) != claimed
+    forged = contents(bad, wrong, sha=claimed)
+    run("wrong-bytes", "contents-mismatch", {
+        COMPARE: (200, compare([files[0], files[2], files[1]])),
+        contents_target(good): primary[contents_target(good)],
+        contents_target(bad): (200, forged),
+    })
+    assert not (cache / "9007199254740995" / HEAD).exists()
+    cold_path = "src/cold.ts"
+    run("cold-mismatch", "error contents response does not match the requested checkout file", {
+        COMPARE: (200, compare([])),
+        contents_target(cold_path): (200, dict(forged, path=cold_path)),
+    })
+
+    payload = contents(good, FILES[good])
+    for malformed in (None, -1, 1.5, float(payload["size"]), str(payload["size"]), 2**63):
+        run("size", "error invalid contents size", {
+            COMPARE: (200, compare([files[0]])),
+            contents_target(good): (200, dict(payload, size=malformed)),
+        })
+    run("size", "error invalid contents size", {
+        COMPARE: (200, compare([files[0]])),
+        contents_target(good): (200, {key: value for key, value in payload.items() if key != "size"}),
+    })
+    for delta in (-1, 1):
+        run("size", "error contents length does not match its declared size", {
+            COMPARE: (200, compare([files[0]])),
+            contents_target(good): (200, dict(payload, size=payload["size"] + delta)),
+        })
+    print("PASS known empty and binary Git blobs; forged bytes and malformed sizes stopped before acceptance")
+
+
 def main():
-    driver = Path(__file__).resolve().parent / "driver"
+    package = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix="bind-incremental-") as temporary:
-        binary = Path(temporary) / "checkout-gate"
-        cache = Path(temporary) / "checkouts"
+        work = Path(temporary)
+        incremental = work / "lib/github_app/incremental"
+        ignore = shutil.ignore_patterns(".build", "build", "mesh.lock", "__pycache__")
+        shutil.copytree(package, incremental, ignore=ignore)
+        shutil.copytree(package.parents[1] / "record", work / "lib/record", ignore=ignore)
+        subprocess.run([incremental / "blob/build-native.sh"], check=True, timeout=90)
+        driver = incremental / "tests/driver"
+        binary = work / "checkout-gate"
+        cache = work / "checkouts"
         subprocess.run([os.environ.get("MESHC", "meshc"), "build", driver, "--output", binary], check=True)
         parent = set_up_parent(cache)
         before = {path.name: path.read_bytes() for path in parent.iterdir()}

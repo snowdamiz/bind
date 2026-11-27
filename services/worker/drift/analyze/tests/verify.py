@@ -313,6 +313,7 @@ def build(work):
         shutil.copytree(ROOT / directory, work / directory,
                         ignore=shutil.ignore_patterns(".build", "__pycache__", "mesh.lock"))
     subprocess.run([work / "services/worker/repo_maintenance/build-native.sh"], check=True, timeout=30)
+    subprocess.run([work / "lib/github_app/incremental/blob/build-native.sh"], check=True, timeout=90)
     binary = work / "gate"
     subprocess.run([os.environ.get("MESHC", "meshc"), "build", work / HERE.relative_to(ROOT) / "driver",
                     "-o", binary], cwd=work, check=True, timeout=120)

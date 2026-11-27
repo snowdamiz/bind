@@ -1,3 +1,7 @@
 [package]
 name = "bind-github-incremental"
 version = "0.1.0"
+
+[dependencies]
+bind-git-blob = { path = "blob" }
+bind-record = { path = "../../record" }
