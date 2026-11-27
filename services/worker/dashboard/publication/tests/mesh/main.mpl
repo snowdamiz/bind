@@ -188,8 +188,9 @@ fn publish(pool :: PoolHandle) -> Json!String do
   let checked = validation(pool, attempt, base, plan, current)?
   let base = if Env.get("BAD_BASE", "") == "yes" do %{base | snapshot: String.replace(base.snapshot, Json.encode_string("Orders"), Json.encode_string("Forged orders"))}
     else base end
+  let scope = read_candidate_query_scope(pool, run.org_id, run.project_id)?
   barrier()?
-  let recorded = case publish_dashboard_run(pool, attempt, base, plan, evidence, checked)? do
+  let recorded = case publish_dashboard_run(pool, attempt, scope.registry_snapshot, base, plan, evidence, checked)? do
     Committed(result) -> receipt("committed", result)
     Replayed(result) -> receipt("replayed", result)
     PublicationBlocked(status) -> json { status: status }
@@ -197,7 +198,7 @@ fn publish(pool :: PoolHandle) -> Json!String do
   # Keep the dynamic page ID live through nested planner refs on the pinned compiler.
   if page_id != Env.get("PAGE", "pg_Orders") do return Err("fixture target changed") end
   if Env.get("REPLAY", "") == "yes" do
-    let replay = case publish_dashboard_run(pool, attempt, base, plan, evidence, checked)? do
+    let replay = case publish_dashboard_run(pool, attempt, scope.registry_snapshot, base, plan, evidence, checked)? do
       Replayed(result) -> receipt("replayed", result)
       _ -> return Err("expected the original publication receipt on replay")
     end

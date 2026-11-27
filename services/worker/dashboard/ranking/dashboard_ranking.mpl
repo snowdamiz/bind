@@ -15,17 +15,17 @@ pub struct ArchetypeUsage do
   pins :: Int
   last_view_at :: Option<Int>
   deletions :: Int
-end
+end deriving(Json)
 
 pub type SuppressionTarget do
   CandidateSuppression(CandidateKey)
   ArchetypeSuppression(String)
-end
+end deriving(Json)
 
 pub struct Suppression do
   target :: SuppressionTarget
   expires_at :: Option<Int>
-end
+end deriving(Json)
 
 ## Timestamps are Unix seconds at the snapshot cutoff.
 pub struct RankingInput do
@@ -170,7 +170,7 @@ fn usage(archetype :: String, input :: RankingInput) -> Float do
   unit(Int.to_float(50 + pins + view - deletions) / 100.0)
 end
 
-fn suppressed(candidate :: Candidate, input :: RankingInput) -> Bool do
+pub fn candidate_suppressed(candidate :: Candidate, input :: RankingInput) -> Bool do
   let key = candidate_key(candidate)
   List.any(input.suppressions, fn(suppression) do
     let active = case suppression.expires_at do
@@ -206,7 +206,7 @@ end
 
 fn score_candidate(candidate :: Candidate, input :: RankingInput,
   events :: Map<String, AuthorizedEvent>) -> List<RankedCandidate> do
-  if suppressed(candidate, input) do
+  if candidate_suppressed(candidate, input) do
     return []
   end
   let query = case candidate.query do

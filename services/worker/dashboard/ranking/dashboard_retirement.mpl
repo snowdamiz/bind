@@ -14,7 +14,7 @@ pub type FieldStatus do
   CurrentFields
   RetiredFieldWithRepair
   RetiredFieldWithoutRepair
-end
+end deriving(Json)
 
 pub struct RetirementEvidence do
   created_at :: Int
@@ -22,7 +22,7 @@ pub struct RetirementEvidence do
   item_views_30d :: Int
   page_views_30d :: Int
   fields :: FieldStatus
-end
+end deriving(Json)
 
 pub type RetirementReason do
   BrokenReference

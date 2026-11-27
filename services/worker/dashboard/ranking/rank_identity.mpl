@@ -7,7 +7,7 @@ from RecordJson import JsonValue
 
 pub type CandidateKey do
   Key(String)
-end deriving(Eq)
+end deriving(Eq, Json)
 
 pub fn candidate_key(candidate :: Candidate) -> CandidateKey do
   CandidateKey.Key(candidate.key)

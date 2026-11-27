@@ -112,7 +112,7 @@ pub struct ScopeChoices do
   env :: List<String>
   services :: List<String>
   release :: List<String>
-end
+end deriving(Json)
 
 pub struct PlannerInput do
   run :: String

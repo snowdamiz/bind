@@ -11,3 +11,4 @@ bind-llm-guard = { path = "../../../../lib/llm/guard" }
 bind-llm-metering = { path = "../../../../lib/llm/metering" }
 bind-llm-transport = { path = "../../../../lib/llm/transport" }
 bind-record = { path = "../../../../lib/record" }
+bind-redact = { path = "../../../../lib/redact" }

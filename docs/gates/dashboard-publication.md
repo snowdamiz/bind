@@ -1,7 +1,7 @@
 # T6.7 dashboard run publication
 
-The run coordinator calls `DashboardPublication.publish_dashboard_run(pool, attempt, base, plan, evidence, validation)`
-after checkpointing fill. Pass the claimed attempt, the exact `PatchBase` read at admission, the trusted
+The run coordinator calls `DashboardPublication.publish_dashboard_run(pool, attempt, registry_epoch, base, plan, evidence, validation)`
+after checkpointing fill. Pass the claimed attempt, the registry epoch recorded at load, the exact `PatchBase` read at admission, the trusted
 `PlannerResponse`, and the `PatchEvidence` for that plan. For an automatic draft with changes, assemble it
 using `dashboard_change_budget(attempt)`. Remove stored item validation metadata before running the
 dashboard validator and pass its full output in `Some(ValidatedDashboardSnapshot { snapshot })`.

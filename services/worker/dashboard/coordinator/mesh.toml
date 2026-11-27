@@ -1,0 +1,21 @@
+[package]
+name = "bind-dashboard-coordinator"
+version = "0.1.0"
+
+[dependencies]
+bind-dashboard-worker = { path = ".." }
+bind-dashboard-first-events = { path = "../first_events" }
+bind-dashboard-archetypes = { path = "../archetypes" }
+bind-dashboard-ranking = { path = "../ranking" }
+bind-dashboard-runs = { path = "../runs" }
+bind-dashboard-planning = { path = "../planning" }
+bind-dashboard-execution = { path = "../execution" }
+bind-dashboard-patches = { path = "../patches" }
+bind-dashboard-publication = { path = "../publication" }
+bind-dashboard-negative-signals = { path = "../negative_signals" }
+bind-app-profile = { path = "../app_profile" }
+bind-dashboard-validation = { path = "../../../../lib/query/dashboard_validation" }
+bind-query = { path = "../../../../lib/query" }
+bind-record = { path = "../../../../lib/record" }
+bind-llm-guard = { path = "../../../../lib/llm/guard" }
+bind-llm-transport = { path = "../../../../lib/llm/transport" }

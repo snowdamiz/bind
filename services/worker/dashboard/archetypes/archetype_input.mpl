@@ -14,7 +14,7 @@ pub type FieldSemantic do
   ErrorMessage
   Other
   Unknown
-end deriving(Eq)
+end deriving(Eq, Json)
 
 pub type FieldKind do
   Integer
@@ -22,13 +22,13 @@ pub type FieldKind do
   Text
   Boolean
   Unsupported
-end deriving(Eq)
+end deriving(Eq, Json)
 
 pub struct FieldStats do
   null_rate :: Option<Float>
   distinct_values :: Option<Int>
   non_null_values :: Option<Int>
-end
+end deriving(Json)
 
 pub struct AuthorizedField do
   id :: String
@@ -38,20 +38,20 @@ pub struct AuthorizedField do
   unit :: Option<String>
   grouping_allowed :: Bool
   stats_7d :: Option<FieldStats>
-end
+end deriving(Json)
 
 pub struct EntityLink do
   entity_id :: String
   field_id :: String
   present_rows_7d :: Option<Int>
-end
+end deriving(Json)
 
 ## Distinct actors observed for this event, measured from their first event.
 pub struct ActorActivity do
   first_actors :: Int
   reached_actors :: Int
   median_seconds_from_first :: Option<Int>
-end
+end deriving(Json)
 
 pub struct AuthorizedEvent do
   id :: String
@@ -62,17 +62,17 @@ pub struct AuthorizedEvent do
   account_link :: Option<EntityLink>
   events_7d :: Option<Int>
   actor_activity :: Option<ActorActivity>
-end
+end deriving(Json)
 
 pub struct ActorHistory do
   days :: Int
   distinct_actors :: Int
-end
+end deriving(Json)
 
 pub struct ReleaseVolume do
   release :: String
   records_14d :: Int
-end
+end deriving(Json)
 
 ## The adapter supplies one authorized project's active IDs, unique within each
 ## registry kind. Role links are the approved bindings across the query's parser
@@ -84,4 +84,4 @@ pub struct ArchetypeInput do
   actor_history :: Option<ActorHistory>
   error_records :: Option<Int>
   release_volume :: List<ReleaseVolume>
-end
+end deriving(Json)
