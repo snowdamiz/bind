@@ -1,7 +1,7 @@
 from ChatToolContract import decode_chat_tool_call
 from ChatToolScope import ChatToolScope
 from Logs import ClickHouseLogReader
-from SearchLogs import live_search_logs_config, search_logs
+from SearchLogs import SearchLogsLease, live_search_logs_config, search_logs
 
 fn execute(pool :: PoolHandle) -> String!String do
   let scope = ChatToolScope {
@@ -23,7 +23,11 @@ fn execute(pool :: PoolHandle) -> String!String do
       Env.get("FIXTURE_ARGUMENTS", "{}")),
     fn error -> error.code end)?
   let result = search_logs(pool, live_search_logs_config(reader), scope, invocation)?
-  Ok("{\"model\":#{result.model_json},\"web\":#{result.web_json}}")
+  let deadline = case result.lease do
+    SearchLogsLease.NoLogContributions -> "null"
+    SearchLogsLease.LogSourceExpiry(ns) -> Json.encode_string("#{ns}")
+  end
+  Ok("{\"model\":#{result.model_json},\"web\":#{result.web_json},\"deadline\":#{deadline}}")
 end
 
 fn main() -> Unit do
