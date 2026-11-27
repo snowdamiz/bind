@@ -1,4 +1,5 @@
 from EventVisibility import EventDeletionJournal
+from HistoricalGrid import HistoricalGrid, expand_history
 from Logs import ClickHouseLogReader, scoped_log_request
 from QueryRelation import (
   QueryParameter,
@@ -221,6 +222,54 @@ FROM (
     return Err("scalar query exceeds its ClickHouse statement budget")
   end
   Ok(ScopedRelation { project_id: relation.project_id, sql: sql, parameters: parameters })
+end
+
+## Reuse scalar measures and filters over the occupied windows of the rule grid.
+pub fn compile_scalar_history(scope :: ScalarScope,
+  query :: ScalarQuery,
+  grid :: HistoricalGrid,
+  measure :: String) -> ScopedRelation!String do
+  let indices = measure_indices(query.measures)?
+  if !Map.has_key(indices, measure) do
+    return Err("Historical scalar measure is unavailable.")
+  end
+  let index = Map.get(indices, measure)
+  let range = ScalarPeriod { condition: "1", aggregate_prefix: "a", result_prefix: "m" }
+  let base = compile_relation(scope.project_id,
+    scope.window,
+    scope.source,
+    scope.journal,
+    scope.fields)?
+  let relation = expand_history(base, grid)
+  let filters = compile_filters(scope.fields, query.filters, "scalar_filter")?
+  let aggregates = aggregate_columns(scope.fields, query.measures, [range])?
+  let results = result_columns(range, query.measures, indices)?
+  let output = List.get(results, index)
+  let sql = """
+SELECT '' AS history_key, history_slot, history_period, m#{index} AS history_value
+FROM (
+  SELECT history_slot, history_period, #{output.sql}
+  FROM (
+    SELECT history_slot, history_period, #{aggregates.sql}
+    FROM (#{relation.sql}) AS scoped
+    WHERE #{filters.sql}
+    GROUP BY history_slot, history_period
+  ) AS measures
+)
+"""
+  let duration_parameters = if List.any(query.measures, measure_needs_duration) do
+    [parameter("scalar_duration_ns", "#{grid.window_ns}")]
+  else
+    []
+  end
+  Ok(%{relation |
+    sql: sql,
+    parameters: relation.parameters
+      ++ duration_parameters
+      ++ filters.parameters
+      ++ aggregates.parameters
+      ++ output.parameters
+  })
 end
 
 pub fn compile_scalar(scope :: ScalarScope, query :: ScalarQuery) -> ScalarStatement!String do

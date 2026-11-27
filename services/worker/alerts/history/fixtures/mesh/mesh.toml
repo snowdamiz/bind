@@ -1,0 +1,7 @@
+[package]
+name = "bind-metric-history-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-alert-evaluator = { path = "../../.." }
+bind-query = { path = "../../../../../../lib/query" }
