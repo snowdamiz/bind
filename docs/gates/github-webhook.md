@@ -20,6 +20,12 @@ Eight concurrent requests with the same delivery ID created one job. A replay af
 
 ## Deployment dependencies
 
-Deployment wires `POST /v1/webhooks/github`, adopts the secret in the request actor, and supplies the signature rejection counter and a local tracked-branch lookup. Apply the delivery migration and initialize the Mesh Jobs schema and producer grants before serving. Use an ingress deadline to cover transport stalls. The gate exercises the local handler and PostgreSQL lock timeout.
+The normal API mounts `POST /v1/webhooks/github` with `BIND_GITHUB_WEBHOOK=1`. Deliver the exact HMAC key bytes in `$CREDENTIALS_DIRECTORY/github_webhook_secret` through systemd. Each handler adopts the key in its request actor and emits a fixed log event for each rejected signature. Startup requires the delivery schema and the Mesh Jobs producer grants on the API database, plus execution access to `public.github_webhook_tracks_branch(bigint,bigint,text)`. Activation also requires an ingress deadline and job consumers that reauthorize current repository grants.
+
+The assembled listener gate ran 47 requests on pinned Mesh and PostgreSQL 17.11. It used the real delivery and Jobs tables with a fixture branch lookup. The gate covered the disabled endpoint, startup refusal, exact credential bytes, HMAC before scope lookup, retry on a lookup failure, and atomic rollback and deduplication. [Assembled listener fixture](../../services/api/tests/verify_github_webhook.py)
+
+```sh
+python3 -B services/api/tests/verify_github_webhook.py
+```
 
 The pinned `Crypto.hmac_sha256_tag` accepts up to 64 KiB. The gate verifies 202 at that size and 413 at 64 KiB plus one byte. Reaching §11's 1 MiB ceiling requires a Mesh HMAC API that accepts larger messages.
