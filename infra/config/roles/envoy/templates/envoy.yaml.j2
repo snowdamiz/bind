@@ -144,6 +144,20 @@ static_resources:
                             prefix: /v1/ws
                           direct_response:
                             status: 403
+                        # GitHub delivery budget includes buffering the signed request body.
+                        - match:
+                            path: /v1/webhooks/github
+                            headers:
+                              - name: ':method'
+                                string_match: { exact: POST }
+                          route:
+                            cluster: bind_api
+                            max_stream_duration:
+                              max_stream_duration: 8s
+                          typed_per_filter_config:
+                            envoy.filters.http.grpc_http1_reverse_bridge:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.grpc_http1_reverse_bridge.v3.FilterConfigPerRoute
+                              disabled: true
                         - match:
                             prefix: /v1/
                           route:
