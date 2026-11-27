@@ -33,7 +33,7 @@ Slack reserves the project channel for the duration of the claim. After an autho
 
 Delivery across the provider boundary is at least once. If the provider accepts a request and the process dies before recording `sent`, a later attempt can send it again. Use the message key as `webhook-id` and as the email provider's idempotency key when supported. Slack incoming webhooks can deliver duplicates.
 
-Integration still needs the evaluator call site, channel lookup and setup, provider delivery and rendering, the post-commit and periodic `notify.drain` jobs, and dead-message admin notices and channel health updates. Job retries wake the drain. PostgreSQL owns the per-message schedule.
+The metric publisher writes immediate notices in the same transaction as the incident and instance state. The scheduled evaluator still needs to call it with resolved channels. Channel setup, provider delivery and rendering, the post-commit and periodic `notify.drain` jobs, and dead-message admin notices and channel health updates remain open. Job retries wake the drain. PostgreSQL owns the per-message schedule. [Metric publication gate](alert-metric-store.md)
 
 ## Run the gate
 
