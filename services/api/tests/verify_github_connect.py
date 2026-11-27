@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the normal GitHub App start and callback with a loopback provider."""
 
+import argparse
 from hashlib import sha256
 from hmac import new as hmac
 from http.client import HTTPConnection
@@ -53,7 +54,10 @@ def setup(db, jobs_driver):
     db.query(f"""
         GRANT SELECT, UPDATE (last_seen_at) ON public.sessions TO bind_api;
         GRANT SELECT ON public.projects, public.memberships, public.organizations TO bind_api;
+        GRANT SELECT ON public.users, public.identities TO bind_api;
         INSERT INTO public.sessions (token_hash, user_id) VALUES {", ".join(values)};
+        INSERT INTO public.identities (provider, subject, user_id, email, email_verified)
+            VALUES ('email', 'fixture-owner', '{OWNER}', 'owner@repo.example', true);
     """)
 
 
@@ -77,6 +81,18 @@ def callback(port, state, expected, *, token=TOKEN, installation=INSTALLATION, *
             return headers, response.read()
     finally:
         connection.close()
+
+
+def reachable_repositories(oauth, github, verified):
+    oauth.reset({PROVIDER["TOKEN_PATH"]: (200, PROVIDER["TOKEN"], {})})
+    github.reset({
+        PROVIDER["page"](PROVIDER["INSTALLATIONS"]): (
+            200, PROVIDER["payload"]("installations", [{"id": INSTALLATION}]), {},
+        ),
+        PROVIDER["page"](PROVIDER["REPOSITORIES"]): (
+            200, PROVIDER["payload"]("repositories", verified), {},
+        ),
+    })
 
 
 def verify(port, db, oauth, github):
@@ -122,19 +138,8 @@ def verify(port, db, oauth, github):
 
     repos = [PROVIDER["repo"](PROVIDER["MAX_ID"]), PROVIDER["repo"](INSTALLATION, "docs", "release", False)]
 
-    def reachable_repositories(verified):
-        oauth.reset({PROVIDER["TOKEN_PATH"]: (200, PROVIDER["TOKEN"], {})})
-        github.reset({
-            PROVIDER["page"](PROVIDER["INSTALLATIONS"]): (
-                200, PROVIDER["payload"]("installations", [{"id": INSTALLATION}]), {},
-            ),
-            PROVIDER["page"](PROVIDER["REPOSITORIES"]): (
-                200, PROVIDER["payload"]("repositories", verified), {},
-            ),
-        })
-
     state = start()
-    reachable_repositories(repos)
+    reachable_repositories(oauth, github, repos)
     db.query("REVOKE SELECT ON public.organizations FROM bind_api; "
              "GRANT SELECT (id) ON public.organizations TO bind_api")
     callback(port, state, 503)
@@ -144,7 +149,7 @@ def verify(port, db, oauth, github):
     db.query("GRANT SELECT ON public.organizations TO bind_api")
 
     state = start()
-    reachable_repositories(repos)
+    reachable_repositories(oauth, github, repos)
     headers, body = callback(port, state, 303)
     assert headers["location"] == f"{ORIGIN}/first/alpha/onboarding/repo?installation_id={INSTALLATION}"
     assert headers["referrer-policy"] == "no-referrer" and body == b""
@@ -178,7 +183,7 @@ def verify(port, db, oauth, github):
 
     singleton = "/v1/projects/3/github/connect"
     state = start(route=singleton)
-    reachable_repositories(repos[:1])
+    reachable_repositories(oauth, github, repos[:1])
     db.query("""
         CREATE FUNCTION public.fixture_reject_singleton_sync() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
@@ -196,7 +201,7 @@ def verify(port, db, oauth, github):
     assert db.query("SELECT count(*) FROM public.audit_log WHERE project_id = 3") == "0"
     db.query("DROP TRIGGER fixture_reject_singleton_sync ON mesh_jobs.jobs")
     state = start(route=singleton)
-    reachable_repositories(repos[:1])
+    reachable_repositories(oauth, github, repos[:1])
     headers, _ = callback(port, state, 303)
     assert headers["location"] == f"{ORIGIN}/first/gamma/onboarding/install"
     callback(port, state, 409)
@@ -213,7 +218,61 @@ def verify(port, db, oauth, github):
     print("PASS singleton links and queues once, with full rollback on a deferred enqueue failure")
 
 
+def verify_browser(work, db, binary, env, oauth, github, engine, project, slug):
+    work = work / engine
+    work.mkdir()
+    subprocess.run([
+        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1",
+        "-keyout", work / "browser.key", "-out", work / "browser.crt",
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+
+    unselected = 9007199254741100 + 2 * project
+    selected = unselected + 1
+    reachable_repositories(oauth, github, [
+        PROVIDER["repo"](unselected, "orders", "main", False),
+        PROVIDER["repo"](selected, "private-sales", "release", True),
+    ])
+    origin = f"https://127.0.0.1:{open_port()}"
+    port = open_port()
+    fixture = dict(
+        work=str(work), origin=origin, http=f"http://127.0.0.1:{port}", token=TOKEN,
+        project=str(project), slug=slug, installation=str(INSTALLATION),
+        code=PROVIDER["CODE"], selected=str(selected), unselected=str(unselected),
+    )
+    web = ROOT / "web"
+    with api_process(binary, {**env, "BIND_APP_ORIGIN": origin}, port):
+        subprocess.run([
+            web / "node_modules/.bin/playwright", "test", "--config", "fixture/github-connection.playwright.config.ts",
+            "--project", engine, "--workers", "1", "--output", work / "browser-results",
+        ], cwd=web, env={
+            **os.environ, "BIND_API_PROXY": "", "VITE_BIND_API_ORIGIN": "",
+            "BIND_GITHUB_CONNECT_BROWSER": json.dumps(fixture),
+        }, check=True, timeout=90)
+
+    assert oauth.requests == [("POST", PROVIDER["TOKEN_PATH"])]
+    assert len(github.requests) == 2 and not oauth.failed and not github.failed
+    links = db.query(f"""
+        SELECT link.repo_id, proof.default_ref
+        FROM public.github_project_repositories AS link
+        JOIN public.github_installation_repositories AS proof
+            USING (installation_id, project_id, actor_id, repo_id)
+        WHERE link.project_id = {project} AND link.repo_id IN ({unselected}, {selected})
+    """)
+    assert links == f"{selected}|refs/heads/release", links
+    jobs = json.loads(db.query(f"""
+        SELECT jsonb_agg(args) FROM mesh_jobs.jobs
+        WHERE namespace = 'bind-github' AND worker = 'repo.sync'
+            AND args->>'repository_id' IN ('{unselected}', '{selected}')
+    """))
+    assert jobs == [dict(project_id=project, repository_id=selected, installation_id=INSTALLATION,
+                         ref="refs/heads/release")]
+    print(f"PASS {engine} native callback and keyboard picker persist one exact selected repository and sync job")
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser", action="store_true", help="also test the production UI in Chromium and WebKit")
+    options = parser.parse_args()
     with (TemporaryDirectory(prefix="bind-api-github-connect-") as scratch,
           PROVIDER["serve"]("oauth") as oauth, PROVIDER["serve"]("api") as github):
         work = Path(scratch)
@@ -238,6 +297,9 @@ def main():
             secret_file.write_text(PROVIDER["CLIENT_SECRET"] + "\n")
             with api_process(binary, env, port):
                 verify(port, db, oauth, github)
+            if options.browser:
+                verify_browser(work, db, binary, env, oauth, github, "chromium", 1, "alpha")
+                verify_browser(work, db, binary, env, oauth, github, "webkit", 3, "gamma")
 
 
 if __name__ == "__main__":

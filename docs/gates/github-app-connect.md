@@ -73,3 +73,18 @@ provider origins in its disposable API build. Live callback delivery from
 GitHub and production sync consumers remain open.
 
 The gate used separate loopback OAuth and REST origins and a third listener to detect redirect or Link traversal. It checked the form, REST headers, reuse of the same user token, membership before repository access, bigint neighbors beyond `2^53`, and the signed bigint maximum. It exercised 1,000 repositories and rejected malformed JSON, ambiguous fields and page links, count changes, duplicate IDs, truncation, byte and page overflow, redirects, and a deadline across individually timely requests. The gate closed its listeners and removed its temporary credential and executable. All OAuth traffic was synthetic.
+
+## Production web bundle
+
+With the web dependencies and Chromium and WebKit installed, append
+`--browser` to the assembled API command. Both browsers loaded the
+production Vite bundle over loopback TLS with a fixture session and the
+normal Mesh API. Only the GitHub installation navigation and provider
+responses were synthetic.
+
+Both browsers started the connection, followed the native callback, and
+selected one of two adjacent repository IDs above `2^53` using the
+keyboard. Reload restored the linked status. PostgreSQL held exactly the
+selected repository link and one matching `repo.sync` job per project,
+with the exact numeric IDs and verified branch ref. Test processes and
+temporary outputs were removed.
