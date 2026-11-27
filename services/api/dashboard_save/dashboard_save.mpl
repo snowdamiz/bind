@@ -16,11 +16,13 @@ pub struct DashboardSaveRequest do
   actor_id :: String
   trigger :: String
   summary :: String
-  changes :: String
   suggested :: Int
 end
 
-fn publish(conn :: borrow PgConn, request :: DashboardSaveRequest, snapshot :: String) -> Int!String do
+## Supply a validated snapshot and trusted changelog from the transaction
+## that authorizes publication.
+pub fn publish_dashboard_save(conn :: borrow PgConn, request :: DashboardSaveRequest,
+  snapshot :: String, changes :: String) -> Int!String do
   let project = "#{request.project_id}"
   let head = case request.expected_head do
     None -> ""
@@ -37,7 +39,7 @@ fn publish(conn :: borrow PgConn, request :: DashboardSaveRequest, snapshot :: S
     SELECT public.dashboard_publish_revision($1::bigint, nullif($2, '')::bigint, $3::jsonb,
       $4, $5, $6, $7, $8::jsonb, $9::integer)::text AS revision
     """, [project, head, snapshot, kind, request.actor_id, request.trigger, request.summary,
-      request.changes, "#{request.suggested}"])
+      changes, "#{request.suggested}"])
   case published do
     Ok([row]) ->
       Option.ok_or(String.to_int(Map.get(row, "revision")), "dashboard_save_invalid_revision")
@@ -47,10 +49,9 @@ fn publish(conn :: borrow PgConn, request :: DashboardSaveRequest, snapshot :: S
   end
 end
 
-## Call after authenticating the actor and authorizing writes to the project.
-## The caller supplies trusted changelog metadata, clock and refresh policy.
-pub fn save_dashboard(pool :: PoolHandle, request :: DashboardSaveRequest,
-  now_ns :: Int, refresh :: DashboardRefreshBudget, deps :: DashboardValidation) -> Int!String do
+## Validate outside the publication transaction so reads hold no write locks.
+pub fn validate_dashboard_save(request :: DashboardSaveRequest,
+  now_ns :: Int, refresh :: DashboardRefreshBudget, deps :: DashboardValidation) -> String!String do
   if String.trim(request.actor_id) == "" || String.trim(request.trigger) == "" || String.trim(request.summary) == ""
     || request.suggested < 0 || request.suggested > 2147483647 do
     return Err("dashboard_save_invalid_changelog")
@@ -59,16 +60,7 @@ pub fn save_dashboard(pool :: PoolHandle, request :: DashboardSaveRequest,
     Some(head) when head < 1 -> return Err("dashboard_save_invalid_head")
     _ -> ()
   end
-  case Json.parse(request.changes) do
-    Ok(changes) ->
-      case Json.array_length(changes) do
-        Ok(_) -> ()
-        Err(_) -> return Err("dashboard_save_invalid_changelog")
-      end
-    Err(_) -> return Err("dashboard_save_invalid_changelog")
-  end
-  let snapshot = validate_dashboard_snapshot(request.snapshot, DashboardValidationScope {
+  validate_dashboard_snapshot(request.snapshot, DashboardValidationScope {
     project_id: request.project_id, now_ns: now_ns, agent: request.author == Agent, refresh: refresh
-  }, deps)?
-  Repo.transaction(pool, fn(conn :: borrow PgConn) -> publish(conn, request, snapshot) end)
+  }, deps)
 end

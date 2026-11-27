@@ -77,6 +77,30 @@ def state(db, project=1):
     """, project)
 
 
+def verify_authority(db):
+    user = "87008fce-8dde-4d42-a0bb-4e81595b53ca"
+    org = db.query("SELECT id FROM public.organizations WHERE slug = 'one'")
+    db.query(f"""
+        INSERT INTO public.users (id) VALUES ('{user}');
+        INSERT INTO public.memberships (org_id, user_id, role) VALUES ('{org}', '{user}', 'member');
+    """)
+    check = f"""
+        SET LOCAL bind.org_id = '{org}';
+        SET LOCAL bind.user_id = '{user}';
+        SET LOCAL bind.project_id = '1';
+        SELECT public.dashboard_user_can_edit(1, '{user}'),
+               public.dashboard_user_can_edit(2, '{user}'),
+               public.dashboard_lock_save_basis(1, registry_epoch, deletion_epoch)
+        FROM public.dashboard_save_basis(1);
+    """
+    assert db.query(check, "bind_api") == "t|f|t"
+    db.query(f"UPDATE public.memberships SET role = 'viewer' WHERE user_id = '{user}'")
+    assert db.query(check, "bind_api") == "f|f|t"
+    assert db.query("""SELECT pg_get_userbyid(proowner) FROM pg_proc
+                       WHERE oid = 'public.dashboard_user_can_edit(bigint,uuid)'::regprocedure""") == "bind_migrator"
+    print("PASS editor and epoch checks under the deployed database roles")
+
+
 def series(item_id="itm_AAAA", field="fld_Price", *, days=7, compare=False):
     timing = {"range": f"{days}d", "interval": "auto"}
     if compare:
@@ -250,6 +274,7 @@ def main():
         with POSTGRES(work) as db:
             print(db.query("SELECT version()", database="postgres"), flush=True)
             seed_registry(db)
+            verify_authority(db)
             verify(binary, work / "snapshot.json", db, anchor, args.clickhouse)
 
 

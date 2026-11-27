@@ -4,6 +4,7 @@ from AuthSession import register_session_auth
 from BrowserHttp import browser_response, browser_error
 from Chat.Route import start_chat_live
 from Dashboard.ReadRoute import register_dashboard_read_routes
+from Dashboard.SaveRoute import register_dashboard_save_route
 from DashboardQuery.Route import register_dashboard_query_route
 from GithubProvider import GithubOAuth
 from Health import serve_health
@@ -216,6 +217,7 @@ fn serve_api(config :: MagicLinkConfig,
     |> register_browser_auth(config, github, public_daily_byte_cap)
     |> register_logs_route(config.pool, config.app_origin, logs)
     |> register_dashboard_read_routes(config.pool, config.app_origin)
+    |> register_dashboard_save_route(config.pool, config.app_origin, dashboard_query)
     |> register_dashboard_query_route(config.pool, config.app_origin, dashboard_query)
     |> register_registry_routes(config.pool, config.app_origin, logs)
   register_install(router, config, port)?

@@ -1,6 +1,6 @@
 from DashboardReferences import DashboardRegistry, array, member, string
 from DashboardRegistrySource import read_dashboard_registry
-from DashboardSave import DashboardSaveActor, DashboardSaveRequest, save_dashboard
+from DashboardSave import DashboardSaveActor, DashboardSaveRequest, publish_dashboard_save, validate_dashboard_save
 from DashboardValidation import (
   DashboardCompiledQuery, DashboardDataHealth, DashboardExecution,
   DashboardQueryLimits, DashboardRefreshBudget, DashboardValidation
@@ -141,7 +141,7 @@ fn main() do
   let request = DashboardSaveRequest {
     project_id: project, expected_head: head, snapshot: require(File.read(Env.get("SAVE_SNAPSHOT", ""))),
     author: author, actor_id: "fixture", trigger: "manual_edit", summary: "Save dashboard",
-    changes: "[{\"op\":\"add_item\",\"item\":\"itm_AAAA\",\"reason\":\"Fixture\"}]", suggested: 0
+    suggested: 0
   }
   let org_id = Env.get("SAVE_ORG", "")
   let deps = DashboardValidation {
@@ -150,7 +150,15 @@ fn main() do
   }
   let budget = DashboardRefreshBudget { interval_ms: 30000, query_ms: Env.get_int("SAVE_BUDGET", 1000) }
   let now = Env.get_int("SAVE_NOW_NS", 0)
-  case save_dashboard(pool, request, now, budget, deps) do
+  let result = case validate_dashboard_save(request, now, budget, deps) do
+    Ok(snapshot) ->
+      Repo.transaction(pool, fn(conn :: borrow PgConn) do
+        let changes = "[{\"op\":\"add_item\",\"item\":\"itm_AAAA\",\"reason\":\"Fixture\"}]"
+        publish_dashboard_save(conn, request, snapshot, changes)
+      end)
+    Err(error) -> Err(error)
+  end
+  case result do
     Ok(revision) -> println("saved #{revision}")
     Err(error) -> println("rejected #{error}")
   end

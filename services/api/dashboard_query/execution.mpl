@@ -68,7 +68,7 @@ fn registry_version(pool :: PoolHandle, org_id :: String, project_id :: Int) -> 
     end)
 end
 
-struct PreparedQuery do
+pub struct PreparedQuery do
   query :: ScopedQuery
   interval_seconds :: Option<Int>
 end
@@ -216,13 +216,13 @@ fn scalar_response(ir :: AggregateIr, rows :: Json, result :: QueryResult) -> St
   }))
 end
 
-pub fn run_dashboard_query(executor :: QueryExecutor,
+pub fn prepare_dashboard_query(
   pool :: PoolHandle,
   org_id :: String,
-  project_id :: Int,
+  journal :: EventDeletionJournal,
   ir :: AggregateIr,
-  now_ms :: Int) -> Result<String, DashboardQueryError> do
-  let version = unavailable(registry_version(pool, org_id, project_id))?
+  now_ms :: Int) -> Result<PreparedQuery, DashboardQueryError> do
+  let project_id = journal.project_id
   let catalog = Result.map_err(read_query_catalog(pool, org_id, project_id, ir.catalog_request),
     catalog_error)?
   let fields = invalid(relation_fields(catalog))?
@@ -232,11 +232,21 @@ pub fn run_dashboard_query(executor :: QueryExecutor,
     let visibility = unavailable(read_event_visibility(pool, org_id, project_id))?
     RelationSource.EventRows(visibility, catalog.event_ids)
   end
-  let deletion = unavailable(read_project_deletions(pool, org_id, project_id))?
-  let prepared = case ir.kind do
-    AggregateKind.Series -> prepare_series(ir, source, deletion.journal, fields, now_ms)?
-    AggregateKind.Scalar -> prepare_scalar(ir, source, deletion.journal, fields, now_ms)?
+  case ir.kind do
+    AggregateKind.Series -> prepare_series(ir, source, journal, fields, now_ms)
+    AggregateKind.Scalar -> prepare_scalar(ir, source, journal, fields, now_ms)
   end
+end
+
+pub fn run_dashboard_query(executor :: QueryExecutor,
+  pool :: PoolHandle,
+  org_id :: String,
+  project_id :: Int,
+  ir :: AggregateIr,
+  now_ms :: Int) -> Result<String, DashboardQueryError> do
+  let version = unavailable(registry_version(pool, org_id, project_id))?
+  let deletion = unavailable(read_project_deletions(pool, org_id, project_id))?
+  let prepared = prepare_dashboard_query(pool, org_id, deletion.journal, ir, now_ms)?
   let scope = QueryScope {
     project_id: project_id,
     registry_snapshot: version,

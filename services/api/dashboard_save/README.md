@@ -1,16 +1,27 @@
 # Dashboard save
 
-`DashboardSave.save_dashboard` accepts a complete candidate snapshot with raw
-ItemSpecs. When composing an edit from a stored revision, extract each ItemSpec
-without its `validation` member. The save function regenerates that member
-from the query results. Each item must appear in one section of one page.
+`POST /v1/projects/:project_id/dashboard` accepts a snapshot and an expected
+revision. Use the revision string from the dashboard GET response, or use
+`null` for the first revision. Send the session cookie, the application's
+`Origin` header, and `X-CSRF-Token` with the JSON request. Each item must appear
+in one section of one page.
 
-Call the function after authorizing the actor to edit the project. Pass the
-expected head, the trusted actor and changelog, a UTC clock in nanoseconds,
-and the refresh policy. The function starts a project-scoped Postgres
-transaction after validation succeeds. The T5.4.1 publication function advances
-the head and writes the snapshot and changelog together. A stale head returns
-`dashboard_save_stale_head`. [Revision storage](../../../docs/gates/dashboard-revisions.md)
+```json
+{"expected_revision":null,"snapshot":{"spec_version":1,"pages":[],"items":[]}}
+```
+
+A successful save returns `200` with `{"revision":"1"}` for the first revision.
+A stale head or a change in the registry or deletion journal during validation
+returns `409`. The route uses the configured dashboard ClickHouse readers for
+scalar and Series queries. Other query kinds return a validation error.
+
+`DashboardSave.validate_dashboard_save` runs before the publication transaction
+and adds the execution evidence to each ItemSpec. The route then rechecks the
+session and project editor role, locks the validated registry and deletion
+epochs, and computes changes from the expected revision. In that transaction,
+`publish_dashboard_save` advances the head and writes the immutable revision
+and changelog together. The GET response returns the editable ItemSpecs.
+[Revision storage](../../../docs/gates/dashboard-revisions.md)
 
 ## Validation dependencies
 
@@ -47,10 +58,17 @@ for empty results, all-zero results, and excess groups.
 MESHC=/path/to/pinned/meshc python3 -B services/api/dashboard_save/tests/verify.py
 ```
 
-The gate runs the compiled Mesh save function and its native ItemSpec validator.
+The gate runs the compiled Mesh save service and its native ItemSpec validator.
 It reads the registry as `bind_api` in disposable PostgreSQL and
 checks the revision tables after each rejection. The same field ID is retired
 in one project and active in the other. Add `--clickhouse` to execute the scoped
 Series SQL against the committed ClickHouse roles and retain its live metrics
 in a revision. The live case passed on PostgreSQL 17.11 and ClickHouse
 26.3.72.6. No Node process is needed for save validation.
+
+Run the HTTP check to verify that changes to a session, membership, registry
+field, or deletion journal during a live query prevent publication.
+
+```sh
+MESHC=/path/to/pinned/meshc python3 -B services/api/dashboard/tests/verify_saves.py
+```
