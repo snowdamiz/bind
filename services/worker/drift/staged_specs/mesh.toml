@@ -1,7 +1,0 @@
-[package]
-name = "bind-drift-staged-specs"
-version = "0.1.0"
-
-[dependencies]
-bind-registry = { path = "../../../../lib/registry" }
-bind-service-paths = { path = "../../../../lib/indexing/service_paths" }
