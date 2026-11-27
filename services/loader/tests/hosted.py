@@ -6,7 +6,6 @@ import runpy
 import subprocess
 import time
 
-from psycopg import sql
 from psycopg.errors import RaiseException
 from psycopg.types.json import Jsonb
 
@@ -21,9 +20,7 @@ def verify_hosted(args, fixture, loader_env, gateway_env, aws, gateway, write, m
     publisher = runpy.run_path(str(root / "lib/registry/tests/verify.py"))
     ingest, fence, launch = gateway["ingest"], gateway["fence"], gateway["launch"]
     eventually = write["eventually"]
-    fixture.execute(sql.SQL("CREATE ROLE bind_worker LOGIN PASSWORD {}").format(sql.Literal(fixture.password)))
-    for name in ("20261126204539_registry", "20261126223000_registry_parser_spec_source",
-                 "20261126223857_registry_snapshot_read"):
+    for name in ("20261126223000_registry_parser_spec_source", "20261126223857_registry_snapshot_read"):
         fixture.execute((write["MIGRATIONS"] / f"{name}.up.sql").read_text())
     for prefix in ("20261126000010", "20261126000014"):
         (ddl,) = args.ddl_root.glob(f"{prefix}*.sql")

@@ -16,7 +16,17 @@ The PostgreSQL migration runner applies [the load policy migration](../../db/mig
 
 Each row in `loader_raw_snapshots` is an immutable published version. The greatest version is the current snapshot. Its `projects` object maps project IDs to `registry_empty` and `logs_retention_days`. The registry and retention publisher must supply the complete version in one insert. The loader pins the version and the relevant projects' retention with the unit and the shard's qualified target. A project with a populated registry requires a parser path before its unit can be pinned.
 
-The project deletion authority supplies an explicit row in `loader_raw_project_states` for each project. It updates `deleted` from false to true when the project is deleted. The loader locks these rows during manifest preparation and first finish. The ledger uses the canonical billing size of each selected surviving record from the verified segment, and excludes records marked deleted at first finish. Person-level deletion, visibility, and physical removal require the deletion journal and its write-target coordination.
+### Delete admission and replay
+
+Apply the loader admission migration after the deletion journal and before running the loader and dispatcher with writes enabled. The loader requires live journal authority for every project in a pinned unit. Missing authority and unresolved actor or field requests hold the unit. A whole-project tombstone takes precedence. Exact requests match the project and the original UInt64 `rec_seq`, including on replay. The project policy publisher still supplies `loader_raw_project_states` and retention for new pins. Physical cleanup must coordinate removal of project metadata with retained segments that still need a pin. [Admission migration](../../db/migrations/postgres/20261127022000_loader_deletion_admission.up.sql)
+
+Preparation locks the shard and then takes `FOR SHARE` on the journal project rows in project order, before locking the legacy state. The dispatcher uses the same order after locking its qualified target. Journal append takes `FOR UPDATE` on the same project row. Append uses PostgreSQL `READ COMMITTED` so it can record a send that commits while append waits for the lock.
+
+The dispatcher checks the journal again when it commits the `reserved` to `dispatched` transition. If deletion commits first, the dispatcher drains the reservation as unsent and probes before making a new repair. If the send permit commits first, the HTTP request may still arrive. The journal records the intersection of the request and the admitted identities in the same transaction as the deletion.
+
+Drain ambiguous attempts through the existing query log or restart barrier. When the dispatcher probes for the next repair, a journal exclusion satisfies the corresponding original position even if cleanup has removed the row. The dispatcher still rejects duplicates and unexpected partition membership. It preserves the manifest, the original payloads, and existing attempt tokens. First finish bills the surviving source records. Replay retains the original ledger and uses the frozen manifest totals for completion.
+
+The cleanup worker can read `loader_deletion_cleanup` with the request's organization and project scope. The view names the target incarnation, ingress generation, unit, attempt, partition, and affected identities. Wait for terminal evidence, drained writes, and settlement of the affected units before the second pass. Actor and field requests need a resolver that can enforce the same match on future raw records and replay. Physical cleanup must remove affected rows, prior install samples, and retained source copies as required by the deletion policy. Restore must use the live journal before it opens writes or reads. The read and cache filters, generation drain, and physical cleanup are separate T10.7 work. [Deletion contract](../../docs/plan/06-ingest-storage.md#retention) · [Restore and replay contract](../../docs/plan/06-ingest-storage.md#restore-and-replay)
 
 ### Hosted fixture
 
@@ -64,6 +74,15 @@ uv run --script services/loader/tests/process.py .build/bin/gateway .build/bin/l
 ```
 
 Pass `--outage` to stop the disposable ClickHouse writer while the gateway and loader stay up. The check samples lag during the outage and after settlement resumes. `tests/verify.py` checks the notification datagrams with a local Unix socket, including a delayed confirmation across lease takeover.
+
+Run the deletion fixture with the compiled loader and dispatcher, a local MinIO binary, PostgreSQL, `aws`, and `zstd`.
+
+```sh
+PG_BINDIR=/path/to/postgresql/bin python3 -B services/loader/tests/deletion.py \
+  .build/bin/loader .build/bin/dispatcher --minio-bin /path/to/minio
+```
+
+The fixture passed on PostgreSQL 17.11 with the pinned Mesh compiler. It checked existing attempt backfill, both lock orders, project and exact deletion before prepare and send, and a lost acknowledgment with a durable cleanup receipt. Replay wrote byte-identical surviving output and preserved the original ledger. Missing and pending authority blocked admission. The fixture uses a loopback writer to control HTTP and query-log outcomes. ClickHouse replica and physical cleanup qualification remain separate.
 
 For the hosted check, build the four executables with the pinned compiler at optimization level 0 after preparing the codec and notification archives.
 

@@ -43,10 +43,7 @@ def configure(fixture):
         INSERT INTO public.ingest_keys (key_id, key_hash, project_id, key_type, slot)
             VALUES ('server01', sha256(convert_to(%s, 'UTF8')), 1, 'server', 1);
     """, (INGEST.SERVER_KEY,))
-    fixture.execute((WRITE["MIGRATIONS"] / "20261126202202_load_finish.up.sql").read_text())
-    fixture.execute((WRITE["MIGRATIONS"] / "20261126214212_install_progress.up.sql").read_text())
-    fixture.execute((WRITE["MIGRATIONS"] / "20261126215254_load_policy.up.sql").read_text())
-    fixture.execute((WRITE["MIGRATIONS"] / "20261126220343_load_install_sample.up.sql").read_text())
+    fixture.install_deletion_admission()
     fixture.execute((WRITE["MIGRATIONS"] / "20261126230809_loader_segment_discovery.up.sql").read_text())
     fixture.execute((WRITE["MIGRATIONS"] / "20261126230810_loader_metrics.up.sql").read_text())
     fixture.execute((WRITE["MIGRATIONS"] / "20261126230811_loader_lease_confirmation.up.sql").read_text())
@@ -54,7 +51,6 @@ def configure(fixture):
     fixture.execute("""
         INSERT INTO public.loader_raw_snapshots VALUES (%s, %s);
     """, (SNAPSHOT, Jsonb({"1": {"registry_empty": True, "logs_retention_days": RETENTION}})))
-    fixture.execute("INSERT INTO public.loader_raw_project_states VALUES (1, false)")
     fixture.execute("INSERT INTO public.loader_write_shards VALUES (0, %s)", (WRITE["TARGET"],))
 
 
@@ -63,8 +59,6 @@ def run(args):
     with ExitStack() as stack:
         fixture = WRITE["WriteFixture"](stack)
         fixture.start(args.ddl_root)
-        if args.api:
-            fixture.execute(sql.SQL("CREATE ROLE bind_api LOGIN PASSWORD {}").format(sql.Literal(fixture.password)))
         configure(fixture)
         store, access, secret, aws = stack.enter_context(FENCE.minio(fixture.scratch, args.minio_bin))
         token = secrets.token_hex(32)

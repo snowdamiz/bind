@@ -1,8 +1,9 @@
 from LoadFinish import finish_unit
+from LoadDeletion import lock_deletion_mask, record_excluded
 from HostedLoad import HostedMatchers, pin_hosted_unit, project_hosted_record
 from InstallSample import publish_install_samples
 from LoadMeta import LoaderLease, pending_segments, renew_lease
-from LoadPlan import SelectedUnit, UnitInputs, UnitPin, WriteTarget, bind_inputs, plan_unit
+from LoadPlan import SelectedUnit, UnitInputs, UnitPin, WriteTarget, bind_inputs, plan_unit, rec_seq
 from LoadPlanStore import (
   ClaimedSnapshot,
   active_unit,
@@ -16,27 +17,6 @@ from LoadSlot import read_pinned_slots, read_unpinned_slots
 from ObjectStore import ObjectStore
 from RawLog import project_raw_log
 from Record import RawRecord
-
-struct RawProjectState do
-  project_id :: Int
-  deleted :: Bool
-end deriving(Row)
-
-fn locked_deleted_projects(conn :: borrow PgConn, pin :: UnitPin) -> Set<Int>!String do
-  let ids = List.map(Map.keys(pin.retention_days), fn id -> String.from(id) end)
-  let param = "{" <> String.join(ids, ",") <> "}"
-  let rows = Pg.query(conn,
-    "SELECT project_id, deleted FROM public.loader_lock_raw_project_states($1::bigint[])",
-    [param])?
-  if List.length(rows) != List.length(ids) do
-    return Err("load unit is missing a project deletion state")
-  end
-  let states = for row in rows do
-    RawProjectState.from_row(row)?
-  end
-  Ok(Set.from_list(List.map(List.filter(states, fn state -> state.deleted end),
-    fn state -> state.project_id end)))
-end
 
 fn unit_target(pin :: UnitPin) -> WriteTarget!String do
   case pin.target_incarnation do
@@ -55,14 +35,17 @@ fn prepare_selected_unit(conn :: borrow PgConn,
   hosted :: Option<(HostedMatchers, String)>) -> Unit!String do
   Pg.transaction(conn,
     fn(tx :: borrow PgConn) do
-      let deleted = locked_deleted_projects(tx, selected.pin)?
+      let deleted = lock_deletion_mask(tx, lease.shard_id, lease.epoch, target.first_ordinal)?
       let projection = case hosted do
-        Some((matchers, authority)) -> Some(pin_hosted_unit(matchers, selected, deleted, authority)?)
+        Some((matchers, authority)) -> Some(pin_hosted_unit(matchers,
+          selected,
+          deleted.projects,
+          authority)?)
         None -> None
       end
       let plan = plan_unit(selected,
-        fn(snapshot, _ordinal, _index, record :: RawRecord) do
-          if Set.contains(deleted, record.project_id) do
+        fn(snapshot, ordinal, index, record :: RawRecord) do
+          if record_excluded(deleted, record.project_id, rec_seq(ordinal, index)?) do
             Ok(DeletedRecord)
           else
             case projection do
@@ -95,13 +78,11 @@ fn finish_marked_unit(conn :: borrow PgConn,
       if !request_loaded_unit(tx, lease)? do
         return Ok(())
       end
-      let deleted = locked_deleted_projects(tx, inputs.pin)?
       let finished = finish_unit(tx,
         lease,
         target,
         inputs,
-        fn(_ordinal, _index, record :: RawRecord) -> Ok(Set.contains(deleted,
-          record.project_id)) end)?
+        fn(_ordinal, _index, _record :: RawRecord) -> Ok(false) end)?
       if raw_only && finished.log_rows > 0 do
         publish_install_samples(tx, inputs)?
       end

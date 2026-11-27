@@ -8,6 +8,7 @@ import secrets
 import sys
 import time
 from types import SimpleNamespace
+from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
@@ -183,15 +184,19 @@ def verify_install_progress(args, fixture, gateway_port, retry_gateway, aws, gat
 
         to_delete = ingest.payload(records=[{"ts": str(time.time_ns()), "severity": 9, "body": "deleted"}])
         ingest.assert_status(ingest.request(gateway_port, to_delete, key=deleted_key), 200)
-        (_, deleted_segment, settled), = eventually("prepared log for pending deletion", lambda:
-                                                    unit_for_batch(to_delete["batch_id"]))
+        (_, _, settled), = eventually("prepared log for pending deletion", lambda: unit_for_batch(to_delete["batch_id"]))
         assert not settled
-        fixture.execute("UPDATE loader_raw_project_states SET deleted = true WHERE project_id IN (2, 3)")
+        org, = fixture.select("SELECT id FROM organizations WHERE slug = 'other'")[0]
+        for project in (2, 3):
+            with fixture.connection("bind_worker") as conn:
+                conn.execute("SELECT set_config('bind.org_id', %s, true), set_config('bind.project_id', %s, true)",
+                             (str(org), str(project)))
+                conn.execute("SELECT deletion_append_request(%s, %s, '{\"kind\":\"project\"}'::jsonb)", (project, uuid4()))
         expect_frame(second, None)
         assert first_record(2, second_cookie) is None
         with fixture.dispatcher(args.dispatcher):
             eventually("settlement after the project was deleted", lambda: unit_for_batch(to_delete["batch_id"])[0][2])
-            assert fixture.writer.sql("SELECT rec_seq FROM logs WHERE project_id = 3") == str(deleted_segment << 24)
+            assert fixture.writer.sql("SELECT count() FROM logs WHERE project_id = 3") == "0"
             assert fixture.select("SELECT record_count FROM usage_ledger WHERE project_id = 3") == []
             assert fixture.select("SELECT project_id FROM project_install_progress") == [(1,)]
             assert first_record(3, second_cookie) is None

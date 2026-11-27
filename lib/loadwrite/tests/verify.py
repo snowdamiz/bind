@@ -86,7 +86,7 @@ class WriteFixture(Fixture):
                 return False
 
         eventually("PostgreSQL SQL startup", pg_ready, timeout=60)
-        for user in ("bind_loader", "bind_load_dispatcher"):
+        for user in ("bind_loader", "bind_load_dispatcher", "bind_api", "bind_worker"):
             self.execute(f"CREATE ROLE {user} LOGIN PASSWORD '{self.password}'")
         for prefix in ("20261126193942", "20261126193943", "20261126200502", "20261126202000"):
             migration, = MIGRATIONS.glob(f"{prefix}*.up.sql")
@@ -125,6 +125,15 @@ class WriteFixture(Fixture):
 
     def open_target(self):
         self.execute("UPDATE loader_write_targets SET frozen=false, qualification='disposable fixture' WHERE incarnation=%s", (TARGET,))
+
+    def install_deletion_admission(self):
+        for name in ("20261126202202_load_finish", "20261126204539_registry",
+                     "20261126214212_install_progress", "20261126215254_load_policy",
+                     "20261126220343_load_install_sample", "20261126233727_event_visibility"):
+            self.execute((MIGRATIONS / f"{name}.up.sql").read_text())
+        self.execute("INSERT INTO loader_raw_project_states VALUES (1, false)")
+        for name in ("20261127020900_deletion_journal", "20261127022000_loader_deletion_admission"):
+            self.execute((MIGRATIONS / f"{name}.up.sql").read_text())
 
     def prepare(self, shard, days=1, ttl=120000):
         epoch, = self.select("SELECT loader_acquire_lease(%s,%s,%s)", (shard, HOLDER, ttl), "bind_loader")[0]
@@ -320,6 +329,7 @@ def main():
     with ExitStack() as stack:
         fixture = WriteFixture(stack)
         fixture.start(args.ddl_root)
+        fixture.install_deletion_admission()
         late_write(fixture, args.dispatcher)
         membership_error(fixture, args.dispatcher)
         operator_restart(fixture, args.dispatcher)

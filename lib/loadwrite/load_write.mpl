@@ -1,3 +1,4 @@
+from LoadDeletion import lock_deletion_mask, record_excluded
 from LoadPlan import (
   WriteTarget,
   LoadTable,
@@ -171,6 +172,7 @@ fn reconcile(conn :: borrow PgConn,
   check_replica(replica, creds)?
   let spans = chunk_spans(conn, request.shard_id, target, first.key.chunk)?
   let seen = observe_chunk(replica, creds, first.key.table_name, spans)?
+  let deleted = lock_deletion_mask(conn, request.shard_id, request.epoch, request.first_ordinal)?
   let expected_days = Set.from_list(List.map(group, fn part -> part.key.partition_day end))
   if List.any(Map.keys(seen), fn day -> !Set.contains(expected_days, day) end) do
     return Err("ClickHouse chunk contains rec_seq identities in an unexpected partition")
@@ -181,7 +183,14 @@ fn reconcile(conn :: borrow PgConn,
     else
       []
     end
-    (part.key, reconcile_part(request.shard_id, target, part, ids)?)
+    # A journal exclusion satisfies this original position even when cleanup
+    # has removed it. Keep observed IDs so unexpected rows and duplicates fail.
+    let present = Set.from_list(ids)
+    let excluded = List.filter(part.rows,
+      fn row -> !Set.contains(present, row.rec_seq)
+        && record_excluded(deleted, row.project_id, row.rec_seq) end)
+    let covered = ids ++ List.map(excluded, fn row -> row.rec_seq end)
+    (part.key, reconcile_part(request.shard_id, target, part, covered)?)
   end
   # Check every partition for duplicates and misplaced identities before
   # reserving a write, even when the first partition has a hole.
@@ -205,7 +214,6 @@ fn reconcile(conn :: borrow PgConn,
         None -> return Err("loader write lost its prepared unit")
       end
       let body = insert_body(key.table_name, pin.retention_days, missing)?
-      check_writer(replica, creds, key.table_name)?
       let ids = encode_json_value(JsonArray(List.map(missing,
         fn row -> JsonString(row.rec_seq) end)))?
       let rows = Pg.query(conn,
@@ -270,6 +278,7 @@ fn dispatch_request(conn :: borrow PgConn,
   case permit do
     None -> Ok(())
     Some(permit) ->
+      check_writer(replica, creds, permit.table_name)?
       Pg.transaction(conn,
         fn(tx :: borrow PgConn) do
           let rows = Pg.query(tx,
