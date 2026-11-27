@@ -25,3 +25,11 @@ PASS stale JWT and token, invalid grants and expiry, redirects, provider status 
 ```
 
 The parent signer gate `native/mesh-rs256/check.sh` also passed on this build. It ran three Rust tests, five linked Mesh tests, and two-way OpenSSL verification.
+
+## Protected HTTP candidate
+
+The upstream actor cleanup releases the HTTP registration when a waiting actor unwinds. The dependent bearer send borrows an actor-owned secret, disables redirects, and rejects repeated `Location` headers before the response map is built. The tarball caller still verifies status `302`, the presence of the header, and the exact target. [Actor cleanup PR](https://github.com/snowdamiz/mesh-lang/pull/52) · [Protected HTTP draft](https://github.com/snowdamiz/mesh-lang/pull/53)
+
+On macOS arm64 with Rust 1.99.0, the upstream base `c5195e7` passed 21 release HTTP runtime tests with the cleanup fix. The dependent candidate passed 26 runtime tests and five compiled HTTP tests. Verified TLS loopback kept the protected exchange out of payload diagnostics while retaining unrelated diagnostics. The Bind loopback extension at `eb0cb2e` also passed with the candidate compiler and runtime. It used minted fixture secrets for both authorized repository reads, both cross-repository denials, and a redirect with zero follow-up requests.
+
+Bind still uses Mesh `61f423a8`. Worker activation requires an updated pin, a protected token exchange and provider transport, and an assembled worker gate.
