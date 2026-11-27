@@ -123,6 +123,8 @@ MESHC=/path/to/pinned/meshc \
 ```
 
 The WebSocket gate also replays a stored answer over the native listener and
-accepts a later ask on the same sequence with turn execution disabled. Browser
-rendering, live turn execution, and delivery of confirmation receipts still
-need integration. [WebSocket gate](../../services/api/chat/README.md#native-proof)
+accepts a later ask on the same sequence with turn execution disabled. The
+assembled browser gate replays a stored action frame and confirms the proposed
+dashboard save. Live model execution is outside these checks.
+[WebSocket gate](../../services/api/chat/README.md#native-proof) ·
+[Browser confirmation gate](chat-confirmation-wire.md#assembled-browser-verification)

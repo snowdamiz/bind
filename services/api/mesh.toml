@@ -28,6 +28,5 @@ bind-chat-result-store = { path = "chat/result_store" }
 bind-chat-actions = { path = "chat/actions" }
 bind-chat-frames = { path = "chat/frames" }
 bind-chat-grounding = { path = "chat/grounding" }
-bind-chat-frames = { path = "chat/frames" }
 bind-llm-transport = { path = "../../lib/llm/transport" }
 bind-redact = { path = "../../lib/redact" }
