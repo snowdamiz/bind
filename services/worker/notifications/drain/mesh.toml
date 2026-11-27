@@ -1,0 +1,7 @@
+[package]
+name = "bind-alert-email-drain"
+version = "0.1.0"
+
+[dependencies]
+bind-magiclink = { path = "../../../../lib/magiclink" }
+bind-notification-outbox = { path = "../outbox" }
