@@ -10,6 +10,7 @@ async function createProject(page: Page, request: APIRequestContext, label: stri
   await expect(page).toHaveURL("/new");
   await page.getByLabel("Project name").fill(projectName);
   await page.getByRole("button", { name: "Create project" }).click();
+  await page.getByRole("link", { name: "Connect later" }).click();
   return account;
 }
 
@@ -33,6 +34,11 @@ test("a new account names its organization and project, installs the SDK, and se
   await expect(page.getByText(`Its address will be /${account.orgSlug}/storefront`)).toBeVisible();
   await page.getByRole("button", { name: "Create project" }).click();
 
+  await expect(page).toHaveURL(`/${account.orgSlug}/storefront/onboarding/repo`);
+  await expect(page.getByRole("button", { name: "Connect GitHub" })).toBeVisible();
+  await page.getByText("Save your ingest keys before opening GitHub").click();
+  const savedKey = await keyFrom(page, "server ingest key", /bsk_[0-9A-Za-z]{8}_[0-9A-Za-z]+/);
+  await page.getByRole("link", { name: "Connect later" }).click();
   await expect(page).toHaveURL(`/${account.orgSlug}/storefront/onboarding/install`);
   await expect(page.getByRole("heading", { name: "Install the SDK", level: 1 })).toBeVisible();
   await expect(page).toHaveTitle("Install the SDK · Storefront · Bind");
@@ -40,6 +46,7 @@ test("a new account names its organization and project, installs the SDK, and se
   await expect(page.getByRole("radio", { name: "Node" })).toBeChecked();
   await expect(page.getByText("Copy your key now")).toBeVisible();
   const serverKey = await keyFrom(page, "environment variable", /bsk_[0-9A-Za-z]{8}_[0-9A-Za-z]+/);
+  expect(serverKey).toBe(savedKey);
   await expect(snippet(page, "node code")).toContainText(`service: "storefront", env: "production"`);
 
   await page.getByRole("radio", { name: "Swift app" }).check();
@@ -143,6 +150,7 @@ test("a taken organization URL name is refused with the API's fix, and a new nam
 
   await orgUrl.fill(account.orgSlug);
   await page.getByRole("button", { name: "Create project" }).click();
+  await page.getByRole("link", { name: "Connect later" }).click();
   await expect(page).toHaveURL(`/${account.orgSlug}/${account.orgSlug}-app/onboarding/install`);
   await expect(switcher(page)).toContainText("Acme");
 });

@@ -14,6 +14,7 @@ const WireOrg = v.object({
   id: v.string(),
   slug: OrgSlug,
   name: v.string(),
+  role: v.optional(v.string()),
   projects: v.array(WireProject),
 });
 
@@ -29,7 +30,7 @@ export const SessionSchema = v.pipe(
     user: { id: user.id, email: user.email, displayName: user.name ?? user.email },
     csrfToken: csrf_token,
     orgs: orgs.map((org) => {
-      const ref = { slug: org.slug, name: org.name };
+      const ref = { slug: org.slug, name: org.name, canManageProjects: org.role === "owner" || org.role === "admin" };
       return { ...ref, id: org.id, projects: org.projects.map((project) => ({ ...project, org: ref })) };
     }),
   })),

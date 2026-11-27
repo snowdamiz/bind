@@ -4,7 +4,7 @@ import { ApiFailure } from "../api/client.ts";
 import { createOnboarding } from "../api/onboarding.ts";
 import type { Session } from "../api/session.ts";
 import type { Refusal } from "../api/auth.ts";
-import { installPath, loginPath } from "../lib/paths.ts";
+import { loginPath, repoOnboardingPath } from "../lib/paths.ts";
 import { slugify, suggestNames } from "../lib/slug.ts";
 import { useDocumentTitle } from "../lib/title.ts";
 import { keepFreshInstall } from "../onboarding/fresh-install.ts";
@@ -93,19 +93,22 @@ function NewProjectForm(props: { session: Session }) {
     const problems = fieldErrors(fields, following);
     if (Object.keys(problems).length > 0) return showErrors(problems);
 
+    const { user, csrfToken } = props.session;
     setForm({ kind: "creating" });
     let result: Awaited<ReturnType<typeof createOnboarding>>;
     try {
-      result = await createOnboarding(onboardingInput(fields), props.session.csrfToken);
+      result = await createOnboarding(onboardingInput(fields), csrfToken);
     } catch (error) {
       const fix = error instanceof ApiFailure ? error.message : "Check your connection and try again.";
       return showErrors({}, { message: "Bind could not create the project.", fix });
     }
     switch (result.kind) {
       case "created":
-        keepFreshInstall(result.project.id, { service: fields.service, env: result.env, keys: result.keys });
+        keepFreshInstall({ projectId: result.project.id, userId: user.id }, {
+          service: fields.service, env: result.env, keys: result.keys,
+        });
         await reload().catch(() => undefined);
-        navigate(installPath({ slug: result.project.slug, org: result.org }));
+        navigate(repoOnboardingPath({ slug: result.project.slug, org: result.org }));
         return;
       case "slug_taken":
         return showErrors({ orgSlug: [result.error.message, result.error.fix].filter(Boolean).join(" ") });

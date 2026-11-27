@@ -16,10 +16,11 @@ import { useSearchParams } from "@solidjs/router";
 import circleCheckIcon from "lucide-static/icons/circle-check.svg?raw";
 import { fetchInstallInfo, watchInstall, type FirstRecord, type LiveStatus, type RecordShape } from "../api/onboarding.ts";
 import type { Project } from "../api/session.ts";
-import { projectPath } from "../lib/paths.ts";
+import { projectPath, repoOnboardingPath } from "../lib/paths.ts";
 import { severityLabel } from "../lib/severity.ts";
 import { useDocumentTitle } from "../lib/title.ts";
 import { LoadFailure } from "../pages/failure.tsx";
+import { SessionContext, signedIn } from "../session/session.tsx";
 import { ProjectContext } from "../shell/project-context.ts";
 import { buttonClass } from "../ui/button.tsx";
 import { CodeBlock } from "../ui/code-block.tsx";
@@ -35,6 +36,8 @@ const DEFAULT_ENV = "production";
 
 export function InstallPage() {
   const project = useContext(ProjectContext);
+  const { state } = useContext(SessionContext);
+  const userId = () => signedIn(state())?.user.id;
   const [search, setSearch] = useSearchParams();
   const stack = createMemo(() => findStack(search.stack));
   useDocumentTitle(() => `Install the SDK · ${project().name}`);
@@ -42,13 +45,13 @@ export function InstallPage() {
   const [live, setLive] = createSignal<FirstRecord | null>(null);
   const [status, setStatus] = createSignal<LiveStatus>("connecting");
   createEffect(
-    () => project().id,
-    (id) => {
+    () => [project().id, userId()] as const,
+    ([projectId, userId]) => {
       setLive(null);
-      const stop = watchInstall(id, { onStatus: setStatus, onFirstRecord: setLive });
+      const stop = watchInstall(projectId, { onStatus: setStatus, onFirstRecord: setLive });
       return () => {
         stop();
-        forgetFreshInstall(id);
+        if (userId) forgetFreshInstall({ projectId, userId });
       };
     },
   );
@@ -61,11 +64,15 @@ export function InstallPage() {
         </p>
         <h1 id="install-title">Install the SDK</h1>
         <p class={styles.lead}>Pick your stack, add the snippet, and run your app. A run on your laptop counts.</p>
+        <Show when={project().org.canManageProjects}>
+          <p><a href={repoOnboardingPath(project())}>Connect GitHub</a></p>
+        </Show>
       </header>
       <Errored fallback={(error, reset) => <LoadFailure error={error()} onRetry={reset} />}>
         <Loading fallback={<Spinner label="Loading the install steps" />}>
           <InstallBody
             project={project()}
+            userId={userId()}
             stackId={stack().id}
             onPick={(id) => setSearch({ stack: id }, { replace: true })}
             live={live()}
@@ -79,13 +86,14 @@ export function InstallPage() {
 
 function InstallBody(props: {
   project: Project;
+  userId: string | undefined;
   stackId: StackId;
   onPick: (id: StackId) => void;
   live: FirstRecord | null;
   status: LiveStatus;
 }) {
   const info = createMemo(() => fetchInstallInfo(props.project.id));
-  const fresh = createMemo(() => freshInstall(props.project.id));
+  const fresh = createMemo(() => props.userId ? freshInstall({ projectId: props.project.id, userId: props.userId }) : undefined);
   const record = () => props.live ?? info().firstRecord;
   const steps = createMemo(() => {
     const f = fresh();

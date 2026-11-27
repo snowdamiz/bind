@@ -26,7 +26,7 @@ describe("SessionSchema", () => {
       id: "prj_1",
       slug: "storefront",
       name: "Storefront",
-      org: { slug: "acme", name: "Acme" },
+      org: { slug: "acme", name: "Acme", canManageProjects: true },
     });
     expect(findProject(session, "acme", "payments")).toBeUndefined();
   });
