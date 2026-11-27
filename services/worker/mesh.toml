@@ -5,3 +5,4 @@ version = "0.1.0"
 [dependencies]
 bind-health = { path = "../../lib/health" }
 bind-app-profile = { path = "dashboard/app_profile" }
+bind-dashboard-worker = { path = "dashboard" }

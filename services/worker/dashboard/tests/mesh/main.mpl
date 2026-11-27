@@ -11,7 +11,6 @@ from FieldStats import (
   refresh_field_stats,
   refresh_scoped_field_stats
 )
-from FieldStatsJobs import field_stats_queue, field_stats_worker_name, handle_daily_field_stats, schedule_daily_field_stats
 from Logs import ClickHouseLogReader
 
 fn reader() -> ClickHouseLogReader do
@@ -29,7 +28,10 @@ fn stats_worker() -> FieldStatsWorker do
   case Env.get("STATS_AUTHORITY", "") do
     "real" -> field_stats_worker(reader())
     "missing" -> FieldStatsWorker { clickhouse: reader(), deletions: None }
-    _ -> FieldStatsWorker { clickhouse: reader(), deletions: Some(FieldStatsDeletionAuthority.SyntheticJournal(source)) }
+    _ -> FieldStatsWorker {
+      clickhouse: reader(),
+      deletions: Some(FieldStatsDeletionAuthority.SyntheticJournal(source))
+    }
   end
 end
 
@@ -45,34 +47,22 @@ fn show_outcomes(outcomes :: List<FieldStatsEventOutcome>) -> Unit do
   ()
 end
 
-fn handle(context :: String) -> String do
-  handle_daily_field_stats(context, "field_stats_fixture", Env.get("STATS_QUEUE_PG", ""),
-    Env.get("STATS_PG", ""), fn _ -> Ok(reader()) end)
-end
-
 fn jobs(pool :: PoolHandle, project :: FieldStatsProject, command :: String) -> Unit!String do
   case command do
     "migrate" ->
       let _ = Jobs.migrate(pool)?
       Ok(())
-    "schedule" ->
-      println(schedule_daily_field_stats(pool, "field_stats_fixture", project)?)
-      Ok(())
     _ ->
-      Process.install_shutdown_signals()
-      let workers = Json.parse("""[{"worker":"#{field_stats_worker_name()}","version":1}]""")?
-      let runner = Jobs.start(pool, json {
-        namespace: "field_stats_fixture",
-        queues: Map.from_list([(field_stats_queue(), 1)]),
-        workers: workers,
-        execution: "fresh_process",
-        cron_interval_ms: 100
-      }, handle)?
-      while !Process.shutdown_requested() do
-        Timer.sleep(20)
-      end
-      let _ = Jobs.stop(runner, 1000)?
-      let _ = Jobs.join(runner)?
+      let _ = Jobs.enqueue(pool,
+        "bind-dashboard-field-stats",
+        json {
+          worker: "dashboard.field_stats",
+          version: 1,
+          queue: "dashboard_field_stats",
+          args: json { project_id: project.project_id, org_id: project.org_id },
+          request_key: Env.get("STATS_REQUEST_KEY", ""),
+          max_attempts: 1
+        })?
       Ok(())
   end
 end
@@ -103,7 +93,7 @@ fn run() -> Unit!String do
     project_id: Option.ok_or(String.to_int(Env.get("STATS_PROJECT", "1")), "invalid project")?
   }
   let result = case command do
-    "migrate" | "schedule" | "serve" ->
+    "migrate" | "enqueue" ->
       let pool = Pool.open(Env.get("STATS_QUEUE_PG", ""), 1, 4, 5000)?
       let result = jobs(pool, project, command)
       Pool.close(pool)
