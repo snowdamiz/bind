@@ -79,8 +79,8 @@ same bucket. PostgreSQL cannot fence a request that outlives its transaction.
 
 Run `python3 -B db/tests/migrations/event_visibility/verify.py` from the
 repository root with Docker, the pinned `postgres:18.7` image, and `psql`.
-The gate passed on PostgreSQL 18.7 ARM64. It runs the full migration chain,
-checks down and reapply, and verifies concurrent open and publish retries,
-rollback, role and tenant isolation, exact UInt64 membership, and stale
-refresh rejection under both lock orders. It exercises the visibility
-predicates with fixture event rows in PostgreSQL.
+The gate passed on PostgreSQL 18.7 ARM64. It applies migrations through event
+visibility and checks the paired down migration and reapply. It verifies
+concurrent open and publish retries, rollback, role and tenant isolation,
+exact UInt64 membership, and stale refresh rejection under both lock orders.
+It exercises the visibility predicates with fixture event rows in PostgreSQL.

@@ -101,7 +101,7 @@ def cas_sql(revision, event_id, env="new", minute=NEXT, project=1):
         {project}, {event_id}, {sql_text(env)}, {sql_text(minute)}, {revision})"""
 
 
-def bootstrap(db):
+def bootstrap(db, through=None):
     for role in ("bind_migrator", "bind_api", "bind_gateway", "bind_loader",
                  "bind_load_dispatcher", "bind_worker", "bind_worker_sandbox"):
         db.query(f"CREATE ROLE {role} LOGIN NOBYPASSRLS", database="postgres")
@@ -109,6 +109,8 @@ def bootstrap(db):
     os.environ["PATH"] = os.pathsep.join((str(db.bin), os.environ["PATH"]))
     runner = runpy.run_path(str(ROOT / "scripts/migrate"))
     pairs = runner["postgres_pairs"]()
+    if through is not None:
+        pairs = [pair for pair in pairs if pair[0].filename <= f"{through}.up.sql"]
     for _ in range(2):
         runner["migrate_postgres"](db.url("bind_migrator", "bind_test"), pairs)
 
@@ -335,6 +337,6 @@ if __name__ == "__main__":
         version = postgres.query("SHOW server_version_num", database="postgres")
         assert version == "180007", version
         print(postgres.query("SELECT version()", database="postgres"), flush=True)
-        runner, pairs = bootstrap(postgres)
+        runner, pairs = bootstrap(postgres, through=MIGRATION)
         verify(postgres)
         verify_down(postgres, runner, pairs)
