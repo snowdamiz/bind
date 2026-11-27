@@ -123,10 +123,12 @@ def provider():
             service.join()
 
 
-def add_ask(sql, question):
+def add_ask(sql, question, upgraded=False):
     request = str(uuid4())
     assert "$question$" not in question
+    writer = "SET LOCAL bind.chat_frame_writer = 'v1';" if upgraded else ""
     sql("-c", f"""
+      {writer}
       WITH advanced AS (
         UPDATE chat_threads SET message_count = message_count + 1,
           content_bytes = content_bytes + octet_length($question${question}$question$)
@@ -179,7 +181,7 @@ def verify(work, executable, server, sql, url, ch, cutoff):
             FIXTURE_PASSWORD=QUERY["PASSWORD"], FIXTURE_SESSION=SESSION_TOKEN)
 
         def run(script, *, ask=None, question="What happened in my project?", selects=0, **overrides):
-            identifier = ask or add_ask(sql, question)
+            identifier = ask or add_ask(sql, question, upgraded="FIXTURE_FRAME_ATTEMPT" in overrides)
             server.script = script
             server.requests.clear()
             server.errors.clear()
@@ -331,6 +333,172 @@ def verify(work, executable, server, sql, url, ch, cutoff):
         metered, _ = run([])
         assert metered["status"]["outcome"] == "chat_metering_denied", metered
         print("PASS live provider deadline and zero provider calls on scope, consent and metering denials", flush=True)
+
+        verify_projection(run, sql, query, ir, cutoff)
+
+
+def verify_projection(run, sql, query, ir, cutoff):
+    for name in ("field_stats", "chat_schema_stats", "chat_frames"):
+        migration, = (ROOT / "db/migrations/postgres").glob(f"*_{name}.up.sql")
+        sql("-1", "-f", migration)
+    sql("-c", "UPDATE llm_controls SET default_project_daily_nusd = 10000 WHERE lane='chat'")
+    sql("-c", f"""
+        SET LOCAL bind.org_id = '{ORG}';
+        SET LOCAL bind.project_id = '{PROJECT}';
+        SET LOCAL bind.user_id = '{USER}';
+        INSERT INTO field_stats_heads (project_id, event_type_id, cutoff_ns, source_revision, deletion_epoch,
+                                       event_count, last_seen_ms)
+        SELECT project_id, '{QUERY["EVENT"]}', {cutoff}, public.field_stats_revision(project_id), epoch,
+               17, {cutoff // 1_000_000}
+        FROM deletion_project_epochs WHERE project_id={PROJECT}
+    """)
+
+    def project(script, **kwargs):
+        script = [[call | {"id": f"fixture_tool_{index}"} for index, call in enumerate(reply)]
+                  if isinstance(reply, list) else reply for reply in script]
+        return run(script, FIXTURE_FRAME_ATTEMPT=str(uuid4()), **kwargs)
+
+    def terminal_failure(result):
+        assert len(result["frames"]) == 1, result
+        frame, = result["frames"]
+        assert frame["kind"] == "done" and frame["outcome"] == "failed", result
+        assert result["receipt"]["expires_ns"] == "0", result
+
+    metric = json.loads((ROOT / "lib/query/schema/fixtures/valid/item-metric-tile-scalar.json").read_text())
+    metric.pop("id")
+    metric["title"] = "Private preview fixture title"
+    metric["config"].pop("compare")
+    older_start = cutoff - 7_200_000_000_000
+    metric["query"] = ir | {"time": ir["time"] | {"from_ns": str(older_start)}}
+    preview = tool("preview_item", {"item": metric})
+    update = tool("update_item", {"item_id": "itm_Note", "patch": {"title": "Private staged fixture title"}})
+    further = str(time.time_ns() + 3_600_000_000_000)
+    earlier = str(time.time_ns() + 1_800_000_000_000)
+    projected_ids = {}
+
+    def cite_scoped_result(request):
+        data = [json.loads(message["content"])["data"] for message in messages(request, "tool")]
+        executed, card, action = data
+        assert executed["rows"] and len(executed["rows"][0]) == 1, data
+        assert card["code"] == "preview_valid" and action == {"status": "pending_confirmation"}, data
+        projected_ids.update(query=executed["result_id"], preview=card["result_id"], cell=executed["rows"][0][0])
+        return "Scoped sales were {{%s.sales[0]}}. A change is ready." % executed["result_id"]
+
+    result, request = project([[query, preview, update], cite_scoped_result], selects=2, FIXTURE_SOURCE_NS=further,
+                              FIXTURE_EARLY_SOURCE_NS=earlier, FIXTURE_SOURCE_SPLIT_NS=str(older_start + 1))
+    receipt = result["receipt"]
+    assert receipt["checked"] == 2 and receipt["stripped"] and receipt["expires_ns"] == earlier, result
+    action = sql("-c", f"SELECT id FROM chat_pending_actions WHERE turn_id='{request}'")
+    item = sql("-c", f"SELECT preview_id FROM chat_result_calls WHERE turn_id='{request}' AND call_index=1")
+    frames = result["frames"]
+    assert [frame["kind"] for frame in frames] == ["result", "item", "action", "text", "text", "done"], result
+    assert (frames[0]["result_id"], frames[1]["result_id"], frames[1]["item_id"], frames[2]["action_id"]) == (
+        projected_ids["query"], projected_ids["preview"], item, action), (frames, projected_ids, item, action)
+    assert frames[3]["text"] == f"Scoped sales were {projected_ids['cell']}. " and frames[4]["text"] == "A change is ready.", frames
+    assert frames[5]["outcome"] == "complete", frames
+    assert [frame["seq"] for frame in frames] == list(range(receipt["first"], receipt["last"] + 1)), result
+    assert sql("-c", f"SELECT expires_ns FROM chat_frame_turns WHERE request_id='{request}'") == earlier
+    encoded = json.dumps(frames)
+    for private in ("compiled_sql", "columns", "bindings", "Private preview fixture title",
+                    "Private staged fixture title", "Measure scoped sales", "turn-fixture-credential"):
+        assert private not in encoded, encoded
+    action_only, action_ask = project([[update], "A change is ready."])
+    action_expiry = sql("-c", f"""
+        SELECT (extract(epoch FROM expires_at) * 1000000000)::bigint
+        FROM chat_pending_actions WHERE turn_id='{action_ask}'
+    """)
+    assert action_only["receipt"]["expires_ns"] == action_expiry, action_only
+    assert [f["kind"] for f in action_only["frames"]] == ["action", "text", "done"], action_only
+    print("PASS guarded query, query-backed preview and staged action projected through durable frame replay", flush=True)
+
+    unknown, unknown_ask = project([[query], "Scoped sales were recorded."], selects=1)
+    terminal_failure(unknown)
+    assert unknown["receipt"]["checked"] == 1, unknown
+    assert sql("-c", f"""
+        SELECT p.expires_ns - p.published_ns FROM chat_result_payloads p JOIN chat_result_calls c
+        USING (project_id, user_id, thread_id, result_number) WHERE c.turn_id='{unknown_ask}'
+    """) == "86400000000000"
+
+    def read_stats(request):
+        data = json.loads(messages(request, "tool")[1]["content"])["data"]
+        assert data["events"][0]["volume_7d"] == 17, data
+        return "The schema informed this answer."
+
+    schema, _ = project([[query, tool("get_schema", {"event_id": QUERY["EVENT"]})], read_stats],
+                        selects=1, FIXTURE_SOURCE_NS=further)
+    terminal_failure(schema)
+    assert schema["receipt"]["checked"] == 1, schema
+
+    def expire_payload(_):
+        sql("-c", f"""
+            UPDATE chat_result_payloads
+            SET published_ns = (extract(epoch FROM clock_timestamp()) * 1000000000)::bigint - 2000000000,
+                expires_ns = (extract(epoch FROM clock_timestamp()) * 1000000000)::bigint - 1000000000
+            WHERE project_id={PROJECT} AND result_number=(
+                SELECT max(result_number) FROM chat_result_calls WHERE project_id={PROJECT}
+            )
+        """)
+        return "Results were recorded."
+
+    expired, expired_ask = project([[query], expire_payload], selects=1, FIXTURE_SOURCE_NS=further)
+    terminal_failure(expired)
+    assert sql("-c", f"SELECT query_json IS NOT NULL FROM chat_result_calls WHERE turn_id='{expired_ask}'") == "t"
+
+    raw = query["function"]["arguments"]
+    past = str(time.time_ns() - 1_000_000_000)
+    expired_source, expired_source_ask = project([[query], "Scoped sales were recorded."], selects=1,
+                                                  FIXTURE_PRELOAD_QUERY=raw, FIXTURE_SOURCE_NS=past)
+    terminal_failure(expired_source)
+    assert sql("-c", f"""
+        SELECT p.expires_ns > (extract(epoch FROM now()) * 1000000000)::bigint
+        FROM chat_result_payloads p JOIN chat_result_calls c USING (project_id, user_id, thread_id, result_number)
+        WHERE c.turn_id='{expired_source_ask}'
+    """) == "t"
+    rechecked, rechecked_ask = project([[query], "Scoped sales were recorded."], selects=1,
+                                       FIXTURE_PRELOAD_QUERY=raw, FIXTURE_SOURCE_NS=further)
+    assert rechecked["receipt"]["expires_ns"] == further, rechecked
+    assert rechecked["frames"][0]["kind"] == "result" and rechecked["frames"][-1]["outcome"] == "complete", rechecked
+    assert sql("-c", f"SELECT count(*) FROM chat_result_calls WHERE turn_id='{rechecked_ask}'") == "1"
+    retained, _ = project([[query], "Scoped sales were recorded."], selects=1,
+                           FIXTURE_PRELOAD_QUERY=raw, FIXTURE_PRELOAD_EXPIRY_NS=earlier)
+    assert retained["receipt"]["expires_ns"] == earlier and retained["frames"][0]["kind"] == "result", retained
+    print("PASS unknown and expired source facts remain distinct from live payload TTL; replay respects checked coverage", flush=True)
+
+    stable, _ = project(["I can check that."])
+    assert [f["kind"] for f in stable["frames"]] == ["text", "done"] and stable["receipt"]["expires_ns"] == "0", stable
+    sized, _ = project(["Ready.\n" * 129])
+    terminal_failure(sized)
+    assert sized["receipt"]["checked"] == 129, sized
+    sample = tool("run_query", {"purpose": "Measure rendered bytes",
+                                "sql": "SELECT body FROM logs WHERE service = 'turn_canary'"})
+
+    def expanded_prose(request):
+        data = json.loads(messages(request, "tool")[0]["content"])["data"]
+        cell = data["rows"][0][0]
+        reference = "{{%s.body[0]}}" % data["result_id"]
+        repeats = 16_384 // len(cell.encode()) + 1
+        return ("Sample " + " ".join([reference] * 8) + ".\n") * (repeats // 8 + 1)
+
+    oversized, _ = project([[sample], expanded_prose], selects=1, FIXTURE_SOURCE_NS=further)
+    terminal_failure(oversized)
+    assert 1 < oversized["receipt"]["checked"] < 128 and oversized["receipt"]["checked_bytes"] > 16_384, oversized
+    credential = "sk-proj-abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"
+    leaked, _ = project(["The value is " + credential + "."])
+    terminal_failure(leaked)
+    assert leaked["receipt"]["checked"] == 1 and credential not in json.dumps(leaked), leaked
+    failed, _ = project([[query], "Sales were 61.", "Sales were 62.", "Sales were 64."],
+                        selects=1, FIXTURE_SOURCE_NS=further)
+    assert [f["kind"] for f in failed["frames"]] == ["result", "text", "done"], failed
+    assert failed["frames"][-1]["outcome"] == "failed", failed
+    print("PASS stable prose, sentence and UTF-8 byte ceilings, credential rejection and failed turn outcome", flush=True)
+
+    QUERY["append_deletion"](sql, 800, "record_ids", [3])
+    after, _ = run([], ask=request, FIXTURE_REPLAY_AFTER=str(receipt["first"] - 1))
+    replayed = after[:len(frames)]
+    assert [frame["seq"] for frame in replayed] == [frame["seq"] for frame in frames], replayed
+    assert all(frame["kind"] == "status" and frame["status"] == "expired" for frame in replayed[:-1]), replayed
+    assert replayed[-1] == frames[-1], replayed
+    print("PASS a new deletion epoch masks projected query, preview, action and text at their original cursors", flush=True)
 
 
 def main():

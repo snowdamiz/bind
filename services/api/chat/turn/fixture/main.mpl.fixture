@@ -1,7 +1,12 @@
-from Chat.Dispatch import ChatDispatchArtifact, ChatDispatchConfig
+from Chat.Dispatch import ChatDispatchArtifact, ChatDispatchConfig, dispatch_chat_tool, start_chat_turn_budget
 from Chat.Turn import ChatTurnConfig, ChatTurnOptions, ChatTurnOutput, ChatTurnRoute, run_chat_turn
 from Chat.TurnActions import stage_turn_actions
+from Chat.TurnProjection import project_chat_turn_answer
 from ChatActions import StagedAction
+from ChatFrames import (
+  ChatFrameAsk, ChatFrameClaim, ChatFramePublication, ChatFrameScope,
+  claim_chat_frame_turn, commit_chat_frame_answer, replay_chat_frame_page
+)
 from ChatResultStore import open_result_turn
 from ChatReadBudget import ChatReadBudget
 from ChatToolScope import ChatToolScope
@@ -11,9 +16,10 @@ from Guard import GuardPolicy, model_host
 from LlmClient import LlmRoute
 from Logs import ClickHouseLogReader
 from QueryExecution import start_query_executor
-from ResultAuthority import ResultBasis, ResultThread, ResultTurn
+from ResultAuthority import ResultBasis, ResultThread, ResultTurn, lock_member
 from SaveItem import SaveItemDraft
 from SearchLogs import SearchLogsConfig
+from Session import authenticate_session
 
 fn render(output :: ChatTurnOutput, staged :: List<StagedAction>) -> String do
   let sentences = List.map(output.sentences, fn sentence -> Json.encode(json {
@@ -40,13 +46,88 @@ fn render(output :: ChatTurnOutput, staged :: List<StagedAction>) -> String do
     <> "],\"artifacts\":[" <> String.join(artifacts, ",") <> "],\"actions\":[" <> String.join(offers, ",") <> "]}"
 end
 
+fn frame_scope(conn :: borrow PgConn, thread :: ResultThread, token :: String) -> ChatFrameScope!String do
+  let session = Option.ok_or(authenticate_session(conn, token)?, "fixture session")?
+  if session.user_id != thread.user_id do return Err("fixture session") end
+  lock_member(conn, thread)?
+  Ok(ChatFrameScope { project_id: thread.project_id, user_id: session.user_id })
+end
+
+fn fixture_expiry(_scope :: ChatToolScope, from_ns :: Int) -> Option<Int>!String do
+  let key = if from_ns < Env.get_int("FIXTURE_SOURCE_SPLIT_NS", 0) do
+    "FIXTURE_EARLY_SOURCE_NS"
+  else
+    "FIXTURE_SOURCE_NS"
+  end
+  Ok(String.to_int(Env.get(key, "")))
+end
+
+fn preload_query(config :: ChatDispatchConfig, turn :: ResultTurn, raw :: String) -> Unit!String do
+  let preload = %{config | source_expiry: fn(_scope :: ChatToolScope, _from :: Int) ->
+    Ok(String.to_int(Env.get("FIXTURE_PRELOAD_EXPIRY_NS", ""))) end}
+  let result = dispatch_chat_tool(preload, turn, start_chat_turn_budget(false), "run_query", raw)
+  case result.artifact do
+    DispatchedQuery(_) -> Ok(())
+    _ -> Err("fixture preload")
+  end
+end
+
+fn project_fixture(pool :: PoolHandle, thread :: ResultThread, turn :: ResultTurn,
+  token :: String, attempt :: String, output :: ChatTurnOutput, staged :: List<StagedAction>) -> String!String do
+  let projected = Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    let scope = frame_scope(conn, thread, token)?
+    let answer = project_chat_turn_answer(conn, turn, output, staged)?
+    let ask = ChatFrameAsk { scope: scope, thread_id: thread.thread_id, request_id: turn.scope.turn_id }
+    let publication = commit_chat_frame_answer(conn, ask, attempt, turn.basis.deletion_epoch, answer)?
+    case publication do
+      FrameCommitted(receipt) -> Ok((receipt.first_seq, receipt.last_seq,
+        Option.unwrap_or(answer.source_expires_ns, 0),
+        List.all(answer.sentences, fn sentence -> sentence.sources == [] end)))
+      _ -> Err("fixture publication")
+    end
+  end)?
+  let (first, last, expiry, stripped) = projected
+  let frames = Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    let scope = frame_scope(conn, thread, token)?
+    let page = replay_chat_frame_page(conn, scope, thread.thread_id, first - 1, 9)?
+    Ok(page.frames)
+  end)?
+  let receipt = Json.encode(json { first: first, last: last, expires_ns: "#{expiry}",
+    checked: List.length(output.sentences), stripped: stripped,
+    checked_bytes: List.reduce(output.sentences, 0,
+      fn(bytes, sentence) -> bytes + Bytes.length(Bytes.from_utf8(sentence.text)) end) })
+  Ok("{\"receipt\":" <> receipt <> ",\"frames\":[" <> String.join(frames, ",") <> "]}")
+end
+
 fn execute(pool :: PoolHandle, meter :: PoolHandle) -> String!String do
   let thread = ResultThread {
     project_id: Option.ok_or(String.to_int(Env.get("FIXTURE_PROJECT", "")), "fixture project")?,
     org_id: Env.get("FIXTURE_ORG", ""), user_id: Env.get("FIXTURE_USER", ""),
     thread_id: Env.get("FIXTURE_THREAD", "")
   }
-  let turn = open_result_turn(pool, thread, Env.get("FIXTURE_REQUEST", ""))?
+  let token = Env.get("FIXTURE_SESSION", "")
+  let cursor = Env.get_int("FIXTURE_REPLAY_AFTER", -1)
+  if cursor >= 0 do
+    return Repo.transaction(pool, fn(conn :: borrow PgConn) do
+      let scope = frame_scope(conn, thread, token)?
+      let page = replay_chat_frame_page(conn, scope, thread.thread_id, cursor, 9)?
+      Ok("[" <> String.join(page.frames, ",") <> "]")
+    end)
+  end
+  let request = Env.get("FIXTURE_REQUEST", "")
+  let turn = open_result_turn(pool, thread, request)?
+  let attempt = Env.get("FIXTURE_FRAME_ATTEMPT", "")
+  if attempt != "" do
+    let claim = Repo.transaction(pool, fn(conn :: borrow PgConn) do
+      let scope = frame_scope(conn, thread, token)?
+      claim_chat_frame_turn(conn, ChatFrameAsk { scope: scope, thread_id: thread.thread_id,
+        request_id: request }, attempt)
+    end)?
+    case claim do
+      FrameClaimed(epoch) when epoch == turn.basis.deletion_epoch -> ()
+      _ -> return Err("fixture claim")
+    end
+  end
   let authority = if Env.get("FIXTURE_FORGE", "") == "1" do
     %{turn | basis: %{turn.basis | deletion_epoch: turn.basis.deletion_epoch + 1}}
   else
@@ -58,7 +139,9 @@ fn execute(pool :: PoolHandle, meter :: PoolHandle) -> String!String do
   let dispatch = ChatDispatchConfig { pool: pool, chat_executor: Some(executor), dashboard_executor: None,
     search_logs: Some(SearchLogsConfig { reader: reader, retention_sql: "SELECT '30' AS days WHERE $1::bigint > 0" }),
     alert_preview: None, expected_dashboard_head: Some(1),
-    source_expiry: fn(_scope :: ChatToolScope, _from_ns :: Int) -> Ok(None) end }
+    source_expiry: fixture_expiry }
+  let preload = Env.get("FIXTURE_PRELOAD_QUERY", "")
+  if preload != "" do preload_query(dispatch, turn, preload)? end
   let guard = GuardPolicy { model_processing: Env.get("FIXTURE_CONSENT", "1") == "1",
     target_host: model_host(), context: Investigate(0), time_budget_ms: 1_000, extra_vendor_prefixes: [] }
   let fast = LlmRoute { tier: Fast, model: "deepseek/deepseek-v4.1-flash-1017", endpoints: ["fixture/us"] }
@@ -70,11 +153,13 @@ fn execute(pool :: PoolHandle, meter :: PoolHandle) -> String!String do
     fn ms -> Monotonic.now_nanos() + ms * 1_000_000 end)
   let options = ChatTurnOptions { try_harder: Env.get("FIXTURE_STRONG", "") == "1", deadline_ns: deadline }
   let output = run_chat_turn(config, authority, options)?
-  let token = Env.get("FIXTURE_SESSION", "")
   let staged = stage_turn_actions(pool, token, authority, output.artifacts)?
   let replay = stage_turn_actions(pool, token, authority, output.artifacts)?
   if List.map(staged, fn row -> row.action_id end) != List.map(replay, fn row -> row.action_id end) do
     return Err("action_ids_changed_on_replay")
+  end
+  if attempt != "" do
+    return project_fixture(pool, thread, authority, token, attempt, output, staged)
   end
   Ok(render(output, staged))
 end

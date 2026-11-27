@@ -12,7 +12,9 @@ from ChatCreateAlert import (
 )
 from ChatExplainItem import run_explain_item
 from ChatReadBudget import ChatReadBudget, charge_chat_reads, fresh_chat_read_budget
-from ChatResultStore import ResultCall, ResultKind, lookup_preview_draft, reserve_result_call
+from ChatResultStore import (
+  ResultCall, ResultKind, StoredResultSource, lookup_preview_draft, read_result_source, reserve_result_call
+)
 from ChatToolContract import ChatToolCall, ChatToolKind, decode_chat_tool_call
 from ChatToolScope import ChatToolScope
 from ChatUpdateItem import UpdateItemDraft, UpdateItemRequest, prepare_update_item_with_reader
@@ -28,7 +30,7 @@ from DeletionJournal import DeletionDecision
 from GetDashboard import get_dashboard
 from GetSchema import run_get_schema
 from Logs import ClickHouseLogReader
-from PreviewItem import PreviewTurnBudget, preview_item, preview_item_model_payload
+from PreviewItem import PreviewDraft, PreviewTurnBudget, preview_item, preview_item_model_payload
 from QueryBudget import RunQueryBudget, reserve_run_query
 from QueryExecution import QueryExecutor, QueryScope
 from QueryProjection import RunQueryOutput
@@ -74,11 +76,18 @@ pub type ChatDispatchArtifact do
   DispatchedAlert(PendingChatAlert)
 end
 
+pub type ChatSourceLifetime do
+  NoTransientSource
+  CheckedSourceExpiry(Int)
+  UnknownSourceExpiry
+end
+
 pub struct ChatDispatchReceipt do
   budget :: ChatTurnBudget
   # Send only as untrusted tool data through the model guard.
   model_json :: String
   artifact :: ChatDispatchArtifact
+  source_lifetime :: ChatSourceLifetime
 end
 
 pub fn start_chat_turn_budget(strong :: Bool) -> ChatTurnBudget do
@@ -104,7 +113,19 @@ end
 fn reply(budget :: ChatTurnBudget,
   model_json :: String,
   artifact :: ChatDispatchArtifact) -> ChatDispatchReceipt do
-  ChatDispatchReceipt { budget: budget, model_json: model_json, artifact: artifact }
+  ChatDispatchReceipt { budget: budget, model_json: model_json, artifact: artifact,
+    source_lifetime: NoTransientSource }
+end
+
+fn with_source(receipt :: ChatDispatchReceipt, lifetime :: ChatSourceLifetime) -> ChatDispatchReceipt do
+  %{receipt | source_lifetime: lifetime}
+end
+
+fn checked_expiry(expires :: Option<Int>) -> ChatSourceLifetime do
+  case expires do
+    Some(ns) when ns > 0 -> CheckedSourceExpiry(ns)
+    _ -> UnknownSourceExpiry
+  end
 end
 
 fn failed(budget :: ChatTurnBudget, code :: String) -> ChatDispatchReceipt do
@@ -133,6 +154,20 @@ fn repair_after(budget :: ChatTurnBudget, validation :: Bool) -> ChatTurnBudget 
   }
 end
 
+fn replay_source(config :: ChatDispatchConfig, entry :: ResultCall) -> ChatSourceLifetime do
+  case read_result_source(config.pool, entry) do
+    Ok(Some(source)) when !source.query_backed -> NoTransientSource
+    Ok(Some(source)) when source.source_limited_expires_ns > 0 ->
+      CheckedSourceExpiry(source.source_limited_expires_ns)
+    Ok(Some(source)) when !Option.is_some(entry.preview_id) ->
+      case config.source_expiry(entry.turn.scope, source.query_from_ns) do
+        Ok(expiry) -> checked_expiry(expiry)
+        Err(_) -> UnknownSourceExpiry
+      end
+    _ -> UnknownSourceExpiry
+  end
+end
+
 fn query_dispatch(config :: ChatDispatchConfig,
   turn :: ResultTurn,
   budget :: ChatTurnBudget,
@@ -142,7 +177,8 @@ fn query_dispatch(config :: ChatDispatchConfig,
   let pool = config.pool
   if entry.published do
     case replay_dispatched_query(pool, entry) do
-      Ok(model) -> return reply(budget, model, DispatchedQuery(entry.result_id))
+      Ok(model) ->
+        return with_source(reply(budget, model, DispatchedQuery(entry.result_id)), replay_source(config, entry))
       Err(code) -> return failed(budget, result_error(code))
     end
   end
@@ -168,10 +204,12 @@ fn query_dispatch(config :: ChatDispatchConfig,
       let remaining = %{charged |
         reads: %{reads | rows_left: reads.rows_left + result.unused_scan_rows}
       }
-      let saved = Result.and_then(config.source_expiry(turn.scope, result.from_ns),
-        fn expiry -> save_dispatched_query(pool, entry, raw, result, expiry) end)
-      case saved do
-        Ok(model) -> reply(remaining, model, DispatchedQuery(entry.result_id))
+      let expiry = case config.source_expiry(turn.scope, result.from_ns) do
+        Ok(expiry) -> expiry
+        Err(code) -> return failed(remaining, result_error(code))
+      end
+      case save_dispatched_query(pool, entry, raw, result, expiry) do
+        Ok(model) -> with_source(reply(remaining, model, DispatchedQuery(entry.result_id)), checked_expiry(expiry))
         Err(code) -> failed(remaining, result_error(code))
       end
     Err(error) ->
@@ -180,16 +218,18 @@ fn query_dispatch(config :: ChatDispatchConfig,
       else
         charged
       end
-      reply(remaining,
+      let receipt = reply(remaining,
         Json.encode(json { error: error.code, path: error.path, message: error.message }),
         NoDispatchArtifact)
+      if error.code == "query_result_limit" do with_source(receipt, UnknownSourceExpiry) else receipt end
   end
 end
 
 fn preview_ready(budget :: ChatTurnBudget,
   entry :: ResultCall,
   item :: JsonValue,
-  fits :: Bool) -> ChatDispatchReceipt do
+  fits :: Bool,
+  lifetime :: ChatSourceLifetime) -> ChatDispatchReceipt do
   let preview_id = Option.unwrap_or(entry.preview_id, "")
   let model = Json.encode(json {
     code: "preview_valid",
@@ -197,7 +237,24 @@ fn preview_ready(budget :: ChatTurnBudget,
     result_id: entry.result_id,
     fits_dashboard_limits: fits
   })
-  reply(budget, model, DispatchedPreview(entry.result_id, preview_id, item))
+  with_source(reply(budget, model, DispatchedPreview(entry.result_id, preview_id, item)), lifetime)
+end
+
+fn preview_source_expiry(config :: ChatDispatchConfig, draft :: PreviewDraft) -> Option<Int>!String do
+  let deadlines = for result in draft.results do
+    case result.plan.oldest_event_read_ns do
+      Some(from_ns) ->
+        case config.source_expiry(draft.scope, from_ns)? do
+          Some(deadline) -> deadline
+          None -> return Ok(None)
+        end
+      None -> return Ok(None)
+    end
+  end
+  case deadlines do
+    [] -> Ok(None)
+    first :: rest -> Ok(Some(List.reduce(rest, first, Math.min)))
+  end
 end
 
 fn preview_dispatch(config :: ChatDispatchConfig,
@@ -208,7 +265,7 @@ fn preview_dispatch(config :: ChatDispatchConfig,
   let pool = config.pool
   if entry.published do
     case replay_dispatched_preview(pool, entry) do
-      Ok((item, fits)) -> return preview_ready(budget, entry, item, fits)
+      Ok((item, fits)) -> return preview_ready(budget, entry, item, fits, replay_source(config, entry))
       Err(code) -> return failed(budget, result_error(code))
     end
   end
@@ -228,14 +285,13 @@ fn preview_dispatch(config :: ChatDispatchConfig,
   }
   case attempt.outcome do
     Ok(draft) ->
-      let oldest = List.reduce(draft.results,
-        turn.scope.cutoff_ns,
-        fn(earliest, entry) -> Math.min(earliest,
-          Option.unwrap_or(entry.plan.oldest_event_read_ns, earliest)) end)
-      let saved = Result.and_then(config.source_expiry(turn.scope, oldest),
-        fn expiry -> save_dispatched_preview(pool, entry, draft, expiry) end)
-      case saved do
-        Ok(_) -> preview_ready(remaining, entry, draft.item, draft.fits_dashboard_limits)
+      let expiry = case preview_source_expiry(config, draft) do
+        Ok(expiry) -> expiry
+        Err(code) -> return failed(remaining, result_error(code))
+      end
+      let lifetime = if draft.results == [] do NoTransientSource else checked_expiry(expiry) end
+      case save_dispatched_preview(pool, entry, draft, expiry) do
+        Ok(_) -> preview_ready(remaining, entry, draft.item, draft.fits_dashboard_limits, lifetime)
         Err(code) -> failed(remaining, result_error(code))
       end
     Err(error) ->
@@ -245,7 +301,8 @@ fn preview_dispatch(config :: ChatDispatchConfig,
       else
         remaining
       end
-      reply(charged, Json.encode(preview_item_model_payload(attempt)), NoDispatchArtifact)
+      let receipt = reply(charged, Json.encode(preview_item_model_payload(attempt)), NoDispatchArtifact)
+      if error.check == "health" do with_source(receipt, UnknownSourceExpiry) else receipt end
   end
 end
 
@@ -337,11 +394,16 @@ fn save_dispatch(config :: ChatDispatchConfig,
       "save_item_unavailable")
     Ok(reads) ->
       let remaining = %{budget | reads: reads}
-      case outcome do
+      let receipt = case outcome do
         Ok(draft) -> reply(remaining,
           "{\"status\":\"pending_confirmation\"}",
           DispatchedSave(draft))
         Err(code) -> failed(remaining, draft_error(code, "save_item"))
+      end
+      if reads.queries_left < budget.reads.queries_left do
+        with_source(receipt, UnknownSourceExpiry)
+      else
+        receipt
       end
   end
 end
@@ -379,11 +441,16 @@ fn update_dispatch(config :: ChatDispatchConfig,
       "update_item_unavailable")
     Ok(reads) ->
       let remaining = %{budget | reads: reads}
-      case outcome do
+      let receipt = case outcome do
         Ok(draft) -> reply(remaining,
           "{\"status\":\"pending_confirmation\"}",
           DispatchedUpdate(draft))
         Err(code) -> failed(remaining, draft_error(code, "update_item"))
+      end
+      if reads.queries_left < budget.reads.queries_left do
+        with_source(receipt, UnknownSourceExpiry)
+      else
+        receipt
       end
   end
 end
@@ -414,16 +481,17 @@ fn alert_dispatch(config :: ChatDispatchConfig,
     plan.before(remaining.reads.deadline_ns))
   let model = Json.encode(create_alert_model_output(outcome))
   case outcome do
-    Ok(draft) -> reply(remaining, model, DispatchedAlert(draft))
+    Ok(draft) -> with_source(reply(remaining, model, DispatchedAlert(draft)), UnknownSourceExpiry)
     Err(_) -> reply(remaining, model, NoDispatchArtifact)
   end
 end
 
 fn read_reply(budget :: ChatTurnBudget,
   result :: String!String,
-  error :: String) -> ChatDispatchReceipt do
+  error :: String,
+  lifetime :: ChatSourceLifetime) -> ChatDispatchReceipt do
   case result do
-    Ok(model) -> reply(budget, model, NoDispatchArtifact)
+    Ok(model) -> with_source(reply(budget, model, NoDispatchArtifact), lifetime)
     Err(_) -> failed(budget, error)
   end
 end
@@ -463,23 +531,24 @@ fn route_tool(config :: ChatDispatchConfig,
           let attempt = search_logs_before(pool, logs, scope, invocation, budget.reads)
           let remaining = %{budget | reads: attempt.budget}
           case attempt.outcome do
-            Ok(result) -> reply(remaining, result.model_json, DispatchedLogs(result.web_json))
+            Ok(result) ->
+              with_source(reply(remaining, result.model_json, DispatchedLogs(result.web_json)), UnknownSourceExpiry)
             Err(code) -> failed(remaining, code)
           end
       end
     ChatToolKind.GetSchema -> read_reply(budget,
       run_get_schema(pool, scope, invocation),
-      "schema_unavailable")
+      "schema_unavailable", UnknownSourceExpiry)
     ChatToolKind.GetDashboard ->
       let dashboard = Result.and_then(get_dashboard(pool, scope, invocation), encode_json_value)
-      read_reply(budget, dashboard, "dashboard_read_unavailable")
+      read_reply(budget, dashboard, "dashboard_read_unavailable", NoTransientSource)
     ChatToolKind.SearchCode ->
       let hits = Result.map(run_search_code(pool, scope, invocation),
         fn value -> Json.encode(code_search_model_data(value)) end)
-      read_reply(budget, hits, "code_search_unavailable")
+      read_reply(budget, hits, "code_search_unavailable", UnknownSourceExpiry)
     ChatToolKind.ExplainItem -> read_reply(budget,
       run_explain_item(pool, scope, invocation),
-      "explain_item_unavailable")
+      "explain_item_unavailable", UnknownSourceExpiry)
     ChatToolKind.SaveItem -> save_dispatch(config, turn, budget, invocation, index)
     ChatToolKind.UpdateItem -> update_dispatch(config, turn, budget, invocation, index)
     ChatToolKind.CreateAlert -> alert_dispatch(config, turn, budget, invocation, index)
