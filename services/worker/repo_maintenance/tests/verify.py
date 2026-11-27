@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Exercise the compiled maintenance paths using a private tree, fake time, and disposable PG."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
+from itertools import count
+import os
+from pathlib import Path
+import runpy
+import select
+import subprocess
+import tempfile
+import time
+
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[3]
+POSTGRES = runpy.run_path(str(ROOT / "db/tests/migrations/loader_metadata/verify.py"))["Postgres"]
+MIGRATION = ROOT / "db/migrations/postgres/20261127001700_github_budget"
+NOW = 1_800_000_000_000
+RESET = NOW + 1_800_000
+CUTOFF = NOW - 86_400_000
+
+
+@contextmanager
+def held(args, env, expected):
+    with subprocess.Popen(args, env=env, text=True, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        try:
+            if not select.select([proc.stdout], [], [], 10)[0]:
+                raise AssertionError(f"fixture never reached {expected}")
+            line = proc.stdout.readline().strip()
+            assert line == expected, (line, expected)
+            yield proc
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def release(proc, expected):
+    out, err = proc.communicate("continue\n", timeout=10)
+    assert (proc.returncode, out.strip(), err) == (0, expected, ""), (proc.returncode, out, err)
+
+
+def run(args, env=None, *, expected, error=False):
+    result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=15)
+    actual = result.stderr.strip() if error else result.stdout.strip()
+    assert (result.returncode, actual) == (int(error), expected), result
+
+
+def checkout(root, repo, sha, mtime_ns):
+    path = root / str(repo) / sha
+    path.mkdir(parents=True, mode=0o700)
+    (path / "file").write_text("checkout content")
+    os.utime(path, ns=(mtime_ns, mtime_ns))
+    return path
+
+
+def verify_sweep(bin_path, work):
+    root = work / "checkouts"
+    root.mkdir(mode=0o700)
+    outside = work / "outside"
+    outside.mkdir()
+    old_time = CUTOFF * 1_000_000 - 1
+    old = checkout(root, 1, "a" * 40, old_time)
+    active = checkout(root, 1, "b" * 40, old_time)
+    fresh = checkout(root, 1, "c" * 40, CUTOFF * 1_000_000)
+    newer = checkout(root, 1, "d" * 40, CUTOFF * 1_000_000 + 1)
+    other = checkout(outside, 1, "e" * 40, old_time)
+    ignored = checkout(root, 3, "unsafe", old_time)
+    tomb = checkout(root, 3, ".expired-" + "e" * 40, NOW * 1_000_000)
+    extra = [checkout(root, 4 + index % 11, f"{index:040x}", old_time) for index in range(500)]
+    root_alias = work / "alias"
+    root_alias.symlink_to(root, target_is_directory=True)
+    (root / "2").symlink_to(outside / "1", target_is_directory=True)
+    (root / "1" / ("f" * 40)).symlink_to(other, target_is_directory=True)
+    (old / "external").symlink_to(other, target_is_directory=True)
+    (old / "-rf").mkdir()
+    (old / "-rf" / "--").write_text("literal positional arguments")
+    deep = old.joinpath(*(["d"] * 160))
+    deep.mkdir(parents=True)
+    (deep / "file").write_text("deep archive path")
+    os.utime(old, ns=(old_time, old_time))
+    args = [bin_path, "sweep", root, str(NOW)]
+    run([bin_path, "sweep", root_alias, str(NOW)], expected="checkout sweep could not complete", error=True)
+    run([bin_path, "hold", root, "1", "f" * 40], expected="MISS")
+    run([bin_path, "hold", root, "2", "e" * 40], expected="MISS")
+    run([bin_path, "hold", root, "1", "../" + fresh.name], expected="checkout admission failed", error=True)
+    with held([bin_path, "hold", root, "1", active.name], None, f"HELD {active}") as attempt:
+        run(args, expected=f"REMOVED {len(extra) + 2}")
+        assert not old.exists() and not tomb.exists() and all(not path.exists() for path in extra)
+        assert all(path.is_dir() for path in [active, fresh, newer, other, ignored])
+        assert (root / "1" / ("f" * 40)).is_symlink() and (root / "2").is_symlink()
+        assert (other / "file").read_text() == "checkout content"
+        release(attempt, "READ checkout content")
+    run(args, expected="REMOVED 1")
+    run(args, expected="REMOVED 0")
+    assert not active.exists() and all(path.is_dir() for path in [fresh, newer, other, ignored])
+    abandoned = checkout(root, 1, "b" * 40, old_time)
+    with held([bin_path, "hold", root, "1", abandoned.name], None, f"HELD {abandoned}") as attempt:
+        attempt.kill()
+        attempt.wait(timeout=5)
+    run(args, expected="REMOVED 1")
+    assert not abandoned.exists()
+    print("PASS checkout sweep, strict 24h cutoff, active lease, and symlink boundaries", flush=True)
+
+
+def verify_budget(bin_path, work, db):
+    db.query("CREATE ROLE bind_worker LOGIN; CREATE ROLE bind_observer LOGIN", database="postgres")
+    db.query("CREATE DATABASE bind_test", database="postgres")
+    db.query(Path(f"{MIGRATION}.up.sql").read_text())
+    db.query("SELECT * FROM public.github_budget", "bind_observer", error="42501")
+    ids = count()
+    base_env = {**os.environ, "FIXTURE_DB": db.url("bind_worker", "bind_test")}
+
+    def attempt(installation, n=1, tier="background", now=NOW, **options):
+        clock = work / f"clock-{next(ids)}"
+        clock.write_text("0")
+        return ([bin_path, "attempt", str(installation), tier, str(n), clock, str(now)],
+                {**base_env, **{key: str(value) for key, value in options.items()}})
+
+    def budget(installation):
+        return db.query(f"SELECT remaining, reset_ms, retry_ms FROM public.github_budget "
+                        f"WHERE installation_id = {installation}")
+
+    def seed(installation, remaining, reset=RESET):
+        db.query("INSERT INTO public.github_budget (installation_id, remaining, reset_ms, reported_remaining) "
+                 f"VALUES ({installation}, {remaining}, {reset}, {remaining})")
+
+    run([bin_path, "policy", str(NOW)], expected="POLICY")
+    seed(1, 1001)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        requests = [pool.submit(subprocess.run, args, env=env, text=True, capture_output=True, timeout=15)
+                    for args, env in [attempt(1) for _ in range(4)]]
+        outcomes = [future.result() for future in requests]
+    assert all(result.returncode == 0 for result in outcomes), outcomes
+    assert sorted(result.stdout.strip() for result in outcomes) == [
+        "CALL 0\nDONE 1", *[f"DEFER {RESET}"] * 3
+    ], outcomes
+    assert budget(1) == f"1000|{RESET}|0"
+    seed(2, 101)
+    run(*attempt(2, 2, "interactive"), expected=f"CALL 0\nDEFER {RESET}")
+    assert budget(2) == f"100|{RESET}|0"
+    run(*attempt(2, tier="interactive", now=RESET), expected="CALL 0\nDONE 1")
+
+    with ExitStack() as stack:
+        holders = [stack.enter_context(held(*attempt(3, HOLD_CALL=0), "CALL 0")) for _ in range(4)]
+        run(*attempt(3), expected=f"DEFER {NOW + 1000}")
+        run(*attempt(4), expected="CALL 0\nDONE 1")
+        killed = holders.pop()
+        killed.kill()
+        killed.wait(timeout=5)
+        deadline = time.monotonic() + 5
+        while db.query("SELECT count(*) FROM pg_stat_activity WHERE usename = 'bind_worker'") != "3":
+            if time.monotonic() >= deadline:
+                raise AssertionError("postgres still holds the dead attempt's session")
+            time.sleep(0.01)
+        run(*attempt(3), expected="CALL 0\nDONE 1")
+        for proc in holders:
+            release(proc, "DONE 1")
+    assert budget(3) == f"4995|{NOW + 3600000}|0"
+    print("PASS four installation slots, process-death release, and atomic budget floors", flush=True)
+
+    ready = work / "ready"
+    args, env = attempt(5, 27, REMAINING=3100, RESET=RESET // 1000, HOLD_CALL=25, HOLD_SIGNAL=ready)
+    with subprocess.Popen(args, env=env, text=True, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        try:
+            deadline = time.monotonic() + 15
+            while not ready.is_file():
+                if proc.poll() is not None or time.monotonic() >= deadline:
+                    raise AssertionError("attempt did not reach its 26th call")
+                time.sleep(0.01)
+            assert budget(5) == f"3075|{RESET}|0"
+            assert db.query("SELECT reported_remaining FROM public.github_budget WHERE installation_id = 5") == "3100"
+            release(proc, "\n".join([*(f"CALL {index * 100}" for index in range(27)), "DONE 27"]))
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    assert budget(5) == f"3074|{RESET}|0"
+    seed(6, 1001)
+    run(*attempt(6, 3, HTTP_STATUS=304), expected="CALL 0\nCALL 100\nCALL 200\nDONE 3")
+    assert budget(6) == f"1001|{RESET}|0"
+    run(*attempt(7, 2, REMAINING=2500, RESET=RESET // 1000, FAIL_CALL=1),
+        expected="stub transport failed", error=True)
+    assert budget(7) == f"2500|{RESET}|0"
+    run(*attempt(8, 3, HTTP_STATUS=429, RETRY=17, REMAINING=3900, RESET=RESET // 1000),
+        expected=f"CALL 0\nDEFER {NOW + 17000}")
+    assert budget(8) == f"3900|{RESET}|{NOW + 17000}"
+    run(*attempt(8, tier="interactive", now=NOW + 16999), expected=f"DEFER {NOW + 17000}")
+    run(*attempt(8, now=NOW + 17000), expected="CALL 0\nDONE 1")
+    run(*attempt(9, 2, HTTP_STATUS=403, RESET=RESET // 1000), expected=f"CALL 0\nDEFER {RESET}")
+    run(*attempt(10, 2, HTTP_STATUS=429, FAILED=3), expected=f"CALL 0\nDEFER {NOW + 480000}")
+    run(*attempt(11, 2, tier="interactive", REMAINING=1000, RESET=RESET // 1000),
+        expected="CALL 0\nCALL 100\nDONE 2")
+    run(*attempt(11, 2), expected=f"DEFER {RESET}")
+    run(*attempt(12, 2, REMAINING=12300, RESET=RESET // 1000), expected="CALL 0\nCALL 100\nDONE 2")
+    assert budget(12) == f"12298|{RESET}|0"
+    seed(13, 1500)
+    run(*attempt(13, HTTP_STATUS=429, REMAINING=5, RESET=(RESET - 1000) // 1000, RETRY=10),
+        expected=f"CALL 0\nDEFER {NOW + 10000}")
+    assert budget(13) == f"1499|{RESET}|{NOW + 10000}"
+    print("PASS fake-clock pacing, header publication and 304, reset, Retry-After, and backoff", flush=True)
+    db.query(Path(f"{MIGRATION}.down.sql").read_text())
+    assert db.query("SELECT to_regclass('public.github_budget') IS NULL") == "t"
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="bind-repo-maintenance-") as temp:
+        work = Path(temp).resolve()
+        compiler = os.environ.get("MESHC", "meshc")
+        binary = work / "fixture"
+        subprocess.run([HERE.parent / "build-native.sh"], check=True, timeout=30)
+        subprocess.run([compiler, "build", HERE, "--output", binary], check=True, timeout=60)
+        verify_sweep(binary, work)
+        sweep = work / "repo-sweep"
+        subprocess.run([compiler, "build", HERE.parent / "sweep", "--output", sweep], check=True, timeout=60)
+        root = work / "scheduled"
+        root.mkdir(mode=0o700)
+        old = checkout(root, 1, "a" * 40, time.time_ns() - 90_000_000_000_000)
+        with held([sweep, "--hourly", root], None, "repo.sweep removed 1 checkouts") as launched:
+            assert launched.poll() is None and not old.exists()
+        print("PASS worker-local hourly runner's initial sweep", flush=True)
+        with POSTGRES(work) as db:
+            verify_budget(binary, work, db)
+
+
+if __name__ == "__main__":
+    main()

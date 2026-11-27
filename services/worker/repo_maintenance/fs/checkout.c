@@ -1,0 +1,376 @@
+#define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE
+#define _DARWIN_C_SOURCE
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+typedef struct {
+    uint64_t len;
+    char data[];
+} MeshBytes;
+
+enum { SHA_LEN = 40, MAX_CHECKOUT_PATH = 4096, MAX_TREE_DEPTH = MAX_CHECKOUT_PATH / 2 };
+static const char retired_prefix[] = ".expired-";
+static const int dir_flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+
+static bool copy_path(const MeshBytes *bytes, char *path, size_t capacity)
+{
+    if (bytes->len == 0 || bytes->len >= capacity || memchr(bytes->data, 0, bytes->len))
+        return false;
+    memcpy(path, bytes->data, bytes->len);
+    path[bytes->len] = 0;
+    return true;
+}
+
+static bool trusted_owner(const struct stat *info)
+{
+    return info->st_uid == 0 || info->st_uid == geteuid();
+}
+
+static bool owned(const struct stat *info)
+{
+    return info->st_uid == geteuid() && !(info->st_mode & (S_IWGRP | S_IWOTH));
+}
+
+static int open_root(const MeshBytes *input, struct stat *info)
+{
+    char path[PATH_MAX];
+    if (!copy_path(input, path, sizeof(path)) || path[0] != '/' || path[1] == 0)
+        return -1;
+
+    int fd = open("/", dir_flags);
+    char *part = path + 1;
+    while (fd >= 0) {
+        char *slash = strchr(part, '/');
+        if (slash)
+            *slash = 0;
+        struct stat parent;
+        int child = -1;
+        if (*part && strcmp(part, ".") && strcmp(part, "..") &&
+            fstat(fd, &parent) == 0 && trusted_owner(&parent) &&
+            (!(parent.st_mode & (S_IWGRP | S_IWOTH)) || (parent.st_mode & S_ISVTX)))
+            child = openat(fd, part, dir_flags);
+        close(fd);
+        fd = child;
+        if (fd >= 0 && (fstat(fd, info) < 0 || !trusted_owner(info))) {
+            close(fd);
+            return -1;
+        }
+        if (!slash)
+            break;
+        part = slash + 1;
+    }
+    if (fd >= 0 && !owned(info)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static bool repo_name(const char *name)
+{
+    size_t len = strspn(name, "0123456789");
+    return len > 0 && name[0] != '0' && name[len] == 0 &&
+        (len < 19 || (len == 19 && strcmp(name, "9223372036854775807") <= 0));
+}
+
+static bool sha_name(const char *name)
+{
+    return strspn(name, "0123456789abcdef") == SHA_LEN && name[SHA_LEN] == 0;
+}
+
+static int open_owned(int parent, const char *name, dev_t device, struct stat *info)
+{
+    int fd = openat(parent, name, dir_flags);
+    if (fd < 0)
+        return (errno == ENOENT || errno == ENOTDIR || errno == ELOOP) ? -2 : -1;
+    if (fstat(fd, info) < 0) {
+        close(fd);
+        return -1;
+    }
+    if (info->st_dev != device || !owned(info)) {
+        close(fd);
+        return -2;
+    }
+    return fd;
+}
+
+static bool positioned_at(int parent, const char *name, const struct stat *opened)
+{
+    struct stat current;
+    return fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) == 0 &&
+        current.st_dev == opened->st_dev && current.st_ino == opened->st_ino;
+}
+
+int64_t bind_checkout_lease(const MeshBytes *root, const MeshBytes *repository,
+                           const MeshBytes *commit)
+{
+    char repo[20], sha[SHA_LEN + 1];
+    if (!copy_path(repository, repo, sizeof(repo)) || !repo_name(repo) ||
+        !copy_path(commit, sha, sizeof(sha)) || !sha_name(sha))
+        return -1;
+    struct stat root_info, repo_info, checkout_info;
+    int root_fd = open_root(root, &root_info);
+    if (root_fd < 0)
+        return -1;
+    int repo_fd = open_owned(root_fd, repo, root_info.st_dev, &repo_info);
+    int checkout = repo_fd;
+    if (repo_fd >= 0) {
+        checkout = open_owned(repo_fd, sha, root_info.st_dev, &checkout_info);
+        if (checkout >= 0) {
+            if (flock(checkout, LOCK_SH | LOCK_NB) < 0) {
+                int result = errno == EWOULDBLOCK ? -2 : -1;
+                close(checkout);
+                checkout = result;
+            } else if (!positioned_at(root_fd, repo, &repo_info) ||
+                       !positioned_at(repo_fd, sha, &checkout_info)) {
+                close(checkout);
+                checkout = -2;
+            }
+        }
+        close(repo_fd);
+    }
+    close(root_fd);
+    return checkout;
+}
+
+int64_t bind_checkout_release(int64_t fd)
+{
+    return close((int)fd);
+}
+
+static DIR *directory_stream(int fd)
+{
+    int scan = openat(fd, ".", dir_flags);
+    if (scan < 0)
+        return NULL;
+    DIR *stream = fdopendir(scan);
+    if (!stream)
+        close(scan);
+    return stream;
+}
+
+struct ancestor {
+    ino_t inode;
+    size_t name_offset;
+};
+
+static int empty_tree(int checkout, struct stat info)
+{
+    // Keep only the current directory open. A stored parent inode fences ".."
+    // on ascent, and the path budget matches the archive extractor.
+    struct ancestor parents[MAX_TREE_DEPTH];
+    char names[MAX_CHECKOUT_PATH];
+    size_t depth = 0, used = 0;
+    int fd = openat(checkout, ".", dir_flags);
+    DIR *stream = NULL;
+    int result = -1;
+    if (fd < 0)
+        return -1;
+
+    while (true) {
+        if (!stream) {
+            stream = directory_stream(fd);
+            if (!stream)
+                break;
+        }
+        errno = 0;
+        struct dirent *entry = readdir(stream);
+        if (!entry) {
+            if (errno)
+                break;
+            if (depth == 0) {
+                result = 0;
+                break;
+            }
+            struct ancestor expected = parents[--depth];
+            used = expected.name_offset;
+            struct stat parent_info;
+            int parent = openat(fd, "..", dir_flags);
+            if (parent < 0)
+                break;
+            if (fstat(parent, &parent_info) < 0 || parent_info.st_dev != info.st_dev ||
+                parent_info.st_ino != expected.inode ||
+                !positioned_at(parent, names + used, &info) ||
+                unlinkat(parent, names + used, AT_REMOVEDIR) < 0) {
+                close(parent);
+                break;
+            }
+            closedir(stream);
+            stream = NULL;
+            close(fd);
+            fd = parent;
+            info = parent_info;
+            continue;
+        }
+
+        const char *name = entry->d_name;
+        if (!strcmp(name, ".") || !strcmp(name, ".."))
+            continue;
+        struct stat child;
+        int child_fd = open_owned(fd, name, info.st_dev, &child);
+        if (child_fd == -2) {
+            // unlinkat without AT_REMOVEDIR removes the link itself.
+            if (unlinkat(fd, name, 0) < 0 && errno != ENOENT)
+                break;
+            continue;
+        }
+        if (child_fd < 0)
+            break;
+        size_t bytes = strlen(name) + 1;
+        if (depth == MAX_TREE_DEPTH || bytes > sizeof(names) - used) {
+            close(child_fd);
+            break;
+        }
+        parents[depth++] = (struct ancestor){info.st_ino, used};
+        memcpy(names + used, name, bytes);
+        used += bytes;
+        closedir(stream);
+        stream = NULL;
+        close(fd);
+        fd = child_fd;
+        info = child;
+    }
+    if (stream)
+        closedir(stream);
+    close(fd);
+    return result;
+}
+
+static int sweep_checkout(int repo, const char *name, dev_t device, int64_t cutoff)
+{
+    bool retired = !strncmp(name, retired_prefix, sizeof(retired_prefix) - 1);
+    const char *sha = retired ? name + sizeof(retired_prefix) - 1 : name;
+    if (!sha_name(sha))
+        return 0;
+
+    struct stat info;
+    int checkout = open_owned(repo, name, device, &info);
+    if (checkout < 0)
+        return checkout == -2 ? 0 : -1;
+    int result = 0;
+    if (flock(checkout, LOCK_EX | LOCK_NB) < 0) {
+        result = errno == EWOULDBLOCK ? 0 : -1;
+        goto done;
+    }
+    if (!positioned_at(repo, name, &info))
+        goto done;
+    if (fstat(checkout, &info) < 0) {
+        result = -1;
+        goto done;
+    }
+#ifdef __APPLE__
+    struct timespec modified = info.st_mtimespec;
+#else
+    struct timespec modified = info.st_mtim;
+#endif
+    if (!retired && (modified.tv_sec > cutoff / 1000 ||
+        (modified.tv_sec == cutoff / 1000 && modified.tv_nsec >= (cutoff % 1000) * 1000000)))
+        goto done;
+
+    char tombstone[sizeof(retired_prefix) + SHA_LEN];
+    if (!retired) {
+        snprintf(tombstone, sizeof(tombstone), "%s%s", retired_prefix, sha);
+        // Retire the directory before unlinking any children, so a crash never
+        // turns a partially erased checkout into a cache hit.
+        if (sweep_checkout(repo, tombstone, device, cutoff) < 0) {
+            result = -1;
+            goto done;
+        }
+        struct stat occupied;
+        if (fstatat(repo, tombstone, &occupied, AT_SYMLINK_NOFOLLOW) == 0 ||
+            errno != ENOENT || !positioned_at(repo, name, &info) ||
+            renameat(repo, name, repo, tombstone) < 0) {
+            result = -1;
+            goto done;
+        }
+        name = tombstone;
+    }
+    result = positioned_at(repo, name, &info) && empty_tree(checkout, info) == 0 &&
+             positioned_at(repo, name, &info) && unlinkat(repo, name, AT_REMOVEDIR) == 0 ? 1 : -1;
+done:
+    close(checkout);
+    return result;
+}
+
+static int64_t sweep_repository(int repo, dev_t device, int64_t cutoff)
+{
+    DIR *stream = directory_stream(repo);
+    if (!stream)
+        return -1;
+    int64_t removed = 0;
+    bool failed = false;
+    while (true) {
+        errno = 0;
+        struct dirent *entry = readdir(stream);
+        if (!entry) {
+            failed = failed || errno != 0;
+            break;
+        }
+        int result = sweep_checkout(repo, entry->d_name, device, cutoff);
+        if (result < 0)
+            failed = true;
+        else
+            removed += result;
+    }
+    closedir(stream);
+    return failed ? -1 : removed;
+}
+
+int64_t bind_checkout_sweep(const MeshBytes *root, int64_t cutoff)
+{
+    struct stat root_info;
+    int fd = open_root(root, &root_info);
+    if (fd < 0)
+        return -1;
+    if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
+        int result = errno == EWOULDBLOCK ? -2 : -1;
+        close(fd);
+        return result;
+    }
+    DIR *stream = directory_stream(fd);
+    if (!stream) {
+        close(fd);
+        return -1;
+    }
+
+    int64_t removed = 0;
+    bool failed = false;
+    while (true) {
+        errno = 0;
+        struct dirent *entry = readdir(stream);
+        if (!entry) {
+            failed = failed || errno != 0;
+            break;
+        }
+        if (!repo_name(entry->d_name))
+            continue;
+        struct stat repo_info;
+        int repo = open_owned(fd, entry->d_name, root_info.st_dev, &repo_info);
+        if (repo == -2)
+            continue;
+        if (repo < 0) {
+            failed = true;
+            continue;
+        }
+        int64_t result = sweep_repository(repo, root_info.st_dev, cutoff);
+        close(repo);
+        if (result < 0)
+            failed = true;
+        else
+            removed += result;
+    }
+    closedir(stream);
+    close(fd);
+    return failed ? -1 : removed;
+}
