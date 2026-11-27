@@ -98,7 +98,9 @@ export function TimeSeriesAnnotationsBar(props: {
           {(annotation) => (
             <li class={styles.annotation} data-kind={annotation.kind}>
               <span class={styles.annotationKind}>{ANNOTATION_LABELS[annotation.kind]}</span>
-              <span>{annotation.label}</span>
+              <Show when={annotation.href} fallback={<span>{annotation.label}</span>}>
+                {(href) => <a href={href()}>{annotation.label}</a>}
+              </Show>
               <time class={styles.annotationTime} datetime={annotation.iso}>
                 {formatUtcTimestamp(annotation.timestampMs)}
               </time>

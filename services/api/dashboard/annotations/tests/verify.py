@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise parser publication and the parser annotations handler on disposable PostgreSQL."""
+"""Exercise parser publications and deploy annotation reads on disposable PostgreSQL."""
 
 from datetime import datetime
 from hashlib import sha256
@@ -187,6 +187,29 @@ def verify(db, work, port, legacy):
     assert get(port, 1, one, event_types=EVENT, **{"from": first_time[:-1] + "001Z"})["annotations"] == checkout[1:]
     assert get(port, 1, one, event_types=EVENT, until=first_time) == no_rows
 
+    deploy_at = "2000-01-01T01:00:00.123456Z"
+    db.query(f"""
+        INSERT INTO public.deploys (project_id, occurred_at, service, release, origin)
+        VALUES (1, '{deploy_at}', 'checkout', 'v1', 'first_release_record'),
+               (2, '{deploy_at}', 'checkout', 'v2', 'first_release_record')
+    """)
+    for project, cookie in ((1, one), (2, two)):
+        deploys = get(port, project, cookie, sources="deploys", event_types="evt_Unrelated")
+        assert not deploys["truncated"] and len(deploys["annotations"]) == 1, deploys
+        deploy, = deploys["annotations"]
+        assert deploy.pop("id").startswith("deploys:")
+        assert deploy == {"kind": "deploys", "timestamp": deploy_at, "service": "checkout",
+                          "release": f"v{project}", "origin": "first_release_record"}, deploy
+        combined = get(port, project, cookie, sources="deploys,parser_changes")
+        assert combined["annotations"][0]["kind"] == "deploys"
+        assert combined["annotations"][1:] == by_project[project]
+        assert get(port, project, cookie, sources="deploys", until=deploy_at) == no_rows
+        assert get(port, project, cookie, sources="deploys", **{"from": deploy_at})["annotations"]
+        assert get(port, project, cookie, sources="parser_changes")["annotations"] == by_project[project]
+    get(port, 1, one, sources="deploys,deploys", expected=400, code="invalid_annotation_scope")
+    get(port, 1, one, sources="other", expected=400, code="invalid_annotation_scope")
+    print("PASS deploy source selection, timestamp bounds, and tenant isolation")
+
     get(port, 2, one, expected=404, code="project_not_found")
     get(port, 1, two, expected=404, code="project_not_found")
     get(port, 1, None, expected=401, code="unauthenticated")
@@ -222,10 +245,14 @@ def verify(db, work, port, legacy):
     """)
     page = get(port, 1, one, until="2000-01-03T00:00:00Z")
     assert page["truncated"] and [row["specVersion"] for row in page["annotations"]] == list(range(2, 252))
+    page = get(port, 1, one, sources="parser_changes,deploys", until="2000-01-03T00:00:00Z")
+    assert page["truncated"] and len(page["annotations"]) == 250 and page["annotations"][0]["kind"] == "deploys"
+    assert [row["specVersion"] for row in page["annotations"][1:]] == list(range(2, 251))
     db.query(DATABASE["scoped"]("SELECT public.deletion_append_request(1, "
                              "'10000000-0000-0000-0000-000000000001', '{\"kind\":\"project\"}', "
                              "ARRAY[]::public.event_rec_seq[])"), "bind_worker")
     get(port, 1, one, expected=404, code="project_not_found")
+    get(port, 1, one, sources="deploys", expected=404, code="project_not_found")
     assert get(port, 2, two)["annotations"] == by_project[2]
     print("PASS stable equal-time ordering, 250-row cap, and project tombstone")
 

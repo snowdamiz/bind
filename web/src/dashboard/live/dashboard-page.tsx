@@ -28,7 +28,7 @@ import { DashboardLogTile } from "./log-tile.tsx";
 import { rankedEntityHref } from "./timeline-location.ts";
 import { liveDrillDown } from "./drill-down.ts";
 import { applyPageDrillDown, linkedTimeSelection, parsePageDrillDown, type PageDrillDown } from "./page-drill-down.ts";
-import { createParserAnnotations } from "./parser-annotations.ts";
+import { createAnnotations } from "./annotations.ts";
 import styles from "./dashboard-page.module.css";
 
 const EMPTY_CATALOG: BuilderRegistryCatalog = { events: [], entities: [], alertRules: [] };
@@ -282,16 +282,16 @@ function Tile(props: {
     const [x, y] = query.group_by;
     return x && y ? { ...item, config: { ...item.config, x, y } } : item;
   });
-  const annotations = createParserAnnotations(() => props.projectId, () => props.item,
+  const annotations = createAnnotations(() => props.projectId, () => props.item,
     () => props.entryFor(props.item.id));
   const data = createMemo(() => {
     const item = itemToRender();
     const project = { slug: props.project.slug, org: { slug: props.project.org } };
     const resolved = resolveLiveItem(item, props.entryFor, props.filter || "the selected window", project);
-    const parserChanges = annotations();
-    if (resolved.timeseries?.kind === "ready" && parserChanges?.kind === "ready") {
+    const chartAnnotations = annotations();
+    if (resolved.timeseries?.kind === "ready" && chartAnnotations?.kind === "ready") {
       return { ...resolved, timeseries: { ...resolved.timeseries, data: {
-        ...resolved.timeseries.data, annotations: toTimeSeriesAnnotations(parserChanges.prepared),
+        ...resolved.timeseries.data, annotations: toTimeSeriesAnnotations(chartAnnotations.prepared),
       } } };
     }
     if (item.primitive !== "entity_list") return resolved;
@@ -350,9 +350,10 @@ function Tile(props: {
         <Show when={ready()}>{(stamp) => <p class={styles.updated}>Queried {stamp()}</p>}</Show>
         <Show when={annotations()}>{(current) => {
           const value = current();
-          if (value.kind === "unavailable") return <p class={styles.updated}>Parser changes are unavailable.</p>;
+          if (value.kind === "unavailable") return <p class={styles.updated}>Annotations are unavailable.</p>;
           const count = value.prepared.collapsedCount;
-          return count > 0 ? <p class={styles.updated}>{value.truncated ? "At least " : ""}{count} more parser changes</p> : null;
+          if (count > 0) return <p class={styles.updated}>{value.truncated ? "At least " : ""}{count} more annotations</p>;
+          return value.truncated ? <p class={styles.updated}>Additional annotations are available.</p> : null;
         }}</Show>
       </Show>
     </div>

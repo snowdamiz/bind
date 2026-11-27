@@ -3,10 +3,12 @@ from OauthForm import decode_query
 from QueryTime import parse_rfc3339_ns
 from Session import matches_app_origin, read_session_cookie
 
-struct ParserChangeScope do
+struct AnnotationScope do
   from_us :: Int
   until_us :: Int
   event_types :: String
+  parser_changes :: Bool
+  deploys :: Bool
 end
 
 fn timestamp(request :: Request, name :: String) -> Int!String do
@@ -26,7 +28,7 @@ fn ceil_microseconds(nanos :: Int) -> Int do
     end
 end
 
-fn parse_scope(request :: Request) -> ParserChangeScope!String do
+fn parse_scope(request :: Request) -> AnnotationScope!String do
   let from = timestamp(request, "from")?
   let until = timestamp(request, "until")?
   if from >= until do
@@ -44,51 +46,108 @@ fn parse_scope(request :: Request) -> ParserChangeScope!String do
       end
       ids
   end
-  Ok(ParserChangeScope {
+  let (parser_changes, deploys) = case Request.query(request, "sources") do
+    None -> (true, false)
+    Some(raw) ->
+      if String.length(raw) > 60 do
+        return Err("Use deploys or parser_changes as annotation sources.")
+      end
+      case decode_query(raw)? do
+        "parser_changes" -> (true, false)
+        "deploys" -> (false, true)
+        "deploys,parser_changes" -> (true, true)
+        "parser_changes,deploys" -> (true, true)
+        _ -> return Err("Use deploys or parser_changes as annotation sources.")
+      end
+  end
+  Ok(AnnotationScope {
     from_us: ceil_microseconds(from),
     until_us: ceil_microseconds(until),
-    event_types: event_types
+    event_types: event_types,
+    parser_changes: parser_changes,
+    deploys: deploys
   })
 end
 
-fn read_changes(conn :: borrow PgConn,
+fn read_annotations(conn :: borrow PgConn,
   project :: Int,
-  scope :: ParserChangeScope) -> String!String do
+  scope :: AnnotationScope) -> String!String do
   let rows = Pg.query(conn,
     """
     WITH authority AS MATERIALIZED (
       SELECT decision FROM public.deletion_read_snapshot($1::bigint)
-    ), matching AS (
-      SELECT template_id COLLATE "C" AS template_id, version, published_at, event_type_id
+    ), bounds AS (
+      SELECT timestamptz 'epoch' + ($2::bigint / 1000000) * interval '1 second'
+          + ($2::bigint % 1000000) * interval '1 microsecond' AS start_at,
+        timestamptz 'epoch' + ($3::bigint / 1000000) * interval '1 second'
+          + ($3::bigint % 1000000) * interval '1 microsecond' AS end_at
+    ), parser_changes AS (
+      SELECT published_at AS happened_at, 'parser_changes' AS kind,
+        template_id COLLATE "C" AS object_key, version AS sequence,
+        json_build_object(
+          'id', concat('parser_changes:', $1::bigint, ':', template_id, ':', version),
+          'kind', 'parser_changes',
+          'timestamp', to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+          'specVersion', version,
+          'templateId', template_id,
+          'eventTypes', json_build_array(event_type_id),
+          'summary', 'Parser published'
+        ) AS annotation
       FROM public.registry_parser_specs
       WHERE project_id = $1::bigint
+        AND $6::boolean
         AND (SELECT decision FROM authority) = 'exclude_records'
-        AND published_at >= timestamptz 'epoch' + ($2::bigint / 1000000) * interval '1 second'
-          + ($2::bigint % 1000000) * interval '1 microsecond'
-        AND published_at < timestamptz 'epoch' + ($3::bigint / 1000000) * interval '1 second'
-          + ($3::bigint % 1000000) * interval '1 microsecond'
+        AND published_at >= (SELECT start_at FROM bounds)
+        AND published_at < (SELECT end_at FROM bounds)
         AND ($4 = '' OR event_type_id = ANY(string_to_array($4, ',')))
-      ORDER BY published_at, template_id, version
+      ORDER BY happened_at, object_key, sequence
       LIMIT ($5::integer + 1)
+    ), deploys AS (
+      SELECT occurred_at AS happened_at, 'deploys' AS kind, '' COLLATE "C" AS object_key, id AS sequence,
+        json_strip_nulls(json_build_object(
+          'id', concat('deploys:', id),
+          'kind', 'deploys',
+          'timestamp', to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+          'service', service,
+          'release', release,
+          'commitSha', commit_sha,
+          'commitUrl', commit_url,
+          'origin', origin
+        )) AS annotation
+      FROM public.deploys
+      WHERE project_id = $1::bigint
+        AND $7::boolean
+        AND (SELECT decision FROM authority) = 'exclude_records'
+        AND occurred_at >= (SELECT start_at FROM bounds)
+        AND occurred_at < (SELECT end_at FROM bounds)
+      ORDER BY happened_at, sequence
+      LIMIT ($5::integer + 1)
+    ), combined AS (
+      SELECT * FROM parser_changes
+      UNION ALL
+      SELECT * FROM deploys
     ), page AS (
-      SELECT *, row_number() OVER (ORDER BY published_at, template_id, version) AS position
-      FROM matching
+      SELECT *, row_number() OVER (ORDER BY happened_at, kind, object_key, sequence) AS position
+      FROM combined
+      ORDER BY happened_at, kind, object_key, sequence
+      LIMIT ($5::integer + 1)
     )
     SELECT (SELECT decision FROM authority) AS decision, json_build_object(
-      'annotations', coalesce(json_agg(json_build_object(
-        'id', concat('parser_changes:', $1::bigint, ':', template_id, ':', version),
-        'kind', 'parser_changes',
-        'timestamp', to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
-        'specVersion', version,
-        'templateId', template_id,
-        'eventTypes', json_build_array(event_type_id),
-        'summary', 'Parser published'
-      ) ORDER BY position) FILTER (WHERE position <= $5::integer), '[]'::json),
+      'annotations', coalesce(json_agg(annotation ORDER BY position)
+        FILTER (WHERE position <= $5::integer), '[]'::json),
       'truncated', count(*) > $5::integer
     )::text AS body
     FROM page
     """,
-    ["#{project}", "#{scope.from_us}", "#{scope.until_us}", scope.event_types, "250"])?
+    [
+      "#{project}",
+      "#{scope.from_us}",
+      "#{scope.until_us}",
+      scope.event_types,
+      "250",
+      "#{scope.parser_changes}",
+      "#{scope.deploys}"
+    ])?
   case rows do
     [row] ->
       case Map.get(row, "decision") do
@@ -123,7 +182,7 @@ fn read_error(request :: Request, origin :: String, reason :: String) -> Respons
   end
 end
 
-pub fn handle_parser_changes(request :: Request,
+pub fn handle_annotations(request :: Request,
   pool :: PoolHandle,
   origin :: String,
   project_id :: Int,
@@ -160,7 +219,7 @@ pub fn handle_parser_changes(request :: Request,
       let _ = Pg.query(conn,
         "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)",
         [org, "#{project_id}"])?
-      read_changes(conn, project_id, scope)
+      read_annotations(conn, project_id, scope)
     end)
   case body do
     Ok(value) -> browser_response(request,

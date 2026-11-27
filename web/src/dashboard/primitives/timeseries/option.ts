@@ -32,6 +32,7 @@ export type TimeSeriesAnnotation = {
   readonly kind: TimeSeriesAnnotationKind;
   readonly timestamp: number | string;
   readonly label: string;
+  readonly href?: string | undefined;
 };
 
 export type TimeSeriesData = {
@@ -53,6 +54,7 @@ export type ResolvedAnnotation = {
   readonly timestampMs: number;
   readonly iso: string;
   readonly label: string;
+  readonly href?: string | undefined;
 };
 
 export type TimeDomain = {
@@ -180,6 +182,7 @@ export function resolveAnnotations(
       timestampMs,
       iso: new Date(timestampMs).toISOString(),
       label: annotation.label,
+      href: annotation.href,
     });
   }
   return resolved.sort((a, b) => a.timestampMs - b.timestampMs || a.id.localeCompare(b.id));

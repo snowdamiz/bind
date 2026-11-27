@@ -79,13 +79,18 @@ def apply_dashboard_migrations(sql):
     sql("-1", "-f", audit)
 
 
-def verify_parser_annotations(port, cookie, sql, current):
-    migration, = (ROOT / "db/migrations/postgres").glob("*_registry_parser_publication_time.up.sql")
-    sql("-1", "-f", migration)
+def verify_annotations(port, cookie, sql, current):
+    migrations = ROOT / "db/migrations/postgres"
+    publication, = migrations.glob("*_registry_parser_publication_time.up.sql")
+    deploys, = migrations.glob("*_deploy_release_observation.up.sql")
+    sql("-1", "-f", publication, "-f", deploys)
     stamp = current + timedelta(minutes=1, microseconds=123456)
     sql("-c", f"""
       UPDATE registry_parser_specs SET published_at = '{stamp.isoformat()}'::timestamptz
-      WHERE project_id = {PROJECT} AND template_id = 'tpl_Orders' AND version = 2
+      WHERE project_id = {PROJECT} AND template_id = 'tpl_Orders' AND version = 2;
+      INSERT INTO deploys (project_id, occurred_at, service, release, origin)
+      VALUES ({PROJECT}, '{stamp.isoformat()}', 'checkout', 'v1', 'first_release_record'),
+             ({FOREIGN}, '{stamp.isoformat()}', 'checkout', 'v2', 'first_release_record');
     """)
     params = "?" + urlencode({"from": current.isoformat(), "until": (current + timedelta(hours=1)).isoformat(),
                               "event_types": EVENT})
@@ -96,7 +101,12 @@ def verify_parser_annotations(port, cookie, sql, current):
     row, = result["annotations"]
     assert not result["truncated"] and row["kind"] == "parser_changes" and row["eventTypes"] == [EVENT], result
     assert row["specVersion"] == 2 and row["timestamp"] == stamp.isoformat().replace("+00:00", "Z"), row
-    print("PASS assembled authenticated annotations route, exact publication time and foreign refusal")
+    _, mixed = status(call(port, "GET", path + "&sources=deploys,parser_changes", cookie=cookie), 200)
+    deploy, parser = mixed["annotations"]
+    assert parser == row and not mixed["truncated"], mixed
+    assert deploy["kind"] == "deploys" and deploy["origin"] == "first_release_record", deploy
+    assert deploy["service"] == "checkout" and deploy["release"] == "v1" and deploy["timestamp"] == row["timestamp"], deploy
+    print("PASS assembled authenticated deploy and parser annotations route, exact timestamps and foreign refusal")
 
 
 def fixture(current):
@@ -971,7 +981,7 @@ def main():
                     verify_retention(port, cookie, csrf, sql, current, observed, ch, ids)
                     verify_funnel(port, cookie, csrf, sql, current, observed, ch, ids)
                     verify_ranked_entities(port, cookie, csrf, sql, current, observed, ch, ids)
-                    verify_parser_annotations(port, cookie, sql, current)
+                    verify_annotations(port, cookie, sql, current)
 
 
 if __name__ == "__main__":

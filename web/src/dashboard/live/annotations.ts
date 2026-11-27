@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, type Accessor } from "solid-js";
-import { fetchParserChanges } from "../../api/dashboard-annotations.ts";
+import { fetchAnnotations } from "../../api/dashboard-annotations.ts";
 import { canonicalJson, querySourceEventIds } from "../controls/query-ir.ts";
 import { prepareAnnotations, type PreparedAnnotations } from "../inspect/annotations.ts";
 import type { ItemSpec } from "../builder/spec.ts";
@@ -9,25 +9,27 @@ type AnnotationResult =
   | { key: string; kind: "ready"; prepared: PreparedAnnotations; truncated: boolean }
   | { key: string; kind: "unavailable" };
 
-export function createParserAnnotations(project: Accessor<string>, item: Accessor<ItemSpec>, entry: Accessor<ItemEntry | undefined>) {
+export function createAnnotations(project: Accessor<string>, item: Accessor<ItemSpec>, entry: Accessor<ItemEntry | undefined>) {
   const request = createMemo(() => {
     const selected = item();
     const result = entry();
-    if (selected.primitive !== "timeseries" || !selected.config.annotations?.includes("parser_changes")
+    if (selected.primitive !== "timeseries"
       || result?.status !== "ready" || result.data.kind !== "series" || !result.data.window || !result.data.rows.length) return null;
-    const events = [...new Set(querySourceEventIds(result.request.query))].sort();
+    const sources = (["deploys", "parser_changes"] as const).filter((source) => selected.config.annotations?.includes(source));
+    if (!sources.length) return null;
+    const events = sources.includes("parser_changes") ? [...new Set(querySourceEventIds(result.request.query))].sort() : [];
     const { window } = result.data;
     const target = project();
-    return { key: canonicalJson([target, window, events]), target, window, events };
+    return { key: canonicalJson([target, window, sources, events]), target, window, sources, events };
   });
   const [result, setResult] = createSignal<AnnotationResult>();
   createEffect(() => request()?.key, (key) => {
     const selected = request();
     if (key === undefined || !selected) return;
     const controller = new AbortController();
-    void fetchParserChanges(selected.target, selected.window, selected.events, controller.signal).then((response) => {
+    void fetchAnnotations(selected.target, selected.window, selected.sources, selected.events, controller.signal).then((response) => {
       if (controller.signal.aborted) return;
-      const prepared = prepareAnnotations(response.annotations, { enabledSources: ["parser_changes"],
+      const prepared = prepareAnnotations(response.annotations, { enabledSources: selected.sources,
         ...(selected.events.length ? { itemEventTypes: selected.events } : {}) });
       setResult({ key, kind: "ready", prepared, truncated: response.truncated });
     }, () => {

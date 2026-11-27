@@ -130,6 +130,7 @@ export type TimeSeriesAnnotationCompat = {
   readonly kind: AnnotationSource;
   readonly timestamp: number;
   readonly label: string;
+  readonly href?: string | undefined;
 };
 
 export type TimeSeriesPointCompat = {
@@ -399,6 +400,7 @@ export function toTimeSeriesAnnotations(
     kind: annotation.kind,
     timestamp: annotation.timestampMs,
     label: annotation.label,
+    ...(annotation.href ? { href: annotation.href } : {}),
   }));
 }
 

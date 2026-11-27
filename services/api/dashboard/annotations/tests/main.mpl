@@ -1,5 +1,5 @@
 from LogsAccess import authorize_logs_live, logs_project_id
-from ParserChangeAnnotations import handle_parser_changes
+from DashboardAnnotations import handle_annotations
 
 fn serve(pool :: PoolHandle, port :: Int) do
   let origin = "https://app.bind.example"
@@ -8,7 +8,7 @@ fn serve(pool :: PoolHandle, port :: Int) do
       fn(request :: Request) do
         let raw = Option.unwrap_or(Request.param(request, "project_id"), "")
         let project = Option.unwrap_or(logs_project_id(raw), 0)
-        handle_parser_changes(request,
+        handle_annotations(request,
           pool,
           origin,
           project,

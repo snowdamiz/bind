@@ -213,6 +213,7 @@ describe("prepareAnnotations and timeseries adapter", () => {
       kind: "deploys",
       timestamp: Date.parse("2026-11-26T10:00:00Z"),
       label: "v2.14.0 (checkout)",
+      href: "https://github.com/acme/storefront/commit/a1b2c3d4",
     });
 
     const marks = buildAnnotationChartMarks(prepared, Date.parse("2026-11-26T14:00:00Z"));

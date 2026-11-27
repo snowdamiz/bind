@@ -15,7 +15,7 @@ from LogsAccess import authorize_logs_live, logs_project_id
 from LogsLive import start_logs_live
 from LogsRoute import logs_reader_from_environment, register_logs_route
 from MagicLink import MagicLinkConfig
-from ParserChangeAnnotations import handle_parser_changes
+from DashboardAnnotations import handle_annotations
 from Postmark import Postmark
 from ProjectsRoutes import ProjectRoutesConfig, register_project_routes
 from QueryExecution import QueryExecutor, start_query_executor
@@ -31,10 +31,14 @@ end
 fn dashboard_annotations(request :: Request, pool :: PoolHandle, origin :: String) -> Response do
   let raw = Option.unwrap_or(Request.param(request, "project_id"), "")
   let project = Option.unwrap_or(logs_project_id(raw), 0)
-  handle_parser_changes(request, pool, origin, project, fn(token, id) do
-    let scope = authorize_logs_live(pool, token, id)?
-    Ok(scope.org_id)
-  end)
+  handle_annotations(request,
+    pool,
+    origin,
+    project,
+    fn(token, id) do
+      let scope = authorize_logs_live(pool, token, id)?
+      Ok(scope.org_id)
+    end)
 end
 
 fn preflight(request :: Request, origin :: String) -> Response do
