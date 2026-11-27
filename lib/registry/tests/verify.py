@@ -15,6 +15,7 @@ ROOT = HERE.parents[2]
 POSTGRES = runpy.run_path(str(ROOT / "db/tests/migrations/loader_metadata/verify.py"))["Postgres"]
 MIGRATIONS = ROOT / "db/migrations/postgres"
 SOURCE = "20261126223000_registry_parser_spec_source"
+PUBLICATION_TIME = "20261127065424_registry_parser_publication_time"
 EVENT = "evt_Publish"
 RELEASE = "9f3c2ab"
 
@@ -64,7 +65,8 @@ def prepare(db):
     db.query("CREATE ROLE bind_loader LOGIN NOBYPASSRLS", database="postgres")
     db.query("CREATE DATABASE bind_test", database="postgres")
     for name in ("20261126193942_accounts", "20261126193943_projects_and_ingest",
-                 "20261126204539_registry", SOURCE, "20261126223857_registry_snapshot_read"):
+                 "20261126204539_registry", SOURCE, "20261126223857_registry_snapshot_read",
+                 PUBLICATION_TIME):
         command(*db.psql("bind_test_admin", "bind_test"), "-1", "-f", MIGRATIONS / f"{name}.up.sql")
     command(*db.psql("bind_test_admin", "bind_test"), "-1", "-f", MIGRATIONS / f"{SOURCE}.down.sql")
     command(*db.psql("bind_test_admin", "bind_test"), "-1", "-f", MIGRATIONS / f"{SOURCE}.up.sql")

@@ -119,8 +119,8 @@ fn store_version(conn :: borrow PgConn,
   end
   let inserted = Pg.execute(conn,
     """
-    INSERT INTO public.registry_parser_specs (project_id, template_id, event_type_id, version, spec, spec_source)
-    VALUES ($1::bigint, $2, $3, $4::bigint, $5::text::jsonb, $5::text)
+    INSERT INTO public.registry_parser_specs (project_id, template_id, event_type_id, version, spec, spec_source, published_at)
+    VALUES ($1::bigint, $2, $3, $4::bigint, $5::text::jsonb, $5::text, clock_timestamp())
     """,
     [project, target.template_id, target.event_type_id, version, raw])?
   if inserted != 1 do
