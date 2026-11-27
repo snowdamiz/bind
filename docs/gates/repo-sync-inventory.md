@@ -22,8 +22,9 @@ The existing durable run gate passed on the same toolchain.
 
 Use `RepoSyncInventory` with a `bind_worker` connection to the application
 database. Run the `_in` calls inside short, read-committed transactions. Use
-`repo_sync_inventory_job(revision)` to enqueue a job in the `bind-github`
-namespace after the revision is admitted. The specification uses worker
+`RepoSyncRun.repo_sync_inventory_job(revision)` to enqueue a job in the
+`bind-github` namespace when admitting the revision. The observation driver
+commits this job in the same transaction as admission. The specification uses worker
 `repo.sync`, version 1, queue `github`, args
 `{"phase":"inventory","revision":<revision>}`, and request key
 `repo.sync.inventory.v1/<revision>`.

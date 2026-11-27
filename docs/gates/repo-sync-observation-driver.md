@@ -13,9 +13,10 @@ MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
 
 Passed on PostgreSQL 17.11 and Mesh
 `61f423a8a32eff8ab929df84c10411b17e5ff088`. The fixture builds the driver and runs
-a real `bind-github` Jobs consumer in fresh-process mode. The head and inventory
-callbacks are synthetic. The application migrations, role grants, leases, and
-transactions are real. The fixture checks these outcomes.
+a real `bind-github` Jobs consumer in fresh-process mode. It supplies synthetic
+provider heads and settles inventory claims with a fixture handler. The
+application migrations, role grants, leases, Jobs receipts, and transactions are
+real. The fixture checks these outcomes.
 
 - Connect reads its exact project and ref. A push pages the live targets for its
   installation and repository. Admitted heads come from the reader callback.
@@ -28,9 +29,10 @@ transactions are real. The fixture checks these outcomes.
 - Revocation while reservation is waiting blocks provider dispatch. Revocation
   after reservation blocks admission. A mismatched provider ref, another Jobs
   namespace, and a provider result after its deadline fail the attempt.
-- A deferred PostgreSQL error rolls back the run, inventory intent, and cursor
-  update. A fresh attempt resumes at the failed ref. Repository removal deletes
-  its cursors, and the cursor down migration preserves the run schema.
+- A deferred PostgreSQL error on the real Jobs receipt rolls back the run,
+  inventory enqueue, and cursor update. A fresh attempt resumes at the failed
+  ref. Repository removal deletes its cursors, and the cursor down migration
+  preserves the run schema.
 
 The repository authority, run authority, GitHub head reader, and index
 publication gates also passed on the pin. [Authority gate](repo-sync-authority.md) · [Run gate](repo-sync-runs.md) · [Head reader gate](github-repo-sync-head.md) · [Index publication gate](repo-sync-index-publication.md)
@@ -59,15 +61,12 @@ before calling the reader. Each database transaction uses separate PostgreSQL
 limits of 500 ms for lock waits, 3 seconds per statement, and 5 seconds per
 transaction.
 
-For an active revision, `inventory_write` receives a typed
-`RepoSyncInventoryHandoff` with the authoritative run and a stable
-`repo.sync.inventory:v1:<revision>` request key. Supply one parameterized,
-idempotent write to the first inventory phase. Mesh keeps the affine `PgConn`
-in the driver, which executes the write on the admission transaction and checks
-the origin lease again before commit. The callback prepares the statement and
-parameters. Attach only trusted code that does no external I/O or transaction
-control inside this callback. The inventory handler will need its own Jobs
-lease and `lock_repo_sync_phase_in` before writing phase results.
+For an active revision, the driver calls `Jobs.enqueue_in` on the admission
+transaction. The canonical `repo.sync.inventory.v1/<revision>` request key
+and job arguments match the inventory write fence. The driver checks the
+origin lease again before commit. Use the pinned Jobs producer grants for the
+application role in this database. The inventory handler needs its own live
+Jobs lease to write phase results. [Inventory phase contract](repo-sync-inventory.md)
 
 The push cursor records the last finished `(project_id, git_ref)` against the
 original Jobs effect key. The cursor commits with each target's disposition.
@@ -83,8 +82,9 @@ after Jobs settlement.
 ## Activation limits
 
 The production consumer remains disabled. Activation requires the protected
-GitHub transport adapter, a durable inventory writer and handler, and a composed
-worker test for the pinned GitHub governor. The driver compiles independently of
+GitHub transport adapter, a registered inventory handler with a verified
+coverage producer, and a composed worker test for the pinned GitHub governor.
+The driver compiles independently of
 both the sync and drift governor specializations, so its native gate qualifies
 the driver and the Jobs callback boundary. The pushed `CallSite` update belongs
 to the end-to-end index gate after those pieces are wired. [GitHub governor integration](github-repo-sync-head.md#worker-integration)

@@ -45,16 +45,6 @@ pub struct RepoSyncInventoryEntry do
   chunk_no :: Option<Int>
 end deriving(Row, Json)
 
-## Use this specification in the bind-github namespace for the admitted revision.
-pub fn repo_sync_inventory_job(revision :: Int) -> Json do
-  let args = json { phase: "inventory", revision: revision }
-  json {
-    worker: "repo.sync", queue: "github", version: 1,
-    request_key: "repo.sync.inventory.v1/#{revision}",
-    args: args
-  }
-end
-
 fn exclusion_code(exclusion :: RepoSyncInventoryExclusion) -> String do
   case exclusion do
     RepoSyncInventoryExclusion.IgnoredDirectory -> "ignored_directory"

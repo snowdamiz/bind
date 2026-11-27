@@ -23,6 +23,24 @@ MIGRATION = "20261127180000_repo_sync_push_cursor"
 
 
 class Gate(RUNS["Gate"]):
+    def attempt(self, label, args=MAIN, namespace=NS):
+        job = self.enqueue(label, args, namespace)
+        # These fault-injection cases drive the origin directly. Settle any
+        # earlier inventory claim with the same fixture outcome as the runner.
+        for _ in range(25):
+            claim = json.loads(self.db.query(f"""
+                SELECT row_to_json(c) FROM mesh_jobs.claim({Q(namespace)}, 'github',
+                    '[{{"worker":"repo.sync","version":1}}]', 60000) AS c
+            """, OWNER))
+            if claim["id"] == job:
+                return claim["context"]
+            assert json.loads(claim["context"])["args"]["phase"] == "inventory", claim
+            self.db.query(f"""
+                SELECT mesh_jobs.settle({Q(namespace)}, {Q(claim['id'])}::uuid,
+                    {Q(claim['token'])}::uuid, '{{"action":"complete"}}', false)
+            """, OWNER)
+        raise AssertionError("origin claim did not follow its inventory handoffs")
+
     def drive(self, context, head=SHA("a"), error=None, **env):
         result = json.loads(self.call("drive", context, GATE_HEAD=head, **env))
         if error:
@@ -69,17 +87,29 @@ def migrate(db):
             id bigint GENERATED ALWAYS AS IDENTITY, label text, project_id bigint, git_ref text, budget_ms bigint
         );
         CREATE TABLE public.gate_head_replies (label text PRIMARY KEY, head text);
-        CREATE TABLE public.gate_inventory_intents (
-            request_key text PRIMARY KEY, revision bigint UNIQUE
-                REFERENCES public.repo_sync_runs (revision) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
-            project_id bigint, git_ref text, head text, generation text
-        );
         GRANT INSERT, SELECT ON public.gate_head_reads TO bind_worker;
         GRANT SELECT ON public.gate_head_replies TO bind_worker;
-        GRANT INSERT, SELECT ON public.gate_inventory_intents TO bind_worker;
     """)
     db.query("SELECT * FROM public.repo_sync_push_cursors", WORKER, error="42501")
     db.query("SELECT * FROM public.repo_sync_read_push_cursor('{}')", "bind_api", error="42501")
+
+
+def inspect_inventory_intents(db):
+    mesh = Path(os.environ.get("BIND_MESH_SOURCE", RUNS["ROOT"] / "vendor/mesh"))
+    subprocess.run([*db.psql(OWNER, "bind_test"), "-v", "producer=bind_worker", "-v", "worker=bind_worker",
+                    "-v", f"operator={OWNER}", "-v", f"inspector={OWNER}",
+                    "-f", mesh / "scripts/fixtures/jobs-role-grants.sql"], check=True, timeout=15)
+    db.query("""
+        CREATE VIEW public.gate_inventory_intents AS
+        SELECT receipt.request_key, r.revision, r.project_id, r.git_ref, r.head_sha AS head, r.generation
+        FROM public.repo_sync_runs r
+        JOIN mesh_jobs.receipts receipt ON receipt.namespace = 'bind-github'
+            AND receipt.request_key = 'repo.sync.inventory.v1/' || r.revision::text
+        JOIN mesh_jobs.jobs j ON j.namespace = receipt.namespace AND j.id = (receipt.receipt->>'id')::uuid
+            AND (j.worker, j.queue, j.version) = ('repo.sync', 'github', 1)
+            AND j.args = jsonb_build_object('phase', 'inventory', 'revision', r.revision)
+        WHERE receipt.receipt->>'effect_key' = mesh_jobs.effect_key(j);
+    """)
 
 
 def native_connect_and_push(gate):
@@ -128,9 +158,9 @@ def replay_and_supersession(gate):
             "1" if first_head == newer_head else "0"
         )
     assert db.query("""
-        SELECT bool_and(i.request_key = 'repo.sync.inventory:v1:' || i.revision::text
-            AND (i.project_id, i.git_ref, i.head, i.generation) = (r.project_id, r.git_ref, r.head_sha, r.generation))
-        FROM public.gate_inventory_intents i JOIN public.repo_sync_runs r USING (revision)
+        SELECT count(*) = (SELECT count(*) FROM mesh_jobs.receipts
+            WHERE namespace = 'bind-github' AND request_key LIKE 'repo.sync.inventory.v1/%')
+        FROM public.gate_inventory_intents
     """) == "t"
     print("PASS reservation committed before read, concurrent same-head replay and superseded observations", flush=True)
 
@@ -204,11 +234,19 @@ def authority_and_deadlines(gate):
 def rollback_and_retry(gate):
     db = gate.db
     db.query(f"""
-        CREATE FUNCTION public.gate_reject_inventory() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN RAISE EXCEPTION 'fixture rejected inventory commit'; END; $$;
-        CREATE CONSTRAINT TRIGGER gate_reject_inventory AFTER INSERT ON public.gate_inventory_intents
+        CREATE FUNCTION public.gate_reject_inventory() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+            SET search_path = pg_catalog, pg_temp AS $$
+        BEGIN
+            IF EXISTS (SELECT FROM public.repo_sync_runs AS r
+                WHERE NEW.request_key = 'repo.sync.inventory.v1/' || r.revision::text
+                    AND r.head_sha = '{SHA('9')}' AND r.git_ref = '{MAIN['ref']}') THEN
+                RAISE EXCEPTION 'fixture rejected inventory commit';
+            END IF;
+            RETURN NULL;
+        END; $$;
+        CREATE CONSTRAINT TRIGGER gate_reject_inventory AFTER INSERT ON mesh_jobs.receipts
             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
-            WHEN (NEW.head = '{SHA('9')}' AND NEW.git_ref = '{MAIN['ref']}')
+            WHEN (NEW.namespace = 'bind-github' AND NEW.request_key LIKE 'repo.sync.inventory.v1/%')
             EXECUTE FUNCTION public.gate_reject_inventory();
     """)
     job = gate.enqueued_attempt("aborted-handoff", PUSH)
@@ -226,7 +264,7 @@ def rollback_and_retry(gate):
         WHERE git_ref = {Q(MAIN['ref'])} ORDER BY ticket DESC LIMIT 1
     """) == "t"
 
-    db.query("DROP TRIGGER gate_reject_inventory ON public.gate_inventory_intents")
+    db.query("DROP TRIGGER gate_reject_inventory ON mesh_jobs.receipts")
     with PROCESS(gate.command("serve"), gate.env(GATE_HEAD=SHA("9"), GATE_UNAVAILABLE_REF=STABLE)) as proc:
         gate.watch(f"SELECT state = 'completed' AND attempt = 2 FROM mesh_jobs.jobs WHERE id = {Q(job)}", proc)
         proc.terminate()
@@ -263,6 +301,7 @@ def main():
             migrate(db)
             gate = Gate(db, binary)
             assert gate.call("migrate") == "migrated"
+            inspect_inventory_intents(db)
             native_connect_and_push(gate)
             rollback_and_retry(gate)
             assert db.query("SELECT mesh_jobs.queue_control('bind-github', 'github', 'scale', 40)", OWNER)

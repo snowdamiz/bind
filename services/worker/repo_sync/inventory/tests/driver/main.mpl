@@ -2,9 +2,9 @@ from RepoSyncInventory import (
   RepoSyncInventoryBlob, RepoSyncInventoryEntry, RepoSyncInventoryExclusion,
   RepoSyncInventoryInput, RepoSyncInventoryItem, RepoSyncInventorySeal,
   read_repo_sync_inventory_chunk_in, read_repo_sync_inventory_in, read_repo_sync_inventory_page_in,
-  record_repo_sync_inventory_page_in, repo_sync_inventory_job, seal_repo_sync_inventory_in
+  record_repo_sync_inventory_page_in, seal_repo_sync_inventory_in
 )
-from RepoSyncRun import RepoSyncRunKey
+from RepoSyncRun import RepoSyncRunKey, repo_sync_inventory_job
 
 fn number(value :: String) -> Int!String do
   Option.ok_or(String.to_int(value), "fixture expected an integer")

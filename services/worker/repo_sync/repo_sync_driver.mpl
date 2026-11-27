@@ -3,8 +3,8 @@ from RepoSyncAttempt import (
 )
 from RepoSyncAuthority import RepoSyncArgs, RepoSyncCursor, RepoSyncSelection, RepoSyncTarget, resolve_repo_sync_page
 from RepoSyncRun import (
-  RepoSyncObservation, RepoSyncRun, RepoSyncRunState,
-  admit_repo_sync_observation_in, reserve_repo_sync_observation_in
+  RepoSyncObservation, RepoSyncRunState,
+  admit_repo_sync_observation_in, repo_sync_inventory_job, reserve_repo_sync_observation_in
 )
 
 pub struct RepoSyncProviderHead do
@@ -20,16 +20,6 @@ pub type RepoSyncHeadRead do
   HeadDeferred(Int)
 end
 
-pub struct RepoSyncInventoryHandoff do
-  request_key :: String
-  run :: RepoSyncRun
-end
-
-pub struct RepoSyncInventoryWrite do
-  sql :: String
-  params :: List<String>
-end
-
 pub type RepoSyncDriveResult do
   SyncObserved
   SyncRetryAt(Int)
@@ -41,7 +31,6 @@ pub struct RepoSyncDriver do
   page_size :: Int
   provider_timeout_ms :: Int
   read_head :: Fun(RepoSyncTarget, Int) -> RepoSyncHeadRead!String
-  inventory_write :: Fun(RepoSyncInventoryHandoff) -> RepoSyncInventoryWrite!String
 end
 
 struct Drive do
@@ -126,12 +115,8 @@ fn finish_observation_in(tx :: borrow PgConn, drive :: Drive, observation :: Rep
         case admit_repo_sync_observation_in(tx, drive.context, observation, sha, drive.driver.extractor_version)? do
           Some(run) -> case run.state do
             RepoSyncRunState.Active ->
-              # PgConn cannot cross an indirect call. Execute the adapter's write here.
-              let inventory_write = drive.driver.inventory_write
-              let write = inventory_write(RepoSyncInventoryHandoff {
-                request_key: "repo.sync.inventory:v1:#{run.key.revision}", run: run
-              })?
-              let _ = Pg.execute(tx, write.sql, write.params)?
+              let _ = Jobs.enqueue_in(tx, "bind-github",
+                Json.encode(repo_sync_inventory_job(run.key.revision)))?
               ()
             _ -> ()
           end

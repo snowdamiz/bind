@@ -40,6 +40,16 @@ pub struct RepoSyncRun do
   state :: RepoSyncRunState
 end
 
+## The bind-github inventory job is keyed by the admitted revision.
+pub fn repo_sync_inventory_job(revision :: Int) -> Json do
+  let args = json { phase: "inventory", revision: revision }
+  json {
+    worker: "repo.sync", queue: "github", version: 1,
+    request_key: "repo.sync.inventory.v1/#{revision}",
+    args: args
+  }
+end
+
 struct RunRow do
   revision :: Int
   project_id :: Int

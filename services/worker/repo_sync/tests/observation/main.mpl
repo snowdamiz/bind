@@ -1,9 +1,8 @@
 from RepoSyncAuthority import RepoSyncTarget
 from RepoSyncDriver import (
-  RepoSyncDriveResult, RepoSyncDriver, RepoSyncHeadRead, RepoSyncInventoryHandoff, RepoSyncInventoryWrite,
+  RepoSyncDriveResult, RepoSyncDriver, RepoSyncHeadRead,
   RepoSyncProviderHead, observe_repo_sync_job
 )
-from RepoSyncRun import RepoSyncRun, RepoSyncRunKey
 
 fn number(key :: String, fallback :: Int) -> Int do
   case String.to_int(Env.get(key, "")) do
@@ -56,18 +55,6 @@ fn read_fixture(label :: String, target :: RepoSyncTarget, deadline :: Int) -> R
   result
 end
 
-fn fixture_inventory_write(intent :: RepoSyncInventoryHandoff) -> RepoSyncInventoryWrite!String do
-  let run = intent.run
-  let key = run.key
-  Ok(RepoSyncInventoryWrite {
-    sql: """
-      INSERT INTO public.gate_inventory_intents (request_key, revision, project_id, git_ref, head, generation)
-      VALUES ($1, $2::bigint, $3::bigint, $4, $5, $6) ON CONFLICT (request_key) DO NOTHING
-      """,
-    params: [intent.request_key, "#{key.revision}", "#{key.project_id}", run.git_ref, run.head_sha, run.basis.generation]
-  })
-end
-
 fn drive(context :: String) -> RepoSyncDriveResult!String do
   let body = Json.parse(context)?
   let id = Json.as_string(Json.object_get(body, "id")?)?
@@ -75,13 +62,21 @@ fn drive(context :: String) -> RepoSyncDriveResult!String do
   let driver = RepoSyncDriver {
     database_url: Env.get("GATE_APP_DB", ""), extractor_version: 1,
     page_size: number("GATE_PAGE_SIZE", 1), provider_timeout_ms: number("GATE_PROVIDER_MS", 10_000),
-    read_head: fn target, deadline -> read_fixture(label, target, deadline) end,
-    inventory_write: fixture_inventory_write
+    read_head: fn target, deadline -> read_fixture(label, target, deadline) end
   }
   observe_repo_sync_job(context, driver, Monotonic.now_nanos() + 20_000_000_000)
 end
 
+fn inventory_job(context :: String) -> Bool!String do
+  let args = Json.object_get(Json.parse(context)?, "args")?
+  let phase = Json.as_string(Json.object_get(args, "phase")?)?
+  Ok(phase == "inventory")
+end
+
 fn handle(context :: String) -> String do
+  if inventory_job(context) == Ok(true) do
+    return Json.encode(json { action: "complete" })
+  end
   let outcome = case drive(context) do
     Ok(SyncObserved) -> json { action: "complete" }
     Ok(SyncRetryAt(at)) ->
