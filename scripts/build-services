@@ -6,6 +6,7 @@ bin_dir="$root/.build/bin"
 meshc=${MESHC:-meshc}
 
 "$root/native/mesh-codec/build-native.sh"
+"$root/native/mesh-rs256/build-native.sh"
 "$root/services/loader/notify/build.sh"
 "$root/services/worker/repo_maintenance/build-native.sh"
 mkdir -p "$bin_dir"

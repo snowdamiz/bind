@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import runpy
-import shutil
 import signal
 import socket
 import subprocess
@@ -48,17 +47,15 @@ def sql_literal(value):
 
 
 def build(work, port):
-    for tree in ("lib", "services/worker"):
-        shutil.copytree(ROOT / tree, work / tree,
-                        ignore=shutil.ignore_patterns(".build", ".mesh", "build", "__pycache__"))
-    subprocess.run([work / "services/worker/repo_maintenance/build-native.sh"], check=True, timeout=30)
+    stage = runpy.run_path(str(ROOT / "services/worker/tests/fixture_sources.py"))["stage_worker_sources"]
+    worker = stage(ROOT, work)
     client = work / "lib/llm/client/llm_client.mpl"
     source = client.read_text()
     endpoint = "https://us.openrouter.ai/api/v1/chat/completions"
     assert source.count(endpoint) == 1
     client.write_text(source.replace(endpoint, f"http://127.0.0.1:{port}/api/v1/chat/completions"))
     compiler = os.environ.get("MESHC_BIN", "meshc")
-    for package, output in ((work / "services/worker", work / "worker"),
+    for package, output in ((worker, work / "worker"),
                             (work / PROFILE / "tests/driver", work / "producer")):
         subprocess.run([compiler, "build", package, "-o", output], check=True, timeout=90)
 
@@ -147,6 +144,7 @@ class Gate:
         url_file.write_text(db.url("bind_worker", "bind_test") + "\n")
         self.env = {**os.environ, "CREDENTIALS_DIRECTORY": str(credentials),
                     "BIND_WORKER_ROLE": "trusted", "GATE_CHECKOUTS": str(self.checkouts),
+                    "BIND_GITHUB_REDELIVERY_ENABLED": "",
                     "GATE_DATABASE_URL": db.url("bind_worker", "bind_test"),
                     "BIND_FIELD_STATS_PROJECTS_FILE": "",
                     "BIND_APP_PROFILE_DATABASE_URL_FILE": str(url_file),

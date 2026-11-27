@@ -385,14 +385,13 @@ def main():
         compiler = os.environ.get("MESHC", "meshc")
         ignore = shutil.ignore_patterns(".build", ".mesh", "mesh.lock", "__pycache__")
         if args.worker:
-            for tree in ("lib", "services/worker"):
-                shutil.copytree(ROOT / tree, work / tree, ignore=ignore)
-            package = work / "services/worker/repo_maintenance"
+            stage = runpy.run_path(str(ROOT / "services/worker/tests/fixture_sources.py"))["stage_worker_sources"]
+            package = stage(ROOT, work) / "repo_maintenance"
         else:
             package = work / "repo_maintenance"
             shutil.copytree(HERE.parent, package, ignore=ignore)
+            subprocess.run([package / "build-native.sh"], check=True, timeout=30)
         binary = work / "fixture"
-        subprocess.run([package / "build-native.sh"], check=True, timeout=30)
         subprocess.run([compiler, "build", package / "tests", "--output", binary], check=True, timeout=60)
         verify_sweep(binary, work)
         verify_eviction(binary, work)

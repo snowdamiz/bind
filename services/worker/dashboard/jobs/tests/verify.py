@@ -30,10 +30,8 @@ class Provider(COORDINATOR["Provider"]):
 
 
 def build(work, provider_port):
-    for tree in ("lib", "services/worker"):
-        shutil.copytree(ROOT / tree, work / tree, ignore=shutil.ignore_patterns(".build", ".mesh", "build", "__pycache__"))
-    worker = work / "services/worker"
-    subprocess.run([worker / "repo_maintenance/build-native.sh"], check=True, timeout=30)
+    stage = runpy.run_path(str(ROOT / "services/worker/tests/fixture_sources.py"))["stage_worker_sources"]
+    worker = stage(ROOT, work)
     dashboard = worker / "dashboard"
 
     def compile_to(package, name):
