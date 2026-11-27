@@ -239,6 +239,8 @@ test("applies typed drill-down filters on another page and clears them without a
       row_link: { to: "page", page: "pg_Detail", filters_from: ["time", "scope", "group"] } },
     query: { kind: "breakdown", source: event, group_by: ["fld_Trial"], measures: [total],
       time: { range: "7d" }, filters: [scope] } };
+  const chart = { ...source, id: "itm_LinkedChart", title: "Order trials", primitive: "bar",
+    layout: { w: 12, h: 4 }, config: { orientation: "horizontal" }, link: source.config.row_link };
   const detail = { kind: "scalar", source: event, measures: [total],
     time: { range: "24h" }, filters: [{ field: "service", op: "eq", value: "checkout" }] };
   const projectTotal = { kind: "scalar", source: { scope: "project" }, measures: [{ name: "all", agg: "count" }],
@@ -255,10 +257,10 @@ test("applies typed drill-down filters on another page and clears them without a
       previous: null, queried_at_ms: measuredAt } });
   });
   await openDashboard(page, [
-    { id: "pg_Overview", title: "Orders", sections: [{ id: "sec_LinkSource", title: "Analysis", items: [source.id] }] },
+    { id: "pg_Overview", title: "Orders", sections: [{ id: "sec_LinkSource", title: "Analysis", items: [source.id, chart.id] }] },
     { id: "pg_Detail", title: "Order detail", filter_bar: { controls: [{ primitive: "time_range", default: "24h" }] },
       sections: [{ id: "sec_LinkTarget", title: "Orders", items: ["itm_Detail", "itm_Total"] }] },
-  ], [source, metric("itm_Detail", "Checkout orders", detail), metric("itm_Total", "Project orders", projectTotal)]);
+  ], [source, chart, metric("itm_Detail", "Checkout orders", detail), metric("itm_Total", "Project orders", projectTotal)]);
   await page.route(`**${api}`, (route) => {
     if (route.request().method() === "GET") return route.fallback();
     writes.push(route.request().postDataJSON());
@@ -279,6 +281,13 @@ test("applies typed drill-down filters on another page and clears them without a
   await expect(page.getByRole("article", { name: "Project orders" }).getByText("270", { exact: true })).toBeVisible();
   expect(requests.slice(1)).toEqual(expect.arrayContaining([detail, projectTotal]));
   expect(writes).toEqual([]);
+
+  await page.getByRole("navigation", { name: "Dashboard pages" }).getByRole("link", { name: "Orders", exact: true }).click();
+  const plot = page.getByRole("region", { name: "Order trials", exact: true });
+  await plot.getByRole("img").locator('svg path[fill="#0072b2"]').click();
+  await expect(page).toHaveURL(linked);
+  await expect(page.getByRole("article", { name: "Checkout orders" }).getByText("11", { exact: true })).toBeVisible();
+  expect(requests.at(-1)).toEqual(requests[0]);
 
   const invalid = new URL(linked);
   invalid.searchParams.set("predicates", JSON.stringify([{ field: "project_id", op: "eq", value: "9" }]));

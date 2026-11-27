@@ -1,5 +1,5 @@
 import type { GroupedResult, QueryCell, QueryRow, ReadWindow } from "../../api/dashboard.ts";
-import { formatInstant, parseInstant } from "../../logs/time.ts";
+import { formatInstant, parseSignedInstant } from "../../logs/time.ts";
 import type { QueryIr } from "../controls/query-ir.ts";
 import type { DrillDownProject, ItemLink } from "../inspect/drill-down.ts";
 import { liveDrillDown } from "./drill-down.ts";
@@ -16,7 +16,7 @@ export type ChartDrillDown = {
 export function seriesBucketStart(value: QueryCell | undefined): bigint | null {
   if (typeof value !== "string") return null;
   const utc = value.replace(" ", "T");
-  return parseInstant(utc.endsWith("Z") ? utc : `${utc}Z`);
+  return parseSignedInstant(utc.endsWith("Z") ? utc : `${utc}Z`);
 }
 
 function seriesWindow(result: GroupedResult, bucketStart: bigint, period: QueryCell | undefined): ReadWindow | undefined {
