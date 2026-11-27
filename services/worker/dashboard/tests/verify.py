@@ -22,8 +22,13 @@ from native_clickhouse import native_clickhouse
 from verify_logs import clickhouse
 
 PG = runpy.run_path(str(ROOT / "db/tests/migrations/event_visibility/verify.py"))
+JOURNAL = runpy.run_path(str(ROOT / "db/tests/migrations/deletion_journal/verify.py"))
 MIGRATION = "20261127020947_field_stats"
+AUTHORITY_MIGRATION = "20261127064500_field_stats_worker_authority"
+WORKER = "bind_worker"
+QUEUE_DB = "bind_stats_jobs"
 WIDE = 9_007_199_254_740_993
+MAX_SEQ = 2**64 - 1
 PRIVATE = "private-fixture-value@example.invalid"
 
 
@@ -113,7 +118,7 @@ def seed(db, ch, second):
 
 
 @contextmanager
-def proxy(ch, event, *, hold=False, fault=None):
+def proxy(ch, event, *, hold=False, fault=None, fail_other_once=False):
     """Pause the real aggregate after ClickHouse reads, before Mesh can publish."""
     arrived, release = Event(), Event()
     seen, errors = [], []
@@ -140,6 +145,8 @@ def proxy(ch, event, *, hold=False, fault=None):
                         data = json.dumps(payload).encode()
                     if fault == "http":
                         data, status = b"fixture transport failure", 503
+                elif fail_other_once and seen.count(text) == 1:
+                    data, status = b"fixture retry after partial publication", 503
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -162,40 +169,54 @@ def proxy(ch, event, *, hold=False, fault=None):
             assert not errors, errors
 
 
-def verify(binary, db, ch, second, event):
-    cutoff = (second + 2) * 10**9
+class Fixture:
+    def __init__(self, binary, db, ch, second):
+        self.binary, self.db, self.ch = binary, db, ch
+        self.cutoff = (second + 2) * 10**9
+
+    def start(self, *, until=None, endpoint=None, command="refresh", name="evt_Paid", **extra):
+        return subprocess.Popen(
+            [self.binary], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            env=dict(os.environ, STATS_PG=self.db.url(WORKER, "bind_test"),
+                     STATS_QUEUE_PG=self.db.url(WORKER, QUEUE_DB),
+                     STATS_CH=endpoint or self.ch.url, STATS_CUTOFF=str(until or self.cutoff),
+                     STATS_COMMAND=command, STATS_EVENT=name, **extra),
+        )
+
+    def read(self, name="evt_Paid", **extra):
+        return json.loads(finish(self.start(command="read", name=name, **extra)))
+
+    def refresh(self, expected, **options):
+        output = finish(self.start(**options))
+        assert output.splitlines() == [
+            f"evt_{kind}:{result}" for kind, result in zip(("Paid", "Silent"), expected)
+        ], output
+
+    def query_log_count(self):
+        self.ch.execute("SYSTEM FLUSH LOGS")
+        return int(self.ch.execute("SELECT count() FROM system.query_log WHERE type = 'QueryFinish' "
+                                   "AND initial_user = 'fixture_stats' AND query_kind = 'Select'"))
+
+
+def finish(process, error=None):
+    try:
+        output, stderr = process.communicate(timeout=15)
+        if error:
+            assert process.returncode != 0 and error in output, (output, stderr)
+        else:
+            assert process.returncode == 0, (output, stderr)
+        return output.strip()
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate()
+
+
+def verify(fixture, second, event):
+    db, ch, cutoff = fixture.db, fixture.ch, fixture.cutoff
+    start, read, refresh = fixture.start, fixture.read, fixture.refresh
+    query_log_count = fixture.query_log_count
     later = cutoff + 10**9
-
-    def start(*, until=cutoff, endpoint=ch.url, command="refresh", name="evt_Paid", **extra):
-        return subprocess.Popen([binary], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                env=dict(os.environ, STATS_PG=db.url("bind_worker", "bind_test"),
-                                         STATS_CH=endpoint, STATS_CUTOFF=str(until), STATS_COMMAND=command,
-                                         STATS_EVENT=name, **extra))
-
-    def finish(process, error=None):
-        try:
-            output, stderr = process.communicate(timeout=15)
-            if error:
-                assert process.returncode != 0 and error in output, (output, stderr)
-            else:
-                assert process.returncode == 0, (output, stderr)
-            return output.strip()
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.communicate()
-
-    def read(name="evt_Paid", **extra):
-        return json.loads(finish(start(command="read", name=name, **extra)))
-
-    def refresh(expected, **options):
-        output = finish(start(**options))
-        assert output.splitlines() == [f"evt_{kind}:{result}" for kind, result in zip(("Paid", "Silent"), expected)], output
-
-    def query_log_count():
-        ch.execute("SYSTEM FLUSH LOGS")
-        return int(ch.execute("SELECT count() FROM system.query_log WHERE type = 'QueryFinish' "
-                              "AND initial_user = 'fixture_stats' AND query_kind = 'Select'"))
 
     baseline = query_log_count()
     finish(start(STATS_AUTHORITY="missing"), "deletion authority is unavailable")
@@ -236,6 +257,7 @@ def verify(binary, db, ch, second, event):
     print("PASS full 35-field inventory, empty event, exact extrema, visibility, deletion and one role-scoped scan per event")
 
     refresh(("current", "current"))
+    assert query_log_count() == baseline + 2
     with proxy(ch, event, fault="http") as (url, _, _, _):
         finish(start(until=later, endpoint=url), "statistics query failed: HTTP 503")
     assert read() == paid
@@ -316,6 +338,190 @@ def verify(binary, db, ch, second, event):
     print("PASS deletion epoch change fences a held result and prevents old-cache reads; project deletion denies both entries")
 
 
+def await_value(read, ready=bool, seconds=8):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        value = read()
+        if ready(value):
+            return value
+        time.sleep(0.02)
+    raise AssertionError(f"wait timed out, last result: {value!r}")
+
+
+@contextmanager
+def held_transaction(db, sql, role="bind_test_admin"):
+    with subprocess.Popen(db.psql(role, "bind_test"), stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as session:
+        def commit():
+            session.stdin.write("COMMIT;\n\\q\n")
+            session.stdin.flush()
+            finish(session)
+
+        try:
+            session.stdin.write(f"BEGIN;\n{sql};\n\\echo HELD\n")
+            session.stdin.flush()
+            for line in session.stdout:
+                if line.strip() == "HELD":
+                    break
+            else:
+                raise AssertionError(session.stderr.read())
+            yield commit
+        finally:
+            if session.poll() is None:
+                session.kill()
+                session.communicate()
+
+
+def await_blocked(db, function, blocker=None):
+    condition = "cardinality(pg_blocking_pids(pid)) > 0" if blocker is None else (
+        f"{blocker} = ANY(pg_blocking_pids(pid))"
+    )
+    pid = await_value(lambda: db.query(
+        "SELECT pid FROM pg_stat_activity WHERE usename = 'bind_worker' "
+        f"AND query LIKE '%public.{function}(%' AND {condition}"
+    ))
+    return int(pid)
+
+
+def journal_sql(project, request, kind, records=(), **selector):
+    return JOURNAL["scoped"](project, JOURNAL["append"](project, request, kind, records, **selector))
+
+
+def journal_writer(db, request, records):
+    return subprocess.Popen(
+        [*db.psql(WORKER, "bind_test"), "-c", journal_sql(1, request, "record_ids", records)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+
+
+def verify_daily(fixture, event):
+    db = fixture.db
+    db.query(f"CREATE DATABASE {QUEUE_DB} OWNER {WORKER}", database="postgres")
+    finish(fixture.start(command="migrate"))
+    schedule = json.loads(finish(fixture.start(command="schedule")))
+    assert json.loads(finish(fixture.start(command="schedule"))) == schedule
+    assert (schedule["name"], schedule["expression"], schedule["timezone"], schedule["misfire"]) == (
+        "dashboard.field_stats.1", "@daily", "Etc/UTC", "coalesce"
+    ), schedule
+    assert schedule["job"]["args"]["project_id"] == 1
+
+    def queue(sql):
+        return db.query(sql, WORKER, database=QUEUE_DB)
+
+    # Make the current UTC day's occurrence due without waiting for midnight.
+    queue("UPDATE mesh_jobs.cron_schedules SET cursor_minute = mesh_jobs.now_ms() / 86400000 * 1440 - 1")
+    with proxy(fixture.ch, event, fail_other_once=True) as (url, _, _, seen):
+        with fixture.start(command="serve", endpoint=url) as runner:
+            try:
+                jobs = await_value(lambda: queue("""
+                    SELECT state, attempt, inserted_at_ms, scheduled_at_ms
+                    FROM mesh_jobs.jobs WHERE worker = 'dashboard.field_stats'
+                """), lambda rows: rows.startswith("completed|"), seconds=12)
+                state, attempt, admitted, scheduled = jobs.split("|")
+                assert state == "completed" and attempt == "2" and int(scheduled) >= int(admitted), jobs
+            finally:
+                runner.terminate()
+                finish(runner)
+        assert len(seen) == 3 and sum(f"event_id IN ({event})" in sql for sql in seen) == 1, seen
+    midnight_ns = int(admitted) // 86400000 * 86400000 * 1000000
+    for name in ("evt_Paid", "evt_Silent"):
+        assert fixture.read(name, STATS_AUTHORITY="real")["cutoff_ns"] == str(midnight_ns)
+    assert fixture.read(STATS_AUTHORITY="real")["event_count"] == 4
+    print("PASS UTC daily cron materialized a real Jobs attempt; retry reused the published event and scanned only the unfinished event")
+
+
+def verify_real(fixture, event):
+    db, ch, cutoff = fixture.db, fixture.ch, fixture.cutoff
+    real = {"STATS_AUTHORITY": "real"}
+    foreign = dict(real, STATS_PROJECT="2", STATS_ORG=JOURNAL["org_id"](2))
+    db.query("DELETE FROM field_stats_heads")
+    baseline = fixture.query_log_count()
+    assert fixture.read(**real) is None
+    finish(fixture.start(STATS_AUTHORITY="real", STATS_PROJECT="2"), "matching project and organization")
+    lock_snapshot = "SELECT * FROM public.field_stats_lock_deletion_snapshot(1)"
+    db.query(lock_snapshot, "bind_api", error="42501")
+    assert db.query(lock_snapshot, WORKER) == ""
+    assert db.query(JOURNAL["scoped"](2, lock_snapshot), WORKER) == ""
+    db.query("SELECT * FROM public.deletion_project_epochs", WORKER, error="42501")
+    db.query("DELETE FROM public.deletion_project_epochs WHERE project_id = 2")
+    for command in ("read", "first"):
+        finish(fixture.start(command=command, **foreign), "deletion journal is unavailable for the authorized project")
+    db.query("INSERT INTO public.deletion_project_epochs (project_id, org_id) SELECT id, org_id FROM projects WHERE id = 2")
+    assert fixture.query_log_count() == baseline
+
+    assert db.query(journal_sql(1, 1, "record_ids", [4, MAX_SEQ]), WORKER) == "1"
+    with proxy(ch, event) as (url, _, _, seen):
+        fixture.refresh(("published", "published"), command="first", endpoint=url)
+        assert len(seen) == 2 and f"rec_seq NOT IN (4,{MAX_SEQ})" in seen[0], seen
+        fixture.refresh(("current", "current"), command="first", endpoint=url)
+        assert len(seen) == 2, seen
+    assert fixture.read(**real)["event_count"] == 4
+    print("PASS scoped inline first run used the real journal's exact UInt64 exclusions and reused the published heads")
+
+    with proxy(ch, event, hold=True) as (url, arrived, release, _):
+        with fixture.start(command="first", endpoint=url, until=cutoff + 1) as stale:
+            try:
+                assert arrived.wait(5)
+                assert db.query(journal_sql(1, 2, "record_ids", [2]), WORKER) == "2"
+                assert fixture.read(**real) is None
+            finally:
+                release.set()
+            finish(stale, "field statistics authority changed during refresh")
+    assert fixture.read(**real) is None
+    fixture.refresh(("published", "current"), until=cutoff + 1, command="first")
+    paid = fixture.read(**real)
+    assert paid["event_count"] == 4
+    amount = paid["fields"]["fld_Amount"]
+    assert (amount["minimum"], amount["maximum"], amount["distinct_count"]) == ("9", str(WIDE + 42), 2)
+
+    with held_transaction(db, "SELECT revision FROM public.field_stats_sources WHERE project_id = 1 FOR UPDATE") as commit:
+        with fixture.start(until=cutoff + 2, **real) as publishing:
+            publisher = await_blocked(db, "publish_field_stats")
+            with journal_writer(db, 3, [2000]) as writer:
+                await_blocked(db, "deletion_append_request", blocker=publisher)
+                commit()
+                assert finish(publishing).splitlines()[0] == "evt_Paid:published"
+                assert finish(writer) == "3"
+    assert fixture.read(**real) is None
+    finish(fixture.start(until=cutoff + 2, command="first"))
+
+    paid = fixture.read(**real)
+    with held_transaction(db, "LOCK TABLE public.field_stats IN ACCESS EXCLUSIVE MODE") as commit:
+        with fixture.start(command="read", **real) as reading:
+            reader = await_blocked(db, "read_field_stats")
+            with journal_writer(db, 4, [2001]) as writer:
+                await_blocked(db, "deletion_append_request", blocker=reader)
+                commit()
+                assert json.loads(finish(reading)) == paid
+                assert finish(writer) == "4"
+    assert fixture.read(**real) is None
+    print("PASS real journal append fences a held aggregate and waits behind both PostgreSQL publication and cached read")
+
+    verify_daily(fixture, event)
+
+    assert db.query(journal_sql(2, 10, "record_ids", [*range(1023), MAX_SEQ]), WORKER) == "1"
+    assert finish(fixture.start(command="first", **foreign)) == "evt_Paid:published"
+    assert fixture.read(**foreign)["event_count"] == 0
+    assert db.query(journal_sql(2, 11, "record_ids", [1023]), WORKER) == "2"
+    baseline = fixture.query_log_count()
+    for command in ("read", "first"):
+        finish(fixture.start(command=command, **foreign), "exceeds 1024 record identities")
+    pending = journal_sql(1, 5, "actor", value_digest="a" * 64)
+    with held_transaction(db, pending, WORKER) as commit:
+        with fixture.start(command="read", **real) as reading:
+            await_blocked(db, "field_stats_lock_deletion_snapshot")
+            commit()
+            finish(reading, "deletion resolution is pending")
+    finish(fixture.start(command="first"), "deletion resolution is pending")
+    assert db.query(journal_sql(2, 12, "field", field_id="fld_Amount", value_digest="b" * 64), WORKER) == "3"
+    finish(fixture.start(command="read", **foreign), "deletion resolution is pending")
+    assert db.query(journal_sql(1, 6, "project"), WORKER) == "6"
+    for command in ("read", "first"):
+        finish(fixture.start(command=command, **real), "project is deleted")
+    assert fixture.query_log_count() == baseline
+    print("PASS absent, oversized, pending actor/field, and deleted decisions fail closed under the worker role")
+
+
 def main():
     meshc = os.environ.get("MESHC", str(ROOT / ".build/toolchain/bin/meshc"))
     with TemporaryDirectory(prefix="bind-t61-worker-") as scratch:
@@ -327,15 +533,21 @@ def main():
         engine = native_clickhouse(ch_dir) if os.environ.get("CLICKHOUSE_BIN") else clickhouse()
         with PG["POSTGRES"](work) as db, engine as ch:
             PG["bootstrap"](db)
-            second = int(time.time()) - 60
+            second = int(time.time()) // 86400 * 86400 - 60
             event = seed(db, ch, second)
             print(f"PostgreSQL {db.query('SHOW server_version')} · ClickHouse {ch.execute('SELECT version()')}", flush=True)
-            verify(binary, db, ch, second, event)
+            fixture = Fixture(binary, db, ch, second)
+            verify(fixture, second, event)
+            verify_real(fixture, event)
             db.query("DELETE FROM projects WHERE id = 1")
             assert db.query("SELECT count(*) FROM field_stats_heads WHERE project_id = 1") == "0"
-            db.query((ROOT / f"db/migrations/postgres/{MIGRATION}.down.sql").read_text(), "bind_migrator")
-            db.query((ROOT / f"db/migrations/postgres/{MIGRATION}.up.sql").read_text(), "bind_migrator")
+            for migration in (AUTHORITY_MIGRATION, MIGRATION):
+                db.query((ROOT / f"db/migrations/postgres/{migration}.down.sql").read_text(), "bind_migrator")
+            for migration in (MIGRATION, AUTHORITY_MIGRATION):
+                db.query((ROOT / f"db/migrations/postgres/{migration}.up.sql").read_text(), "bind_migrator")
             assert db.query("SELECT count(*) FROM field_stats_heads") == "0"
+            assert db.query(JOURNAL["scoped"](2, "SELECT decision FROM public.field_stats_lock_deletion_snapshot(2)"),
+                            WORKER) == "pending"
             print("PASS project cascade and migration down/up")
 
 
