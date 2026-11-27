@@ -1,14 +1,15 @@
-from LoadMeta import StreamKey, acquire_lease, register_stream
+from LoadMeta import LoaderLease, StreamKey, acquire_lease, register_stream
 from LoadFinish import finish_unit, finish_replay
-from LoadPlan import WriteTarget, PartObservation, Projection, read_segment, bind_inputs, plan_unit
-from LoadPlanStore import (
-  pin_unit,
-  select_batches,
-  prepare_unit,
-  unmarked_parts,
-  mark_chunk,
-  active_unit
+from LoadPlan import (
+  ExpectedPart,
+  WriteTarget,
+  Projection,
+  read_segment,
+  bind_inputs,
+  plan_unit,
+  table_text
 )
+from LoadPlanStore import pin_unit, select_batches, prepare_unit, unmarked_parts, active_unit
 from Record import RawRecord, decode_segment_record
 from Segment import SegmentBatch, RejectCounts, encode_segment
 
@@ -26,6 +27,30 @@ fn project(_snapshot :: Int,
     1 -> Ok(Projected("log", None))
     _ -> Ok(Projected("log", Some("event")))
   end
+end
+
+fn mark_parts(dispatcher :: borrow PgConn,
+  lease :: LoaderLease,
+  target :: WriteTarget,
+  parts :: List<ExpectedPart>) -> Unit!String do
+  for part in parts do
+    # Simulate the replica observations from the manifest in this PostgreSQL-only fixture.
+    let _ = Pg.query(dispatcher,
+      "SELECT public.loader_write_mark($1::uuid, 1, $2::integer, $3::bigint, $4, $5::bigint, "
+        <> "$6::integer, $7, (SELECT jsonb_object_agg(partition_day::text, rec_seqs) "
+        <> "FROM public.loader_unit_parts WHERE (shard_id, first_ordinal, chunk, table_name) "
+        <> "= ($2::integer, $5::bigint, $6::integer, $7)))",
+      [
+        target.incarnation,
+        "#{lease.shard_id}",
+        "#{lease.epoch}",
+        lease.holder,
+        "#{target.first_ordinal}",
+        "#{part.key.chunk}",
+        table_text(part.key.table_name)
+      ])?
+  end
+  Ok(())
 end
 
 fn exercise(gateway :: borrow PgConn, conn :: borrow PgConn) -> Unit!String do
@@ -71,20 +96,23 @@ fn exercise(gateway :: borrow PgConn, conn :: borrow PgConn) -> Unit!String do
   end
   let retention = Map.put(Map.put(Map.new(), 1, 30), 2, 30)
   let pin = pin_unit(conn, lease, 7, retention, [first, second])?
-  let target = WriteTarget { first_ordinal: pin.first_ordinal, incarnation: "live" }
+  let target = WriteTarget {
+    first_ordinal: pin.first_ordinal,
+    incarnation: Env.get("BIND_TEST_WRITE_TARGET", "")
+  }
   let inputs = bind_inputs(pin, [first, second])?
   let selected = select_batches(conn, lease, inputs)?
   let plan = plan_unit(selected, project)?
   prepare_unit(conn, lease, target, plan)?
   let parts = unmarked_parts(conn, shard, target)?
   assert_eq(List.length(parts), 2)
-  for part in parts do
-    let observed = PartObservation {
-      partition_day: part.key.partition_day,
-      rec_seqs: List.map(part.rows, fn row -> row.rec_seq end)
-    }
-    mark_chunk(conn, lease, target, part.key.chunk, part.key.table_name, [observed])?
-  end
+  let _ = Pg.query(conn,
+    "SELECT public.loader_request_write($1::integer, $2::bigint, $3)",
+    ["#{shard}", "#{lease.epoch}", lease.holder])?
+  let dispatcher = Pg.connect(Env.get("BIND_TEST_DISPATCHER_URL", ""))?
+  let marked = mark_parts(dispatcher, lease, target, parts)
+  Pg.close(dispatcher)
+  let _ = marked?
   assert(Result.is_err(finish_replay(conn, lease, target)))
   let finished = finish_unit(conn,
     lease,
@@ -103,15 +131,16 @@ end
 
 fn run() -> Unit!String do
   let gateway = Pg.connect(Env.get("BIND_TEST_GATEWAY_URL", ""))?
-  let response = case Pg.connect(Env.get("BIND_TEST_LOADER_URL", "")) do
+  case Pg.connect(Env.get("BIND_TEST_LOADER_URL", "")) do
     Ok(conn) ->
       let outcome = exercise(gateway, conn)
       Pg.close(conn)
+      Pg.close(gateway)
       outcome
+    Err(error) ->
+      Pg.close(gateway)
       Err(error)
   end
-  Pg.close(gateway)
-  response
 end
 
 test("finish bills retained source records and retries with only the target") do
