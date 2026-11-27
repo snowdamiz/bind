@@ -41,7 +41,7 @@ The trusted `bind-worker` sends the six lines above to `/run/bind-worker-tarball
 
 A success receipt contains `repository_id`, `commit_sha`, `attempt_id`, and `checkout_directory`. The caller checks that `repository_id` and `commit_sha` equal the authorized target. `attempt_id` is 32 lowercase hex digits. `checkout_directory` matches `bind-checkout-[A-Za-z0-9]{6}`. Neither name is supplied in the request.
 
-An error receipt has one `error` field with a fixed `TARBALL_HANDOFF_*` code. Input, deadline, extractor exit, receipt validation, I/O, and cleanup failures have distinct codes. Treat EOF without a complete valid receipt or a connection failure as a failed handoff. Allow for up to 145 seconds of service runtime plus manager startup and stop time. The launcher allows five seconds for request EOF and 135 seconds for the entire request and extraction. The launcher caps each response write at one second.
+An error receipt has one `error` field with a fixed `TARBALL_HANDOFF_*` code. Input, deadline, extractor exit, receipt validation, I/O, and cleanup failures have distinct codes. Treat EOF without a complete valid receipt or a connection failure as a failed handoff. Allow for up to 145 seconds of service runtime plus manager startup and stop time. The launcher allows five seconds for request EOF and 135 seconds for the entire request and extraction. The launcher caps each response write at one second. `TarballClient.request_tarball_checkout` implements the typed socket protocol. [Trusted client](../../lib/github_app/tarball/client/README.md)
 
 ### Sandbox launch and staging
 
@@ -53,7 +53,7 @@ The encrypted root is `{{ disk_encryption_mount_point }}/worker-sandbox`, which 
 <sandbox root>/.tarball-attempts/<attempt_id>/<checkout_directory>/
 ```
 
-The launcher checks the receipt against the request and verifies that the attempt contains exactly one real, private, sandbox-owned checkout directory. On failure it kills and reaps a timed-out extractor and removes the attempt. Systemd stops the service cgroup and calls `ExecStopPost` to retry cleanup after an abnormal exit. A clean exit preserves the attempt for sandbox-side publication. The existing index cache uses `<sandbox root>/<repository_id>/<commit_sha>/`. Its publisher must validate authority and the staged directory before admission. Recovery for staged success receipts lost by callers and for host loss remains part of later lifecycle work. [GitHub credential isolation](../plan/14-privacy-security-compliance.md#github-credentials)
+The launcher checks the receipt against the request and verifies that the attempt contains exactly one real, private, sandbox-owned checkout directory. On failure it kills and reaps a timed-out extractor and removes the attempt. Systemd stops the service cgroup and calls `ExecStopPost` to retry cleanup after an abnormal exit. A clean exit preserves the attempt for sandbox-side publication. The sandbox publisher uses `<sandbox root>/<repository_id>/<commit_sha>/`. It takes a typed launcher receipt after the caller has fenced live durable authority. Recovery for staged success receipts lost by callers and for host loss remains part of later lifecycle work. [Sandbox checkout API](../../services/worker/repo_maintenance/README.md#staged-tarball-admission) · [GitHub credential isolation](../plan/14-privacy-security-compliance.md#github-credentials)
 
 ### Verification and deployment status
 
@@ -75,4 +75,21 @@ The cached Linux container verified socket permissions, credential file permissi
 
 The pinned Mesh release build on Apple Silicon excluded the loopback fixture even when the caller set `BIND_TARBALL_BUILD_FIXTURE=1`. `bind-node-apply install` verified the archive and installed the executable. The installed extractor rejected invalid input and left its staging directory empty. A clean `scripts/build-services` run built all five artifacts, packaged the staging manifest, and passed service health checks. The deploy regression exercises a missing extractor, two successive releases, and rollback. [Deploy regression](../../infra/deploy/tests/test_deploy.py)
 
-`bind_services_enable_tarball_handoff` defaults to `false`. Enable it after installing a release that contains the extractor. Keep such a release available for rollback while the socket is enabled. The trusted GitHub request producer, worker socket client, and sandbox checkout publisher still need production wiring.
+`bind_services_enable_tarball_handoff` defaults to `false`. Enable it after installing a release that contains the extractor. Keep such a release available for rollback while the socket is enabled. Production wiring still needs the protected GitHub request and a durable receipt tied to the authorized sandbox admission on the same host.
+
+### Staged checkout admission
+
+```sh
+MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
+  PG_BINDIR=/path/to/postgresql@17/bin CARGO_NET_OFFLINE=true \
+  python3 -B services/worker/repo_maintenance/tests/verify.py --tarball
+```
+
+The native gate passed on Apple Silicon at Mesh `61f423a8`. It races two
+matching publications and checks that the cache keeps the winning directory
+inode. It exercises a reader lease, expiry, immediate eviction, replay after
+interrupted cleanup, and rejection of out-of-scope receipts and unsafe
+filesystem entries. The `--tarball` lane starts the pinned extractor through
+the launcher with synthetic loopback HTTP, admits its receipt, and checks the
+exact extracted file paths and bytes. The assembled worker regression passed
+with `--worker` in the same run.

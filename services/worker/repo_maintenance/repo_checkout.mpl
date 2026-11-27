@@ -1,4 +1,49 @@
-from Bindings.CheckoutFs import evict, lease, release, sweep
+from Bindings.CheckoutFs import admit_tarball, evict, lease, release, sweep
+
+pub struct TarballAdmissionTarget do
+  repository_id :: Int
+  commit_sha :: String
+end
+
+pub struct StagedTarballReceipt do
+  repository_id :: String
+  commit_sha :: String
+  attempt_id :: String
+  checkout_directory :: String
+end
+
+pub type TarballAdmission do
+  TarballPublished
+  TarballAlreadyAvailable
+  TarballRestageRequired
+  TarballAdmissionRetry
+end
+
+## The sandbox caller must keep live durable attempt and project authority
+## fenced across this call. The receipt must be bound to that authorized
+## handoff on this host, and the launcher must have relinquished the stage.
+## The configured private root and shared cache convey no project authority.
+pub fn admit_authorized_tarball(root :: String,
+  target :: TarballAdmissionTarget,
+  receipt :: StagedTarballReceipt) -> TarballAdmission!String do
+  let repository_id = "#{target.repository_id}"
+  if target.repository_id <= 0 || repository_id != receipt.repository_id
+    || target.commit_sha != receipt.commit_sha do
+    return Err("staged tarball receipt does not match the authorized target")
+  end
+  case admit_tarball(Bytes.from_utf8(root),
+    Bytes.from_utf8(repository_id),
+    Bytes.from_utf8(target.commit_sha),
+    Bytes.from_utf8(receipt.attempt_id),
+    Bytes.from_utf8(receipt.checkout_directory)) do
+    0 -> Ok(TarballPublished)
+    1 -> Ok(TarballAlreadyAvailable)
+    2 -> Ok(TarballRestageRequired)
+    -2 -> Ok(TarballAdmissionRetry)
+    -3 -> Err("invalid staged tarball receipt")
+    _ -> Err("staged tarball admission could not complete")
+  end
+end
 
 pub type CheckoutEviction do
   CheckoutEvictionComplete
@@ -29,8 +74,9 @@ pub fn expire_checkouts(root :: String, now_ms :: Int) -> Int!String do
   end
 end
 
+# Prove project access to this repository and commit before taking a lease.
 # Publishers leave admitted directories and their parent positions in place.
-# The lease pins the exact directory against the local sweep until use returns.
+# The lease pins the exact directory against local cleanup until use returns.
 pub fn with_checkout<T>(root :: String,
   repository :: Int,
   sha :: String,

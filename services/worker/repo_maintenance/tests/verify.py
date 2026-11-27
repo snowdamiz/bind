@@ -4,6 +4,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import fcntl
 from itertools import count
 import os
@@ -13,7 +14,9 @@ import select
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
+from threading import Barrier, Thread
 import time
 
 
@@ -215,6 +218,228 @@ def verify_eviction(bin_path, work):
           flush=True)
 
 
+def admission_args(binary, root, repo, sha, attempt, directory, *, receipt_repo=None, receipt_sha=None):
+    return [binary, "admit", root, repo, sha, repo if receipt_repo is None else receipt_repo,
+            sha if receipt_sha is None else receipt_sha, attempt, directory]
+
+
+def verify_admission(binary, work):
+    root = work / "admission"
+    root.mkdir(mode=0o700)
+    attempts = root / ".tarball-attempts"
+    attempts.mkdir(mode=0o700)
+    outside = work / "admission-outside"
+    outside.mkdir(mode=0o700)
+    sentinel = outside / "file"
+    sentinel.write_text("outside")
+    sentinel.chmod(0o600)
+    repo, sha, name = "9007199254740993", "a" * 40, "bind-checkout-Ab012z"
+    target = root / repo / sha
+    invalid = "invalid staged tarball receipt"
+    mismatch = "staged tarball receipt does not match the authorized target"
+    failed = "staged tarball admission could not complete"
+
+    def stage(index, contents):
+        attempt = attempts / f"{index:032x}"
+        attempt.mkdir(mode=0o700)
+        tree = attempt / name
+        tree.mkdir(mode=0o700)
+        (tree / "file").write_text(contents)
+        (tree / "file").chmod(0o600)
+        return tree, admission_args(binary, root, repo, sha, attempt.name, tree.name)
+
+    first, admit = stage(10, "first")
+    other, compete = stage(11, "other")
+    old_ns = 1_000_000_000
+    for tree in (first, other):
+        os.utime(tree, ns=(old_ns, old_ns))
+    for offset, value, message in (
+        (5, "9007199254740992", mismatch), (5, "0" + repo, mismatch),
+        (6, "b" * 40, mismatch), (7, "../" + first.parent.name, invalid),
+        (7, first.parent.name.upper(), invalid), (8, "../" + first.name, invalid),
+        (8, first.name + "/", invalid),
+    ):
+        bad = admit.copy()
+        bad[offset] = value
+        run(bad, expected=message, error=True)
+    for zero_or_upper in ("0" * 40, sha.upper()):
+        run(admission_args(binary, root, repo, zero_or_upper, first.parent.name, first.name),
+            expected=invalid, error=True)
+    run([binary, "admit-nul", root, repo, sha, first.parent.name, first.name], expected=invalid, error=True)
+    assert not target.parent.exists()
+    with locked_directory(root):
+        run(admit, expected="RETRY")
+        assert first.is_dir() and other.is_dir() and not target.parent.exists()
+
+    start = Barrier(2)
+
+    def publish(args):
+        start.wait(timeout=5)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            proc = subprocess.run(args, capture_output=True, text=True, timeout=5, check=True)
+            assert not proc.stderr
+            result = proc.stdout.strip()
+            if result != "RETRY":
+                return result
+            time.sleep(0.01)
+        raise AssertionError("publication stayed busy")
+
+    inodes = [first.stat().st_ino, other.stat().st_ino]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(publish, [admit, compete]))
+    assert sorted(outcomes) == ["AVAILABLE", "PUBLISHED"]
+    winner = outcomes.index("PUBLISHED")
+    contents = ["first", "other"][winner]
+    assert target.stat().st_ino == inodes[winner]
+    assert (target / "file").read_text() == contents
+    assert target.stat().st_mtime_ns > old_ns
+    assert not list(attempts.iterdir())
+    assert not (root / "9007199254740992").exists()
+    run(admit, expected="AVAILABLE")
+
+    # The empty attempt is the state left after a successful rename, before rmdir.
+    first.parent.mkdir(mode=0o700)
+    run(admit, expected="AVAILABLE")
+    assert not first.parent.exists()
+    duplicate, duplicate_args = stage(12, "cleanup")
+    with held([binary, "hold", root, repo, sha], None, f"HELD {target}") as reader:
+        run(duplicate_args, expected="AVAILABLE")
+        assert not duplicate.parent.exists() and target.stat().st_ino == inodes[winner]
+        run([binary, "evict", root, repo], expected="RETRY")
+        sweep_after_expiry = target.stat().st_mtime_ns // 1_000_000 + 86_400_001
+        run([binary, "sweep", root, str(sweep_after_expiry)], expected="REMOVED 0")
+        release(reader, f"READ {contents}")
+    run([binary, "sweep", root, str(sweep_after_expiry)], expected="REMOVED 1")
+    run(admit, expected="RESTAGE")
+
+    # An interrupted loser can still contain a partially deleted tree after
+    # eviction. A cleanup error must never reintroduce it as a cache hit.
+    interrupted, replay = stage(13, "partial")
+    discard = interrupted.with_name(".discarded-" + interrupted.name)
+    interrupted.rename(discard)
+    blocked = discard / "blocked"
+    blocked.mkdir(mode=0o700)
+    (blocked / "file").write_text("unfinished")
+    blocked.chmod(0o500)
+    try:
+        if os.geteuid() != 0:
+            run(replay, expected=failed, error=True)
+            assert discard.is_dir() and not target.exists()
+    finally:
+        blocked.chmod(0o700)
+    run(replay, expected="RESTAGE")
+    assert not discard.parent.exists() and not target.exists()
+
+    source, check = stage(14, "preserve")
+    for directory in (root, attempts, source.parent, source, target.parent):
+        mode = directory.stat().st_mode & 0o777
+        directory.chmod(0o777)
+        try:
+            run(check, expected=failed, error=True)
+        finally:
+            directory.chmod(mode)
+    for location in (root, attempts, source.parent, source, target.parent, target):
+        backup = location.with_name(location.name + "-held")
+        exists = location.exists()
+        if exists:
+            location.rename(backup)
+        location.symlink_to(outside, target_is_directory=True)
+        try:
+            run(check, expected=failed, error=True)
+        finally:
+            location.unlink()
+            if exists:
+                backup.rename(location)
+    for make in (lambda p: p.symlink_to(sentinel), lambda p: p.symlink_to(outside, target_is_directory=True),
+                 lambda p: os.link(sentinel, p), os.mkfifo):
+        entry = source / "bad"
+        make(entry)
+        try:
+            run(check, expected=failed, error=True)
+        finally:
+            entry.unlink()
+    extra = source.with_name("extra")
+    extra.mkdir(mode=0o700)
+    run(check, expected=failed, error=True)
+    extra.rmdir()
+    lower = source.with_name(source.name.lower())
+    source.rename(lower)
+    run(check, expected=failed, error=True)
+    lower.rename(source)
+    upper = target.with_name(sha.upper())
+    upper.mkdir(mode=0o700)
+    if target.exists():  # Case-insensitive filesystem.
+        run(check, expected=failed, error=True)
+    upper.rmdir()
+    assert (source / "file").read_text() == "preserve" and sentinel.read_text() == "outside"
+    assert not target.exists()
+    run(check, expected="PUBLISHED")
+    run([binary, "evict", root, repo], expected="EVICTED")
+    assert not target.exists() and not list(attempts.iterdir())
+    print("PASS staged admission scope, concurrent no-clobber publication, leases, expiry, eviction, and replay",
+          flush=True)
+
+
+def verify_archive_admission(binary, work):
+    work.mkdir()
+    launcher = runpy.run_path(str(ROOT / "infra/config/tests/verify_tarball_handoff.py"))
+    package = ROOT / "lib/github_app/tarball"
+    archive_fixture = runpy.run_path(str(package / "tests/verify.py"))
+    extractor = work / "extractor"
+    subprocess.run([package / "build.sh", extractor], check=True, timeout=300,
+                   env=dict(os.environ, BIND_TARBALL_BUILD_FIXTURE="1", TMPDIR=str(work)))
+    root = work / "cache"
+    attempts = launcher["staging_root"](root)
+    outside = work / "outside.ts"
+    archive = archive_fixture["small_archive"](outside)
+
+    class Provider(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(archive)))
+            self.end_headers()
+            self.wfile.write(archive)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as provider:
+        wrapper = work / "with-fixture-port"
+        wrapper.write_text(f"#!{sys.executable}\nimport os, sys\n"
+                           f"os.execve({str(extractor)!r}, [{str(extractor)!r}, sys.argv[1]], "
+                           f"{{'BIND_TARBALL_FIXTURE_PORT': {str(provider.server_port)!r}}})\n")
+        wrapper.chmod(0o755)
+        thread = Thread(target=provider.serve_forever)
+        thread.start()
+        try:
+            # Use the actual socket protocol and wait for stage ownership to transfer.
+            client, server = socket.socketpair()
+            with client, server, launcher["start"](server, root, wrapper, "a" * 32) as process:
+                server.close()
+                client.settimeout(10)
+                client.sendall(launcher["request"]())
+                client.shutdown(socket.SHUT_WR)
+                receipt = launcher["read_reply"](client)
+                launcher["finish"](process, 0)
+        finally:
+            provider.shutdown()
+            thread.join()
+    repo, sha = launcher["REPOSITORY"], launcher["SHA"]
+    tree = attempts / receipt["attempt_id"] / receipt["checkout_directory"]
+    run([binary, "hold", root, repo, sha], expected="MISS")
+    run(admission_args(binary, root, repo, sha, receipt["attempt_id"], receipt["checkout_directory"],
+                       receipt_repo=receipt["repository_id"], receipt_sha=receipt["commit_sha"]),
+        expected="PUBLISHED")
+    admitted = root / repo / sha
+    assert {p.relative_to(admitted).as_posix(): p.read_bytes() for p in admitted.rglob("*") if p.is_file()} == {
+        "wrapper/src/app.ts": archive_fixture["SOURCE"], "wrapper/tsconfig.json": archive_fixture["TSCONFIG"],
+    }
+    assert not tree.exists() and not list(attempts.iterdir()) and not outside.exists()
+    print("PASS synthetic gzip tarball through the pinned extractor, launcher receipt, and native admission",
+          flush=True)
+
+
 def verify_budget(bin_path, work, db):
     db.query("CREATE ROLE bind_worker LOGIN; CREATE ROLE bind_observer LOGIN", database="postgres")
     db.query("CREATE DATABASE bind_test", database="postgres")
@@ -379,8 +604,10 @@ def verify_sandbox_worker(worker, fixture, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--worker", action="store_true", help="also verify the deployed sandbox worker entrypoint")
+    parser.add_argument("--tarball", action="store_true", help="also verify admission of a real launcher stage")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="bind-repo-maintenance-") as temp:
+    # The USTAR fixture includes an absolute link target limited to 100 bytes.
+    with tempfile.TemporaryDirectory(prefix="bind-repo-maintenance-", dir="/tmp" if args.tarball else None) as temp:
         work = Path(temp).resolve()
         compiler = os.environ.get("MESHC", "meshc")
         ignore = shutil.ignore_patterns(".build", ".mesh", "mesh.lock", "__pycache__")
@@ -395,6 +622,9 @@ def main():
         subprocess.run([compiler, "build", package / "tests", "--output", binary], check=True, timeout=60)
         verify_sweep(binary, work)
         verify_eviction(binary, work)
+        verify_admission(binary, work)
+        if args.tarball:
+            verify_archive_admission(binary, work / "archive-admission")
         sweep = work / "repo-sweep"
         subprocess.run([compiler, "build", package / "sweep", "--output", sweep], check=True, timeout=60)
         root = work / "scheduled"

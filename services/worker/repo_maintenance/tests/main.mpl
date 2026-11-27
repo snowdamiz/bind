@@ -8,6 +8,10 @@ from GithubBudgetPolicy import (
 )
 from RepoCheckout import (
   CheckoutEviction,
+  StagedTarballReceipt,
+  TarballAdmission,
+  TarballAdmissionTarget,
+  admit_authorized_tarball,
   evict_repository_checkouts,
   expire_checkouts,
   with_checkout
@@ -138,10 +142,31 @@ fn eviction(root :: String, repo :: String) -> String!String do
   end
 end
 
+fn admission(root :: String, repo :: String, sha :: String,
+  receipt_repo :: String, receipt_sha :: String, attempt :: String, directory :: String) -> String!String do
+  let target = TarballAdmissionTarget { repository_id: number(repo), commit_sha: sha }
+  let receipt = StagedTarballReceipt {
+    repository_id: receipt_repo,
+    commit_sha: receipt_sha,
+    attempt_id: attempt,
+    checkout_directory: directory
+  }
+  case admit_authorized_tarball(root, target, receipt)? do
+    TarballPublished -> Ok("PUBLISHED")
+    TarballAlreadyAvailable -> Ok("AVAILABLE")
+    TarballRestageRequired -> Ok("RESTAGE")
+    TarballAdmissionRetry -> Ok("RETRY")
+  end
+end
+
 fn run(args :: List<String>) -> String!String do
   case args do
     ["evict", root, repo] -> eviction(root, repo)
     ["evict-nul", root, repo] -> eviction(root, repo <> "\0suffix")
+    ["admit", root, repo, sha, receipt_repo, receipt_sha, attempt, directory] ->
+      admission(root, repo, sha, receipt_repo, receipt_sha, attempt, directory)
+    ["admit-nul", root, repo, sha, attempt, directory] ->
+      admission(root, repo, sha, repo, sha, attempt, directory <> "\0suffix")
     ["sweep", root, now] ->
       let removed = expire_checkouts(root, number(now))?
       Ok("REMOVED #{removed}")
