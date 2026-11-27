@@ -662,6 +662,137 @@ def verify_retention(port, cookie, csrf, sql, current, observed, ch, ids):
     print("PASS retention role and alias, typed selectors, UTC cohorts, comparison, visibility and saved samples")
 
 
+def verify_funnel(port, cookie, csrf, sql, current, observed, ch, ids):
+    path = f"/v1/projects/{PROJECT}/dashboard"
+    event, template, _, pending = ids
+    start = current.replace(minute=0, second=0, microsecond=0) - timedelta(days=10)
+    end = start + timedelta(hours=2)
+
+    def row(seq, minute, account, price, plan=None, **changes):
+        stamp = (start + timedelta(minutes=minute)).strftime("%Y-%m-%d %H:%M:%S")
+        fields = {"i01": price} if plan is None else {"parser_version": 2, "i02": price, "s01": plan}
+        return {"ts": stamp, "ingest_ts": stamp, "retention_days": 396, "project_id": int(PROJECT),
+                "event_id": event, "template_id": template, "parser_version": 1,
+                "rec_seq": seq, "service": "checkout", "env": "production", "account": account} | fields | changes
+
+    rows = [
+        row(240, -60, "acct_a", 10, "legacy"),
+        row(241, -59, "acct_a", 20),
+        row(242, -58, "acct_a", 30),
+        row(243, 0, "acct_a", 10, "pro"),
+        row(244, 1, "acct_a", 20),
+        row(245, 2, "acct_a", 30),
+        row(246, 75, "acct_a", 10, "basic"),
+        row(247, 2, "acct_b", 10),
+        row(248, 2, "acct_b", 20),
+        row(249, 5, "acct_b", 20, "pro", gen=pending),
+        row(250, 6, "acct_b", 20, project_id=int(FOREIGN)),
+        row(251, 7, "acct_b", 20),
+        row(252, 8, "acct_b", 20, env="staging"),
+        row(253, 50, "acct_c", 10, "basic"),
+        row(254, 55, "acct_c", 20),
+        row(255, 56, "acct_c", 30),
+    ]
+    ch.execute("INSERT INTO bind.events FORMAT JSONEachRow\n" + "\n".join(map(json.dumps, rows)), user="logs_seed")
+    assert append_deletion(sql, 5, "record_ids", [251])
+    steps = [{"event": EVENT, "where": [{"field": PRICE, "op": "eq", "value": price}]}
+             for price in (10, 20, 30)]
+    steps[0]["label"] = "Entered"
+    steps[-1]["label"] = "Finished"
+    query = {"kind": "funnel", "source": {"events": [EVENT, "evt_Later"]}, "entity": "account", "window": "30m",
+             "steps": steps, "filters": [{"field": "env", "op": "eq", "value": "production"}], "group_by": [PLAN],
+             "time": {"from": start.isoformat(), "until": end.isoformat(), "compare": "previous_period"}}
+
+    def read(body):
+        return call(port, "POST", path + "/query", body, cookie=cookie, csrf=csrf)
+
+    before = len(observed)
+    for bad in (
+        query | {"window": "30m extra"}, query | {"window": "0s"}, query | {"steps": steps[:1]},
+        query | {"steps": steps + [{"event": "evt_Foreign"}]},
+        query | {"steps": steps + [{"event": EVENT, "where": [{"field": "fld_Retired", "op": "exists"}]}]},
+        query | {"steps": steps + [{"event": EVENT, "label": "x" * 121}]},
+        query | {"group_by": ["env", "service"]}, query | {"group_by": ["fld_Foreign"]},
+        query | {"source": {"scope": "project"}}, query | {"entity": "actor"},
+    ):
+        status(read(bad), 400, "invalid_dashboard_query")
+    assert len(observed) == before, observed[before:]
+
+    _, result = status(read(query), 200)
+    assert len(observed) == before + 1 and observed[-1][1]["SQL_bind_project"] == PROJECT, observed[before:]
+    assert result["steps"] == ["Entered", EVENT, "Finished"] and result["group_by"] == [PLAN], result
+
+    def grouped(rows):
+        groups = {}
+        for row in rows:
+            group = groups.setdefault(row["d0"], [])
+            assert int(row["step"]) == len(group) + 1, row
+            group.append(int(row["entities"]))
+        return groups
+
+    assert grouped(result["current"]) == {"basic": [2, 1, 1], "pro": [1, 1, 1], None: [1, 0, 0]}, result
+    assert grouped(result["previous"]) == {"legacy": [1, 1, 1]}, result
+    _, total = status(read(query | {"group_by": [], "entity": "ent_Timeline"}), 200)
+    assert [int(row["entities"]) for row in total["current"]] == [3, 2, 2], total
+    assert [int(row["entities"]) for row in total["previous"]] == [1, 1, 1], total
+    _, empty = status(read(query | {"filters": [{"field": "env", "op": "eq", "value": "unseen"}]}), 200)
+    assert empty["current"] == [] and empty["previous"] == [], empty
+
+    # The shipped event has an active account slot, but it cannot participate
+    # until its exact parser era has a published storage binding.
+    two_events = query | {"steps": [steps[0], {"event": "evt_Later", "label": "Shipped"}]}
+    no_reads = len(observed)
+    status(read(two_events), 400, "invalid_dashboard_query")
+    assert len(observed) == no_reads
+    sql("-c", f"""
+      INSERT INTO registry_templates (project_id, id, event_type_id, status, source, match_pattern)
+        VALUES ({PROJECT}, 'tpl_Later', 'evt_Later', 'active', '{{"kind":"mined"}}', '{{"kind":"text"}}');
+      INSERT INTO registry_parser_specs (project_id, template_id, event_type_id, version, spec)
+        VALUES ({PROJECT}, 'tpl_Later', 'evt_Later', 1,
+          '{{"template":"tpl_Later","version":1,"origin":"user","status":"active","match":{{"kind":"text"}},
+             "fields":[{{"id":"fld_LaterAccount","type":"string"}}],"tests":[]}}');
+      WITH published AS (
+        INSERT INTO registry_project_snapshots (project_id, bundle)
+        SELECT p.project_id, jsonb_build_object('specs', jsonb_build_array(p.spec::text), 'storage',
+          jsonb_build_object('version', 1, 'parsers', jsonb_build_array(jsonb_build_object(
+            'template_id', t.id, 'parser_version', p.version, 'event_type_id', e.id,
+            'template_storage_id', t.storage_id::text, 'event_type_storage_id', e.storage_id::text,
+            'fields', '[{{"field_id":"fld_LaterAccount","type":"string","pii":"none","slot":"account"}}]'::jsonb))))
+        FROM registry_parser_specs p JOIN registry_templates t
+          ON (p.project_id, p.template_id) = (t.project_id, t.id)
+        JOIN registry_event_types e ON (p.project_id, p.event_type_id) = (e.project_id, e.id)
+        WHERE p.project_id = {PROJECT} AND p.template_id = 'tpl_Later'
+        RETURNING project_id, snapshot_version
+      )
+      INSERT INTO registry_live_versions (project_id, template_id, parser_version, published_snapshot_version)
+      SELECT project_id, 'tpl_Later', 1, snapshot_version FROM published;
+    """)
+    shipped = int(sql("-c", f"SELECT storage_id FROM registry_event_types WHERE project_id = {PROJECT} AND id = 'evt_Later'"))
+    shipped_template = int(sql("-c", f"SELECT storage_id FROM registry_templates WHERE project_id = {PROJECT} AND id = 'tpl_Later'"))
+    later_rows = [
+        row(256, 5, "acct_a", 0, event_id=shipped, template_id=shipped_template),
+        row(257, 110, "acct_c", 0, event_id=shipped, template_id=shipped_template),
+    ]
+    ch.execute("INSERT INTO bind.events FORMAT JSONEachRow\n" + "\n".join(map(json.dumps, later_rows)), user="logs_seed")
+    _, two = status(read(two_events), 200)
+    assert grouped(two["current"]) == {"basic": [2, 0], "pro": [1, 1], None: [1, 0]}, two
+    assert grouped(two["previous"]) == {"legacy": [1, 0]}, two
+
+    item = json.loads((ROOT / "lib/query/schema/fixtures/valid/item-funnel.json").read_text())
+    item["ownership"]["origin"] = "user"
+    item["query"] = query
+    item["config"] = {"window": "30m", "breakdown": PLAN}
+    candidate = fixture(current)
+    candidate["items"] = [item]
+    candidate["pages"][0]["sections"][0]["items"] = [item["id"]]
+    assert status(call(port, "POST", path, {"expected_revision": "12", "snapshot": candidate},
+                       cookie=cookie, csrf=csrf), 200)[1] == {"revision": "13"}
+    saved = json.loads(sql("-c", f"SELECT snapshot FROM dashboard_revisions WHERE project_id = {PROJECT} AND revision = 13"))
+    evidence, = saved["items"][0]["validation"]["queries"]
+    assert evidence["sample_rows"] == (result["current"] + result["previous"])[:10], evidence
+    print("PASS grouped, ungrouped and two-event funnels, typed steps, shared entities, visibility, comparison and saved samples")
+
+
 def main():
     with TemporaryDirectory(prefix="bind-dashboard-save-api-") as temp:
         work = Path(temp)
@@ -704,6 +835,7 @@ def main():
                     verify_log_stream(port, cookie, csrf, sql, current, logs_base)
                     verify_entity_timeline(port, cookie, csrf, sql, current, observed, ch, ids)
                     verify_retention(port, cookie, csrf, sql, current, observed, ch, ids)
+                    verify_funnel(port, cookie, csrf, sql, current, observed, ch, ids)
 
 
 if __name__ == "__main__":

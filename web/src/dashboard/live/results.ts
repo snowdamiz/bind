@@ -1,12 +1,13 @@
 import {
   fetchDashboardQuery, isLiveQuery, type DistributionResult, type EventRowsResult, type GroupedResult, type QueryCell,
-  type RetentionResult, type ScalarResult, type TimelineResult,
+  type FunnelResult, type RetentionResult, type ScalarResult, type TimelineResult,
 } from "../../api/dashboard.ts";
 import { dateTime } from "../../lib/when.ts";
 import type { ResolvedItemRenderData } from "../builder/item-renderer.tsx";
 import type { ItemSpec } from "../builder/spec.ts";
 import type { EffectiveItemRequest, QueryExecutionEntry } from "../controls/index.ts";
 import type { DistributionData, DistributionState } from "../primitives/distribution/index.tsx";
+import type { FunnelData, FunnelState, FunnelStep, FunnelSteps } from "../primitives/funnel/funnel.tsx";
 import type { RetentionCohort, RetentionState } from "../primitives/retention/retention.tsx";
 import type { TableColumn } from "../primitives/table/table.tsx";
 import type { TimeSeriesPoint, TimeSeriesSeries } from "../primitives/timeseries/index.ts";
@@ -19,6 +20,7 @@ export type ItemResult =
   | EventRowsResult
   | TimelineResult
   | RetentionResult
+  | FunnelResult
   | LogHistoryResult
   | { kind: "sparkline"; value: ScalarResult; buckets: GroupedResult };
 
@@ -248,6 +250,7 @@ export function resolveLiveItem(
       case "log_stream": return { log_stream: state };
       case "entity_timeline": return { entity_timeline: state };
       case "retention": return { retention: state };
+      case "funnel": return { funnel: state };
       case "heatmap": return { heatmap: state };
       case "metric_tile": return { metric_tile: state };
       case "timeseries": return { timeseries: state };
@@ -263,6 +266,9 @@ export function resolveLiveItem(
   }
   if (item.primitive === "retention" && data.kind === "retention") {
     return { retention: retention(data, item.query.periods, filter) };
+  }
+  if (item.primitive === "funnel" && data.kind === "funnel") {
+    return { funnel: funnel(data, filter) };
   }
   if (item.primitive === "table" && data.kind === "rows") {
     return tableResult(item, data.rows, filter, data);
@@ -324,4 +330,31 @@ function retention(result: RetentionResult, periods: number, filter: string): Re
   return current.length || previous?.length
     ? { kind: "ready", cohorts: current, ...(previous === null ? {} : { previous }) }
     : { kind: "empty", filter };
+}
+
+function funnel(result: FunnelResult, filter: string): FunnelState {
+  function period(rows: FunnelResult["current"]): FunnelData | null {
+    const groups = new Map<QueryCell, FunnelStep[]>();
+    for (const row of rows) {
+      const name = result.steps[row.step - 1];
+      if (name === undefined) continue;
+      const key = row.d0 ?? null;
+      const steps = groups.get(key) ?? [];
+      steps.push({ label: name, count: row.entities });
+      groups.set(key, steps);
+    }
+    const reached = [...groups].flatMap(([key, [first, ...rest]]) => first && first.count > 0 ? [{
+      label: key === "" ? "(empty)" : label(key),
+      steps: [first, ...rest] satisfies FunnelSteps,
+    }] : []);
+    const [first, ...rest] = reached;
+    if (!first) return null;
+    const field = result.group_by[0];
+    return field ? { kind: "breakdown", field, groups: [first, ...rest] } : { kind: "total", steps: first.steps };
+  }
+  const data = period(result.current);
+  const previous = result.previous === null ? null : period(result.previous);
+  if (data) return { kind: "ready", data, ...(result.previous === null ? {} : { previous }) };
+  if (previous) return { kind: "ready", data: null, previous };
+  return { kind: "empty", filter };
 }

@@ -24,7 +24,7 @@ from Kinds.Series.Series import (
   SeriesValue
 )
 from QueryRelation import ReadFieldType, ResolvedReadField
-from QueryTime import QueryTime, decode_query_time, parse_rfc3339_ns
+from QueryTime import QueryTime, decode_query_time, duration_ns, parse_rfc3339_ns
 from RecordJson import JsonValue, encode_json_value, parse_json_value
 
 pub type IrFilter do
@@ -48,6 +48,7 @@ pub type AggregateKind do
   Rows(RowsSelection)
   EntityTimeline(TimelineSelection)
   Retention(RetentionSelection)
+  Funnel(FunnelSelection)
 end
 
 pub struct BreakdownOptions do
@@ -77,6 +78,18 @@ pub struct RetentionSelection do
   return_filters :: List<IrFilter>
   period :: RetentionPeriod
   periods :: Int
+end
+
+pub struct FunnelSelectionStep do
+  event :: String
+  label :: String
+  filters :: List<IrFilter>
+end
+
+pub struct FunnelSelection do
+  identity :: QueryEntityRef
+  window :: String
+  steps :: List<FunnelSelectionStep>
 end
 
 pub struct AggregateIr do
@@ -586,6 +599,33 @@ fn retention_selection(value :: JsonValue) -> RetentionSelection!String do
   })
 end
 
+fn funnel_selection(value :: JsonValue) -> FunnelSelection!String do
+  let identity = case member(value, "entity") do
+    Err(_) -> QueryEntityRef.Actor
+    Ok(ref) -> decode_entity_ref(string(ref)?)?
+  end
+  let window = string_member(value, "window")?
+  let _ = duration_ns(window)?
+  let steps = for step in array(member(value, "steps")?, 2, 10)? do
+    closed(step, ["event", "label", "where"])?
+    let event = event_id(member(step, "event")?)?
+    let label = case member(step, "label") do
+      Err(_) -> event
+      Ok(value) ->
+        let name = string(value)?
+        if name == "" || String.length(name) > 120 do
+          return Err("Funnel step labels must contain 1 to 120 characters.")
+        end
+        name
+    end
+    let filters = for item in optional_array(step, "where", 1, 16)? do
+      decode_filter(item, true, 64)?
+    end
+    FunnelSelectionStep { event: event, label: label, filters: filters }
+  end
+  Ok(FunnelSelection { identity: identity, window: window, steps: steps })
+end
+
 pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String do
   decode_ir_value(parse_json_value(body)?, now_ns)
 end
@@ -618,7 +658,10 @@ fn decode_ir_value(value :: JsonValue, now_ns :: Int) -> AggregateIr!String do
     "retention" ->
       closed(value, ["kind", "source", "entity", "cohort", "return", "period", "periods", "filters", "time"])?
       AggregateKind.Retention(retention_selection(value)?)
-    _ -> return Err("Use kind scalar, series, breakdown, distribution, rows, entity_timeline, or retention.")
+    "funnel" ->
+      closed(value, ["kind", "source", "entity", "steps", "window", "filters", "group_by", "time"])?
+      AggregateKind.Funnel(funnel_selection(value)?)
+    _ -> return Err("Use kind scalar, series, breakdown, distribution, rows, entity_timeline, retention, or funnel.")
   end
   let events = source_events(member(value, "source")?)?
   let event_source = List.length(events) > 0
@@ -641,6 +684,11 @@ fn decode_ir_value(value :: JsonValue, now_ns :: Int) -> AggregateIr!String do
         return Err("Retention selectors must use events in the query source.")
       end
       ([], 32, 64)
+    AggregateKind.Funnel(selection) ->
+      if !List.all(selection.steps, fn step -> List.contains(events, step.event) end) do
+        return Err("Funnel steps must use events in the query source.")
+      end
+      (optional_array(value, "group_by", 0, 1)?, 32, 64)
     _ -> (optional_array(value, "group_by", 0, 2)?, 16, 32)
   end
   let groups = for item in group_values do
@@ -660,6 +708,7 @@ fn decode_ir_value(value :: JsonValue, now_ns :: Int) -> AggregateIr!String do
     AggregateKind.Rows(_) -> []
     AggregateKind.EntityTimeline(_) -> []
     AggregateKind.Retention(_) -> []
+    AggregateKind.Funnel(_) -> []
     _ -> array(member(value, "measures")?, 1, 16)?
   end
   let measures = for item in measure_values do
@@ -679,6 +728,10 @@ fn decode_ir_value(value :: JsonValue, now_ns :: Int) -> AggregateIr!String do
       closed(time, time_keys)?
       time
     AggregateKind.Retention(_) ->
+      let time = member(value, "time")?
+      closed(time, time_keys)?
+      time
+    AggregateKind.Funnel(_) ->
       let time = member(value, "time")?
       closed(time, time_keys)?
       time
@@ -712,6 +765,9 @@ fn decode_ir_value(value :: JsonValue, now_ns :: Int) -> AggregateIr!String do
         end end)
     AggregateKind.Retention(selection) ->
       field_ids(refs ++ List.map(selection.cohort_filters ++ selection.return_filters, filter_column))
+    AggregateKind.Funnel(selection) ->
+      let local = List.flat_map(selection.steps, fn step -> List.map(step.filters, filter_column) end)
+      field_ids(refs ++ local)
     _ -> field_ids(refs)
   end
   let fields = List.sort(Set.to_list(Set.from_list(requested_fields)),

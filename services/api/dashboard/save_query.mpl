@@ -43,6 +43,7 @@ fn compile_save_query(pool :: PoolHandle,
       let shape = case ir.kind do
         AggregateKind.Distribution(_) -> DashboardResultShape.DistributionPeriods
         AggregateKind.Retention(_) -> DashboardResultShape.RetentionPeriods
+        AggregateKind.Funnel(_) -> DashboardResultShape.FunnelPeriods
         AggregateKind.Rows(_) -> DashboardResultShape.EventRows
         AggregateKind.EntityTimeline(timeline) -> DashboardResultShape.TimelinePage(timeline.limit)
         _ -> DashboardResultShape.AggregateRows
@@ -145,6 +146,19 @@ fn retention_health(rows :: List<JsonValue>) -> (DashboardDataHealth, Int)!Strin
   if count == 0 do Ok((NoData, 0)) else Ok((HasData, count)) end
 end
 
+fn funnel_health(rows :: List<JsonValue>) -> (DashboardDataHealth, Int)!String do
+  let entries = List.filter(rows, fn row ->
+    member(row, "period") == JsonNumber("0") && member(row, "step") == JsonNumber("1") end)
+  let counts = for row in entries do numeric_cell(member(row, "entities"))? end
+  let groups = List.length(List.filter(counts, fn count ->
+    case count do
+      Some(value) -> value > 0.0
+      None -> false
+    end
+  end))
+  if groups == 0 do Ok((NoData, 0)) else Ok((HasData, groups)) end
+end
+
 # PostgreSQL JSONB cannot represent a NUL. Evidence is a display preview.
 fn stored_preview(row :: JsonValue, zero :: String) -> JsonValue do
   case row do
@@ -205,6 +219,7 @@ fn execute_save_query(executor :: Option<QueryExecutor>,
     DashboardResultShape.AggregateRows -> display_health(rows)?
     DashboardResultShape.DistributionPeriods -> distribution_health(rows)?
     DashboardResultShape.RetentionPeriods -> retention_health(rows)?
+    DashboardResultShape.FunnelPeriods -> funnel_health(rows)?
     _ ->
       if List.length(rows) > 0 do
         (HasData, List.length(rows))

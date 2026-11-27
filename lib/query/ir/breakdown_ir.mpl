@@ -25,7 +25,7 @@ from Kinds.Series.Series import (
 )
 from QueryRelation import ResolvedReadField
 
-fn column(ref :: SeriesColumn) -> BreakdownColumn do
+pub fn breakdown_column(ref :: SeriesColumn) -> BreakdownColumn do
   case ref do
     SeriesColumn.Env -> BreakdownColumn.Env
     SeriesColumn.Service -> BreakdownColumn.Service
@@ -68,7 +68,7 @@ fn lower_filter(filter :: SeriesFilter) -> BreakdownFilter do
     SeriesFilter.Exists(ref) -> (ref, BreakdownPredicate.Exists)
     SeriesFilter.Missing(ref) -> (ref, BreakdownPredicate.Missing)
   end
-  BreakdownFilter { column: column(ref), predicate: predicate }
+  BreakdownFilter { column: breakdown_column(ref), predicate: predicate }
 end
 
 pub fn resolve_event_filters(ir :: AggregateIr,
@@ -114,7 +114,7 @@ fn lower_measure(measure :: SeriesMeasure) -> BreakdownMeasure do
     SeriesMeasure.Aggregate(name, op, ref, filters) ->
       (name,
         BreakdownMeasureExpression.Aggregate(aggregation(op),
-          Option.map(ref, column),
+          Option.map(ref, breakdown_column),
           List.map(filters, lower_filter)))
     SeriesMeasure.Formula(name, terms) ->
       (name, BreakdownMeasureExpression.Formula(List.map(terms, formula_term)))
@@ -146,7 +146,7 @@ pub fn resolve_breakdown_ir(ir :: AggregateIr,
   fields :: List<ResolvedReadField>) -> BreakdownSpec!String do
   let (filters, measures) = resolve_aggregate_inputs(ir, fields)?
   Ok(BreakdownSpec {
-    dimensions: List.map(ir.groups, column),
+    dimensions: List.map(ir.groups, breakdown_column),
     filters: List.map(filters, lower_filter),
     measures: List.map(measures, lower_measure),
     order: sort_order(ir, options)?,

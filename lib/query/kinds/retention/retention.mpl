@@ -9,6 +9,7 @@ from QueryRelation import (
   RelationSource,
   ResolvedReadField,
   ScopedRelation,
+  combine_query_periods,
   compile_relation
 )
 
@@ -126,40 +127,20 @@ pub fn compile_retention_periods(project_id :: Int,
   query :: RetentionQuerySpec,
   compare_previous :: Bool) -> (ScopedRelation, Int)!String do
   let current = compile_retention_query(project_id, visibility, journal, fields, query)?
-  let first = "SELECT 0 AS period, cohort_start, period_index, cohort_size, returning_entities\nFROM (\n#{current.sql}\n)"
-  if !compare_previous do
-    return Ok((%{current | sql: first <> "\nORDER BY cohort_start, period_index"}, query.read_window.from_ns))
+  let (previous, from_ns) = if compare_previous do
+    let earliest = previous_query_start(query.read_window)?
+    let span = query.read_window.from_ns - earliest
+    let previous = compile_retention_query(project_id, visibility, journal, fields, %{query |
+      read_window: QueryWindow { from_ns: earliest, until_ns: query.read_window.from_ns },
+      cohort_until_ns: query.cohort_until_ns - span
+    })?
+    (Some(previous), earliest)
+  else
+    (None, query.read_window.from_ns)
   end
-  let earliest = previous_query_start(query.read_window)?
-  let span = query.read_window.from_ns - earliest
-  let previous = compile_retention_query(project_id, visibility, journal, fields, %{query |
-    read_window: QueryWindow { from_ns: earliest, until_ns: query.read_window.from_ns },
-    cohort_until_ns: query.cohort_until_ns - span
-  })?
-  # Both branches use the same event, field, and filter bindings. Only time differs.
-  let time_names = ["read_from", "read_until", "ret_cohort_until"]
-  let previous_sql = List.reduce(time_names, previous.sql, fn(sql, name) ->
-    String.replace(sql, "{#{name}:", "{previous_#{name}:")
-  end)
-  let time_params = List.map(time_names, fn name -> "param_#{name}" end)
-  let parameters = for parameter in previous.parameters when List.contains(time_params, parameter.name) do
-    %{parameter | name: "param_previous_" <> String.slice(parameter.name, 6, String.length(parameter.name))}
-  end
-  let sql = """
-SELECT period, cohort_start, period_index, cohort_size, returning_entities
-FROM (
-#{first}
-UNION ALL
-SELECT 1 AS period, cohort_start, period_index, cohort_size, returning_entities
-FROM (
-#{previous_sql}
-))
-ORDER BY period, cohort_start, period_index
-"""
-  if Bytes.length(Bytes.from_utf8(sql)) > 196608 do
-    return Err("retention comparison exceeds the ClickHouse SQL body budget")
-  end
-  Ok((%{current | sql: sql, parameters: current.parameters ++ parameters}, earliest))
+  let statement = combine_query_periods(current, previous,
+    ["read_from", "read_until", "ret_cohort_until"], "cohort_start, period_index")?
+  Ok((statement, from_ns))
 end
 
 fn valid_event_list(event_ids :: List<U64>) -> Bool do

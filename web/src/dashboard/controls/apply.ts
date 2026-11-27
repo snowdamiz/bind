@@ -529,7 +529,7 @@ export function applyControlsToQuery<Q extends QueryIr>(
       break;
     }
     case "funnel": {
-      const time = buildTimeRangeWithCompareSpec(state.time);
+      const time = hasTimeControl ? buildTimeRangeWithCompareSpec(state.time) : base.time;
       const filters = mergeFilters<EventFilter>(
         base.filters,
         [...scopeFilters, ...fieldFilters],

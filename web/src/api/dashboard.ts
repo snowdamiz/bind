@@ -130,12 +130,13 @@ export function createDashboardEditorAdapter(session: {
 }
 
 export type LiveQuery = Extract<QueryIr, {
-  kind: "scalar" | "series" | "breakdown" | "distribution" | "rows" | "entity_timeline" | "retention";
+  kind: "scalar" | "series" | "breakdown" | "distribution" | "rows" | "entity_timeline" | "retention" | "funnel";
 }>;
 
 export function isLiveQuery(query: QueryIr): query is LiveQuery {
   return query.kind === "scalar" || query.kind === "series" || query.kind === "breakdown"
-    || query.kind === "distribution" || query.kind === "rows" || query.kind === "entity_timeline" || query.kind === "retention";
+    || query.kind === "distribution" || query.kind === "rows" || query.kind === "entity_timeline"
+    || query.kind === "retention" || query.kind === "funnel";
 }
 
 const Freshness = {
@@ -223,6 +224,35 @@ const Retention = v.object({
   previous: v.nullable(v.pipe(v.array(RetentionCell), v.maxLength(10_000))),
   ...Freshness,
 });
+const FunnelRow = v.object({
+  step: v.pipe(Count, v.minValue(1), v.maxValue(10)),
+  entities: Count,
+  d0: v.optional(Cell),
+});
+
+function validFunnelRows(rows: readonly v.InferOutput<typeof FunnelRow>[], steps: number, grouped: boolean) {
+  if (!grouped && rows.length !== steps) return false;
+  const groups = new Map<QueryCell, { lastStep: number; count: number }>();
+  for (const row of rows) {
+    if ((row.d0 !== undefined) !== grouped) return false;
+    const key = row.d0 ?? null;
+    const last = groups.get(key);
+    if (row.step !== (last?.lastStep ?? 0) + 1 || (last && row.entities > last.count)) return false;
+    groups.set(key, { lastStep: row.step, count: row.entities });
+  }
+  return [...groups.values()].every((group) => group.lastStep === steps);
+}
+
+const Funnel = v.pipe(v.object({
+  steps: v.pipe(v.array(v.pipe(v.string(), v.nonEmpty())), v.minLength(2), v.maxLength(10)),
+  group_by: v.pipe(v.array(v.string()), v.maxLength(1)),
+  current: v.pipe(v.array(FunnelRow), v.maxLength(10_000)),
+  previous: v.nullable(v.pipe(v.array(FunnelRow), v.maxLength(10_000))),
+  ...Freshness,
+}), v.check(({ steps, group_by, current, previous }) =>
+  validFunnelRows(current, steps.length, group_by.length > 0)
+  && (previous === null || validFunnelRows(previous, steps.length, group_by.length > 0)),
+"Funnel rows do not match their steps or breakdown."));
 const Finite = v.pipe(v.number(), v.finite());
 const HistogramBin = v.pipe(
   v.tuple([Finite, Finite, v.pipe(Finite, v.minValue(0))]),
@@ -254,6 +284,7 @@ export type DistributionResult = { kind: "distribution" } & v.InferOutput<typeof
 export type EventRowsResult = { kind: "rows" } & v.InferOutput<typeof EventRows>;
 export type TimelineResult = { kind: "entity_timeline" } & v.InferOutput<typeof Timeline>;
 export type RetentionResult = { kind: "retention" } & v.InferOutput<typeof Retention>;
+export type FunnelResult = { kind: "funnel" } & v.InferOutput<typeof Funnel>;
 type TimelineCursor = v.InferOutput<typeof TimelineCursor>;
 
 type DashboardFetchOptions = {
@@ -264,7 +295,7 @@ type DashboardFetchOptions = {
   | { query: Extract<LiveQuery, { kind: "entity_timeline" }>; cursor: TimelineCursor });
 
 export async function fetchDashboardQuery(options: DashboardFetchOptions): Promise<
-  ScalarResult | GroupedResult | DistributionResult | EventRowsResult | TimelineResult | RetentionResult
+  ScalarResult | GroupedResult | DistributionResult | EventRowsResult | TimelineResult | RetentionResult | FunnelResult
 > {
   const path: ApiPath = `${dashboardPath(options.project)}/query`;
   const response = await send(path, {
@@ -292,6 +323,9 @@ export async function fetchDashboardQuery(options: DashboardFetchOptions): Promi
   }
   if (options.query.kind === "retention") {
     return { kind: "retention", ...await readBody(path, response, Retention) };
+  }
+  if (options.query.kind === "funnel") {
+    return { kind: "funnel", ...await readBody(path, response, Funnel) };
   }
   return { kind: options.query.kind, ...await readBody(path, response, Grouped) };
 }

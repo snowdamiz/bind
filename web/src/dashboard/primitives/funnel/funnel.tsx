@@ -14,7 +14,8 @@ export type FunnelState =
   | { kind: "error"; message: string }
   | { kind: "partial"; data: FunnelData; message: string }
   | { kind: "stale"; data: FunnelData; lastFetched: string }
-  | { kind: "ready"; data: FunnelData };
+  | { kind: "ready"; data: FunnelData; previous?: FunnelData | null }
+  | { kind: "ready"; data: null; previous: FunnelData };
 
 export type FunnelProps = { title: string; window: string; state: FunnelState };
 
@@ -82,7 +83,15 @@ function Content(props: { state: FunnelState; title: string }) {
     case "error": return <p class={styles.error} role="alert">Could not load funnel. {state.message}</p>;
     case "partial": return <><p class={styles.warning} role="status">Partial data: {state.message}</p><Data data={state.data} title={props.title} /></>;
     case "stale": return <><p class={styles.warning} role="status">Stale data · Last fetched {state.lastFetched}</p><Data data={state.data} title={props.title} /></>;
-    case "ready": return <Data data={state.data} title={props.title} />;
+    case "ready": return <>
+      {state.data ? <Data data={state.data} title={props.title} />
+        : <p class={styles.notice} role="status">No entries in the current period.</p>}
+      {state.previous && <section aria-label="Previous funnel">
+        <h3>Previous period</h3>
+        <Data data={state.previous} title={props.title + " previous period"} />
+      </section>}
+      {state.previous === null && <p class={styles.notice}>No entries in the previous period.</p>}
+    </>;
   }
   })()}</>;
 }

@@ -144,7 +144,7 @@ export function ItemRenderer(props: ItemRendererProps) {
         return (
           <Funnel
             title={item.title}
-            window={item.config.window ?? item.query.window}
+            window={item.query.window}
             state={props.data.funnel ?? { kind: "empty", filter: emptyReason() }}
           />
         );

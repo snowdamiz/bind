@@ -370,6 +370,35 @@ test("renders observed zero retention separately from future cells and shows the
   await expect(previous.getByText("Previous period · Returning accounts by hour")).toBeVisible();
 });
 
+test("renders grouped funnel conversions and their previous period", async ({ page }) => {
+  const query = { kind: "funnel", source: event, entity: "account", window: "30m", time: absolute,
+    steps: [{ ...event, label: "Started" }, { ...event, label: "Finished" }], group_by: ["env"] };
+  const item = { id: "itm_Funnel", title: "Checkout conversion", primitive: "funnel", ownership,
+    layout: { w: 12, h: 6 }, config: { window: "7d", breakdown: "env" }, query };
+  await page.route("**" + api + "/query", (route) => {
+    expect(route.request().postDataJSON()).toEqual(query);
+    return route.fulfill({ json: {
+      steps: ["Started", "Finished"], group_by: ["env"],
+      current: [
+        { d0: "production", step: "1", entities: "20" }, { d0: "production", step: "2", entities: "10" },
+        { d0: null, step: "1", entities: "1" }, { d0: null, step: "2", entities: "0" },
+      ],
+      previous: [{ d0: "production", step: "1", entities: "10" }, { d0: "production", step: "2", entities: "5" }],
+      queried_at_ms: measuredAt,
+    } });
+  });
+  await openDashboard(page, [{ id: "pg_Conversions", title: "Conversion",
+    sections: [{ id: "sec_Funnel", title: "Checkout", items: [item.id] }] }], [item]);
+  const card = page.getByRole("region", { name: "Checkout conversion" });
+  await expect(card.getByText("Conversion window · 30m")).toBeVisible();
+  const prior = card.getByRole("region", { name: "Previous funnel" });
+  await expect(prior.getByRole("region", { name: "production" }).getByRole("listitem").nth(1)).toContainText("5");
+  const current = card.getByRole("region", { name: "production" }).first();
+  await expect(current.getByRole("listitem").nth(0)).toContainText("Started");
+  await expect(current.getByRole("listitem").nth(1)).toContainText("50% of previous");
+  await expect(card.getByRole("region", { name: "(missing)" }).getByRole("listitem").nth(1)).toContainText("0% of previous");
+});
+
 test("limits live requests and waits for offscreen items", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 720 });
   const items = Array.from({ length: 9 }, (_, index) => metric(`itm_Tile${index}`, `Tile ${index}`, {

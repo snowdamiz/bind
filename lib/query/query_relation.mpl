@@ -55,6 +55,43 @@ pub struct ScopedRelation do
   parameters :: List<QueryParameter>
 end
 
+## Combine compiler-owned SQL and tag each range with its period index.
+## The caller supplies only compiler-owned order columns and placeholder names.
+pub fn combine_query_periods(current :: ScopedRelation,
+  previous :: Option<ScopedRelation>,
+  varying_names :: List<String>,
+  order_by :: String) -> ScopedRelation!String do
+  let first = "SELECT 0 AS period, current_rows.*\nFROM (\n#{current.sql}\n) AS current_rows"
+  let (branches, parameters) = case previous do
+    None -> (first, current.parameters)
+    Some(statement) ->
+      if statement.project_id != current.project_id do
+        return Err("comparison ranges must share an authorized project")
+      end
+      let previous_sql = List.reduce(varying_names, statement.sql, fn(sql, name) ->
+        String.replace(sql, "{#{name}:", "{previous_#{name}:")
+      end)
+      let renames = Map.from_list(List.map(varying_names,
+        fn name -> ("param_#{name}", "param_previous_#{name}") end))
+      let shared = Map.from_list(List.map(current.parameters, fn parameter -> (parameter.name, parameter.value) end))
+      for parameter in statement.parameters when !Map.has_key(renames, parameter.name) do
+        if !Map.has_key(shared, parameter.name) || Map.get(shared, parameter.name) != parameter.value do
+          return Err("comparison compiler must declare every varying SQL binding")
+        end
+      end
+      let bindings = for parameter in statement.parameters when Map.has_key(renames, parameter.name) do
+        %{parameter | name: Map.get(renames, parameter.name)}
+      end
+      let second = "SELECT 1 AS period, previous_rows.*\nFROM (\n#{previous_sql}\n) AS previous_rows"
+      (first <> "\nUNION ALL\n" <> second, current.parameters ++ bindings)
+  end
+  let sql = "SELECT * FROM (\n#{branches}\n) ORDER BY period, #{order_by}\n"
+  if Bytes.length(Bytes.from_utf8(sql)) > 196608 do
+    return Err("comparison exceeds the ClickHouse SQL body budget")
+  end
+  Ok(%{current | sql: sql, parameters: parameters})
+end
+
 fn column_type(kind :: ReadFieldType) -> String do
   case kind do
     TextField -> "String"

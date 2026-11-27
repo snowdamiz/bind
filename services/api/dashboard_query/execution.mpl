@@ -3,14 +3,15 @@ from Catalog.StorageHistory import EntityColumn
 from DeletionJournal import read_project_deletions
 from EventVisibility import EventDeletionJournal, read_event_visibility
 from Ir.AggregateIr import (
-  AggregateIr, AggregateKind, BreakdownOptions, DistributionSelection, RetentionSelection, TimelineSelection,
+  AggregateIr, AggregateKind, BreakdownOptions, DistributionSelection, FunnelSelection, RetentionSelection, TimelineSelection,
   measure_names, resolve_series_ir
 )
-from Ir.BreakdownIr import resolve_breakdown_ir, resolve_event_filters, resolve_predicates
+from Ir.BreakdownIr import breakdown_column, resolve_breakdown_ir, resolve_event_filters, resolve_predicates
 from Ir.ScalarIr import resolve_scalar_ir
 from Kinds.Breakdown.Compiler import CompiledBreakdown, compile_breakdown_periods
 from Kinds.Distribution.Compile import DistributionQuerySpec, compile_distribution_query
 from Kinds.EntityTimeline.Compiler import TimelineEntity, TimelinePage, compile_timeline_page
+from Kinds.Funnel.Compiler import FunnelEntityColumn, FunnelSpec, FunnelStep, FunnelStepSpec, compile_funnel_periods
 from Kinds.Retention.Retention import RetentionEntityRef, RetentionQuerySpec, RetentionReturn, compile_retention_periods
 from Kinds.Rows.Rows import RowsDirection, RowsSelection, RowsSelectionScope, compile_rows_selection, selection_name
 from Kinds.Scalar.Scalar import ScalarScope, compile_scalar_relation
@@ -259,6 +260,53 @@ fn prepare_retention(pool :: PoolHandle,
   })
 end
 
+fn prepare_funnel(pool :: PoolHandle,
+  org :: String,
+  ir :: AggregateIr,
+  selection :: FunnelSelection,
+  source :: RelationSource,
+  journal :: EventDeletionJournal,
+  fields :: List<ResolvedReadField>,
+  now_ms :: Int) -> Result<PreparedQuery, DashboardQueryError> do
+  let ids = case source do
+    RelationSource.EventRows(_, ids) -> ids
+    _ -> return Err(DashboardQueryError.InvalidQuery("Funnels require an event source."))
+  end
+  let storage_ids = Map.from_list(List.zip(ir.catalog_request.events, ids))
+  let participating = Set.to_list(Set.from_list(List.map(selection.steps, fn step -> step.event end)))
+  let binding = Result.map_err(read_shared_query_entity(pool, org, journal.project_id, participating, selection.identity),
+    catalog_error)?
+  let column = case binding.column do
+    EntityColumn.ActorColumn -> FunnelEntityColumn.Actor
+    EntityColumn.AccountColumn -> FunnelEntityColumn.Account
+  end
+  let steps = for step in selection.steps do
+    FunnelStepSpec {
+      binding: FunnelStep { event_id: Map.get(storage_ids, step.event), entity_id: binding.id, entity_column: column },
+      where_filters: invalid(resolve_predicates(step.filters, fields))?
+    }
+  end
+  let group = case ir.groups do
+    [group] -> Some(breakdown_column(group))
+    _ -> None
+  end
+  let spec = FunnelSpec {
+    window: selection.window,
+    steps: steps,
+    filters: invalid(resolve_event_filters(ir, fields))?,
+    group_by: group
+  }
+  let bucket = unavailable(query_bucket(now_ms, 30_000))?
+  let time :: QueryTime = ir.timing
+  let window = invalid(align_window(time.window, bucket, ir.relative, now_ms))?
+  let (statement, from_ns) = invalid(compile_funnel_periods(journal.project_id, window, source, journal,
+    fields, spec, time.compare_previous))?
+  Ok(PreparedQuery {
+    query: ScopedQuery { statement: statement, from_ns: from_ns, bucket: Some(bucket) },
+    interval_seconds: None
+  })
+end
+
 fn timeline_event_refs(pool :: PoolHandle,
   org :: String,
   project :: Int,
@@ -462,12 +510,12 @@ fn encode_rows(rows :: List<Json>) -> Json!String do
   Json.parse("[" <> String.join(List.map(rows, Json.encode), ",") <> "]")
 end
 
-fn retention_response(compare_previous :: Bool, rows :: Json, result :: QueryResult) -> String!String do
-  let cells = for index in 0..result.rows do
+fn partition_periods(compare_previous :: Bool, rows :: Json, size :: Int) -> (Json, Json)!String do
+  let cells = for index in 0..size do
     let row = Json.array_get(rows, index)?
     let period = Json.as_int(Json.object_get(row, "period")?)?
     if period != 0 && !(compare_previous && period == 1) do
-      return Err("unexpected retention period")
+      return Err("unexpected comparison period")
     end
     (period, row)
   end
@@ -477,8 +525,24 @@ fn retention_response(compare_previous :: Bool, rows :: Json, result :: QueryRes
   else
     Json.parse("null")?
   end
+  Ok((current, previous))
+end
+
+fn retention_response(compare_previous :: Bool, rows :: Json, result :: QueryResult) -> String!String do
+  let (current, previous) = partition_periods(compare_previous, rows, result.rows)?
   Ok(Json.encode(json {
     current: current, previous: previous,
+    cache_hit: result.cache_hit, queried_at_ms: result.queried_at_ms,
+    age_ms: result.age_ms, expires_at_ms: result.expires_at_ms
+  }))
+end
+
+fn funnel_response(ir :: AggregateIr, funnel :: FunnelSelection, rows :: Json, result :: QueryResult) -> String!String do
+  let time :: QueryTime = ir.timing
+  let (current, previous) = partition_periods(time.compare_previous, rows, result.rows)?
+  let names = List.map(funnel.steps, fn step -> step.label end)
+  Ok(Json.encode(json {
+    current: current, previous: previous, steps: names, group_by: ir.group_names,
     cache_hit: result.cache_hit, queried_at_ms: result.queried_at_ms,
     age_ms: result.age_ms, expires_at_ms: result.expires_at_ms
   }))
@@ -574,6 +638,7 @@ pub fn prepare_dashboard_query(
     AggregateKind.Breakdown(options) -> prepare_breakdown(ir, options, source, journal, fields, now_ms)
     AggregateKind.Distribution(selection) -> prepare_distribution(ir, selection, source, journal, fields, now_ms)
     AggregateKind.Retention(selection) -> prepare_retention(pool, org_id, ir, selection, source, journal, fields, now_ms)
+    AggregateKind.Funnel(selection) -> prepare_funnel(pool, org_id, ir, selection, source, journal, fields, now_ms)
     AggregateKind.Rows(selection) ->
       let time :: QueryTime = ir.timing
       let scope = RowsSelectionScope {
@@ -626,6 +691,7 @@ pub fn run_dashboard_query(executor :: QueryExecutor,
     AggregateKind.Retention(_) ->
       let time :: QueryTime = ir.timing
       unavailable(retention_response(time.compare_previous, rows, result))?
+    AggregateKind.Funnel(selection) -> unavailable(funnel_response(ir, selection, rows, result))?
     _ -> unavailable(grouped_response(ir, prepared.interval_seconds, rows, result))?
   end
   let latest_epoch = unavailable(registry_epoch(pool, org_id, project_id))?

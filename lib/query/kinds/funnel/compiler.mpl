@@ -1,8 +1,9 @@
 from EventVisibility import EventDeletionJournal, EventVisibilitySnapshot
-from Kinds.Breakdown.Compiler import BreakdownColumn, BreakdownFilter
+from Kinds.Breakdown.Compiler import BreakdownColumn, BreakdownFilter, previous_query_start
 from Kinds.Funnel.Filters import compile_funnel_filters
 from QueryRelation import (
-  QueryParameter, QueryWindow, ReadFieldType, RelationSource, ResolvedReadField, ScopedRelation, compile_relation
+  QueryParameter, QueryWindow, ReadFieldType, RelationSource, ResolvedReadField, ScopedRelation,
+  combine_query_periods, compile_relation
 )
 from QueryTime import duration_ns
 
@@ -109,6 +110,30 @@ pub fn compile_funnel_options(project_id :: Int,
   render_funnel(relation, entity_column, window_ms, event_ids, step_filters, (scan_filter, filter_parameters), dimension)
 end
 
+## Qualifying paths stay inside their respective read ranges during comparison.
+pub fn compile_funnel_periods(project_id :: Int,
+  range :: QueryWindow,
+  source :: RelationSource,
+  journal :: EventDeletionJournal,
+  fields :: List<ResolvedReadField>,
+  funnel :: FunnelSpec,
+  compare_previous :: Bool) -> (ScopedRelation, Int)!String do
+  let current = compile_funnel_options(project_id, range, source, journal, fields, funnel)?
+  let order = case funnel.group_by do
+    Some(_) -> "d0 NULLS LAST, step"
+    None -> "step"
+  end
+  let (previous, from_ns) = if compare_previous do
+    let earlier = previous_query_start(range)?
+    let previous_range = QueryWindow { from_ns: earlier, until_ns: range.from_ns }
+    (Some(compile_funnel_options(project_id, previous_range, source, journal, fields, funnel)?), earlier)
+  else
+    (None, range.from_ns)
+  end
+  let statement = combine_query_periods(current, previous, ["read_from", "read_until"], order)?
+  Ok((statement, from_ns))
+end
+
 fn resolve_dimension(column :: BreakdownColumn, fields :: List<ResolvedReadField>) -> String!String do
   case column do
     BreakdownColumn.EventId -> Ok("event_id")
@@ -144,8 +169,8 @@ fn resolve_steps(source :: RelationSource,
   end
   let first = List.head(steps)
   let entity_column = case first.entity_column do
-    Actor -> "actor"
-    Account -> "account"
+    FunnelEntityColumn.Actor -> "actor"
+    FunnelEntityColumn.Account -> "account"
   end
   let event_ids = for step in steps do
     if first.entity_id == "" || step.entity_id != first.entity_id
