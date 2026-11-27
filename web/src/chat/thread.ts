@@ -224,12 +224,14 @@ export function createChatThread(scope: { projectId: string; userId: string }, a
         return;
       }
 
-      const current = stored;
-      if (fromAsk && frame.kind === "status" && frame.request_id === current.pending?.request_id
-        && frame.text !== current.pending.text) return;
-      if (current.threadId === null && fromAsk && frame.request_id === current.pending?.request_id
-        && (frame.kind === "done" || (frame.kind === "status" && frame.text === current.pending.text))) {
-        remember({ ...current, threadId: frame.thread_id });
+      const pending = stored.pending;
+      if (fromAsk && frame.request_id === pending?.request_id) {
+        const storedQuestion = frame.kind === "status" && frame.status === "stored";
+        const storedReceipt = frame.kind === "done" && frame.outcome === "stored";
+        if (storedQuestion && frame.text !== pending.text) return;
+        if (stored.threadId === null && (storedQuestion || storedReceipt)) {
+          remember({ ...stored, threadId: frame.thread_id });
+        }
       }
       if (frame.thread_id !== stored.threadId || frame.seq <= cursor) return;
 
@@ -248,15 +250,21 @@ export function createChatThread(scope: { projectId: string; userId: string }, a
       }
       cursor = frame.seq;
 
-      if (frame.kind === "status") {
+      if (frame.kind === "status" && frame.status === "stored") {
         if (!byRequest.has(frame.request_id)) {
           const [content, setContent] = createSignal<readonly ContentFrame[]>([]);
           const turn = { requestId: frame.request_id, question: frame.text, content };
-          byRequest.set(frame.request_id, { turn, append: (entry) => setContent((all) => [...all, entry]) });
+          byRequest.set(frame.request_id, {
+            turn,
+            append: (entry) => setContent((all) => {
+              if (entry.kind !== "status") return [...all, entry];
+              // A later replay page can mask an answer whose earlier slots were still live.
+              return [...all.filter((prior) => prior.kind === "status" || prior.kind === "done" || prior.kind === "saved"), entry];
+            }),
+          });
           setTurns((history) => [turn, ...history]);
         }
-      } else if (frame.kind === "done") {
-        const pending = stored.pending;
+      } else if (frame.kind === "done" && frame.outcome === "stored") {
         if (frame.request_id === pending?.request_id && byRequest.get(frame.request_id)?.turn.question === pending.text) {
           remember({ ...stored, pending: null });
           retries = 0;
@@ -313,7 +321,7 @@ export function createChatThread(scope: { projectId: string; userId: string }, a
       const threadId = stored.threadId;
       if (!threadId || connection() !== "ready" || confirmation) return;
       const content = byRequest.get(requestId)?.turn.content();
-      if (!content?.some((frame) => frame.kind === "action" && frame.offer.actionId === actionId)
+      if (!content?.some((frame) => frame.kind === "action" && frame.action_id === actionId)
         || content.some((frame) => frame.kind === "saved" && frame.actionId === actionId)) return;
       confirmation = { seq: ++seq, requestId, actionId };
       setSaving(actionId);
