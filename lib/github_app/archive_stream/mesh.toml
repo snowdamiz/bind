@@ -1,0 +1,6 @@
+[package]
+name = "bind-github-archive-stream"
+version = "0.1.0"
+
+[dependencies]
+mesh-archive = { path = "../../../native/mesh-archive" }
