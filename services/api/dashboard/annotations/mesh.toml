@@ -1,0 +1,9 @@
+[package]
+name = "bind-dashboard-annotations"
+version = "0.1.0"
+
+[dependencies]
+bind-magiclink = { path = "../../../../lib/magiclink" }
+bind-oauth = { path = "../../../../lib/oauth" }
+bind-query = { path = "../../../../lib/query" }
+bind-session = { path = "../../../../lib/session" }
