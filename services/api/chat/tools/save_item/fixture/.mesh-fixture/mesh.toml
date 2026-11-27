@@ -1,0 +1,6 @@
+[package]
+name = "bind-chat-save-item-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-save-item = { path = "../../.mesh-package" }

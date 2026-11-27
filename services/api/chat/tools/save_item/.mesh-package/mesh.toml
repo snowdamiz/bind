@@ -1,0 +1,7 @@
+[package]
+name = "bind-chat-save-item"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-tools = { path = "../.." }
+bind-dashboard-validation = { path = "../../../../../../lib/query/dashboard_validation" }
