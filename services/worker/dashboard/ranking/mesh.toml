@@ -1,0 +1,7 @@
+[package]
+name = "bind-dashboard-ranking"
+version = "0.1.0"
+
+[dependencies]
+bind-dashboard-archetypes = { path = "../archetypes" }
+bind-record = { path = "../../../../lib/record" }
