@@ -55,11 +55,11 @@ struct GuardedLlmRequest do
   body :: String
 end
 
-fn production_endpoint() -> String do
+pub fn production_endpoint() -> String do
   "https://us.openrouter.ai/api/v1/chat/completions"
 end
 
-fn production_timeout_ms() -> Int do
+pub fn production_timeout_ms() -> Int do
   110_000
 end
 
@@ -81,9 +81,9 @@ fn valid_endpoints(endpoints :: List<String>) -> Bool do
   List.all(endpoints, fn slug -> Regex.is_match(endpoint, slug) end)
 end
 
-fn context_bytes(tier :: LlmTier) -> Int do
+pub fn context_bytes(route :: LlmRoute) -> Int do
   # Section 10 estimates one token per three UTF-8 bytes.
-  case tier do
+  case route.tier do
     Fast -> 48_000
     Strong -> 96_000
   end
@@ -115,10 +115,10 @@ fn valid_input(input :: CompletionInput) -> Bool do
     && closed_object_schema(input.schema)
 end
 
-fn prepare_request(route :: LlmRoute,
+## Build the wire envelope. Only the transport may send a Stage 4 seal.
+pub fn encode_request(route :: LlmRoute,
   input :: CompletionInput,
-  processing_enabled :: Bool,
-  verify_final_body :: Fun(String) -> Unit!PreparationError) -> GuardedLlmRequest!PreparationError do
+  processing_enabled :: Bool) -> String!PreparationError do
   if !processing_enabled do
     return Err(ProcessingDisabled)
   end
@@ -152,9 +152,17 @@ fn prepare_request(route :: LlmRoute,
     reasoning: json { effort: "low" },
     stream: false
   })
-  if Bytes.length(Bytes.from_utf8(body)) > context_bytes(route.tier) do
+  if Bytes.length(Bytes.from_utf8(body)) > context_bytes(route) do
     return Err(ContextLimit)
   end
+  Ok(body)
+end
+
+fn prepare_request(route :: LlmRoute,
+  input :: CompletionInput,
+  processing_enabled :: Bool,
+  verify_final_body :: Fun(String) -> Unit!PreparationError) -> GuardedLlmRequest!PreparationError do
+  let body = encode_request(route, input, processing_enabled)?
   verify_final_body(body)?
   Ok(GuardedLlmRequest { model: route.model, body: body })
 end
@@ -193,7 +201,7 @@ pub fn complete<T>(route :: LlmRoute,
   processing_enabled :: Bool,
   api_key :: String,
   decode_content :: Fun(Json) -> T!Unit) -> Completion<T>!LlmError do
-  # T4.1.4 owns the production guard. Keep the verifier private to this module.
+  # The metered transport owns production dispatch.
   let verified = prepare_request(route,
     input,
     processing_enabled,

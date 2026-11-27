@@ -1,0 +1,10 @@
+[package]
+name = "bind-llm-transport-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-llm-transport = { path = "../.." }
+bind-llm-client = { path = "../../../client" }
+bind-llm-guard = { path = "../../../guard" }
+bind-llm-metering = { path = "../../../metering" }
+bind-record = { path = "../../../../record" }
