@@ -9,6 +9,8 @@ The native Mesh HTTP gate passed against PostgreSQL 17.11 on macOS arm64. The co
 
 Chromium and WebKit passed all 46 checks in the saved-dashboard and inspect suites. The incident case verifies exact request bounds, SVG span placement for a resolved incident and an ongoing incident, deploy and parser markers, and surviving series values after an annotation HTTP 503. The chart clips spans to the resolved read window at millisecond rendering precision. Incident names render as text because the web router has no incident detail page. [Browser gate](../../web/e2e/dashboard-live.spec.ts)
 
+The integrated branch passed 104 Chromium and WebKit checks. The assembled API gate on PostgreSQL 17.11 and ClickHouse 26.3.72.6 returned all three sources together, including a real incident opened before the query window. [Assembled API gate](../../services/api/dashboard/tests/verify_saves.py)
+
 ## Run the gates
 
 Set `MESHC` and `MESH_RT_LIB_PATH` to the pinned compiler and runtime. Set `PG_BINDIR` to the PostgreSQL bin directory. The native gate starts and stops its own PostgreSQL cluster and HTTP server.

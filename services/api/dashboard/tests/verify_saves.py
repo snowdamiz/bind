@@ -83,15 +83,34 @@ def verify_annotations(port, cookie, sql, current):
     migrations = ROOT / "db/migrations/postgres"
     publication, = migrations.glob("*_registry_parser_publication_time.up.sql")
     deploys, = migrations.glob("*_deploy_release_observation.up.sql")
-    sql("-1", "-f", publication, "-f", deploys)
+    rules, = migrations.glob("*_alert_rules.up.sql")
+    incidents, = migrations.glob("*_alert_incidents.up.sql")
+    sql("-1", "-f", rules, "-f", publication, "-f", incidents, "-f", deploys)
     stamp = current + timedelta(minutes=1, microseconds=123456)
+    opened_at = current - timedelta(minutes=1, microseconds=123456)
     sql("-c", f"""
       UPDATE registry_parser_specs SET published_at = '{stamp.isoformat()}'::timestamptz
       WHERE project_id = {PROJECT} AND template_id = 'tpl_Orders' AND version = 2;
       INSERT INTO deploys (project_id, occurred_at, service, release, origin)
       VALUES ({PROJECT}, '{stamp.isoformat()}', 'checkout', 'v1', 'first_release_record'),
              ({FOREIGN}, '{stamp.isoformat()}', 'checkout', 'v2', 'first_release_record');
+      INSERT INTO alert_rules VALUES ({PROJECT}, 'alr_Checkout', 1);
+      INSERT INTO alert_rule_versions (project_id, rule_id, version, spec, validation, actor_user_id)
+      VALUES ({PROJECT}, 'alr_Checkout', 1, '{{"id":"alr_Checkout","spec_version":1,
+        "name":"Checkout latency","enabled":true,"type":"threshold","incident_per":"rule","severity":"warning",
+        "query":{{"kind":"scalar","source":{{"event":"{EVENT}"}}}}}}', '{{"execution":"measured"}}', '{USER_ID}');
     """)
+    observation = json.loads(sql("-c", f"""
+      BEGIN;
+      SET LOCAL ROLE bind_worker;
+      SET LOCAL bind.org_id = '{VISIBLE_ORG}';
+      SET LOCAL bind.project_id = '{PROJECT}';
+      SELECT public.alert_observe_incident({PROJECT}, 'alr_Checkout', 1,
+        (SELECT epoch FROM public.deletion_read_snapshot({PROJECT})), '', '{opened_at.isoformat()}',
+        'firing', 9, '{{}}');
+      COMMIT;
+    """))
+    assert observation["status"] == "applied", observation
     params = "?" + urlencode({"from": current.isoformat(), "until": (current + timedelta(hours=1)).isoformat(),
                               "event_types": EVENT})
     path = f"/v1/projects/{PROJECT}/annotations" + params
@@ -101,12 +120,14 @@ def verify_annotations(port, cookie, sql, current):
     row, = result["annotations"]
     assert not result["truncated"] and row["kind"] == "parser_changes" and row["eventTypes"] == [EVENT], result
     assert row["specVersion"] == 2 and row["timestamp"] == stamp.isoformat().replace("+00:00", "Z"), row
-    _, mixed = status(call(port, "GET", path + "&sources=deploys,parser_changes", cookie=cookie), 200)
-    deploy, parser = mixed["annotations"]
+    _, mixed = status(call(port, "GET", path + "&sources=alerts,deploys,parser_changes", cookie=cookie), 200)
+    alert, deploy, parser = mixed["annotations"]
     assert parser == row and not mixed["truncated"], mixed
     assert deploy["kind"] == "deploys" and deploy["origin"] == "first_release_record", deploy
     assert deploy["service"] == "checkout" and deploy["release"] == "v1" and deploy["timestamp"] == row["timestamp"], deploy
-    print("PASS assembled authenticated deploy and parser annotations route, exact timestamps and foreign refusal")
+    assert alert["id"] == "alerts:" + observation["incident_id"] and alert["ruleName"] == "Checkout latency", alert
+    assert alert["openedAt"] == opened_at.isoformat().replace("+00:00", "Z") and alert["resolvedAt"] is None, alert
+    print("PASS assembled authenticated incident, deploy and parser annotations, exact timestamps and foreign refusal")
 
 
 def fixture(current):
