@@ -21,7 +21,7 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `vite preview --mode fixture --host 127.0.0.1 --port ${fixturePort} --strictPort`,
+      command: `vite build --mode fixture --outDir dist-fixture && vite preview --mode fixture --outDir dist-fixture --host 127.0.0.1 --port ${fixturePort} --strictPort`,
       url: FIXTURE_URL,
       reuseExistingServer: false,
     },

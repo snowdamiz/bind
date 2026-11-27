@@ -1,0 +1,13 @@
+#fixture {
+  padding: var(--space-6);
+}
+.charts {
+  display: grid;
+  width: 640px;
+  grid-auto-rows: 280px;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+.charts.narrow {
+  width: 420px;
+}

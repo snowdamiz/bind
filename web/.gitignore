@@ -1,4 +1,5 @@
 node_modules/
 dist/
+dist-fixture/
 playwright-report/
 test-results/
