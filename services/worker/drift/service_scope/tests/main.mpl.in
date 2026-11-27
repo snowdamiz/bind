@@ -1,0 +1,106 @@
+from DriftGithub import DriftFile, DriftFileStatus, DriftPull, DriftPullFence, DriftRevision, DriftSnapshot
+from DriftPairing import MappedFile
+from DriftServiceScope import DriftServiceFiles, DriftServiceRead, DriftServiceRequest, read_drift_service_scope
+from IncrementalCheckout import RepositoryScope
+
+fn optional_text(text :: String) -> Option<String> do
+  if text == "" do None else Some(text) end
+end
+
+fn field(entry :: Json, name :: String) -> String!String do
+  Json.as_string(Json.object_get(entry, name)?)
+end
+
+fn file_status(name :: String) -> DriftFileStatus!String do
+  case name do
+    "added" -> Ok(DriftFileStatus.Added)
+    "removed" -> Ok(DriftFileStatus.Removed)
+    "modified" -> Ok(DriftFileStatus.Modified)
+    "renamed" -> Ok(DriftFileStatus.Renamed)
+    "copied" -> Ok(DriftFileStatus.Copied)
+    "changed" -> Ok(DriftFileStatus.Changed)
+    "unchanged" -> Ok(DriftFileStatus.Unchanged)
+    _ -> Err("unknown fixture status")
+  end
+end
+
+fn changed_files() -> List<DriftFile>!String do
+  let entries = Json.parse(File.read(Env.get("FILES", ""))?)?
+  let files = for index in 0..Json.array_length(entries)? do
+    let entry = Json.array_get(entries, index)?
+    DriftFile { filename: field(entry, "filename")?, status: file_status(field(entry, "status")?)?,
+      previous_filename: optional_text(field(entry, "previous_filename")?) }
+  end
+  Ok(files)
+end
+
+struct FileRow do
+  kind :: String
+  base :: Option<String>
+  head :: Option<String>
+end deriving(Json)
+
+struct ServiceRow do
+  service_id :: String
+  files :: List<FileRow>
+end deriving(Json)
+
+fn encode_file(file :: MappedFile) -> FileRow do
+  case file do
+    Modified(path) -> FileRow { kind: "modified", base: Some(path), head: Some(path) }
+    Renamed(old_path, path) -> FileRow { kind: "renamed", base: Some(old_path), head: Some(path) }
+    Added(path) -> FileRow { kind: "added", base: None, head: Some(path) }
+    Removed(path) -> FileRow { kind: "removed", base: Some(path), head: None }
+  end
+end
+
+fn encode_service(group :: DriftServiceFiles) -> ServiceRow do
+  ServiceRow { service_id: group.service_id, files: List.map(group.files, encode_file) }
+end
+
+fn run(pool :: PoolHandle) -> Json!String do
+  let repo = Env.get_int("REPO", 901)
+  let installation = Env.get_int("INSTALLATION", 701)
+  let repository = RepositoryScope { installation_id: installation, repository_id: repo }
+  let origin = RepositoryScope { installation_id: Env.get_int("PULL_INSTALLATION", installation),
+    repository_id: Env.get_int("PULL_REPO", repo) }
+  let head_sha = Env.get("HEAD", "")
+  let head_repo = if Env.get("HEAD_REPO", "") == "" do None else Some(Env.get_int("HEAD_REPO", 0)) end
+  let head = DriftRevision { repository_id: head_repo, sha: head_sha, ref_name: "work" }
+  let base = DriftRevision { repository_id: Some(Env.get_int("BASE_REPO", repo)),
+    sha: Env.get("BASE", ""), ref_name: "main" }
+  let pull = DriftPull { repository: origin, number: 42,
+    expected_head: optional_text(Env.get("EXPECTED_HEAD", head_sha)) }
+  let files = changed_files()?
+  let fence = DriftPullFence { pull: pull, head: head, base: base, base_full_name: "fixture/drift",
+    changed_files: Env.get_int("FILE_COUNT", List.length(files)) }
+  let snapshot = DriftSnapshot { fence: fence, merge_base_sha: optional_text(Env.get("MERGE_BASE", "")),
+    files: files }
+  let request = DriftServiceRequest { org_id: Env.get("ORG", ""), project_id: Env.get_int("PROJECT", 71),
+    repository: repository }
+  case read_drift_service_scope(pool, request, snapshot)? do
+    DriftServiceUnverified -> Ok(json { status: "unverified" })
+    DriftServiceScoped(value) ->
+      let services = List.map(value.services, encode_service)
+      Ok(json { status: "scoped", deletion_epoch: value.deletion_epoch, services: services,
+        origin: value.fence.pull.repository.repository_id,
+        installation: value.fence.pull.repository.installation_id,
+        pull: value.fence.pull.number, project: value.request.project_id,
+        base_repo: value.fence.base.repository_id, head_repo: value.fence.head.repository_id,
+        base: value.fence.base.sha, merge_base: value.merge_base_sha,
+        head: value.fence.head.sha, expected_head: value.fence.pull.expected_head })
+  end
+end
+
+fn main() do
+  let pool = case Pool.open(Env.get("DATABASE", ""), 1, 1, 5000) do
+    Ok(value) -> value
+    Err(reason) -> panic(reason)
+  end
+  let result = run(pool)
+  Pool.close(pool)
+  case result do
+    Ok(value) -> println(Json.encode(value))
+    Err(reason) -> println(Json.encode(json { status: "error", reason: reason }))
+  end
+end

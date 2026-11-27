@@ -1,0 +1,9 @@
+[package]
+name = "bind-drift-service-scope"
+version = "0.1.0"
+
+[dependencies]
+bind-drift-analysis = { path = "../analysis" }
+bind-drift-github = { path = "../github" }
+bind-github-incremental = { path = "../../../../lib/github_app/incremental" }
+bind-service-paths = { path = "../../../../lib/indexing/service_paths" }
