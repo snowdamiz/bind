@@ -1,0 +1,256 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import { signInWithGitHub } from "./helpers.ts";
+
+const socketPath = "**/v1/ws/chat/*";
+const threadId = "00000000-0000-4000-8000-000000000001";
+const anotherThread = "00000000-0000-4000-8000-000000000002";
+const foreignRequest = "00000000-0000-4000-8000-000000000003";
+const actionId = "00000000-0000-4000-8000-000000000004";
+
+type Frame = Record<string, unknown>;
+
+function send(socket: WebSocketRoute, frame: Frame) {
+  socket.send(JSON.stringify(frame));
+}
+
+function listen(socket: WebSocketRoute, receive: (command: Frame) => void) {
+  socket.onMessage((raw) => {
+    expect(typeof raw).toBe("string");
+    receive(JSON.parse(String(raw)));
+  });
+}
+
+function receipt(request: Frame, first: number): Frame[] {
+  const fields = { thread_id: threadId, request_id: request.request_id };
+  return [
+    { ...fields, kind: "status", status: "stored", seq: first, text: request.text },
+    { ...fields, kind: "done", outcome: "stored", seq: first + 1 },
+  ];
+}
+
+function replayPage(socket: WebSocketRoute, command: Frame, history: readonly Frame[]) {
+  expect(command).toEqual({ kind: "resume", seq: expect.any(Number), thread_id: threadId, after_seq: expect.any(Number) });
+  const after = Number(command.after_seq);
+  const page = history.slice(after, after + 32);
+  for (const frame of page) send(socket, { ...frame, reply_to: command.seq });
+  const next = after + page.length;
+  send(socket, {
+    kind: "status", status: "replayed", seq: 0, reply_to: command.seq, thread_id: threadId,
+    next_seq: next, head_seq: history.length, has_more: next < history.length,
+  });
+}
+
+const questionBox = (page: Page) => page.getByRole("textbox", { name: "Ask about this project" });
+const sendButton = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
+
+test("authenticated chat retries the exact ask and fills receipt gaps across reconnect and reload (T7.1 socket stub)", async ({ page }) => {
+  const asks: Frame[] = [];
+  const cursors: unknown[] = [];
+  const history: Frame[] = [];
+  let firstReceiptSocket: WebSocketRoute | undefined;
+
+  await page.routeWebSocket(socketPath, (socket) => listen(socket, (command) => {
+    if (command.kind === "resume") {
+      cursors.push(command.after_seq);
+      replayPage(socket, command, history);
+      return;
+    }
+
+    expect(command.kind).toBe("ask");
+    asks.push(command);
+    if (asks.length === 1) {
+      history.push(...receipt(command, 1));
+      void socket.close({ code: 1012, reason: "reply lost after commit" });
+    } else if (asks.length === 2) {
+      send(socket, { ...history[0], request_id: foreignRequest, thread_id: anotherThread, text: "Wrong request", reply_to: command.seq });
+      send(socket, { ...history[0], reply_to: command.seq });
+      firstReceiptSocket = socket;
+    } else {
+      for (let index = 0; index < 16; index++) {
+        const id = `10000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+        history.push(...receipt({ request_id: id, text: `Other connection question ${index + 1}` }, history.length + 1));
+      }
+      const last = receipt(command, history.length + 1);
+      history.push(...last);
+      for (const frame of last) send(socket, { ...frame, reply_to: command.seq });
+      send(socket, { kind: "text", text: "Unsupported assistant frame", seq: history.length + 1,
+        thread_id: threadId, request_id: command.request_id, reply_to: command.seq });
+    }
+  }));
+
+  await signInWithGitHub(page, "/acme/storefront/dashboards");
+  await page.getByRole("link", { name: "Chat" }).click();
+  await expect(page).toHaveURL("/acme/storefront/chat");
+  await expect(page.getByRole("heading", { name: "Chat", exact: true })).toBeVisible();
+
+  const question = "  What changed overnight?  ";
+  await questionBox(page).fill(question);
+  await sendButton(page).click();
+  await expect(page.getByText(question.trim(), { exact: true })).toBeVisible();
+  await expect(page.getByText("Wrong request")).toHaveCount(0);
+  expect(asks).toEqual([
+    { kind: "ask", seq: 1, thread_id: null, request_id: expect.stringMatching(/^[0-9a-f-]{36}$/), text: question },
+    { kind: "ask", seq: 2, thread_id: null, request_id: asks[0]?.request_id, text: question },
+  ]);
+  expect(firstReceiptSocket).toBeDefined();
+  await firstReceiptSocket?.close({ code: 1012, reason: "interrupted after the stored frame" });
+  await expect(sendButton(page)).toBeEnabled();
+  expect(cursors).toEqual([1]);
+
+  await questionBox(page).fill("Show checkout errors.");
+  await sendButton(page).click();
+  await expect(page.getByText("Other connection question 16", { exact: true })).toBeVisible();
+  await expect(sendButton(page)).toBeEnabled();
+  expect(cursors).toEqual([1, 2, 34]);
+  expect(asks[2]).toEqual({
+    kind: "ask", seq: 4, thread_id: threadId, request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    text: "Show checkout errors.",
+  });
+  expect(asks[2]?.request_id).not.toBe(asks[0]?.request_id);
+  await expect(page.getByRole("list", { name: "Conversation, newest question first" }).getByRole("listitem")).toHaveCount(18);
+  await expect(page.getByRole("log", { name: "Answer text" })).toHaveCount(0);
+
+  await page.reload();
+  await expect(sendButton(page)).toBeEnabled();
+  expect(cursors).toEqual([1, 2, 34, 0, 32]);
+  expect(asks).toHaveLength(3);
+  await expect(page.getByRole("list", { name: "Conversation, newest question first" }).getByRole("listitem")).toHaveCount(18);
+  await expect(page.getByText("Show checkout errors.", { exact: true })).toHaveCount(1);
+  await expect(page.getByText("Unsupported assistant frame")).toHaveCount(0);
+
+  await page.getByRole("button", { name: /switch project/ }).click();
+  await page.getByRole("link", { name: "Payments API" }).click();
+  await expect(page).toHaveURL("/acme/payments/chat");
+  await expect(sendButton(page)).toBeEnabled();
+  await expect(page.getByText("Show checkout errors.", { exact: true })).toHaveCount(0);
+  expect(cursors).toEqual([1, 2, 34, 0, 32]);
+});
+
+test("keyboard ask, streamed answer, chart, Inspect and confirmed Save survive reload (synthetic content and result)", async ({ page, browserName }) => {
+  const title = "Errors by service";
+  const sql = "SELECT service, count() AS errors FROM logs GROUP BY service";
+  const question = "Which service had the most errors?";
+  const history: Frame[] = [];
+  const commands: Frame[] = [];
+  let askSocket: WebSocketRoute | undefined;
+  let answerContext: Frame = {};
+  let lastSocket: WebSocketRoute | undefined;
+  let fetches = 0;
+
+  function publish(frame: Frame) {
+    const next = { ...answerContext, ...frame, seq: history.length + 1 };
+    history.push(next);
+    if (!askSocket) throw new Error("No fixture socket for the ask");
+    send(askSocket, next);
+  }
+
+  await page.route(`**/__fixture/chat/${threadId}/results/r1`, (route) => {
+    fetches++;
+    return route.fulfill({ json: {
+      rows: [{ d0: "checkout", m0: 14 }, { d0: "payments", m0: 3 }],
+      inspection: { sql, row_count: 2, cache_hit: false },
+    } });
+  });
+  await page.routeWebSocket(socketPath, (socket) => {
+    lastSocket = socket;
+    listen(socket, (command) => {
+      commands.push(command);
+      if (command.kind === "resume") {
+        replayPage(socket, command, history);
+      } else if (command.kind === "ask") {
+        askSocket = socket;
+        answerContext = { reply_to: command.seq, request_id: command.request_id, thread_id: threadId };
+        for (const frame of receipt(command, 1)) {
+          history.push(frame);
+          send(socket, { ...frame, reply_to: command.seq });
+        }
+      }
+    });
+  });
+
+  await page.goto("/fixture/chat/index.html");
+  const tab = browserName === "webkit" ? "Alt+Tab" : "Tab";
+  await expect(sendButton(page)).toBeEnabled();
+  await page.keyboard.press(tab);
+  await expect(questionBox(page)).toBeFocused();
+  await page.keyboard.type(question);
+  await page.keyboard.press(tab);
+  await expect(sendButton(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(question, { exact: true })).toBeVisible();
+  expect(commands).toEqual([{ kind: "ask", seq: 1, thread_id: null, request_id: expect.any(String), text: question }]);
+
+  publish({ kind: "text", text: "Checkout had the most errors." });
+  const answer = page.getByRole("log", { name: "Answer text" });
+  await expect(answer).toHaveText("Checkout had the most errors.");
+  publish({ kind: "text", text: "It recorded 14 errors." });
+  publish({ kind: "result", resultId: "r1" });
+  publish({ kind: "item", resultId: "r1", itemId: "itm_chaterrors", title });
+  publish({ kind: "action", offer: { actionId, itemId: "itm_chaterrors", title, page: "Operations" } });
+
+  const chart = page.getByRole("img", { name: title });
+  await expect(answer).toHaveText("Checkout had the most errors. It recorded 14 errors.");
+  await expect(chart).toHaveAttribute("aria-description", "checkout: 14; payments: 3");
+  await expect(chart.locator("svg, canvas").first()).toBeVisible();
+  expect(fetches).toBe(1);
+
+  await page.reload();
+  await expect(sendButton(page)).toBeEnabled();
+  await expect(chart).toBeVisible();
+  await expect(answer).toHaveText("Checkout had the most errors. It recorded 14 errors.");
+  expect(commands[1]).toEqual({ kind: "resume", seq: 1, thread_id: threadId, after_seq: 0 });
+  expect(fetches).toBe(2);
+
+  const inspect = page.getByRole("button", { name: `Inspect ${title}` });
+  const save = page.getByRole("button", { name: `Save ${title}` });
+  await page.keyboard.press(tab);
+  await expect(page.getByRole("button", { name: "New chat" })).toBeFocused();
+  await page.keyboard.press(tab);
+  await expect(questionBox(page)).toBeFocused();
+  await page.keyboard.press(tab);
+  await expect(sendButton(page)).toBeFocused();
+  await page.keyboard.press(tab);
+  await expect(inspect).toBeFocused();
+  await page.keyboard.press("Enter");
+  const inspector = page.getByRole("dialog", { name: `Inspect: ${title}` });
+  await expect(inspector).toBeVisible();
+  await expect(inspector.getByRole("figure", { name: /Query IR/ })).toBeVisible();
+  await expect(inspector.getByText(sql, { exact: true })).toBeVisible();
+  await expect(inspector.getByRole("region", { name: "Sample rows table" }).getByRole("table")).toContainText("checkout");
+  await page.keyboard.press("Escape");
+  await expect(inspector).toHaveCount(0);
+  await expect(inspect).toBeFocused();
+
+  await page.keyboard.press(tab);
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Enter");
+  const confirmation = page.getByRole("dialog", { name: "Confirm save" });
+  await expect(confirmation).toContainText("Add Errors by service to Operations.");
+  await expect(confirmation.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(confirmation).not.toBeVisible();
+  await expect(save).toBeFocused();
+  expect(commands).toHaveLength(2);
+
+  await page.keyboard.press("Enter");
+  await page.keyboard.press(tab);
+  await expect(confirmation.getByRole("button", { name: "Confirm save" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => commands.length).toBe(3);
+  expect(commands[2]).toEqual({ kind: "confirm", seq: 2, thread_id: threadId, action_id: actionId });
+  await expect(page.getByText("Saving…", { exact: true })).toBeVisible();
+  await expect(page.getByText("Saved to Operations.")).toHaveCount(0);
+  const saved = { ...answerContext, kind: "saved", actionId, seq: history.length + 1, reply_to: 2 };
+  history.push(saved);
+  expect(lastSocket).toBeDefined();
+  if (lastSocket) send(lastSocket, saved);
+  await expect(page.getByText("Saved to Operations.")).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText("Saved to Operations.")).toBeVisible();
+  await expect(page.getByRole("button", { name: `Saved ${title}` })).toBeDisabled();
+  expect(commands.map((command) => command.kind)).toEqual(["ask", "resume", "confirm", "resume"]);
+  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  expect(violations).toEqual([]);
+});

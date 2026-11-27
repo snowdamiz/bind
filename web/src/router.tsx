@@ -24,6 +24,8 @@ const AlertIncidentPage = lazy(() => import("./alerts/incidents-page.tsx").then(
 const NewAlertRulePage = lazy(() => import("./alerts/rule-page.tsx").then((page) => ({ default: page.NewAlertRulePage })));
 const AlertRulePage = lazy(() => import("./alerts/rule-page.tsx").then((page) => ({ default: page.AlertRulePage })));
 
+const ChatPage = lazy(() => import("./chat/chat-page.tsx").then((page) => ({ default: page.ChatPage })));
+
 const DashboardPage = lazy(() => import("./dashboard/live/dashboard-page.tsx").then((page) => ({ default: page.DashboardPage })));
 const DashboardEditPage = lazy(() => import("./dashboard/live/dashboard-edit-page.tsx").then((page) => ({ default: page.DashboardEditPage })));
 const EntityTimelinePage = lazy(() => import("./dashboard/live/entity-timeline-page.tsx").then((page) => ({ default: page.EntityTimelinePage })));
@@ -47,6 +49,7 @@ export const Router = createRouter({
         { path: "/dashboards/:page", component: DashboardPage },
         { path: "/onboarding/install", component: InstallPage },
         { path: "/logs", component: LogsPage },
+        { path: "/chat", component: ChatPage },
         { path: "/alerts", component: AlertsPage },
         { path: "/alerts/rules/new", component: NewAlertRulePage },
         { path: "/alerts/rules/:rule", component: AlertRulePage },
