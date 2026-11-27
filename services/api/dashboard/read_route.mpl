@@ -89,15 +89,29 @@ fn response_body(row :: Map<String, String>) -> String!String do
   Ok(body)
 end
 
+fn changelog_bound(request :: Request) -> String do
+  case Request.query(request, "before") do
+    None -> "9223372036854775807"
+    Some(cursor) ->
+      case String.to_int(cursor) do
+        Some(revision) when revision > 0 && "#{revision}" == cursor -> "#{revision - 1}"
+        _ -> ""
+      end
+  end
+end
+
 fn changelog_json(conn :: borrow PgConn,
   project :: String,
-  before :: String,
+  upper_revision :: String,
   user_id :: String) -> String!String do
+  if upper_revision == "" do
+    return Err("invalid_dashboard_cursor")
+  end
   let rows = Pg.query(conn,
     """
     WITH candidates AS (
       SELECT * FROM public.dashboard_changelog
-      WHERE project_id = $1::bigint AND (nullif($2, '') IS NULL OR revision < nullif($2, '')::bigint)
+      WHERE project_id = $1::bigint AND revision <= $2::bigint
       ORDER BY revision DESC LIMIT 51
     ), page AS (
       SELECT * FROM candidates ORDER BY revision DESC LIMIT 50
@@ -110,14 +124,35 @@ fn changelog_json(conn :: borrow PgConn,
           'revision', revision::text, 'base_revision', base_revision::text,
           'reverts_revision', reverts_revision::text,
           'actor', jsonb_build_object('kind', actor_kind, 'id', actor_id),
-          'trigger', trigger, 'summary', summary, 'changes', changes, 'suggested', suggested,
+          'trigger', trigger, 'summary', left(summary, 512), 'suggested', suggested,
+          'changes', (
+            SELECT coalesce(jsonb_agg(
+              CASE WHEN jsonb_typeof(change->'op') = 'string' AND change->>'op' <> '' THEN
+                jsonb_strip_nulls(jsonb_build_object(
+                  'op', change->'op',
+                  'reason', CASE WHEN jsonb_typeof(change->'reason') = 'string' THEN change->'reason' END,
+                  'item', CASE WHEN jsonb_typeof(change->'item') = 'string' THEN change->'item' END,
+                  'page', CASE WHEN jsonb_typeof(change->'page') = 'string' THEN change->'page' END,
+                  'items', CASE WHEN jsonb_typeof(change->'items') = 'array' THEN
+                    CASE WHEN NOT jsonb_path_exists(change->'items', 'strict $[*] ? (@.type() != "string")')
+                      THEN change->'items' END
+                    END,
+                  'pages', CASE WHEN jsonb_typeof(change->'pages') = 'array' THEN
+                    CASE WHEN NOT jsonb_path_exists(change->'pages', 'strict $[*] ? (@.type() != "string")')
+                      THEN change->'pages' END
+                    END
+                ))
+              END ORDER BY position
+            ), '[]'::jsonb)
+            FROM jsonb_array_elements(page.changes) WITH ORDINALITY AS change_rows(change, position)
+          ),
           'created_at', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
         ) ORDER BY revision DESC), '[]'::jsonb),
         'next_before', CASE WHEN (SELECT count(*) FROM candidates) > 50 THEN min(revision)::text END
       )::text AS body FROM page
     ) AS response
     """,
-    [project, before, user_id])?
+    [project, upper_revision, user_id])?
   case rows do
     [row] -> response_body(row)
     _ -> Err("dashboard_changelog_unavailable")
@@ -174,19 +209,18 @@ fn read_error(request :: Request, origin :: String, code :: String) -> Response 
       code,
       "You do not have permission to edit this dashboard.",
       "Ask a project editor.")
+    "invalid_dashboard_cursor" -> browser_error(request,
+      origin,
+      400,
+      code,
+      "The dashboard cursor is invalid.",
+      "Use next_before from the previous response.")
     _ -> browser_error(request,
       origin,
       503,
       "dashboard_read_unavailable",
       "The dashboard is temporarily unavailable.",
       "Try again.")
-  end
-end
-
-fn valid_cursor(cursor :: String) -> Bool do
-  case String.to_int(cursor) do
-    Some(revision) -> revision > 0 && "#{revision}" == cursor
-    None -> false
   end
 end
 
@@ -211,20 +245,6 @@ fn respond(request :: Request,
   if logs_project_id(project) == None do
     return read_error(request, origin, "project_not_found")
   end
-  let read = case read do
-    Changelog(_) ->
-      case Request.query(request, "before") do
-        None -> Changelog("")
-        Some(cursor) when valid_cursor(cursor) -> Changelog(cursor)
-        _ -> return browser_error(request,
-          origin,
-          400,
-          "invalid_dashboard_cursor",
-          "The dashboard cursor is invalid.",
-          "Use next_before from the previous response.")
-      end
-    _ -> read
-  end
   case load_dashboard(pool, token, project, read) do
     Ok(body) -> browser_response(request,
       origin,
@@ -244,5 +264,5 @@ pub fn register_dashboard_read_routes(router :: Router,
     |> HTTP.on_get("/v1/projects/:project_id/dashboard/catalog",
       fn(request :: Request) -> respond(request, pool, origin, EditorCatalog) end)
     |> HTTP.on_get("/v1/projects/:project_id/dashboard/changelog",
-      fn(request :: Request) -> respond(request, pool, origin, Changelog("")) end)
+      fn(request :: Request) -> respond(request, pool, origin, Changelog(changelog_bound(request))) end)
 end

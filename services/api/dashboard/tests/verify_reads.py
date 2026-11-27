@@ -69,7 +69,8 @@ def test_reads(port, cookie, sql):
     headers, empty = status(read(EMPTY), 200)
     cors(headers)
     assert headers["content-type"].startswith("application/json"), headers
-    assert empty == {"revision": None, "snapshot": {"spec_version": 1, "pages": [], "items": []}}, empty
+    assert empty == {"revision": None, "can_edit": True,
+                     "snapshot": {"spec_version": 1, "pages": [], "items": []}}, empty
     _, empty_changelog = status(read(EMPTY, "/changelog"), 200)
     assert empty_changelog == {"entries": [], "next_before": None, "head_revision": None, "can_revert": True}, empty_changelog
 
