@@ -166,6 +166,11 @@ fn verify() -> String!String do
             Some(bytes) -> Bytes.to_utf8(bytes)
             None -> Err("cold checkout file missing")
           end
+        "cold-mismatch" ->
+          case read_checkout_file(checkout, "src/cold.ts", loopback) do
+            Err(reason) -> Ok("error #{reason}")
+            Ok(_) -> Err("cold checkout accepted forged blob bytes")
+          end
         "chain" ->
           let next = commit("cccccccccccccccccccccccccccccccccccccccc")
           case advance_checkout(checkout, next, false, loopback)? do

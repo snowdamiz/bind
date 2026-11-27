@@ -1,0 +1,11 @@
+[package]
+name = "bind-git-blob"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+sha1 = "=0.10.6"

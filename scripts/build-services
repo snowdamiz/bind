@@ -13,6 +13,7 @@ esac
 "$root/native/mesh-rs256/build-native.sh"
 "$root/services/loader/notify/build.sh"
 "$root/services/worker/repo_maintenance/build-native.sh"
+"$root/lib/github_app/incremental/blob/build-native.sh"
 mkdir -p "$bin_dir"
 for service in api gateway loader worker; do
     "$meshc" build "$root/services/$service" --output "$bin_dir/$service"

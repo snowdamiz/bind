@@ -1,4 +1,6 @@
 from CheckoutPath import encode_contents_path, retained_path, valid_relative_path
+from GitBlob import valid_git_sha
+from GithubContents import Contents, verify_contents
 
 pub struct RepositoryScope do
   installation_id :: Int
@@ -44,20 +46,10 @@ struct FileChange do
   new_blob :: Option<(String, String)>
 end
 
-type Contents do
-  FileBytes(Bytes)
-  Omitted
-  IdentityMismatch
-end
-
-fn valid_sha(sha :: String) -> Bool do
-  Regex.is_match(~r/\A[0-9a-f]{40}\z/, sha) && sha != "0000000000000000000000000000000000000000"
-end
-
 fn valid_commit(commit :: CheckoutCommit) -> Bool do
   commit.repository.installation_id > 0
     && commit.repository.repository_id > 0
-    && valid_sha(commit.sha)
+    && valid_git_sha(commit.sha)
 end
 
 # The caller supplies the trusted checkout cache and the wrapper preserved by
@@ -104,7 +96,7 @@ fn file_change(file :: Json, path :: String) -> FileChange!String do
     None
   else
     let sha = string_field(file, "sha")?
-    if !valid_sha(sha) do
+    if !valid_git_sha(sha) do
       return Err("invalid compare blob SHA")
     end
     Some((path, sha))
@@ -145,46 +137,7 @@ fn fetch_contents(commit :: CheckoutCommit,
   if response.status != 200 do
     return Err("GitHub contents returned HTTP #{response.status}")
   end
-  let file = Json.parse(response.body)?
-  case Json.array_length(file) do
-    Ok(_) ->
-      if Option.is_none(expected_blob) do
-        return Ok(Omitted)
-      end
-      return Ok(IdentityMismatch)
-    Err(_) -> ()
-  end
-  if string_field(file, "path")? != path do
-    return Ok(IdentityMismatch)
-  end
-  let kind = string_field(file, "type")?
-  case kind do
-    "dir" | "symlink" | "submodule" -> return Ok(Omitted)
-    "file" -> ()
-    _ -> return Err("unsupported contents file type")
-  end
-  # The Contents API may label submodules as files.
-  case Json.object_get(file, "submodule_git_url") do
-    Ok(url) when !Json.is_null(url) -> return Ok(Omitted)
-    _ -> ()
-  end
-  let sha = string_field(file, "sha")?
-  if !valid_sha(sha) || Option.unwrap_or(expected_blob, sha) != sha do
-    return Ok(IdentityMismatch)
-  end
-  let size = Json.as_int(Json.object_get(file, "size")?)?
-  if size > 1048576 do
-    return Ok(Omitted)
-  end
-  if size < 0 || string_field(file, "encoding")? != "base64" do
-    return Err("invalid contents encoding or size")
-  end
-  let encoded = string_field(file, "content")?
-  let bytes = Bytes.from_base64(String.replace(String.replace(encoded, "\r", ""), "\n", ""))?
-  if Bytes.length(bytes) != size do
-    return Err("contents length does not match its declared size")
-  end
-  Ok(FileBytes(bytes))
+  verify_contents(response.body, path, expected_blob)
 end
 
 fn removal_paths(changes :: List<FileChange>,
