@@ -1341,6 +1341,142 @@ ln -s "$LIC_SYM_OUTSIDE/outside" "$LIC_SYM_OUTSIDE/repo/web/external"
 run_expect_fail "licenses: do not follow directory links outside the scan root" \
   "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_SYM_OUTSIDE/repo"
 
+# 4b6b2. Stop delegated npm validation of unsafe inventory before subprocess access (traced via NPM_BIN)
+NPM_TRACE_LOG="$TMP_DIR/npm-trace.log"
+cat > "$MOCK_BIN/npm-trace" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$NPM_TRACE_LOG"
+exec "$REAL_NPM" "\$@"
+EOF
+chmod +x "$MOCK_BIN/npm-trace"
+
+assert_npm_trace_count() {
+  local name="$1"
+  local expected_mode="$2"
+  local actual=0
+  if [ -f "$NPM_TRACE_LOG" ]; then
+    actual="$(wc -l < "$NPM_TRACE_LOG" | tr -d ' ')"
+  fi
+  if [ "$expected_mode" = "zero" ] && [ "$actual" -eq 0 ]; then
+    echo "PASS: $name (npm invocations=0)"
+    PASS_COUNT=$((PASS_COUNT + 1))
+  elif [ "$expected_mode" = "nonzero" ] && [ "$actual" -gt 0 ]; then
+    echo "PASS: $name (npm invocations=$actual)"
+    PASS_COUNT=$((PASS_COUNT + 1))
+  else
+    echo "FAIL: $name (expected $expected_mode npm invocations, got $actual)" >&2
+    [ -f "$NPM_TRACE_LOG" ] && cat "$NPM_TRACE_LOG" >&2
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+  fi
+}
+
+LIC_EXT_WS_NO_NPM="$TMP_DIR/lic-ext-ws-no-npm"
+mkdir -p "$LIC_EXT_WS_NO_NPM/repo/web/packages/ok" "$LIC_EXT_WS_NO_NPM/outside/evil"
+cat > "$LIC_EXT_WS_NO_NPM/repo/web/packages/ok/package.json" <<'EOF'
+{"name": "@bind/ok", "version": "0.0.1", "private": true}
+EOF
+cat > "$LIC_EXT_WS_NO_NPM/repo/web/package.json" <<'EOF'
+{"name": "bind-web-root", "version": "0.0.1", "private": true, "workspaces": ["packages/*"]}
+EOF
+(cd "$LIC_EXT_WS_NO_NPM/repo/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+cat > "$LIC_EXT_WS_NO_NPM/outside/evil/package.json" <<'EOF'
+{"name": "@evil/outside", "version": "1.0.0", "license": "MIT"}
+EOF
+ln -s "$LIC_EXT_WS_NO_NPM/outside/evil" "$LIC_EXT_WS_NO_NPM/repo/web/packages/evil"
+rm -f "$NPM_TRACE_LOG"
+run_expect_fail "licenses: external workspace symlink fails closed" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_EXT_WS_NO_NPM/repo"
+assert_npm_trace_count "licenses: external workspace symlink triggers zero npm query/ci subprocesses" "zero"
+
+LIC_ESC_WS_PATTERN="$TMP_DIR/lic-esc-ws-pattern"
+mkdir -p "$LIC_ESC_WS_PATTERN/repo/web" "$LIC_ESC_WS_PATTERN/outside/evil"
+cat > "$LIC_ESC_WS_PATTERN/outside/evil/package.json" <<'EOF'
+{"name": "@evil/outside", "version": "1.0.0", "license": "MIT"}
+EOF
+cat > "$LIC_ESC_WS_PATTERN/repo/web/package.json" <<'EOF'
+{"name": "bind-web-root", "version": "0.0.1", "private": true, "workspaces": ["../outside/*"]}
+EOF
+cat > "$LIC_ESC_WS_PATTERN/repo/web/package-lock.json" <<'EOF'
+{
+  "name": "bind-web-root",
+  "version": "0.0.1",
+  "lockfileVersion": 3,
+  "packages": {"": {"name": "bind-web-root", "version": "0.0.1", "workspaces": ["../outside/*"]}}
+}
+EOF
+rm -f "$NPM_TRACE_LOG"
+run_expect_fail "licenses: escaping workspace pattern ../outside/* fails closed" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_ESC_WS_PATTERN/repo"
+assert_npm_trace_count "licenses: escaping workspace pattern triggers zero npm query/ci subprocesses" "zero"
+
+# 4b6b3. Exact parent component boundaries keep in-checkout ..assets valid and handle root equality/cycles intentionally
+LIC_DOTDOT_ASSETS_TOP="$TMP_DIR/lic-dotdot-assets-top"
+mkdir -p "$LIC_DOTDOT_ASSETS_TOP/repo/..assets" "$LIC_DOTDOT_ASSETS_TOP/repo/docs"
+printf 'bind-logo\n' > "$LIC_DOTDOT_ASSETS_TOP/repo/..assets/logo.txt"
+ln -s "../..assets" "$LIC_DOTDOT_ASSETS_TOP/repo/docs/assets-link"
+run_expect_pass "licenses: in-checkout top-level ..assets symlink passes exact boundary containment" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_DOTDOT_ASSETS_TOP/repo"
+
+LIC_DOTDOT_ASSETS_PKG="$TMP_DIR/lic-dotdot-assets-pkg"
+mkdir -p "$LIC_DOTDOT_ASSETS_PKG/repo/web/..assets/vendor-pkg"
+cat > "$LIC_DOTDOT_ASSETS_PKG/repo/web/..assets/vendor-pkg/package.json" <<'EOF'
+{"name": "vendor-pkg", "version": "1.0.0", "license": "MIT"}
+EOF
+cat > "$LIC_DOTDOT_ASSETS_PKG/repo/web/package.json" <<'EOF'
+{"name": "bind-web", "version": "0.0.1", "private": true, "dependencies": {"vendor-pkg": "file:./..assets/vendor-pkg"}}
+EOF
+(cd "$LIC_DOTDOT_ASSETS_PKG/repo/web" && "$REAL_NPM" install --package-lock-only --ignore-scripts --offline --no-audit --no-fund --cache "$TMP_DIR/npm-gen-cache" >/dev/null 2>&1)
+rm -f "$NPM_TRACE_LOG"
+run_expect_pass "licenses: in-checkout ..assets local file: package passes exact boundary containment" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_DOTDOT_ASSETS_PKG/repo"
+assert_npm_trace_count "licenses: safe ..assets inventory delegates to npm validation" "nonzero"
+
+LIC_ROOT_EQ_CLEAN="$TMP_DIR/lic-root-eq-clean"
+mkdir -p "$LIC_ROOT_EQ_CLEAN/repo/docs"
+printf '# docs\n' > "$LIC_ROOT_EQ_CLEAN/repo/docs/readme.md"
+ln -s ".." "$LIC_ROOT_EQ_CLEAN/repo/docs/root-link"
+run_expect_pass "licenses: root-equality symlink in clean non-npm repo terminates without external traversal" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_ROOT_EQ_CLEAN/repo"
+
+LIC_CYCLE_CLEAN="$TMP_DIR/lic-cycle-clean"
+mkdir -p "$LIC_CYCLE_CLEAN/repo/a" "$LIC_CYCLE_CLEAN/repo/b"
+ln -s "../b" "$LIC_CYCLE_CLEAN/repo/a/to-b"
+ln -s "../a" "$LIC_CYCLE_CLEAN/repo/b/to-a"
+run_expect_pass "licenses: mutual in-checkout directory cycle without npm files terminates cleanly" \
+  "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_CYCLE_CLEAN/repo"
+
+LIC_ROOT_EQ_WITH_NPM="$TMP_DIR/lic-root-eq-with-npm"
+mkdir -p "$LIC_ROOT_EQ_WITH_NPM/repo/docs" "$LIC_ROOT_EQ_WITH_NPM/repo/web"
+cp "$LIC_OK/web/package.json" "$LIC_ROOT_EQ_WITH_NPM/repo/web/package.json"
+cp "$LIC_OK/web/package-lock.json" "$LIC_ROOT_EQ_WITH_NPM/repo/web/package-lock.json"
+ln -s ".." "$LIC_ROOT_EQ_WITH_NPM/repo/docs/root-link"
+rm -f "$NPM_TRACE_LOG"
+run_expect_fail "licenses: root-equality symlink exposing repo npm manifests fails closed" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_ROOT_EQ_WITH_NPM/repo"
+assert_npm_trace_count "licenses: root-equality symlink exposing npm manifests triggers zero npm subprocesses" "zero"
+
+LIC_CHAIN_ESCAPE="$TMP_DIR/lic-chain-escape"
+mkdir -p "$LIC_CHAIN_ESCAPE/repo/web" "$LIC_CHAIN_ESCAPE/repo/a" "$LIC_CHAIN_ESCAPE/outside"
+cp "$LIC_OK/web/package.json" "$LIC_CHAIN_ESCAPE/repo/web/package.json"
+cp "$LIC_OK/web/package-lock.json" "$LIC_CHAIN_ESCAPE/repo/web/package-lock.json"
+ln -s "../a" "$LIC_CHAIN_ESCAPE/repo/web/hop"
+ln -s "$LIC_CHAIN_ESCAPE/outside" "$LIC_CHAIN_ESCAPE/repo/a/escape"
+rm -f "$NPM_TRACE_LOG"
+run_expect_fail "licenses: chained in-checkout symlink escaping scan root fails closed" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_CHAIN_ESCAPE/repo"
+assert_npm_trace_count "licenses: chained external symlink triggers zero npm subprocesses" "zero"
+
+LIC_ELOOP_CYCLE="$TMP_DIR/lic-eloop-cycle"
+mkdir -p "$LIC_ELOOP_CYCLE/repo/web"
+cp "$LIC_OK/web/package.json" "$LIC_ELOOP_CYCLE/repo/web/package.json"
+cp "$LIC_OK/web/package-lock.json" "$LIC_ELOOP_CYCLE/repo/web/package-lock.json"
+ln -s "b" "$LIC_ELOOP_CYCLE/repo/web/a"
+ln -s "a" "$LIC_ELOOP_CYCLE/repo/web/b"
+rm -f "$NPM_TRACE_LOG"
+run_expect_fail "licenses: ELOOP cyclic symlink fails closed" \
+  env NPM_BIN="$MOCK_BIN/npm-trace" "$SCRIPT_DIR/gate-licenses.sh" --root "$LIC_ELOOP_CYCLE/repo"
+assert_npm_trace_count "licenses: ELOOP cyclic symlink triggers zero npm subprocesses" "zero"
+
 # 4b6c. Authoritative npm workspace resolution supports brace patterns + active links + removed-member controls
 LIC_BRACE_WS_OK="$TMP_DIR/lic-brace-ws-ok"
 mkdir -p "$LIC_BRACE_WS_OK/web/packages/ui" "$LIC_BRACE_WS_OK/web/packages/core" "$LIC_BRACE_WS_OK/web/shared-lib"
