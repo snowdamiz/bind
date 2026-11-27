@@ -348,6 +348,79 @@ test("loads selected deploy and parser annotations and keeps chart values when a
   expect(requested.at(-1)?.from).toBe("2026-11-26T00:00:00.000000002Z");
 });
 
+test("plots saved dashboard incident spans and keeps the series when annotations fail", async ({ page }) => {
+  const from = "2026-11-26T14:00:00Z";
+  const until = "2026-11-26T18:00:00Z";
+  const fromNs = BigInt(Date.parse(from)) * 1_000_000n;
+  const untilNs = BigInt(Date.parse(until)) * 1_000_000n;
+  const item = { id: "itm_Incidents", title: "Checkout over time", primitive: "timeseries", ownership,
+    layout: { w: 12, h: 5 }, config: { style: "line", annotations: ["alerts", "deploys", "parser_changes"] },
+    query: { kind: "series", source: event, measures: [total], time: { range: "7d", interval: "1h" } } };
+  await page.route(`**${api}/query`, (route) => {
+    const initial = route.request().postDataJSON().time.range === "7d";
+    return route.fulfill({ json: {
+      ...grouped([{ bucket: "2026-11-26 15:00:00.000", period: 0, m0: "12" },
+        { bucket: "2026-11-26 16:00:00.000", period: 0, m0: "19" }], ["orders"], []),
+      window: { from_ns: String(fromNs + (initial ? 1n : 2n)), until_ns: String(untilNs + 9n) },
+    } });
+  });
+  const requested: URLSearchParams[] = [];
+  await page.route("**/v1/projects/42/annotations?*", (route) => {
+    requested.push(new URL(route.request().url()).searchParams);
+    if (requested.length > 1) return route.fulfill({ status: 503, json: {} });
+    const overlap = { id: "alerts:overlap", kind: "alerts", ruleId: "alr_Checkout", ruleName: "Checkout spike",
+      openedAt: "2026-11-26T13:00:00.123456Z", resolvedAt: "2026-11-26T15:30:00.123456Z",
+      severity: "critical", eventTypes: [event.event], projectWide: false };
+    return route.fulfill({ json: { truncated: false, annotations: [
+      overlap,
+      { ...overlap, id: "alerts:ongoing", ruleId: "alr_Project", ruleName: "Ingestion delayed",
+        openedAt: "2026-11-26T16:30:00Z", resolvedAt: null, severity: "warning", eventTypes: [], projectWide: true },
+      { ...overlap, id: "alerts:other", ruleName: "Other event", eventTypes: ["evt_Refund"] },
+      { ...overlap, id: "alerts:test", ruleName: "Test incident", isTest: true },
+      { id: "pub_1", kind: "parser_changes", timestamp: "2026-11-26T15:10:00Z",
+        specVersion: 2, templateId: "tpl_Orders", eventTypes: [event.event], summary: "Parser published" },
+      { id: "deploys:1", kind: "deploys", timestamp: "2026-11-26T15:20:00Z",
+        release: "v2", service: "checkout", origin: "first_release_record" },
+    ] } });
+  });
+  await openDashboard(page, [{ id: "pg_Incidents", title: "Checkout",
+    filter_bar: { controls: [{ primitive: "time_range", default: "7d" }] },
+    sections: [{ id: "sec_Incidents", title: "Checkout", items: [item.id] }] }], [item]);
+
+  const annotations = page.getByRole("list", { name: "Annotations", exact: true });
+  await expect(annotations.getByText("Checkout spike (critical)")).toBeVisible();
+  await expect(annotations.getByText("Ingestion delayed (warning)")).toBeVisible();
+  await expect(annotations.getByText(/Other event|Test incident/)).toHaveCount(0);
+  await expect(annotations.getByRole("link")).toHaveCount(0);
+  expect(requested.map((params) => Object.fromEntries(params))).toEqual([{
+    from: "2026-11-26T14:00:00.000000001Z", until: "2026-11-26T18:00:00.000000009Z",
+    event_types: event.event, sources: "deploys,alerts,parser_changes",
+  }]);
+
+  const chart = page.getByRole("img", { name: item.title });
+  const svg = chart.locator("svg");
+  const resolved = svg.locator('path[fill="rgb(205,58,49)"][fill-opacity="0.16"]');
+  const ongoing = svg.locator('path[fill="rgb(196,132,24)"][fill-opacity="0.16"]');
+  await expect(resolved).toBeVisible();
+  await expect(ongoing).toBeVisible();
+  await expect(svg.getByText("Parser published")).toBeVisible();
+  await expect(svg.getByText("v2 (checkout)")).toBeVisible();
+  await expect(chart).toHaveAttribute("aria-description", /latest 19/);
+  const plotWidth = (await svg.boundingBox())!.width - 68 - 20;
+  const [resolvedBox, ongoingBox] = await Promise.all([resolved.boundingBox(), ongoing.boundingBox()]);
+  expect(resolvedBox!.width / plotWidth).toBeCloseTo(0.375, 2);
+  expect(ongoingBox!.width / plotWidth).toBeCloseTo(0.375, 2);
+  expect((ongoingBox!.x - resolvedBox!.x) / plotWidth).toBeCloseTo(0.625, 2);
+
+  await page.getByLabel("Time range", { exact: true }).selectOption("24h");
+  await expect(page.getByText("Annotations are unavailable.")).toBeVisible();
+  await expect(annotations).toHaveCount(0);
+  await expect(resolved).toHaveCount(0);
+  await expect(ongoing).toHaveCount(0);
+  await expect(chart).toHaveAttribute("aria-description", /latest 19/);
+  expect(requested.at(-1)?.get("from")).toBe("2026-11-26T14:00:00.000000002Z");
+});
+
 test("renders distribution counts and percentiles for both saved periods", async ({ page }) => {
   const query = {
     kind: "distribution", source: event, field: "fld_Basket",

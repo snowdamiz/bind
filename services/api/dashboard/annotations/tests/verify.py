@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Exercise parser publications and deploy annotation reads on disposable PostgreSQL."""
+"""Exercise dashboard annotation reads on disposable PostgreSQL."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from hashlib import sha256
 from http.client import HTTPConnection
 import json
@@ -146,6 +146,110 @@ def expected_row(project, template, version, event, timestamp):
             "eventTypes": [event], "summary": "Parser published"}
 
 
+def verify_incidents(db, port, one, two, first_time):
+    start = datetime.fromisoformat(first_time)
+    end = start + timedelta(minutes=10)
+    tick = timedelta(microseconds=1)
+
+    def stamp(at):
+        return at.isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+    def save_rule(project, rule, name, source, *, version=1, severity="critical"):
+        document = {"id": rule, "spec_version": 1, "name": name, "type": "threshold", "severity": severity,
+                    "enabled": True, "incident_per": "rule",
+                    "query": {"kind": "scalar", "source": source, "measures": [{"name": "n", "agg": "count"}]}
+                    if source else {"builtin": "log_count"}}
+        head = (f"INSERT INTO public.alert_rules VALUES ({project}, '{rule}', 1)"
+                if version == 1 else
+                f"UPDATE public.alert_rules SET head_version = {version} WHERE project_id = {project} AND id = '{rule}'")
+        db.query(f"""
+            {head};
+            INSERT INTO public.alert_rule_versions (project_id, rule_id, version, spec, validation, actor_user_id)
+            VALUES ({project}, '{rule}', {version}, $spec${json.dumps(document)}$spec$, '{{"execution":"measured"}}',
+                '20000000-0000-0000-0000-{project:012d}');
+        """)
+
+    def observe(project, rule, at, kind="firing"):
+        sql = f"""
+            SELECT public.alert_observe_incident({project}, '{rule}', 1, 0, 'all', '{stamp(at)}',
+                '{kind}', 1, '{{"event_type":"{OTHER_EVENT}"}}');
+        """
+        reply = json.loads(db.query(DATABASE["scoped"](sql, project), "bind_worker"))
+        assert reply["status"] == ("invalid_observation" if kind == "test" else "applied"), reply
+        return reply.get("incident_id")
+
+    def create(suffix, opened, source=None, resolved=None, project=1, name=None):
+        rule = "alr_" + suffix
+        save_rule(project, rule, name or suffix, source)
+        incident = observe(project, rule, opened)
+        if resolved:
+            assert observe(project, rule, resolved, "resolved") == incident
+        return f"alerts:{incident}"
+
+    checkout = {"event": EVENT}
+    refund = {"event": OTHER_EVENT}
+    ended_at_start = create("EndsAtStart", start - timedelta(minutes=3), checkout, start)
+    overlaps_start = create("OverlapsStart", start - timedelta(minutes=2), checkout, start + tick)
+    ongoing = create("Ongoing", start - timedelta(minutes=1), checkout, name="Original checkout")
+    save_rule(1, "alr_Ongoing", "Renamed refund", refund, version=2, severity="info")
+    foreign = create("Ongoing", start - timedelta(minutes=1), checkout, project=2, name="Other tenant")
+    starts_at_start = create("StartsAtStart", start, checkout)
+    union = create("Union", start + tick, {"events": [EVENT, OTHER_EVENT]})
+    refund_only = create("RefundOnly", start + 2 * tick, refund)
+    builtin = create("BuiltIn", start + 3 * tick)
+    project_ir = create("ProjectIR", start + 4 * tick, {"scope": "project"})
+    starts_at_end = create("StartsAtEnd", end, checkout)
+    save_rule(1, "alr_Test", "Rejected test", checkout)
+    observe(1, "alr_Test", start, "test")
+    assert db.query("SELECT count(*) FROM public.incidents WHERE rule_id = 'alr_Test'") == "0"
+
+    def fetch(project, cookie, event_types=None, **overrides):
+        scope = {"from": first_time, "until": stamp(end), "sources": "alerts", **overrides}
+        if event_types is not None:
+            scope["event_types"] = event_types
+        result = get(port, project, cookie, **scope)
+        assert not result["truncated"], result
+        return result["annotations"]
+
+    expected = [overlaps_start, ongoing, starts_at_start, union, builtin, project_ir]
+    rows = fetch(1, one, EVENT)
+    assert [row["id"] for row in rows] == expected, rows
+    assert rows[0]["resolvedAt"] == stamp(start + tick)
+    assert rows[1] == {"id": ongoing, "kind": "alerts", "openedAt": stamp(start - timedelta(minutes=1)),
+                       "resolvedAt": None, "ruleId": "alr_Ongoing", "ruleName": "Original checkout",
+                       "severity": "critical", "eventTypes": [EVENT], "projectWide": False}
+    assert rows[3]["eventTypes"] == [EVENT, OTHER_EVENT] and not rows[3]["projectWide"]
+    assert all(row["projectWide"] and row["eventTypes"] == [] for row in rows[4:])
+    assert [row["id"] for row in fetch(1, one, OTHER_EVENT)] == [union, refund_only, builtin, project_ir]
+    assert [row["id"] for row in fetch(1, one)] == [builtin, project_ir]
+    assert [row["id"] for row in fetch(2, two, EVENT)] == [foreign]
+    get(port, 2, one, sources="alerts", expected=404, code="project_not_found")
+    get(port, 1, two, sources="alerts", expected=404, code="project_not_found")
+
+    before_start = stamp(start - tick)[:-1] + "999Z"
+    after_start = first_time[:-1] + "001Z"
+    assert [row["id"] for row in fetch(1, one, EVENT, **{"from": before_start})] == [ended_at_start, *expected]
+    assert [row["id"] for row in fetch(1, one, EVENT, **{"from": after_start})] == expected
+    assert [row["id"] for row in fetch(1, one, EVENT, **{"from": stamp(start + tick)})] == expected[1:]
+    before_window = fetch(1, one, EVENT, **{"from": before_start, "until": first_time})
+    assert [row["id"] for row in before_window] == [ended_at_start, overlaps_start, ongoing]
+    just_before_end = stamp(end - tick)[:-1] + "999Z"
+    assert [row["id"] for row in fetch(1, one, EVENT, until=just_before_end)] == expected
+    assert [row["id"] for row in fetch(1, one, EVENT, until=stamp(end)[:-1] + "001Z")] == [*expected, starts_at_end]
+
+    db.query(f"""
+        INSERT INTO public.deploys (project_id, occurred_at, service, release, origin)
+        VALUES (1, '{first_time}', 'checkout', 'mixed', 'first_release_record');
+    """)
+    mixed = fetch(1, one, EVENT, sources="parser_changes,alerts,deploys")
+    assert [row["kind"] for row in mixed[:4]] == ["alerts", "alerts", "alerts", "deploys"], mixed
+    assert [row["id"] for row in mixed if row["kind"] == "alerts"] == expected
+    assert any(row["kind"] == "parser_changes" and row["timestamp"] == first_time for row in mixed)
+    get(port, 1, one, sources="alerts,deploys,alerts", expected=400, code="invalid_annotation_scope")
+    print("PASS incident overlap at exact and nanosecond edges, opening versions, event scope, test rejection, and mixed sources")
+    return foreign
+
+
 def verify(db, work, port, legacy):
     one, two = make_session(db, 1), make_session(db, 2)
     no_rows = {"annotations": [], "truncated": False}
@@ -248,12 +352,15 @@ def verify(db, work, port, legacy):
     page = get(port, 1, one, sources="parser_changes,deploys", until="2000-01-03T00:00:00Z")
     assert page["truncated"] and len(page["annotations"]) == 250 and page["annotations"][0]["kind"] == "deploys"
     assert [row["specVersion"] for row in page["annotations"][1:]] == list(range(2, 251))
+    foreign_incident = verify_incidents(db, port, one, two, first_time)
     db.query(DATABASE["scoped"]("SELECT public.deletion_append_request(1, "
                              "'10000000-0000-0000-0000-000000000001', '{\"kind\":\"project\"}', "
                              "ARRAY[]::public.event_rec_seq[])"), "bind_worker")
     get(port, 1, one, expected=404, code="project_not_found")
     get(port, 1, one, sources="deploys", expected=404, code="project_not_found")
+    get(port, 1, one, sources="alerts", event_types=EVENT, expected=404, code="project_not_found")
     assert get(port, 2, two)["annotations"] == by_project[2]
+    assert [row["id"] for row in get(port, 2, two, sources="alerts", event_types=EVENT)["annotations"]] == [foreign_incident]
     print("PASS stable equal-time ordering, 250-row cap, and project tombstone")
 
 

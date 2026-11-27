@@ -288,7 +288,8 @@ export function prepareAnnotations(
       }
 
       case "alerts": {
-        if (!item.projectWide && !sharesEventType(options.itemEventTypes, item.eventTypes)) {
+        if (!item.projectWide && options.itemEventTypes !== undefined
+          && (options.itemEventTypes.length === 0 || !sharesEventType(options.itemEventTypes, item.eventTypes))) {
           continue;
         }
         const openedAtMs = parseMs(item.openedAt);
@@ -444,20 +445,22 @@ const LINE_COLORS: Readonly<Record<"deploys" | "parser_changes" | "alerts", stri
  * (shaded spans for alert incidents from opening to resolution) overlays.
  */
 export function buildAnnotationChartMarks(
-  prepared: PreparedAnnotations,
+  prepared: Pick<PreparedAnnotations, "visible">,
   domainMaxMs?: number,
+  domainMinMs?: number,
 ): AnnotationChartMarks {
   const lineData: AnnotationMarkLineItem[] = [];
   const areaData: AnnotationMarkAreaItem[] = [];
 
   for (const annotation of prepared.visible) {
     if (annotation.kind === "alerts") {
-      const endMs = annotation.resolvedAtMs ?? domainMaxMs ?? annotation.openedAtMs;
-      if (endMs > annotation.openedAtMs) {
+      const startMs = Math.max(annotation.openedAtMs, domainMinMs ?? -Infinity);
+      const endMs = Math.min(annotation.resolvedAtMs ?? domainMaxMs ?? startMs, domainMaxMs ?? Infinity);
+      if (endMs > startMs) {
         areaData.push([
           {
             name: annotation.label,
-            xAxis: annotation.openedAtMs,
+            xAxis: startMs,
             itemStyle: { color: SEVERITY_FILL[annotation.severity] },
           },
           { xAxis: endMs },
@@ -465,7 +468,7 @@ export function buildAnnotationChartMarks(
       } else {
         lineData.push({
           name: annotation.label,
-          xAxis: annotation.openedAtMs,
+          xAxis: startMs,
           lineStyle: { color: LINE_COLORS.alerts, type: "dashed", width: 1.5 },
         });
       }

@@ -292,6 +292,7 @@ function Tile(props: {
     if (resolved.timeseries?.kind === "ready" && chartAnnotations?.kind === "ready") {
       return { ...resolved, timeseries: { ...resolved.timeseries, data: {
         ...resolved.timeseries.data, annotations: toTimeSeriesAnnotations(chartAnnotations.prepared),
+        incidentOverlay: chartAnnotations.incidentOverlay,
       } } };
     }
     if (item.primitive !== "entity_list") return resolved;
