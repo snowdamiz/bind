@@ -104,7 +104,7 @@ fn affected(finding :: Finding, impacts :: Map<U64, ResolvedImpact>) -> Option<R
         Some(field) -> Option.map(List.find(live.fields, fn entry -> entry.field_id == field end),
           fn entry -> entry.users end)
         None when finding.base_hole == None && finding.head_hole == None -> Some(live.event)
-        None -> None
+        _ -> None
       end
     _ -> None
   end

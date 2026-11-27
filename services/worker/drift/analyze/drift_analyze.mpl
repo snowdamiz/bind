@@ -15,6 +15,7 @@ from DriftPinnedIndex import (
   DriftSourceIndex,
   read_pinned_drift_file
 )
+from DriftRegistry import read_drift_registry
 from DriftReports import (
   GitHubPullObservation,
   DriftReport,
@@ -180,8 +181,7 @@ pub fn run_drift_analysis(pool :: PoolHandle,
   attempt :: GithubAttempt,
   request :: AuthorizedDriftPull,
   get :: DriftGithubGet,
-  source_index :: DriftSourceIndex,
-  registry_lookup :: DriftRegistryLookup) -> DriftAnalyzeOutcome!String do
+  source_index :: DriftSourceIndex) -> DriftAnalyzeOutcome!String do
   let scope = request.scope
   if !Regex.is_match(~r/\A[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/, scope.org_id)
     || scope.project_id <= 0
@@ -231,7 +231,7 @@ pub fn run_drift_analysis(pool :: PoolHandle,
     request.extractor_version,
     head_repo,
     source_index,
-    registry_lookup) do
+    fn pin -> read_drift_registry(pool, pin) end) do
     Ok(value) -> value
     Err(DriftSourceReschedule(at)) -> return Ok(DriftAnalyzeReschedule(at))
     Err(DriftEvidenceError(reason)) -> return Err(reason)

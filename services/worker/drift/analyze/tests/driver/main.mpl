@@ -4,7 +4,6 @@ from DriftAnalyze import (
   DriftForkPolicy,
   run_drift_analysis
 )
-from DriftImpact import DriftBaseSitePin, DriftRegistryProjection
 from DriftPinnedIndex import DriftExtractedFile, DriftEvidenceStop, DriftFilePin, DriftFileRevision
 from DriftReports import DriftReportPublication
 from DriftServiceScope import DriftServiceRequest
@@ -53,74 +52,6 @@ fn source_index(pin :: DriftFilePin) -> GithubOutcome<Option<DriftExtractedFile>
         callsites_json: sites
       })))
     _ -> Err("unexpected fixture source response")
-  end
-end
-
-# Fixture-only exact projection with an independently recorded template-site
-# link and a single declared parser hole binding. Production supplies its own.
-fn resolve_registry(pool :: PoolHandle,
-  pin :: DriftBaseSitePin) -> Option<DriftRegistryProjection>!String do
-  let file = pin.file
-  if pin.service_id != "checkout" || file.revision != MergeBaseFile do
-    return Err("unexpected fixture registry scope")
-  end
-  let rows = Repo.transaction(pool,
-    fn(conn :: borrow PgConn) do
-      let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY", [])?
-      let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
-      let _ = Pg.query(conn,
-        "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)",
-        [file.org_id, "#{file.project_id}"])?
-      Pg.query(conn,
-        """
-      SELECT template.storage_id, template.event_type_id, spec.spec #>> '{fields,0,id}' AS field_id
-      FROM public.repo_snapshots snapshot
-      JOIN public.repo_file_indexes file
-        ON (file.project_id, file.repo_id) = (snapshot.project_id, snapshot.repo_id)
-        AND file.id = ANY (snapshot.file_index_ids)
-      JOIN public.chat_code_template_sites fact
-        ON (fact.project_id, fact.repo_id, fact.file_index_id) = (file.project_id, file.repo_id, file.id)
-      JOIN public.registry_templates template
-        ON (template.project_id, template.id) = (fact.project_id, fact.template_id)
-      JOIN public.registry_parser_specs spec
-        ON (spec.project_id, spec.template_id, spec.version) = (template.project_id, template.id, 1)
-      CROSS JOIN public.deletion_read_snapshot($1::bigint) authority
-      WHERE (snapshot.project_id, snapshot.repo_id, snapshot.commit_sha, snapshot.extractor_version) =
-          ($1::bigint, $2::bigint, $3::public.repo_git_sha, $4::integer)
-        AND file.path = $5 AND file.blob_sha = $6 AND fact.site_id = $7::public.callsite_uint64
-        AND authority.epoch = $8::bigint AND authority.decision = 'exclude_records'
-        AND spec.valid_from_commit = snapshot.commit_sha
-        AND spec.spec #>> '{fields,0,from,hole}' = 'amount'
-      """,
-        [
-          "#{file.project_id}",
-          "#{file.origin_repo_id}",
-          file.commit_sha,
-          "#{file.extractor_version}",
-          file.path,
-          pin.blob_sha,
-          U64.to_string(pin.site_id),
-          "#{file.deletion_epoch}"
-        ])
-    end)?
-  case rows do
-    [] -> Ok(None)
-    [row] ->
-      let template = U64.parse(Map.get(row, "storage_id"))?
-      let fields = case Env.get("DRIFT_FIXTURE_REGISTRY", "") do
-        "partial" -> Map.new()
-        "bad-field" -> Map.from_list([(0, "fld_Unregistered")])
-        _ -> Map.from_list([(0, Map.get(row, "field_id"))])
-      end
-      Ok(Some(DriftRegistryProjection {
-        site: pin,
-        template_id: template,
-        event_type_id: Map.get(row, "event_type_id"),
-        fields_by_hole: fields,
-        last_template: None,
-        protected_event: None
-      }))
-    _ -> Err("ambiguous fixture projection")
   end
 end
 
@@ -178,17 +109,7 @@ fn run() -> Unit!String do
     return Err("expected disposable worker database")
   end
   let pool = Pool.open(db, 1, 1, 5000)?
-  let result = run_drift_analysis(pool,
-    db,
-    attempt,
-    request,
-    pull_get,
-    source_index,
-    fn pin -> if Env.get("DRIFT_FIXTURE_REGISTRY", "") == "unknown" do
-      Ok(None)
-    else
-      resolve_registry(pool, pin)
-    end end)
+  let result = run_drift_analysis(pool, db, attempt, request, pull_get, source_index)
   Pool.close(pool)
   println(describe(result?))
   Ok(())

@@ -1,0 +1,1 @@
+DROP INDEX public.chat_code_template_sites_by_site;

@@ -70,9 +70,15 @@ def provision(db):
         INSERT INTO public.registry_fields (project_id, event_type_id, id, name, field_type, slot)
         VALUES (71, '{PAID}', '{PRICE}', 'Price', 'int', 'i01');
         INSERT INTO public.registry_templates (project_id, id, event_type_id, status, source, match_pattern)
-        VALUES (71, 'tpl_Paid', '{PAID}', 'active', '{{"kind":"callsite"}}', '{{"kind":"text"}}');
+        VALUES (71, 'tpl_Paid', '{PAID}', 'active', '{{"kind":"callsite"}}', {payload(spec["match"])});
         INSERT INTO public.registry_parser_specs (project_id, template_id, event_type_id, version, spec)
-        VALUES (71, 'tpl_Paid', '{PAID}', 1, {payload(spec)});
+        VALUES (71, 'tpl_Paid', '{PAID}', 1, {payload(spec)}),
+               (71, 'tpl_Paid', '{PAID}', 2, {payload(spec | {"version": 2, "fields": []})}),
+               (71, 'tpl_Paid', '{PAID}', 3, {payload(spec | {"version": 3, "fields": [
+                   {"id": "fld_Unregistered", "from": {"hole": "amount"}}]})});
+        INSERT INTO public.registry_project_snapshots (project_id, bundle) VALUES (71, '{{}}');
+        INSERT INTO public.registry_live_versions (project_id, template_id, parser_version, published_snapshot_version)
+        SELECT project_id, 'tpl_Paid', 1, snapshot_version FROM public.registry_project_snapshots WHERE project_id = 71;
         INSERT INTO public.chat_code_template_sites (project_id, template_id, repo_id, file_index_id, site_id)
         VALUES (71, 'tpl_Paid', 901, {base}, '{MAX_ID}');
         SELECT storage_id FROM public.registry_templates WHERE (project_id, id) = (71, 'tpl_Paid');
@@ -196,18 +202,29 @@ def verify(db, binary, server):
     assert severity["item_ids"] == ["itm_Amount", "itm_Event"] and severity["alert_rule_ids"] == ["alr_Severity"], severity
     print("PASS exact-index rename, durable receipt and replay, live field/item and severity-alert impact", flush=True)
 
-    for number, mode in ((43, "unknown"), (44, "partial")):
+    def publish_versions(*versions):
+        db.query("DELETE FROM public.registry_live_versions WHERE (project_id, template_id) = (71, 'tpl_Paid')")
+        for version in versions:
+            db.query(f"""
+                INSERT INTO public.registry_live_versions (project_id, template_id, parser_version, published_snapshot_version)
+                SELECT project_id, 'tpl_Paid', {version}, snapshot_version
+                FROM public.registry_project_snapshots WHERE project_id = 71
+            """)
+
+    for number, versions, expected_event in ((43, (1, 2), None), (44, (2,), PAID)):
+        publish_versions(*versions)
         steps, final = snapshot(number, RENAMED)
-        run_case(db, binary, server, number, steps + [final], f"published {number - 41} 0", DRIFT_FIXTURE_REGISTRY=mode)
+        run_case(db, binary, server, number, steps + [final], f"published {number - 41} 0")
         removed = stored(db, number)["findings"][0]
         assert removed["level"] == "warning" and removed["field_id"] is None
         assert removed["item_ids"] is None and removed["alert_rule_ids"] is None, removed
-        assert removed["event_type_id"] == (PAID if mode == "partial" else None)
+        assert removed["event_type_id"] == expected_event
+    publish_versions(3)
     steps, _ = snapshot(57, RENAMED)
-    run_case(db, binary, server, 57, steps, "live drift references unavailable", error=True,
-             DRIFT_FIXTURE_REGISTRY="bad-field")
+    run_case(db, binary, server, 57, steps, "live drift references unavailable", error=True)
     assert stored(db, 57) is None
-    print("PASS unresolved registry and partial projections stay null and invalid live references stop publication", flush=True)
+    publish_versions(1)
+    print("PASS ambiguous publications and missing field bindings stay unknown, and invalid live references stop publication", flush=True)
 
     steps, final = snapshot(45, ADDED)
     miss = source("head", 901, HEAD, MISS, status=404)
