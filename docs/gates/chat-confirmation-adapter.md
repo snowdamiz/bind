@@ -25,10 +25,11 @@ The WebSocket caller uses `confirm_chat_action(pool, session_token, thread,
 action_id, dashboard_executor)`. Pass the authenticated thread and the action
 ID from the developer's confirm command. The store resolves the original ask,
 runs the adapter, and rechecks the stamp and current authority before it
-writes the effect and receipt together. The receipt includes the original ask
-for the reply. The WebSocket route still needs to register the call after its
-session and Origin checks.
-[Pending action contract](chat-pending-actions.md)
+writes the effect and receipt together. The store receipt includes the
+original ask. The WebSocket route calls the adapter after its session and
+Origin checks and returns a correlated reply.
+[Pending action contract](chat-pending-actions.md) ·
+[Confirmation wire](chat-confirmation-wire.md)
 
 ## Verification
 

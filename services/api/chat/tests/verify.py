@@ -46,7 +46,7 @@ def migrate_admission(sql):
 
 def provision(sql, *, admission=True):
     sql("-c", "CREATE ROLE bind_api LOGIN NOSUPERUSER NOBYPASSRLS")
-    for name in ("projects_and_ingest", "membership_discovery"):
+    for name in ("projects_and_ingest", "audit_log", "github_oauth", "membership_discovery"):
         migration, = MIGRATIONS.glob(f"*_{name}.up.sql")
         sql("-1", "-f", migration)
     provision_logs_authority(sql)
@@ -57,6 +57,10 @@ def provision(sql, *, admission=True):
         migrate_admission(sql)
     result_store, = MIGRATIONS.glob("*_chat_result_store.up.sql")
     sql("-1", "-f", result_store, "-f", FRAMES)
+    for name in ("dashboard_revisions", "dashboard_save_authority", "alert_rules", "notification_outbox",
+                 "notification_channel_authority", "chat_pending_actions"):
+        migration, = MIGRATIONS.glob(f"*_{name}.up.sql")
+        sql("-1", "-f", migration)
     sql("-c", f"""
         GRANT SELECT, UPDATE (last_seen_at) ON public.sessions TO bind_api;
         GRANT SELECT ON public.memberships, public.projects TO bind_api;
@@ -95,11 +99,11 @@ def api_environment(work, url, port, http, assembled):
 
 
 @contextmanager
-def chat_api(work, binary, url, *, assembled=False):
+def chat_api(work, binary, url, *, assembled=False, environment=None):
     port, http = open_port(), open_port()
     while port == http:
         http = open_port()
-    env = api_environment(work, url, port, http, assembled)
+    env = api_environment(work, url, port, http, assembled) | (environment or {})
     log = work / f"api-{port}.log"
     with log.open("w") as output, subprocess.Popen(
         [binary], env=env, stdout=output, stderr=subprocess.STDOUT,
@@ -172,7 +176,8 @@ def append(ws, command):
 
 
 def error(ws, code, reply_to=0):
-    assert recv(ws) == dict(kind="error", seq=0, reply_to=reply_to, code=code)
+    frame = recv(ws)
+    assert frame == dict(kind="error", seq=0, reply_to=reply_to, code=code), frame
 
 
 def age_recent_asks(sql):

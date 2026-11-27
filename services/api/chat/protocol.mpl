@@ -1,3 +1,4 @@
+from ChatActions import ActionReceipt, action_outcome_fields
 from RecordJson import JsonValue, parse_json_value
 
 pub type ChatCommand do
@@ -95,4 +96,10 @@ end
 
 pub fn chat_error_frame(reply_to :: Int, code :: String) -> String do
   Json.encode(json { kind: "error", seq: 0, reply_to: reply_to, code: code })
+end
+
+pub fn chat_applied_action_frame(reply_to :: Int, thread :: String, receipt :: ActionReceipt) -> String do
+  let (kind, target, version) = action_outcome_fields(receipt.outcome)
+  Json.encode(json { kind: "action", status: "applied", seq: 0, reply_to: reply_to,
+    thread_id: thread, action_id: receipt.action_id, action_kind: kind, target_id: target, version: version })
 end

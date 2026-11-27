@@ -49,8 +49,9 @@ including executed SQL and sample rows, are removed before storage. The alert
 draft contains the canonical policy. Current readings and backtest evidence
 belong to the tool's preview, outside this store. The caller supplies checked
 ItemSpecs and alert policies with sensitive literals handled by the existing
-input and redaction boundaries. The caller also owns Origin and CSRF checks
-and builds the action card from the stored draft.
+input and redaction boundaries. The HTTP review route checks the browser
+origin and reads a bounded projection from the store.
+[Confirmation wire](chat-confirmation-wire.md)
 
 `reject_action` clears the pending draft and leaves a durable rejected status.
 Drafts expire after 24 hours. Schedule `purge_expired_actions` as `bind_worker`
@@ -65,7 +66,7 @@ trusted `PendingAction -> ActionPublication` validator. The store resolves
 the action to its original ask within that thread, reads the authorized
 draft, and releases the database connection before calling the validator.
 It then rechecks authority and the revision head when it commits the effect.
-The receipt includes the original turn ID for the reply. An applied action
+The store receipt includes the original turn ID. An applied action
 returns its existing receipt without calling the validator again.
 
 ## Verification
@@ -96,8 +97,9 @@ in repository order as `bind_migrator`. An API build in a disposable checkout
 compiled adapters for all three existing tool draft types with this package.
 
 The fixture supplies approved dashboard snapshots and an alert validation
-document. The API must register the command handler and supply its live
-dashboard and alert validator.
+document. The confirmation wire fixture exercises the registered command and
+its live dashboard and alert validation.
+[Confirmation wire](chat-confirmation-wire.md)
 
 ```sh
 MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
