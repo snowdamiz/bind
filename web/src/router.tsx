@@ -13,6 +13,7 @@ import { LogsPage } from "./logs/logs-page.tsx";
 import { InstallPage } from "./onboarding/install-page.tsx";
 import { RegistryPage } from "./registry/registry-page.tsx";
 import { TemplatePage } from "./registry/template-page.tsx";
+import { ProjectSettingsPage } from "./settings/project-settings-page.tsx";
 import { AreaPage } from "./shell/area-page.tsx";
 import { ProjectLayout } from "./shell/project-layout.tsx";
 import { OrgIndex, ProjectIndex } from "./shell/redirects.tsx";
@@ -54,6 +55,7 @@ export const Router = createRouter({
         { path: "/alerts/incidents/:incident", component: AlertIncidentPage },
         { path: "/suggestions", component: DashboardSuggestionsPage },
         { path: "/changelog", component: ChangelogPage },
+        { path: "/settings", component: ProjectSettingsPage },
         { path: "/registry", component: RegistryPage },
         { path: "/registry/templates/:template", component: TemplatePage },
         { path: "/events/entities/:entity/:identity", component: EntityTimelinePage },

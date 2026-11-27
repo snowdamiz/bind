@@ -16,6 +16,18 @@ The [DashboardRuns package](../../services/worker/dashboard/runs/dashboard_runs.
 
 Postgres admits up to four automatic runs per rolling 24 hours and six manual runs per rolling hour. It counts admissions, including runs that later fail. Admission records the policy and publication rechecks it before effects. `set_dashboard_autoplay` uses the API pool and takes the organization ID, project ID, authenticated owner or admin UUID, and mode. The default is `Automatic`. `SuggestOnly` and manual requests yield suggestions. `Off` denies automatic admission and stops active automatic work on its next authority check. A policy change after admission prevents automatic apply even if the setting returns to `Automatic`.
 
+## Project settings
+
+Open **Settings** in the project to read or change dashboard agent autonomy. The project API reads and updates `/v1/projects/:project_id/settings/dashboard-autonomy`. The GET response includes the mode, a decimal-string `version`, and `can_edit`. Owners and admins can POST a mode and the read `expected_version` with their current CSRF token. A stale version returns `409`. Saving the current mode leaves the version and audit log unchanged. Every actual change advances the policy version and appends `dashboard.autonomy.update` in the same transaction.
+
+The API gate verified owner and admin writes, member and viewer refusals, tenant and CSRF checks, two competing updates, and the audit trail. A prepared automatic run switched to suggestions after a policy change and stayed fenced when the mode returned to `automatic`. `off` blocked automatic work and permitted a manual request. Chromium and WebKit saved the setting through the built app, reloaded it, and verified the viewer's read-only view. Both gates used pinned Mesh and disposable PostgreSQL 17.11. [Browser fixture](../../web/fixture/dashboard-autonomy.live.spec.ts)
+
+```sh
+MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
+  PG_BINDIR=/path/to/postgresql/bin \
+  python3 -B services/api/settings/tests/verify_autonomy.py --browser
+```
+
 ## Attempts and checkpoints
 
 `claim_dashboard_run` issues a two-minute lease. Its receipt includes the fixed cutoff, base revision, deletion epoch, record exclusions, captured autoplay and policy epoch, trigger evidence, and committed stages. `next_dashboard_stage` identifies the first uncommitted stage. `checkpoint_dashboard_stage` rejects out-of-order or differing replay payloads. `renew_dashboard_attempt` extends a live lease. `release_dashboard_attempt` allows immediate handoff, and `abandon_dashboard_run` ends terminal work. An expired lease can be reclaimed with a fresh token. Active runs expire 24 hours after admission.

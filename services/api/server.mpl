@@ -22,6 +22,7 @@ from ProjectsRoutes import ProjectRoutesConfig, register_project_routes
 from QueryExecution import QueryExecutor, start_query_executor
 from RegistryRoute import register_registry_routes
 from Session import matches_app_origin
+from Settings.Autonomy import register_dashboard_autonomy
 
 pub type ConfigureGithub = Fun(String, String) -> Result<GithubOAuth, String>
 
@@ -236,6 +237,7 @@ fn serve_api(config :: MagicLinkConfig,
     |> register_dashboard_read_routes(config.pool, config.app_origin)
     |> register_dashboard_write_routes(config.pool, config.app_origin, dashboard_query)
     |> register_dashboard_query_route(config.pool, config.app_origin, dashboard_query)
+    |> register_dashboard_autonomy(config.pool, config.app_origin)
     |> HTTP.on_get("/v1/projects/:project_id/annotations",
       fn(request :: Request) do dashboard_annotations(request, config.pool, config.app_origin) end)
     |> register_alert_routes(config.pool, config.app_origin, dashboard_query)
