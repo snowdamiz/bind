@@ -4,6 +4,10 @@ Bind is an agent-run logging and analytics service. Developers send unstructured
 
 This plan takes Bind from an empty repository to a public, billed, multi-tenant service. "Bind" is a working name.
 
+## Resume implementation
+
+Start a fresh session on `t3/9a17ab18`. The [November 27, 2026 handoff](plan/handoff-2026-11-27.md) records the verified checkpoints, remaining work, and branch refs for Bind, Bind OSS, and Mesh.
+
 ## How to read this plan
 
 Section 1 is on this page. Every other section is its own file, so an agent can load only what its task needs. Section 0 is an added plain-language summary of sections 4, 6, 8, 10 and 12.
