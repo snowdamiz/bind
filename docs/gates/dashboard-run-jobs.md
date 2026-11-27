@@ -10,6 +10,11 @@ opens the coordinator. A later boundary requires its predecessor's checkpoint.
 
 First-events admission uses the settled loader and published parser reader.
 `admit_first_dashboard_job` commits admission and the arrange job together.
+The trusted service polls settled metadata for its assigned projects. The
+poller can wake a project when a candidate's ten-minute deadline passes without
+another loader write. The automatic source uses a fixed run UUID per project.
+[First structured events](dashboard-first-events.md)
+
 For other signals, the trusted producer calls
 `enqueue_admitted_dashboard_job` in the admission transaction after Postgres
 returns `admitted` or `replay`. Propagate an enqueue error to roll back the
@@ -49,9 +54,7 @@ The authority loader needs the following inputs.
   limits, and the corresponding provider credential where model use is enabled.
 
 The authority loader currently returns an error because the production
-cutoff-bound observation reader and per-project planner policy are missing.
-The first-events reader is available. Connect a wake on loader settlement and
-a timer for the ten-minute threshold to the first-events adapter. Connect
+cutoff-bound observation reader and per-project planner policy are missing. Connect
 published schema changes with event counts, registry breaks with affected item
 IDs, and scheduled reviews with dashboard view recency to the observed-signal
 adapter. The product's authenticated user and chat actions also need a call
@@ -81,6 +84,19 @@ until the user accepts.
 [Gate fixture](../../services/worker/dashboard/jobs/tests/verify.py)
 
 Passed on macOS arm64 with Mesh `61f423a8`, PostgreSQL 18.7, and ClickHouse
-26.3.72.6. The native field-statistics and email worker gates also passed.
-The app-profile gate passed with the complete worker tree and pinned Mesh role
-fixture staged for its local build.
+26.3.72.6. The automatic cases use distinct projects for the volume and timer
+paths. The volume case starts with 199 settled rows and a prepared 200th row.
+Two workers contend for admission after the final settlement. The timer case
+crosses ten minutes with the loader receipt unchanged, even though an older
+mixed-project unit contains events only for a different project. Each case
+finishes one run with one arrange, fill, and publication job.
+
+The gate also checks raw-only traffic, autoplay off, a wrong organization, and
+a project outside the placement. A failed enqueue in another project rolls
+back its admission while the volume and timer projects proceed. Restart recovers
+the failed admission and preserves both completed runs and their Jobs IDs.
+[Automatic fixture cases](../../services/worker/dashboard/jobs/tests/verify.py)
+
+The native field-statistics and email worker gates also passed when the Jobs
+service was introduced. The app-profile gate passed with the complete worker
+tree and pinned Mesh role fixture staged for its local build.

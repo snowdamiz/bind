@@ -10,6 +10,11 @@ pub struct DashboardJobAuthority do
   coordinator :: Fun(PoolHandle, DashboardRunRef) -> DashboardCoordinator!DashboardCoordinatorError
 end
 
+pub type FirstDashboardWake do
+  FirstDashboardComplete
+  FirstDashboardPending(wake_key :: String, retry_ms :: Int)
+end
+
 fn namespace() -> String = "bind-dashboard-runs"
 fn worker() -> String = "dashboard.run"
 fn queue() -> String = "dashboard_runs"
@@ -43,9 +48,12 @@ end
 
 fn trusted() -> Bool = Env.get("BIND_WORKER_ROLE", "") == "trusted"
 
+fn placed_project(placements :: Map<Int, String>, project :: Int, org :: String) -> Bool do
+  valid_project(project, org) && Map.has_key(placements, project) && Map.get(placements, project) == org
+end
+
 fn placed(placements :: Map<Int, String>, run :: DashboardRunRef) -> Bool do
-  valid_project(run.project_id, run.org_id) && uuid(run.run_id) &&
-    Map.has_key(placements, run.project_id) && Map.get(placements, run.project_id) == run.org_id
+  placed_project(placements, run.project_id, run.org_id) && uuid(run.run_id)
 end
 
 fn target_name(target :: DashboardRunTarget) -> String do
@@ -68,12 +76,12 @@ end
 
 fn identity(run :: DashboardRunRef) -> List<String> = ["#{run.project_id}", run.run_id]
 
-fn scoped(conn :: borrow PgConn, run :: DashboardRunRef) -> Unit!String do
-  let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '5000ms'", [])?
+fn scoped(conn :: borrow PgConn, project :: Int, org :: String, timeout_ms :: Int) -> Unit!String do
+  let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '#{timeout_ms}ms'", [])?
   let rows = Pg.query(conn, """
     SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true),
       current_user = 'bind_worker' AND row_security_active('public.projects'::regclass) AS allowed
-    """, [run.org_id, "#{run.project_id}"])?
+    """, [org, "#{project}"])?
   if Map.get(List.head(rows), "allowed") != "t" do
     return Err("dashboard Jobs requires scoped bind_worker authority")
   end
@@ -107,7 +115,7 @@ pub fn enqueue_admitted_dashboard_job(conn :: borrow PgConn, placements :: Map<I
   if !trusted() || !placed(placements, run) do
     return Err("project is outside trusted dashboard Jobs placement")
   end
-  scoped(conn, run)?
+  scoped(conn, run.project_id, run.org_id, 5_000)?
   enqueue_arrange(conn, run)
 end
 
@@ -117,7 +125,7 @@ pub fn admit_first_dashboard_job(pool :: PoolHandle, placements :: Map<Int, Stri
   run :: DashboardRunRef) -> String!String do
   if !trusted() || !placed(placements, run) do return Ok("scope_denied") end
   Repo.transaction(pool, fn(conn :: borrow PgConn) do
-    scoped(conn, run)?
+    scoped(conn, run.project_id, run.org_id, 5_000)?
     let rows = Pg.query(conn,
       "SELECT status FROM public.dashboard_admit_first_events($1::bigint, $2::uuid)", identity(run))?
     let status = Map.get(List.head(rows), "status")
@@ -126,6 +134,39 @@ pub fn admit_first_dashboard_job(pool :: PoolHandle, placements :: Map<Int, Stri
     end
     Ok(status)
   end)
+end
+
+pub fn poll_first_dashboard_job(pool :: PoolHandle, placements :: Map<Int, String>,
+  project_id :: Int, org_id :: String, checked :: String) -> FirstDashboardWake!String do
+  if !trusted() || !placed_project(placements, project_id, org_id) do
+    return Err("project is outside trusted dashboard Jobs placement")
+  end
+  let hint = Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    scoped(conn, project_id, org_id, 1_000)?
+    let rows = Pg.query(conn, "SELECT * FROM public.dashboard_first_events_wake($1::bigint)", ["#{project_id}"])?
+    case rows do
+      [hint] -> Ok(hint)
+      _ -> Err("missing first structured events wake")
+    end
+  end)?
+  case Map.get(hint, "state") do
+    "complete" -> Ok(FirstDashboardComplete)
+    "idle" -> Ok(FirstDashboardPending("", 0))
+    "candidate" ->
+      let key = Map.get(hint, "wake_key")
+      if checked == key do
+        return Ok(FirstDashboardPending(key, 0))
+      end
+      let run = DashboardRunRef { project_id: project_id, org_id: org_id, run_id: Map.get(hint, "run_id") }
+      case admit_first_dashboard_job(pool, placements, run)? do
+        "admitted" | "replay" | "already_triggered" -> Ok(FirstDashboardComplete)
+        "not_due" -> Ok(FirstDashboardPending(key, 0))
+        "busy" | "scope_denied" | "deletion_changed" | "policy_off" -> Ok(FirstDashboardPending("", 15_000))
+        "quota" -> Ok(FirstDashboardPending("", 60_000))
+        _ -> Err("unexpected first structured events admission")
+      end
+    _ -> Err("invalid first structured events wake")
+  end
 end
 
 fn parse_job(context :: String) -> (DashboardRunRef, DashboardRunTarget)!String do
@@ -184,7 +225,7 @@ end
 fn run_job(authority :: DashboardJobAuthority, pool :: PoolHandle, run :: DashboardRunRef,
   target :: DashboardRunTarget) -> Json!String do
   let receipt = Repo.transaction(pool, fn(conn :: borrow PgConn) do
-    scoped(conn, run)?
+    scoped(conn, run.project_id, run.org_id, 5_000)?
     read_run(conn, run)
   end)?
   let status = run_status(receipt)?
