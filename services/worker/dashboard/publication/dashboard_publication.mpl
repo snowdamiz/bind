@@ -2,7 +2,7 @@ from AcceptedPatchWire import read_suggestion_base
 from CandidatePayload import array
 from DashboardPatches import assemble_dashboard_patches
 from DashboardRuns import (
-  DashboardChangeBudget, DashboardPublication, DashboardRunAttempt, finish_dashboard_run,
+  DashboardChangeBudget, DashboardPublication, DashboardRunAttempt, DashboardRunRef, finish_dashboard_run,
   inspect_dashboard_run, lock_dashboard_publication
 )
 from DashboardSuggestions import DashboardSuggestionOffer, stage_dashboard_suggestions
@@ -126,8 +126,8 @@ fn commit_publication(conn :: borrow PgConn, attempt :: DashboardRunAttempt, bas
   Ok(Committed(DashboardPublicationReceipt { revision: published, evidence: receipt }))
 end
 
-fn replay_publication(pool :: PoolHandle, attempt :: DashboardRunAttempt) -> DashboardPublicationResult!String do
-  let stored = inspect_dashboard_run(pool, attempt.run)?
+pub fn replay_dashboard_publication(pool :: PoolHandle, run :: DashboardRunRef) -> DashboardPublicationResult!String do
+  let stored = inspect_dashboard_run(pool, run)?
   let status = Json.as_string(Json.object_get(stored, "status")?)?
   if status != "finished" do return Ok(PublicationBlocked(status)) end
   let stage = Json.array_get(Json.object_get(stored, "stages")?, 8)?
@@ -140,21 +140,39 @@ fn replay_publication(pool :: PoolHandle, attempt :: DashboardRunAttempt) -> Das
   Ok(Replayed(DashboardPublicationReceipt { revision: revision, evidence: Json.object_get(stage, "evidence")? }))
 end
 
+fn lock_registry(conn :: borrow PgConn, attempt :: DashboardRunAttempt, registry_epoch :: Int) -> Bool!String do
+  let rows = Pg.query(conn,
+    "SELECT public.dashboard_lock_save_basis($1::bigint, $2::bigint, $3::bigint) AS locked",
+    ["#{attempt.run.project_id}", "#{registry_epoch}", "#{attempt.deletion_epoch}"])?
+  case rows do
+    [row] -> Ok(Map.get(row, "locked") == "t")
+    _ -> Err("missing dashboard publication authority receipt")
+  end
+end
+
 ## Use a claimed run after its fill checkpoint. Assemble and validate the
 ## automatic draft outside the transaction. The locked assembly must still
 ## match that draft before a revision can be published.
-pub fn publish_dashboard_run(pool :: PoolHandle, attempt :: DashboardRunAttempt, base :: PatchBase,
+pub fn publish_dashboard_run(pool :: PoolHandle, attempt :: DashboardRunAttempt, registry_epoch :: Int, base :: PatchBase,
   plan :: PlannerResponse, evidence :: PatchEvidence,
   validation :: Option<ValidatedDashboardSnapshot>) -> DashboardPublicationResult!String do
   let outcome = Repo.transaction(pool, fn(conn :: borrow PgConn) do
-    case lock_dashboard_publication(conn, attempt)? do
+    let disposition = lock_dashboard_publication(conn, attempt)?
+    case disposition do
+      Blocked(status) -> return Ok(PublicationBlocked(status))
+      _ -> ()
+    end
+    if !lock_registry(conn, attempt, registry_epoch)? do
+      return Ok(PublicationBlocked("registry_changed"))
+    end
+    case disposition do
       Apply(budget) -> commit_publication(conn, attempt, base, plan, evidence, validation, budget)
       Suggest -> commit_publication(conn, attempt, base, plan, evidence, None, Suggestions)
       Blocked(status) -> Ok(PublicationBlocked(status))
     end
   end)?
   case outcome do
-    PublicationBlocked("finished") -> replay_publication(pool, attempt)
+    PublicationBlocked("finished") -> replay_dashboard_publication(pool, attempt.run)
     _ -> Ok(outcome)
   end
 end

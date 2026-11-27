@@ -1,0 +1,13 @@
+[package]
+name = "bind-dashboard-coordinator-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-dashboard-coordinator = { path = "../.." }
+bind-dashboard-runs = { path = "../../../runs" }
+bind-dashboard-publication = { path = "../../../publication" }
+bind-dashboard-archetypes = { path = "../../../archetypes" }
+bind-dashboard-validation = { path = "../../../../../../lib/query/dashboard_validation" }
+bind-query = { path = "../../../../../../lib/query" }
+bind-llm-guard = { path = "../../../../../../lib/llm/guard" }
+bind-dashboard-planning = { path = "../../../planning" }

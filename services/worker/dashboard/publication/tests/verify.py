@@ -279,7 +279,14 @@ def verify_races(gate):
             assert gate.inbox(project)[0]["expected_revision"] is None
         else:
             assert gate.counts(project) == (int(project == 4), 0, 0)
-    print("PASS head, lease takeover, deletion, off and policy ABA races after validation", flush=True)
+    project, run = 9, uuid(91)
+    prior = gate.counts(project)
+    gate.begin(project, run, "schema_change")
+    with gate.hold(project, run) as (_, resume):
+        gate.db.query("INSERT INTO registry_event_types (project_id,id,name) VALUES (9,'evt_Race','Registry race')")
+        assert resume() == {"status": "registry_changed"}
+    assert gate.counts(project) == prior
+    print("PASS head, registry, lease takeover, deletion, off and policy ABA races after validation", flush=True)
 
 
 def takeover(gate, project, run):
