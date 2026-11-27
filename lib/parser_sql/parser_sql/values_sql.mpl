@@ -36,6 +36,8 @@ pub fn values_sql() -> String do
       (v.1 IN ('text','number','int') OR (v.1 = 'string' AND explicit_)) AND bps_is_float(v.2),
           bps_float_value(bps_read_float(v.2)),
       bps_error('type_mismatch')), [bps_arg0],[bps_arg1])[1]) AS bps_to_float,
+  (bps_arg0 -> arrayMap(v -> bps_then(bps_check_int_hole(v),bps_to_float(v,true)),
+      [bps_arg0])[1]) AS bps_int_hole_scale_float,
   (bps_arg0 -> arrayMap(v -> bps_then(v,bps_to_float(v,false)), [bps_arg0])[1]) AS bps_read_float_hole,
   ((bps_arg0,bps_arg1) -> arrayMap((v,allow_string) -> multiIf(
       v.1 = 'int', v,
