@@ -1,0 +1,12 @@
+DROP FUNCTION public.repo_sync_accept_manifest(bigint, public.repo_git_sha, text, text, bigint[]);
+DROP FUNCTION public.repo_sync_cancel_run(bigint);
+DROP FUNCTION public.repo_sync_read_receipt(bigint);
+DROP FUNCTION public.repo_sync_lock_run(bigint);
+DROP FUNCTION public.repo_sync_lock_revision(bigint, boolean);
+DROP FUNCTION public.repo_sync_admit_observation(jsonb, bigint, public.repo_git_sha, integer, bigint, uuid, bigint, bigint, text, bigint, text);
+DROP FUNCTION public.repo_sync_reserve_observation(jsonb, bigint, uuid, bigint, bigint, text, bigint, text);
+DROP FUNCTION public.repo_sync_require_origin(jsonb, bigint, uuid, bigint, bigint, text, bigint, text);
+DROP VIEW public.repo_sync_run_result;
+DROP TABLE public.repo_sync_runs;
+DROP TABLE public.repo_sync_observations;
+DROP TABLE public.repo_sync_refs;
