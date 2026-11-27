@@ -438,7 +438,7 @@ def verify(db, f, head, landed, base):
 def build_driver(scratch):
     driver = scratch / "worker"
     driver.mkdir()
-    shutil.copyfile(HERE / "main.mpl", driver / "main.mpl")
+    shutil.copyfile(HERE / "main.mpl.fixture", driver / "main.mpl")
     (driver / "mesh.toml").write_text(
         '[package]\nname = "bind-drift-staged-test"\nversion = "0.1.0"\n'
         f'[dependencies]\nbind-registry = {{ path = {json.dumps(str(ROOT / "lib/registry"))} }}\n'
