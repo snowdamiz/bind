@@ -18,6 +18,27 @@ fn record_exclusions(value :: String) -> EventDeletions!String do
   Ok(EventDeletions.ExcludeRecords(records))
 end
 
+pub fn decode_deletion_snapshot(rows :: List<Map<String, String>>, project_id :: Int) -> DeletionDecision!String do
+  case rows do
+    [row] ->
+      let epoch = case String.to_int(Map.get(row, "epoch")) do
+        Some(value) when value >= 0 -> value
+        _ -> return Err("deletion journal returned an invalid epoch")
+      end
+      let deletions = case Map.get(row, "decision") do
+        "project_deleted" -> EventDeletions.ProjectDeleted
+        "exclude_records" -> record_exclusions(Map.get(row, "rec_seqs"))?
+        "pending" -> return Err("project deletion resolution is pending")
+        _ -> return Err("deletion journal returned an invalid decision")
+      end
+      Ok(DeletionDecision {
+        journal: EventDeletionJournal { project_id: project_id, deletions: deletions },
+        epoch: epoch
+      })
+    _ -> Err("deletion journal is unavailable for the authorized project")
+  end
+end
+
 fn read_deletion_decision(conn :: borrow PgConn,
   org_id :: String,
   project_id :: Int) -> DeletionDecision!String do
@@ -29,23 +50,7 @@ fn read_deletion_decision(conn :: borrow PgConn,
   let rows = Pg.query(conn,
     "SELECT epoch::text, decision, rec_seqs::text FROM public.deletion_read_snapshot($1::bigint)",
     [project])?
-  case rows do
-    [row] ->
-      let epoch = case String.to_int(Map.get(row, "epoch")) do
-        Some(value) when value >= 0 -> value
-        _ -> return Err("deletion journal returned an invalid epoch")
-      end
-      let deletions = case Map.get(row, "decision") do
-        "project_deleted" -> EventDeletions.ProjectDeleted
-        "exclude_records" -> record_exclusions(Map.get(row, "rec_seqs"))?
-        _ -> return Err("project deletion resolution is pending")
-      end
-      Ok(DeletionDecision {
-        journal: EventDeletionJournal { project_id: project_id, deletions: deletions },
-        epoch: epoch
-      })
-    _ -> Err("deletion journal is unavailable for the authorized project")
-  end
+  decode_deletion_snapshot(rows, project_id)
 end
 
 ## Pass the project and organization from authorization. An unavailable or
