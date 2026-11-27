@@ -167,28 +167,38 @@ fn merge_field_statistics(pool :: PoolHandle, attempt :: DashboardRunAttempt,
       WHERE (result->>'cutoff_ns')::bigint = $4::bigint
       """, [ids, "#{run.project_id}", "#{attempt.deletion_epoch}", "#{attempt.cutoff_ns}"])
   end))?
+  let observed = Map.from_list(List.map(events, fn event -> (event.id, event.events_7d) end))
   let records = for row in rows do
+    let id = Map.get(row, "id")
     let value = permanent(Json.parse(Map.get(row, "payload")))?
-    let entry = (Map.get(row, "id"), value)
+    let count = permanent(Json.as_int(permanent(Json.object_get(value, "event_count"))?))?
+    let fields = permanent(Json.object_get(value, "fields"))?
+    let seen = case Json.object_get(value, "last_seen_ms") |> Result.and_then(fn cell -> Json.as_int(cell) end) do
+      Ok(ms) -> Some(ms / 1000)
+      Err(_) -> None
+    end
+    let entry = (id, (count, fields, seen))
     entry
   end
-  let by_event = Map.from_list(records)
+  # A late arrival can change the visible population between two reads at the
+  # same cutoff. Keep the reader's count, freshness and coverage together.
+  let compatible = List.filter(records, fn((id, (count, _, seen))) ->
+    (!Map.has_key(observed, id) || Option.unwrap_or(Map.get(observed, id), count) == count)
+      && (!Map.has_key(observations.last_seen_by_event, id) || Some(Map.get(observations.last_seen_by_event, id)) == seen)
+  end)
+  let by_event = Map.from_list(compatible)
   let hydrated = for event in events do
     if !Map.has_key(by_event, event.id) do
       event
     else
-      let stats = Map.get(by_event, event.id)
-      let count = permanent(Json.as_int(permanent(Json.object_get(stats, "event_count"))?))?
-      let fields = permanent(Json.object_get(stats, "fields"))?
+      let (count, fields, _) = Map.get(by_event, event.id)
       %{event | events_7d: Some(count), fields: statistics_fields(event, fields, count)}
     end
   end
-  let seen = List.reduce(rows, observations.last_seen_by_event, fn(seen, row) do
-    let id = Map.get(row, "id")
-    let stats = Map.get(by_event, id)
-    case Json.object_get(stats, "last_seen_ms") |> Result.and_then(fn cell -> Json.as_int(cell) end) do
-      Ok(ms) -> Map.put(seen, id, ms / 1000)
-      Err(_) -> Map.delete(seen, id)
+  let seen = List.reduce(compatible, observations.last_seen_by_event, fn(seen, (id, (_, _, at))) do
+    case at do
+      Some(seconds) -> Map.put(seen, id, seconds)
+      None -> Map.delete(seen, id)
     end
   end)
   Ok(%{observations | archetypes: %{observations.archetypes | events: hydrated}, last_seen_by_event: seen})
