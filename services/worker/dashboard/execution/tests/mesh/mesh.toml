@@ -1,0 +1,6 @@
+[package]
+name = "bind-dashboard-execution-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-dashboard-execution = { path = "../.." }

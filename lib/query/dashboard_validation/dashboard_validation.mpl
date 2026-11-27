@@ -1,6 +1,6 @@
 from DashboardReferences import (
-  DashboardRegistry, array, check_item_references, check_page_references,
-  check_query_references, member, string
+  DashboardRegistry, dashboard_array, check_item_references, check_page_references,
+  check_query_references, dashboard_member, string
 )
 from DashboardShape import create_dashboard_shape_check
 from QueryRelation import QueryParameter
@@ -114,8 +114,8 @@ end
 
 fn read_snapshot(snapshot :: JsonValue) -> (List<JsonValue>, List<JsonValue>)!String do
   unique_members(snapshot)?
-  let version = member(snapshot, "spec_version")
-  case (version, member(snapshot, "pages"), member(snapshot, "items")) do
+  let version = dashboard_member(snapshot, "spec_version")
+  case (version, dashboard_member(snapshot, "pages"), dashboard_member(snapshot, "items")) do
     (JsonNumber(token), JsonArray(pages), JsonArray(items)) ->
       if !Regex.is_match(~r/\A[1-9][0-9]*\z/, token) do
         return Err("spec_version must be a positive integer")
@@ -126,30 +126,30 @@ fn read_snapshot(snapshot :: JsonValue) -> (List<JsonValue>, List<JsonValue>)!St
 end
 
 fn placements(pages :: List<JsonValue>, items :: List<JsonValue>) -> Map<String, String>!String do
-  let item_ids = List.map(items, fn item -> string(member(item, "id")) end)
+  let item_ids = List.map(items, fn item -> string(dashboard_member(item, "id")) end)
   let ids = Set.from_list(item_ids)
   if Set.size(ids) != List.length(items) do
     return Err("duplicate dashboard item ID")
   end
-  let page_ids = List.map(pages, fn page -> string(member(page, "id")) end)
+  let page_ids = List.map(pages, fn page -> string(dashboard_member(page, "id")) end)
   if Set.size(Set.from_list(page_ids)) != List.length(pages) do
     return Err("duplicate dashboard page ID")
   end
   let links = for page in pages do
-    let id = string(member(page, "id"))
-    if !Regex.is_match(~r/\Apg_[0-9A-Za-z]{4,64}\z/, id) || string(member(page, "title")) == "" do
+    let id = string(dashboard_member(page, "id"))
+    if !Regex.is_match(~r/\Apg_[0-9A-Za-z]{4,64}\z/, id) || string(dashboard_member(page, "title")) == "" do
       return Err("every page requires a page ID and title")
     end
-    let sections = case member(page, "sections") do
+    let sections = case dashboard_member(page, "sections") do
       JsonArray(values) -> values
       _ -> return Err("page #{id} requires a section list")
     end
-    let section_ids = List.map(sections, fn section -> string(member(section, "id")) end)
+    let section_ids = List.map(sections, fn section -> string(dashboard_member(section, "id")) end)
     if List.contains(section_ids, "") || Set.size(Set.from_list(section_ids)) != List.length(sections) do
       return Err("page #{id} requires distinct section IDs")
     end
     let references = for section in sections do
-      case member(section, "items") do
+      case dashboard_member(section, "items") do
         JsonArray(values) ->
           for value in values do
             let item_id = string(value)
@@ -173,13 +173,13 @@ fn placements(pages :: List<JsonValue>, items :: List<JsonValue>) -> Map<String,
 end
 
 fn queries(item :: JsonValue) -> List<ItemQuery> do
-  case member(item, "query") do
+  case dashboard_member(item, "query") do
     JsonNull ->
-      let config = member(item, "config")
-      case member(config, "bindings") do
+      let config = dashboard_member(item, "config")
+      case dashboard_member(config, "bindings") do
         JsonObject(bindings) ->
           for (name, binding) in bindings do
-            ItemQuery { binding: name, query: member(binding, "query") }
+            ItemQuery { binding: name, query: dashboard_member(binding, "query") }
           end
         _ -> []
       end
@@ -187,19 +187,19 @@ fn queries(item :: JsonValue) -> List<ItemQuery> do
   end
 end
 
-fn group_limit(item :: JsonValue) -> Int do
-  case string(member(item, "primitive")) do
+pub fn dashboard_group_limit(item :: JsonValue) -> Int do
+  case string(dashboard_member(item, "primitive")) do
     "metric_tile" -> 1
     "timeseries" -> 24
     "funnel" -> 12
     "heatmap" -> 400
     "bar" ->
-      let config = member(item, "config")
-      let limit = case member(config, "limit") do
+      let config = dashboard_member(item, "config")
+      let limit = case dashboard_member(config, "limit") do
         JsonNumber(text) -> Option.unwrap_or(String.to_int(text), 50)
         _ -> 50
       end
-      case member(config, "other_bucket") do
+      case dashboard_member(config, "other_bucket") do
         JsonBool(true) -> limit + 1
         _ -> limit
       end
@@ -210,7 +210,7 @@ end
 
 fn check_item(registry :: DashboardRegistry, item :: JsonValue, by_item :: Map<String, String>,
   pages :: Set<String>) -> DashboardItem!String do
-  let id = string(member(item, "id"))
+  let id = string(dashboard_member(item, "id"))
   let spec = case item do
     JsonObject(fields) -> fields
     _ -> return Err("dashboard_validation_shape item must be an object")
@@ -222,7 +222,7 @@ fn check_item(registry :: DashboardRegistry, item :: JsonValue, by_item :: Map<S
   end
   Ok(DashboardItem {
     id: id, page: Map.get(by_item, id), spec: spec,
-    group_limit: group_limit(item), queries: item_queries
+    group_limit: dashboard_group_limit(item), queries: item_queries
   })
 end
 
@@ -242,7 +242,7 @@ fn compile_item(deps :: DashboardValidation, registry :: DashboardRegistry,
   end)
 end
 
-fn query_limits(plan :: DashboardCompiledQuery, current_ns :: Int) -> DashboardQueryLimits do
+pub fn dashboard_query_limits(plan :: DashboardCompiledQuery, current_ns :: Int) -> DashboardQueryLimits do
   let timeout = case plan.oldest_event_read_ns do
     Some(oldest) when oldest < current_ns - 60 * 86400000000000 -> 15000
     _ -> 5000
@@ -261,7 +261,7 @@ fn execute_query(deps :: DashboardValidation, plan :: DashboardCompiledQuery, li
   Ok(result)
 end
 
-fn health(result :: DashboardExecution, group_limit :: Int) -> List<String> do
+pub fn dashboard_health_warnings(result :: DashboardExecution, group_limit :: Int) -> List<String> do
   let data = if List.length(result.rows) == 0 do NoData else result.health end
   let warnings = case data do
     NoData -> ["query returned no display data"]
@@ -294,9 +294,9 @@ fn measure_item(deps :: DashboardValidation, scope :: DashboardValidationScope,
   item :: DashboardItem, plans :: List<DashboardCompiledQuery>) -> MeasuredItem!String do
   let measures = for (query, plan) in List.zip(item.queries, plans) do
     let label = query_label(item.id, query.binding)
-    let limits = query_limits(plan, scope.now_ns)
+    let limits = dashboard_query_limits(plan, scope.now_ns)
     let result = execute_query(deps, plan, limits, label)?
-    let warnings = health(result, item.group_limit)
+    let warnings = dashboard_health_warnings(result, item.group_limit)
     if scope.agent && List.length(warnings) > 0 do
       return Err("dashboard_validation_health #{label}: #{String.join(warnings, "; ")}")
     end
@@ -366,9 +366,9 @@ pub fn validate_dashboard_snapshot(raw :: String, scope :: DashboardValidationSc
   if registry.project_id != scope.project_id do
     return Err("dashboard_validation_references registry project does not match the authorized project")
   end
-  let page_ids = Set.from_list(List.map(pages, fn page -> string(member(page, "id")) end))
+  let page_ids = Set.from_list(List.map(pages, fn page -> string(dashboard_member(page, "id")) end))
   for page in pages do
-    at(check_page_references(registry, page), "references", string(member(page, "id")))?
+    at(check_page_references(registry, page), "references", string(dashboard_member(page, "id")))?
   end
   let checked = for item in items do
     check_item(registry, item, by_item, page_ids)?

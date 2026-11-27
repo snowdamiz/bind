@@ -1,0 +1,8 @@
+[package]
+name = "bind-dashboard-execution"
+version = "0.1.0"
+
+[dependencies]
+bind-dashboard-archetypes = { path = "../archetypes" }
+bind-dashboard-ranking = { path = "../ranking" }
+bind-dashboard-validation = { path = "../../../../lib/query/dashboard_validation" }

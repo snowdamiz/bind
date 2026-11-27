@@ -1,7 +1,8 @@
 from BrowserHttp import browser_error, browser_post_rejection, browser_response
 from DeletionJournal import read_project_deletions
 from Kinds.Logs.ScopedLogs import read_scoped_logs_with_sql
-from Logs import ClickHouseLogReader, LogCursor, LogQueryError, LogRow, LogsPage
+from Kinds.Logs.Wire import log_row_json
+from Logs import ClickHouseLogReader, LogCursor, LogQueryError, LogsPage
 from LogsAccess import authorize_logs, logs_project_id
 from LogsInput import decode_logs_query
 from QueryInspection import query_inspection
@@ -35,17 +36,6 @@ end
 
 fn cursor_json(cursor :: LogCursor) -> Json do
   json { ts_ns: "#{cursor.ts_ns}", rec_seq: U64.to_string(cursor.rec_seq) }
-end
-
-pub fn log_row_json(row :: LogRow) -> String do
-  # The JSON literal syntax cannot use the Mesh keyword service as a key.
-  """
-  {"ts_ns":"#{row.cursor.ts_ns}","rec_seq":"#{U64.to_string(row.cursor.rec_seq)}",
-   "env":#{Json.encode_string(row.env)},"service":#{Json.encode_string(row.service_name)},
-   "release":#{Json.encode_string(row.release)},"severity":#{row.severity},
-   "template_id":"#{U64.to_string(row.template_id)}","event_id":"#{U64.to_string(row.event_id)}",
-   "body":#{Json.encode_string(row.body)}}
-  """
 end
 
 fn page_json(page :: LogsPage, inspection :: Option<Json>) -> String do

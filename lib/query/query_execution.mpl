@@ -57,7 +57,7 @@ struct ExecutionState do
   next_id :: Int
 end
 
-type Admission do
+type ReadAdmission do
   Hit(QueryResult)
   Run(Int)
 end
@@ -67,7 +67,7 @@ service QueryCoordinator do
     ExecutionState { entries: [], active: Map.new(), next_id: 1 }
   end
 
-  call Admit(permit :: ReadPermit) :: Admission!String do |state|
+  call Admit(permit :: ReadPermit) :: ReadAdmission!String do |state|
     admit(state, permit)
   end
 
@@ -119,7 +119,7 @@ fn find_hit(entries :: List<CachedResult>, key :: Option<CacheKey>, now_ms :: In
   end
 end
 
-fn admit(state :: ExecutionState, permit :: ReadPermit) -> (ExecutionState, Admission!String) do
+fn admit(state :: ExecutionState, permit :: ReadPermit) -> (ExecutionState, ReadAdmission!String) do
   let now_ns = Monotonic.now_nanos()
   let now_ms = unix_ms()
   if now_ns >= permit.deadline_ns do
@@ -325,10 +325,8 @@ fn run_query(executor :: QueryExecutor, reader :: ClickHouseLogReader, permit ::
   end
 end
 
-## Execute trusted compiler output with the current authorized scope. Capture
-## both versions with the visibility and deletion inputs used by the compiler.
-## from_ns is the oldest bound of any scan in the compiled statement.
-pub fn execute(executor :: QueryExecutor, scope :: QueryScope, query :: ScopedQuery) -> QueryResult!String do
+fn execute_query(executor :: QueryExecutor, scope :: QueryScope,
+  query :: ScopedQuery, deadline_ns :: Option<Int>) -> QueryResult!String do
   let start_ns = Monotonic.now_nanos()
   let now_ms = unix_ms()
   if scope.project_id < 1 || scope.project_id > 4_294_967_295
@@ -344,16 +342,33 @@ pub fn execute(executor :: QueryExecutor, scope :: QueryScope, query :: ScopedQu
   else
     (executor.hot_reader, 5_000)
   end
-  let permit = ReadPermit { project_id: scope.project_id,
-    deadline_ns: start_ns + timeout_ms * 1_000_000, key: key }
+  let reader_deadline = start_ns + timeout_ms * 1_000_000
+  let deadline = Math.min(Option.unwrap_or(deadline_ns, reader_deadline), reader_deadline)
+  let permit = ReadPermit { project_id: scope.project_id, deadline_ns: deadline, key: key }
+  let sql = query.statement.sql
+  if Option.is_some(deadline_ns) do
+    return run_query(executor, reader, permit, sql, bindings)
+  end
   let remaining = (permit.deadline_ns - Monotonic.now_nanos()) / 1_000_000
   if remaining <= 0 do
     return Err("query request deadline elapsed")
   end
-  let sql = query.statement.sql
   let job = Job.async(fn -> run_query(executor, reader, permit, sql, bindings) end)
   case Job.await_timeout(job, remaining) do
     Ok(result) -> result
     Err(_) -> Err("query execution unavailable or deadline elapsed")
   end
+end
+
+## Execute trusted compiler output with the current authorized scope. Capture
+## both versions with the visibility and deletion inputs used by the compiler.
+## from_ns is the oldest bound of any scan in the compiled statement.
+pub fn execute(executor :: QueryExecutor, scope :: QueryScope, query :: ScopedQuery) -> QueryResult!String do
+  execute_query(executor, scope, query, None)
+end
+
+## Run in the caller's task and release the read permit before returning.
+pub fn execute_before(executor :: QueryExecutor, scope :: QueryScope,
+  query :: ScopedQuery, deadline_ns :: Int) -> QueryResult!String do
+  execute_query(executor, scope, query, Some(deadline_ns))
 end

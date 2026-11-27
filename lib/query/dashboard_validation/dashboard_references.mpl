@@ -20,7 +20,7 @@ pub struct DashboardRegistry do
   entities :: Set<String>
 end
 
-pub fn member(value :: JsonValue, key :: String) -> JsonValue do
+pub fn dashboard_member(value :: JsonValue, key :: String) -> JsonValue do
   case value do
     JsonObject(members) ->
       case List.find(members, fn ((name, _)) -> name == key end) do
@@ -31,7 +31,7 @@ pub fn member(value :: JsonValue, key :: String) -> JsonValue do
   end
 end
 
-pub fn array(value :: JsonValue) -> List<JsonValue> do
+pub fn dashboard_array(value :: JsonValue) -> List<JsonValue> do
   case value do
     JsonArray(values) -> values
     _ -> []
@@ -46,13 +46,13 @@ pub fn string(value :: JsonValue) -> String do
 end
 
 fn strings(value :: JsonValue) -> List<String> do
-  List.map(array(value), string)
+  List.map(dashboard_array(value), string)
 end
 
 fn event_ids(value :: JsonValue) -> List<String> do
-  case member(value, "event") do
+  case dashboard_member(value, "event") do
     JsonString(id) -> [id]
-    _ -> strings(member(value, "events"))
+    _ -> strings(dashboard_member(value, "events"))
   end
 end
 
@@ -119,18 +119,18 @@ end
 
 fn check_filter(registry :: DashboardRegistry, filter :: JsonValue,
   events :: List<String>) -> Unit!String do
-  let id = string(member(filter, "field"))
+  let id = string(dashboard_member(filter, "field"))
   if !String.starts_with(id, "fld_") do
     return Ok(())
   end
   check_field(registry, id, Some(events), false)?
-  let op = string(member(filter, "op"))
+  let op = string(dashboard_member(filter, "op"))
   if op == "exists" do
     return Ok(())
   end
   let field = Map.get(registry.fields, id)
-  let value = member(filter, "value")
-  let values = if op == "in" do array(value) else [value] end
+  let value = dashboard_member(filter, "value")
+  let values = if op == "in" do dashboard_array(value) else [value] end
   let compatible = case (op, field.field_type) do
     ("contains", ReadFieldType.TextField) -> true
     ("contains", ReadFieldType.JsonField) -> true
@@ -142,7 +142,7 @@ end
 
 fn check_filters(registry :: DashboardRegistry, filters :: JsonValue,
   events :: List<String>) -> Unit!String do
-  for filter in array(filters) do
+  for filter in dashboard_array(filters) do
     check_filter(registry, filter, events)?
   end
   Ok(())
@@ -158,7 +158,7 @@ fn check_subject(registry :: DashboardRegistry, subject :: JsonValue,
     end
   end
   let events = if List.length(ids) == 0 do source else ids end
-  check_filters(registry, member(subject, "where"), events)?
+  check_filters(registry, dashboard_member(subject, "where"), events)?
   Ok(events)
 end
 
@@ -189,69 +189,69 @@ fn check_shared_entity(registry :: DashboardRegistry, event_refs :: List<String>
 end
 
 pub fn check_query_references(registry :: DashboardRegistry, query :: JsonValue) -> Unit!String do
-  let source = event_ids(member(query, "source"))
+  let source = event_ids(dashboard_member(query, "source"))
   for id in source do
     check_event(registry, id)?
   end
-  let kind = string(member(query, "kind"))
-  let requested_entity = string(member(query, "entity"))
+  let kind = string(dashboard_member(query, "kind"))
+  let requested_entity = string(dashboard_member(query, "entity"))
   let entity = if requested_entity == "" do "actor" else requested_entity end
   check_entity(registry, entity)?
   case kind do
     "funnel" ->
-      let steps = for step in array(member(query, "steps")) do
+      let steps = for step in dashboard_array(dashboard_member(query, "steps")) do
         check_subject(registry, step, source)?
       end
       check_shared_entity(registry, List.flatten(steps), entity)?
     "retention" ->
-      let cohort = check_subject(registry, member(query, "cohort"), source)?
-      let returning = check_subject(registry, member(query, "return"), source)?
+      let cohort = check_subject(registry, dashboard_member(query, "cohort"), source)?
+      let returning = check_subject(registry, dashboard_member(query, "return"), source)?
       check_shared_entity(registry, cohort ++ returning, entity)?
     "entities" -> check_shared_entity(registry, source, entity)?
     "entity_timeline" -> check_shared_entity(registry, source, entity)?
     _ -> ()
   end
-  check_filters(registry, member(query, "filters"), source)?
-  for measure in array(member(query, "measures")) do
-    let agg = string(member(measure, "agg"))
+  check_filters(registry, dashboard_member(query, "filters"), source)?
+  for measure in dashboard_array(dashboard_member(query, "measures")) do
+    let agg = string(dashboard_member(measure, "agg"))
     let numeric = List.contains(["sum", "avg", "min", "max", "p50", "p90", "p95", "p99"], agg)
-    check_field(registry, string(member(measure, "field")), Some(source), numeric)?
-    check_filters(registry, member(measure, "where"), source)?
+    check_field(registry, string(dashboard_member(measure, "field")), Some(source), numeric)?
+    check_filters(registry, dashboard_member(measure, "where"), source)?
   end
-  let sort = member(query, "sort")
-  for id in strings(member(query, "fields")) ++ strings(member(query, "group_by"))
-    ++ [string(member(sort, "field"))] do
+  let sort = dashboard_member(query, "sort")
+  for id in strings(dashboard_member(query, "fields")) ++ strings(dashboard_member(query, "group_by"))
+    ++ [string(dashboard_member(sort, "field"))] do
     check_field(registry, id, Some(source), false)?
   end
-  let by = string(member(sort, "by"))
-  if !List.any(array(member(query, "measures")), fn measure -> string(member(measure, "name")) == by end) do
+  let by = string(dashboard_member(sort, "by"))
+  if !List.any(dashboard_array(dashboard_member(query, "measures")), fn measure -> string(dashboard_member(measure, "name")) == by end) do
     check_field(registry, by, Some(source), false)?
   end
-  check_field(registry, string(member(query, "field")), Some(source), kind == "distribution")
+  check_field(registry, string(dashboard_member(query, "field")), Some(source), kind == "distribution")
 end
 
 pub fn check_item_references(registry :: DashboardRegistry, item :: JsonValue,
   pages :: Set<String>) -> Unit!String do
-  let config = member(item, "config")
-  let query = member(item, "query")
-  let source = Some(event_ids(member(query, "source")))
-  let measure_names = List.map(array(member(query, "measures")), fn measure -> string(member(measure, "name")) end)
-  let columns = List.map(array(member(config, "columns")), fn column -> string(member(column, "key")) end)
-  for id in columns ++ [string(member(member(config, "sort"), "column"))] do
+  let config = dashboard_member(item, "config")
+  let query = dashboard_member(item, "query")
+  let source = Some(event_ids(dashboard_member(query, "source")))
+  let measure_names = List.map(dashboard_array(dashboard_member(query, "measures")), fn measure -> string(dashboard_member(measure, "name")) end)
+  let columns = List.map(dashboard_array(dashboard_member(config, "columns")), fn column -> string(dashboard_member(column, "key")) end)
+  for id in columns ++ [string(dashboard_member(dashboard_member(config, "sort"), "column"))] do
     if !List.contains(measure_names, id) do
       check_field(registry, id, source, false)?
     end
   end
   for key in ["x", "y", "breakdown"] do
-    check_field(registry, string(member(config, key)), source, false)?
+    check_field(registry, string(dashboard_member(config, key)), source, false)?
   end
-  check_entity(registry, string(member(config, "entity")))?
-  for id in strings(member(config, "event_types")) do
+  check_entity(registry, string(dashboard_member(config, "entity")))?
+  for id in strings(dashboard_member(config, "event_types")) do
     check_event(registry, id)?
   end
-  for item_link in [member(item, "link"), member(config, "row_link")] do
-    check_entity(registry, string(member(item_link, "entity")))?
-    let page = string(member(item_link, "page"))
+  for item_link in [dashboard_member(item, "link"), dashboard_member(config, "row_link")] do
+    check_entity(registry, string(dashboard_member(item_link, "entity")))?
+    let page = string(dashboard_member(item_link, "page"))
     if page != "" && !Set.contains(pages, page) do
       return Err("linked page #{page} is missing from the dashboard")
     end
@@ -260,11 +260,11 @@ pub fn check_item_references(registry :: DashboardRegistry, item :: JsonValue,
 end
 
 pub fn check_page_references(registry :: DashboardRegistry, page :: JsonValue) -> Unit!String do
-  for control in array(member(member(page, "filter_bar"), "controls")) do
-    case string(member(control, "primitive")) do
-      "field_filter" -> check_field(registry, string(member(control, "field")), None, false)?
+  for control in dashboard_array(dashboard_member(dashboard_member(page, "filter_bar"), "controls")) do
+    case string(dashboard_member(control, "primitive")) do
+      "field_filter" -> check_field(registry, string(dashboard_member(control, "field")), None, false)?
       "group_switch" ->
-        for id in strings(member(control, "fields")) do
+        for id in strings(dashboard_member(control, "fields")) do
           check_field(registry, id, None, false)?
         end
         ()

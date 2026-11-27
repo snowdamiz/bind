@@ -1,5 +1,6 @@
-from DashboardQuery.Execution import DashboardQueryError, prepare_dashboard_query
-from DashboardReferences import DashboardRegistry, member
+from Catalog.QueryCatalog import CatalogRequest
+from DashboardQueryCompile import DashboardQueryError, prepare_dashboard_query
+from DashboardReferences import DashboardRegistry, dashboard_member
 from DashboardRegistrySource import read_dashboard_registry
 from DashboardValidation import (
   DashboardCompiledQuery,
@@ -15,32 +16,46 @@ from Kinds.Entities.Wire import ranked_entity_wire_row
 from Kinds.Logs.ScopedLogs import ScopedLogOrder, compile_logs, decode_scoped_logs_page
 from Logs import LogsPage, LogsQuery
 from LogsInput import decode_saved_logs_query
-from LogsRoute import log_row_json
-from QueryExecution import QueryExecutor, QueryScope, ScopedQuery, execute
-from QueryRelation import ScopedRelation
+from Kinds.Logs.Wire import log_row_json
+from QueryExecution import QueryExecutor, QueryScope, ScopedQuery, execute, execute_before
+from QueryRelation import QueryWindow, ScopedRelation
+from QueryTime import QueryTime
 from RecordJson import JsonValue, encode_json_value, parse_json_value
 
-fn compile_save_query(pool :: PoolHandle,
+## A saved query can use the dashboard's relative bucket alignment. Candidate
+## evidence must use the exact run cutoff for every presentation and batch.
+pub fn compile_live_query(pool :: PoolHandle,
   org :: String,
   journal :: EventDeletionJournal,
   value :: JsonValue,
-  now_ns :: Int) -> DashboardCompiledQuery!String do
+  now_ns :: Int,
+  fixed_cutoff :: Bool) -> (DashboardCompiledQuery, List<String>)!String do
   let body = encode_json_value(value)?
-  if member(value, "kind") == JsonString("logs") do
+  if dashboard_member(value, "kind") == JsonString("logs") do
     let query :: LogsQuery = decode_saved_logs_query(body, now_ns)?
+    if fixed_cutoff && query.until_ns > now_ns do
+      return Err("query window extends past the run cutoff")
+    end
     let plan = compile_logs(journal.project_id, journal, query, ScopedLogOrder.History)?
-    return Ok(DashboardCompiledQuery {
+    return Ok((DashboardCompiledQuery {
       project_id: plan.project_id,
       sql: plan.sql,
       parameters: plan.parameters,
       oldest_event_read_ns: Some(query.from_ns),
       result_shape: DashboardResultShape.LogPage(query.limit)
-    })
+    }, []))
   end
-  let ir = decode_aggregate_ir(body, now_ns)?
+  let decoded = decode_aggregate_ir(body, now_ns)?
+  let timing :: QueryTime = decoded.timing
+  let window :: QueryWindow = timing.window
+  if fixed_cutoff && window.until_ns > now_ns do
+    return Err("query window extends past the run cutoff")
+  end
+  let ir = if fixed_cutoff do %{decoded | relative: false} else decoded end
   case prepare_dashboard_query(pool, org, journal, ir, now_ns / 1_000_000) do
     Ok(plan) ->
       let query = plan.query
+      let catalog :: CatalogRequest = ir.catalog_request
       let shape = case ir.kind do
         AggregateKind.Distribution(_) -> DashboardResultShape.DistributionPeriods
         AggregateKind.Retention(_) -> DashboardResultShape.RetentionPeriods
@@ -50,13 +65,13 @@ fn compile_save_query(pool :: PoolHandle,
         AggregateKind.EntityTimeline(timeline) -> DashboardResultShape.TimelinePage(timeline.limit)
         _ -> DashboardResultShape.AggregateRows
       end
-      Ok(DashboardCompiledQuery {
+      Ok((DashboardCompiledQuery {
         project_id: query.statement.project_id,
         sql: query.statement.sql,
         parameters: query.statement.parameters,
         oldest_event_read_ns: Some(query.from_ns),
         result_shape: shape
-      })
+      }, catalog.fields))
     Err(DashboardQueryError.InvalidQuery(reason)) -> Err(reason)
     Err(DashboardQueryError.QueryUnavailable) -> Err("dashboard_save_catalog_unavailable")
   end
@@ -78,7 +93,7 @@ end
 
 fn display_health(rows :: List<JsonValue>) -> (DashboardDataHealth, Int)!String do
   let current = List.filter(rows,
-    fn row -> case (member(row, "is_other"), member(row, "period")) do
+    fn row -> case (dashboard_member(row, "is_other"), dashboard_member(row, "period")) do
       (JsonBool(_), JsonNumber("1")) -> false
       _ -> true
     end end)
@@ -111,11 +126,11 @@ fn display_health(rows :: List<JsonValue>) -> (DashboardDataHealth, Int)!String 
 end
 
 fn distribution_health(rows :: List<JsonValue>) -> (DashboardDataHealth, Int)!String do
-  let current = List.find(rows, fn row -> member(row, "period") == JsonNumber("0") end)
+  let current = List.find(rows, fn row -> dashboard_member(row, "period") == JsonNumber("0") end)
   case current do
     None -> Ok((NoData, 0))
     Some(row) ->
-      case member(row, "histogram") do
+      case dashboard_member(row, "histogram") do
         JsonArray([]) -> Ok((NoData, 0))
         JsonArray(buckets) ->
           let zero = for bucket in buckets do
@@ -136,10 +151,10 @@ fn distribution_health(rows :: List<JsonValue>) -> (DashboardDataHealth, Int)!St
 end
 
 fn retention_health(rows :: List<JsonValue>) -> (DashboardDataHealth, Int)!String do
-  let current = List.filter(rows, fn row -> member(row, "period") == JsonNumber("0") end)
+  let current = List.filter(rows, fn row -> dashboard_member(row, "period") == JsonNumber("0") end)
   let cohorts = for row in current do
-    let size = numeric_cell(member(row, "cohort_size"))?
-    case (size, member(row, "cohort_start")) do
+    let size = numeric_cell(dashboard_member(row, "cohort_size"))?
+    case (size, dashboard_member(row, "cohort_start")) do
       (Some(size), JsonString(label)) when size > 0.0 -> label
       _ -> return Err("dashboard retention has an invalid cohort")
     end
@@ -150,8 +165,8 @@ end
 
 fn funnel_health(rows :: List<JsonValue>) -> (DashboardDataHealth, Int)!String do
   let entries = List.filter(rows, fn row ->
-    member(row, "period") == JsonNumber("0") && member(row, "step") == JsonNumber("1") end)
-  let counts = for row in entries do numeric_cell(member(row, "entities"))? end
+    dashboard_member(row, "period") == JsonNumber("0") && dashboard_member(row, "step") == JsonNumber("1") end)
+  let counts = for row in entries do numeric_cell(dashboard_member(row, "entities"))? end
   let groups = List.length(List.filter(counts, fn count ->
     case count do
       Some(value) -> value > 0.0
@@ -175,20 +190,22 @@ fn stored_preview(row :: JsonValue, zero :: String) -> JsonValue do
   end
 end
 
-fn execute_save_query(executor :: Option<QueryExecutor>,
+pub fn execute_live_query(executor :: QueryExecutor,
   scope :: QueryScope,
   plan :: DashboardCompiledQuery,
-  limits :: DashboardQueryLimits) -> DashboardExecution!String do
-  let engine = Option.ok_or(executor, "dashboard readers are unavailable")?
+  limits :: DashboardQueryLimits,
+  deadline_ns :: Option<Int>) -> DashboardExecution!String do
   let oldest = Option.ok_or(plan.oldest_event_read_ns, "dashboard scan bounds are unavailable")?
   let statement = ScopedRelation {
     project_id: plan.project_id,
     sql: plan.sql,
     parameters: plan.parameters
   }
-  let result = execute(engine,
-    scope,
-    ScopedQuery { statement: statement, from_ns: oldest, bucket: None })?
+  let query = ScopedQuery { statement: statement, from_ns: oldest, bucket: None }
+  let result = case deadline_ns do
+    Some(deadline) -> execute_before(executor, scope, query, deadline)?
+    None -> execute(executor, scope, query)?
+  end
   let data = parse_json_value(result.body)?
   let rows = case plan.result_shape do
     DashboardResultShape.LogPage(limit) ->
@@ -198,14 +215,14 @@ fn execute_save_query(executor :: Option<QueryExecutor>,
         stored_preview(parse_json_value(log_row_json(row))?, zero)
       end
     DashboardResultShape.TimelinePage(limit) ->
-      case member(data, "data") do
+      case dashboard_member(data, "data") do
         JsonArray(rows) ->
           let zero = Bytes.to_utf8(Bytes.from_hex("00")?)?
           List.map(List.take(rows, limit), fn row -> stored_preview(row, zero) end)
         _ -> return Err("dashboard timeline result has no data array")
       end
     DashboardResultShape.EntityRanking ->
-      case member(data, "data") do
+      case dashboard_member(data, "data") do
         JsonArray(rows) ->
           let zero = Bytes.to_utf8(Bytes.from_hex("00")?)?
           for row in rows do
@@ -214,12 +231,12 @@ fn execute_save_query(executor :: Option<QueryExecutor>,
         _ -> return Err("dashboard entity ranking has no data array")
       end
     _ ->
-      case member(data, "data") do
+      case dashboard_member(data, "data") do
         JsonArray(rows) -> rows
         _ -> return Err("dashboard result has no data array")
       end
   end
-  let read = case member(member(data, "statistics"), "rows_read") do
+  let read = case dashboard_member(dashboard_member(data, "statistics"), "rows_read") do
     JsonNumber(number) -> Option.ok_or(String.to_int(number), "invalid dashboard rows-read metric")?
     _ -> return Err("missing dashboard rows-read metric")
   end
@@ -254,10 +271,14 @@ pub fn dashboard_save_dependencies(pool :: PoolHandle,
   executor :: Option<QueryExecutor>) -> DashboardValidation do
   DashboardValidation {
     load_registry: fn project -> read_dashboard_registry(pool, org, project) end,
-    compile: fn(_registry :: DashboardRegistry,
-      value :: JsonValue,
-      now_ns :: Int) -> compile_save_query(pool, org, journal, value, now_ns) end,
+    compile: fn(_registry :: DashboardRegistry, value :: JsonValue, now_ns :: Int) do
+      let (plan, _) = compile_live_query(pool, org, journal, value, now_ns, false)?
+      Ok(plan)
+    end,
     execute: fn(plan :: DashboardCompiledQuery,
-      limits :: DashboardQueryLimits) -> execute_save_query(executor, scope, plan, limits) end
+      limits :: DashboardQueryLimits) do
+        let engine = Option.ok_or(executor, "dashboard readers are unavailable")?
+        execute_live_query(engine, scope, plan, limits, None)
+      end
   }
 end
