@@ -73,6 +73,7 @@ end
 fn fixture() -> Unit!String do
   let mode = Env.get("FIXTURE_MODE", "run")
   let variant = Env.get("FIXTURE_VARIANT", "baseline")
+  let grouped = Env.get("FIXTURE_GROUP", "") != ""
   let project = Env.get_int("FIXTURE_PROJECT", 1)
   let from_ms = Env.get_int("FIXTURE_FROM_MS", 1700000000000)
   let span_ms = Env.get_int("FIXTURE_SPAN_MS", 50)
@@ -84,6 +85,8 @@ fn fixture() -> Unit!String do
   let template = U64.parse("15")?
   let (superseded_id, published_id, removed_id) = if variant == "baseline" do
     ("200", "210", "18446744073709551615")
+  else if grouped do
+    ("400", "410", "18446744073709551613")
   else
     ("300", "310", "18446744073709551614")
   end
@@ -145,7 +148,8 @@ fn fixture() -> Unit!String do
   let request = List.reduce(compiled.parameters,
     scoped_log_request(reader, Env.get_int("FIXTURE_SCOPE_PROJECT", compiled.project_id), 12000, 4096),
     fn request, parameter -> Http.query(request, parameter.name, parameter.value) end)
-  let response = Http.send(Http.body(request, compiled.sql <> "\nFORMAT TabSeparatedRaw"))?
+  let format = if grouped do "JSONCompactEachRow" else "TabSeparatedRaw" end
+  let response = Http.send(Http.body(request, compiled.sql <> "\nFORMAT #{format}"))?
   if response.status != 200 do
     return Err("funnel query failed: #{response.body}")
   end

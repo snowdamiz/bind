@@ -19,7 +19,12 @@ fn fields_for(steps :: List<FunnelStep>, other :: U64) -> List<ResolvedReadField
     ResolvedReadField { field_id: "fld_Success", event_id: List.get(steps, 2).event_id,
       field_type: ReadFieldType.BoolField, eras: [era, next] },
     ResolvedReadField { field_id: "fld_Other", event_id: other,
-      field_type: ReadFieldType.TextField, eras: [era] }
+      field_type: ReadFieldType.TextField, eras: [era] },
+    ResolvedReadField { field_id: "fld_Plan", event_id: List.get(steps, 0).event_id,
+      field_type: ReadFieldType.TextField, eras: [%{era | slot: ReadFieldSlot.ExtraSlot}, next] },
+    ResolvedReadField { field_id: "fld_Score", event_id: List.get(steps, 0).event_id,
+      field_type: ReadFieldType.FloatField,
+      eras: [%{era | slot: ReadFieldSlot.ExtraSlot}, %{next | slot: ReadFieldSlot.ExtraSlot}] }
   ])
 end
 
@@ -65,7 +70,25 @@ pub fn fixture_options(project :: Int,
   other :: U64,
   variant :: String) -> ScopedRelation!String do
   let fields = fields_for(steps, other)?
-  let spec = fixture_spec(steps)
+  let group_by = case Env.get("FIXTURE_GROUP", "") do
+    "" -> None
+    "plan" -> Some(BreakdownColumn.RegistryField("fld_Plan"))
+    "score" -> Some(BreakdownColumn.RegistryField("fld_Score"))
+    "other" -> Some(BreakdownColumn.RegistryField("fld_Other"))
+    "event" -> Some(BreakdownColumn.EventId)
+    "template" -> Some(BreakdownColumn.TemplateId)
+    "env" -> Some(BreakdownColumn.Env)
+    "service" -> Some(BreakdownColumn.Service)
+    "release" -> Some(BreakdownColumn.Release)
+    "severity" -> Some(BreakdownColumn.Severity)
+    _ -> return Err("unknown fixture group")
+  end
+  let selected = case group_by do
+    Some(BreakdownColumn.RegistryField(id)) ->
+      List.take(fields, 3) ++ List.filter(List.drop(fields, 3), fn field -> field.field_id == id end)
+    _ -> List.take(fields, 3)
+  end
+  let spec = %{fixture_spec(steps) | group_by: group_by}
   case variant do
     "same-event" ->
       let first = List.head(spec.steps)
@@ -83,7 +106,7 @@ pub fn fixture_options(project :: Int,
       let condition = BreakdownFilter { column: BreakdownColumn.RegistryField("fld_Other"),
         predicate: BreakdownPredicate.Missing }
       compile_funnel_options(project, window, source, journal, fields, %{spec | filters: spec.filters ++ [condition]})
-    _ -> compile_funnel_options(project, window, source, journal, List.take(fields, 3), spec)
+    _ -> compile_funnel_options(project, window, source, journal, selected, spec)
   end
 end
 
@@ -103,11 +126,13 @@ pub fn check_options(window :: QueryWindow, source :: RelationSource, journal ::
   let compile = fn query -> compile_funnel_options(1, window, source, journal, fields, query) end
   rejects(compile(%{spec | window: "0s"}), "positive duration")?
   rejects(compile(%{spec | window: "9223372037s"}), "nanosecond range")?
-  rejects(compile(%{spec | group_by: Some(BreakdownColumn.Env)}), "group attribution rule")?
+  let unresolved = %{spec | group_by: Some(BreakdownColumn.RegistryField("fld_Unresolved"))}
+  rejects(compile(unresolved), "funnel breakdown requires an authorized registry field")?
   let many_steps = for _index in 0..11 do first end
   rejects(compile(%{spec | steps: many_steps}), "2 to 10 ordered steps")?
   let boundary = compile(%{spec | steps: List.take(many_steps, 10)})?
-  if List.length(boundary.parameters) != 27 do
+  let grouped_boundary = compile(%{spec | steps: List.take(many_steps, 10), group_by: Some(BreakdownColumn.Env)})?
+  if List.length(boundary.parameters) != 27 || List.length(grouped_boundary.parameters) != 27 do
     return Err("wrong parameter count for a ten-step funnel")
   end
   let too_many_global = for _index in 0..33 do List.head(spec.filters) end
@@ -131,6 +156,9 @@ pub fn check_options(window :: QueryWindow, source :: RelationSource, journal ::
     "outside the authorized source")?
   let field = List.head(fields)
   rejects(compile_funnel_options(1, window, source, journal, [%{field | event_id: foreign}], spec),
+    "field is outside the authorized source")?
+  let grouped = %{spec | group_by: Some(BreakdownColumn.RegistryField(field.field_id))}
+  rejects(compile_funnel_options(1, window, source, journal, [%{field | event_id: foreign}], grouped),
     "field is outside the authorized source")?
   rejects(compile_funnel_options(1, window, source, %{journal | project_id: 2}, fields, spec),
     "same authorized project")?

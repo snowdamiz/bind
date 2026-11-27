@@ -2,7 +2,7 @@ from EventVisibility import EventDeletionJournal, EventVisibilitySnapshot
 from Kinds.Breakdown.Compiler import BreakdownColumn, BreakdownFilter
 from Kinds.Funnel.Filters import compile_funnel_filters
 from QueryRelation import (
-  QueryParameter, QueryWindow, RelationSource, ResolvedReadField, ScopedRelation, compile_relation
+  QueryParameter, QueryWindow, ReadFieldType, RelationSource, ResolvedReadField, ScopedRelation, compile_relation
 )
 from QueryTime import duration_ns
 
@@ -56,7 +56,7 @@ pub fn compile_funnel(project_id :: Int,
   let relation = compile_relation(project_id, range,
     RelationSource.EventRows(snapshot, event_ids), journal, [])?
   let step_filters = List.map(steps, fn _step -> ("", []) end)
-  render_funnel(relation, entity_column, funnel.window_ms, event_ids, step_filters, ("", []))
+  render_funnel(relation, entity_column, funnel.window_ms, event_ids, step_filters, ("", []), None)
 end
 
 ## The caller resolves each step and registry field under the authorized source.
@@ -67,10 +67,6 @@ pub fn compile_funnel_options(project_id :: Int,
   journal :: EventDeletionJournal,
   fields :: List<ResolvedReadField>,
   funnel :: FunnelSpec) -> ScopedRelation!String do
-  case funnel.group_by do
-    Some(_) -> return Err("funnel breakdown requires a group attribution rule")
-    None -> ()
-  end
   let step_count = List.length(funnel.steps)
   if step_count < 2 || step_count > 10 do
     return Err("funnel requires 2 to 10 ordered steps")
@@ -86,6 +82,10 @@ pub fn compile_funnel_options(project_id :: Int,
     if !List.contains(authorized_ids, field.event_id) do
       return Err("funnel field is outside the authorized source")
     end
+  end
+  let dimension = case funnel.group_by do
+    Some(column) -> Some(resolve_dimension(column, fields)?)
+    None -> None
   end
   let global_filters = compile_funnel_filters(funnel.filters, fields, None, "funnel_filter")?
   let step_filters = for (index, step) in List.enumerate(funnel.steps) do
@@ -106,7 +106,28 @@ pub fn compile_funnel_options(project_id :: Int,
     let ids = String.join(List.map(step_events, U64.to_string), ",")
     String.join(List.filter(["event_id IN (#{ids})", filter_sql], fn sql -> sql != "" end), " AND ")
   end
-  render_funnel(relation, entity_column, window_ms, event_ids, step_filters, (scan_filter, filter_parameters))
+  render_funnel(relation, entity_column, window_ms, event_ids, step_filters, (scan_filter, filter_parameters), dimension)
+end
+
+fn resolve_dimension(column :: BreakdownColumn, fields :: List<ResolvedReadField>) -> String!String do
+  case column do
+    BreakdownColumn.EventId -> Ok("event_id")
+    BreakdownColumn.TemplateId -> Ok("template_id")
+    BreakdownColumn.Env -> Ok("env")
+    BreakdownColumn.Service -> Ok("service")
+    BreakdownColumn.Release -> Ok("release")
+    BreakdownColumn.Severity -> Ok("severity")
+    BreakdownColumn.RegistryField(id) ->
+      case List.find(List.enumerate(fields), fn ((_, field)) -> field.field_id == id end) do
+        None -> Err("funnel breakdown requires an authorized registry field")
+        Some((index, field)) ->
+          let alias = "f#{index}"
+          case field.field_type do
+            ReadFieldType.FloatField -> Ok("if(isFinite(#{alias}), if(#{alias} = 0, 0., #{alias}), NULL)")
+            _ -> Ok(alias)
+          end
+      end
+  end
 end
 
 fn unique_events(ids :: List<U64>) -> List<U64> do
@@ -144,7 +165,8 @@ fn render_funnel(relation :: ScopedRelation,
   window_ms :: Int,
   event_ids :: List<U64>,
   step_filters :: List<(String, List<QueryParameter>)>,
-  global_filters :: (String, List<QueryParameter>)) -> ScopedRelation!String do
+  global_filters :: (String, List<QueryParameter>),
+  dimension :: Option<String>) -> ScopedRelation!String do
   let step_parameters = for (index, event_id) in List.enumerate(event_ids) do
     QueryParameter { name: "param_funnel_event_#{index + 1}", value: U64.to_string(event_id) }
   end
@@ -163,10 +185,13 @@ fn render_funnel(relation :: ScopedRelation,
   end
   let (predicate, global_parameters) = global_filters
   let global_where = if predicate == "" do "" else " AND (#{predicate})" end
-  let sql = """
+  let reached = String.join(counts, ", ")
+  let sql = case dimension do
+    Some(column) -> render_grouped_funnel(relation.sql, entity_column, column, conditions, global_where, reached)
+    None -> """
 SELECT step, entities
 FROM (
-  SELECT [#{String.join(counts, ", ")}] AS reached
+  SELECT [#{reached}] AS reached
   FROM (
     SELECT windowFunnel({funnel_window_ms:UInt64}, 'strict_increase', 'strict_once')(
       toUInt64(toUnixTimestamp64Milli(ts) - {read_from:Int64}),
@@ -182,6 +207,7 @@ FROM (
 ARRAY JOIN arrayEnumerate(reached) AS step, reached AS entities
 ORDER BY step
 """
+  end
   if Bytes.length(Bytes.from_utf8(sql)) > 196608 do
     return Err("funnel exceeds the ClickHouse SQL body budget")
   end
@@ -189,4 +215,55 @@ ORDER BY step
   let parameters = relation.parameters ++ [duration] ++ step_parameters ++ global_parameters
     ++ List.flat_map(step_filters, fn ((_, bindings)) -> bindings end)
   Ok(%{relation | sql: sql, parameters: parameters})
+end
+
+fn render_grouped_funnel(scoped_sql :: String, entity_column :: String, dimension :: String,
+  conditions :: List<String>, global_where :: String, reached :: String) -> String do
+  let hits = for (index, condition) in List.enumerate(conditions) do
+    "(#{condition}) AS hit_#{index + 1}"
+  end
+  let hit_columns = for index in 1..(List.length(conditions) + 1) do
+    "hit_#{index}"
+  end
+  let later_hits = for index in 2..(List.length(conditions) + 1) do
+    "arrayMap(hit -> hit.#{index + 2}, hits)"
+  end
+  # Keep timestamps and predicates aligned in one array. Wrapping the start key
+  # in a tuple keeps NULL in the set of groups.
+  """
+WITH step_events AS (
+  SELECT #{entity_column} AS entity,
+    toUInt64(toUnixTimestamp64Milli(ts) - {read_from:Int64}) AS offset_ms,
+    #{dimension} AS event_dimension,
+    #{String.join(hits, ",\n    ")}
+  FROM (
+#{scoped_sql}
+  ) AS scoped_events
+  WHERE notEmpty(#{entity_column})#{global_where}
+), entity_hits AS (
+  SELECT groupUniqArrayIf(tuple(event_dimension), hit_1) AS start_keys,
+    groupArray(tuple(offset_ms, event_dimension, #{String.join(hit_columns, ", ")})) AS hits
+  FROM step_events
+  WHERE #{String.join(hit_columns, " OR ")}
+  GROUP BY entity
+  HAVING notEmpty(start_keys)
+), entity_levels AS (
+  SELECT start_key.1 AS d0,
+    arrayReduce(concat('windowFunnel(', toString({funnel_window_ms:UInt64}), ', ''strict_increase'', ''strict_once'')'),
+      arrayMap(hit -> hit.1, hits),
+      arrayMap(hit -> hit.3 AND isNotDistinctFrom(hit.2, start_key.1), hits),
+      #{String.join(later_hits, ",\n      ")}
+    ) AS level
+  FROM entity_hits
+  ARRAY JOIN start_keys AS start_key
+)
+SELECT d0, step, entities
+FROM (
+  SELECT d0, [#{reached}] AS reached
+  FROM entity_levels
+  GROUP BY d0
+) AS step_counts
+ARRAY JOIN arrayEnumerate(reached) AS step, reached AS entities
+ORDER BY d0 ASC NULLS LAST, step
+"""
 end
