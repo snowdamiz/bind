@@ -280,7 +280,8 @@ def main():
             pairs = [pair for pair in runner["postgres_pairs"]() if pair[0].filename <= f"{MIGRATION}.up.sql"]
             assert pairs[-1][0].filename == f"{MIGRATION}.up.sql"
             runner["migrate_postgres"](url, pairs[:-1])
-            db.query((ROOT / "services/worker/indexing/schema.sql").read_text(), role)
+            subprocess.run([*db.psql(role, "bind_test"), "-1", "-f", ROOT / "services/worker/indexing/schema.sql"],
+                           check=True, timeout=15)
             assert db.query(observe(HISTORICAL, "revoked"), "bind_worker") == "t"
             baseline = AUTH["schema"](db)
             runner["migrate_postgres"](url, pairs)

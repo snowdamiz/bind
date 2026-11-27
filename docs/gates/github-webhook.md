@@ -4,7 +4,15 @@
 
 The handler records delivery IDs for signed events that require no job, including ping and untracked pushes. The jobs carry event identifiers and routing hints. A pull request edit queues work when GitHub includes the previous base ref. [Pull request edited payload schema](https://github.com/octokit/webhooks/blob/main/payload-schemas/api.github.com/pull_request/edited.schema.json)
 
-The `bind-github` namespace uses the `github` queue. Waiting jobs coalesce on repository, repository and pull request number, deployment, or installation. An executing job permits a successor. Workers read current GitHub state on each attempt. A coalesced `repo.sync` checks the repository's tracked branches, since pushes to two branches can share a job. [Bind §11 webhook contract](../plan/11-github-app.md#jobs-read-state-from-the-api-not-from-the-webhook-payload)
+The `bind-github` namespace uses the `github` queue. Waiting sync jobs
+coalesce on installation and repository. Waiting lifecycle jobs coalesce
+on installation, with a separate key for terminal delete observations.
+Pull request and deployment jobs keep their respective keys. A job
+in execution permits a successor. Workers read current GitHub state
+on each attempt. A coalesced `repo.sync` checks all tracked branches for
+its installation and repository. The native gate verified that matching
+repository IDs in two installations get separate jobs.
+[Bind §11 webhook contract](../plan/11-github-app.md#jobs-read-state-from-the-api-not-from-the-webhook-payload)
 
 ## Reproduce the gate
 

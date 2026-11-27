@@ -183,24 +183,24 @@ def exercise(db, binary, github, port, routes, requests):
     assert db.query("SELECT count(*) FROM public.github_deliveries WHERE delivery_id = 'dropped-delete'") == "0"
     db.query("DROP TRIGGER fixture_drop_lifecycle ON mesh_jobs.jobs")
 
-    # A signed delete coalescing behind a waiting suspend leaves only the suspend args.
+    # Retry the dropped delete while an ordinary lifecycle job is waiting.
     signed(github, "suspend", INSTALL_A, "waiting-suspend")
-    signed(github, "deleted", INSTALL_A, "coalesced-delete")
-    coalesced = claim(db)
-    assert json.loads(coalesced["context"])["args"]["action"] == "suspend"
+    signed(github, "deleted", INSTALL_A, "dropped-delete")
+    signed(github, "deleted", INSTALL_A, "second-delete")
     assert db.query("SELECT count(DISTINCT receipt->>'id') FROM mesh_jobs.receipts "
-                    "WHERE request_key IN ('waiting-suspend', 'coalesced-delete')") == "1"
+                    "WHERE request_key IN ('waiting-suspend', 'dropped-delete', 'second-delete')") == "2"
+    assert db.query("SELECT count(DISTINCT receipt->>'id') FROM mesh_jobs.receipts "
+                    "WHERE request_key IN ('dropped-delete', 'second-delete')") == "1"
+    suspended = claim(db)
+    assert json.loads(suspended["context"])["args"]["action"] == "suspend"
     authority = snapshot(db)
     routes[exact_a] = missing
     requests.clear()
-    dispatch(coalesced, "held: GitHub installation missing without signed delete")
+    dispatch(suspended, "held: GitHub installation missing without signed delete")
     assert requests == [exact_a]
-    settle(db, coalesced)
-    assert claim(db) is None
+    settle(db, suspended)
     assert snapshot(db) == authority
 
-    # Replay of the dropped delivery goes through the same HMAC and queue path.
-    signed(github, "deleted", INSTALL_A, "dropped-delete")
     deleted = claim(db)
     assert json.loads(deleted["context"])["args"]["action"] == "deleted"
     signed(github, "deleted", INSTALL_A, "dropped-delete")
@@ -272,7 +272,7 @@ def exercise(db, binary, github, port, routes, requests):
             release.set()
         first.result(timeout=6)
     assert status(db, INSTALL_A) == f"active|{STORE['ORG_A']}"
-    print("PASS dropped and coalesced signed deletes, held provider responses, and concurrent read fencing", flush=True)
+    print("PASS dropped signed delete retry, independent pending terminal job, held responses, and read fencing", flush=True)
 
     routes[exact_a] = missing
     requests.clear()

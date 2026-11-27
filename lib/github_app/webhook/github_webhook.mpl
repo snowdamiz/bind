@@ -130,9 +130,14 @@ fn lifecycle_job(event_name :: String,
   else
     json { installation_id: installation_id, event: event_name, action: action }
   end
+  let key = if event_name == "installation" && action == "deleted" do
+    "installation:#{installation_id}:deleted"
+  else
+    "installation:#{installation_id}"
+  end
   Ok(Enqueue(WebhookJob {
     worker: "github.lifecycle",
-    key: "installation:#{installation_id}",
+    key: key,
     args: args
   }))
 end
@@ -164,7 +169,7 @@ fn resolve_job(work :: DeliveryWork, tracks_branch :: TrackedBranch) -> Option<W
       end
       Ok(Some(WebhookJob {
         worker: "repo.sync",
-        key: "repository:#{push.repository_id}",
+        key: "repository:#{push.installation_id}:#{push.repository_id}",
         args: json {
           installation_id: push.installation_id,
           repository_id: push.repository_id,

@@ -1,7 +1,7 @@
 from GithubWebhook import handle_github_webhook
 
 fn tracked_branch(installation_id :: Int, repository_id :: Int, git_ref :: String) -> Bool!String do
-  Ok(installation_id == 71
+  Ok(List.contains([71, 72], installation_id)
     && repository_id == 901
     && List.contains(["refs/heads/main", "refs/heads/release/1"], git_ref))
 end

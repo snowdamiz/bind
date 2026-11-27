@@ -33,12 +33,12 @@ def encode(payload):
     return (" \r\n" + json.dumps(payload, ensure_ascii=False, indent=1) + "\r\n").encode()
 
 
-def push(git_ref="refs/heads/main", repository_id=901, head="a" * 40):
+def push(git_ref="refs/heads/main", repository_id=901, head="a" * 40, *, installation_id=71):
     return encode({
         "repository": {"id": repository_id},
         "after": head,
         "ref": git_ref,
-        "installation": {"id": 71},
+        "installation": {"id": installation_id},
         "commits": [{"message": "disposable café", "author": {"email": "fixture@example.com"}}],
     })
 
@@ -170,7 +170,7 @@ def verify_signature_and_duplicates(db, github):
     github.deliver("first-push", "push", body)
     assert counts(db) == "1|1|1"
     assert db.query("SELECT worker, queue, unique_key, args FROM mesh_jobs.jobs").split("|")[:3] == [
-        "repo.sync", "github", "repository:901"]
+        "repo.sync", "github", "repository:71:901"]
     args = json.loads(db.query("SELECT args FROM mesh_jobs.jobs"))
     assert args == {"installation_id": 71, "repository_id": 901, "ref": "refs/heads/main", "head_sha": "a" * 40}
 
@@ -298,7 +298,19 @@ def verify(db, binary):
     with server(db, binary, timings, "restarted") as (github, _):
         github.deliver("first-push", "push", push())
         assert counts(db) == "18|8|12"
+        github.deliver("other-installation", "push", push(installation_id=72))
+        github.deliver("other-installation-replay", "push", push(installation_id=72))
+        assert counts(db) == "20|9|14"
+        assert db.query("""
+            SELECT unique_key, args->>'installation_id'
+            FROM mesh_jobs.jobs WHERE worker = 'repo.sync' ORDER BY unique_key
+        """).splitlines() == ["repository:71:901|71", "repository:72:901|72"]
+        assert db.query("""
+            SELECT count(DISTINCT receipt->>'id') FROM mesh_jobs.receipts
+            WHERE request_key IN ('other-installation', 'other-installation-replay')
+        """) == "1"
     print("PASS durable replay after handler restart and Jobs row pruning")
+    print("PASS matching repositories coalesce within one installation and enqueue independently across installations")
     migration(db, "down")
     assert db.query("SELECT to_regclass('public.github_deliveries') IS NULL") == "t"
     migration(db, "up")
