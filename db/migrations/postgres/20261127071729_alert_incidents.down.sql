@@ -1,0 +1,14 @@
+DROP FUNCTION public.alert_write_suppression_window(bigint, uuid, text, uuid, jsonb);
+DROP FUNCTION public.alert_acknowledge_incident(bigint, uuid, uuid, integer);
+DROP FUNCTION public.alert_prune_incident_history(bigint);
+DROP FUNCTION public.alert_observe_incident(bigint, text, bigint, bigint, text, timestamptz, text, numeric, jsonb);
+DROP FUNCTION public.alert_incident_can_edit(bigint, uuid);
+DROP FUNCTION public.alert_incident_retention_cutoff();
+DROP FUNCTION public.alert_incident_lock_epoch(bigint);
+DROP FUNCTION public.alert_maintenance_active(timestamptz, integer, time, integer, text);
+DROP FUNCTION public.alert_incident_labels_valid(jsonb);
+DROP TABLE public.alert_suppression_windows;
+DROP TABLE public.alert_incident_observations;
+DROP TABLE public.incident_events;
+DROP TABLE public.incident_instances;
+DROP TABLE public.incidents;
