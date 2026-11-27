@@ -1,0 +1,8 @@
+[package]
+name = "bind-dashboard-suggestions-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-dashboard-suggestions = { path = "../.." }
+bind-dashboard-runs = { path = "../../../runs" }
+bind-dashboard-ranking = { path = "../../../ranking" }
