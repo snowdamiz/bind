@@ -1,6 +1,7 @@
 from Chat.Dispatch import ChatDispatchArtifact, ChatDispatchConfig, dispatch_chat_tool, start_chat_turn_budget
 from Chat.Turn import ChatTurnConfig, ChatTurnOptions, ChatTurnOutput, ChatTurnRoute, run_chat_turn
 from Chat.TurnActions import stage_turn_actions
+from Chat.TurnExecution import ChatTurnExecution, execute_chat_turn
 from Chat.TurnProjection import project_chat_turn_answer
 from ChatActions import StagedAction
 from ChatFrames import (
@@ -99,6 +100,34 @@ fn project_fixture(pool :: PoolHandle, thread :: ResultThread, turn :: ResultTur
   Ok("{\"receipt\":" <> receipt <> ",\"frames\":[" <> String.join(frames, ",") <> "]}")
 end
 
+fn fixture_config(pool :: PoolHandle, meter :: PoolHandle) -> ChatTurnConfig!String do
+  if Env.get("FIXTURE_CONFIG_DENIED", "") == "1" do return Err("fixture config") end
+  let reader = ClickHouseLogReader { endpoint: Env.get("FIXTURE_CLICKHOUSE", ""), user: "bind_chat",
+    password: Env.get("FIXTURE_PASSWORD", "") }
+  let executor = start_query_executor(reader, None)?
+  let dispatch = ChatDispatchConfig { pool: pool, chat_executor: Some(executor), dashboard_executor: None,
+    search_logs: Some(SearchLogsConfig { reader: reader, retention_sql: "SELECT '30' AS days WHERE $1::bigint > 0" }),
+    alert_preview: None, expected_dashboard_head: Some(1),
+    source_expiry: fixture_expiry }
+  let guard = GuardPolicy { model_processing: Env.get("FIXTURE_CONSENT", "1") == "1",
+    target_host: model_host(), context: Investigate(0), time_budget_ms: 1_000, extra_vendor_prefixes: [] }
+  let fast = LlmRoute { tier: Fast, model: "deepseek/deepseek-v4.1-flash-1017", endpoints: ["fixture/us"] }
+  let strong = LlmRoute { tier: Strong, model: "openai/gpt-6.2-sol", endpoints: ["fixture/us"] }
+  Ok(ChatTurnConfig { dispatch: dispatch, meter_pool: meter, guard: guard,
+    fast: ChatTurnRoute { route: fast, reserved_nusd: 100 },
+    strong: ChatTurnRoute { route: strong, reserved_nusd: 200 } })
+end
+
+fn render_execution(execution :: ChatTurnExecution) -> String do
+  let payload = case execution do
+    TurnPublished(receipt) -> json { status: "published", first: receipt.first_seq, last: receipt.last_seq }
+    TurnFailed(receipt, reason) -> json { status: reason, first: receipt.first_seq, last: receipt.last_seq }
+    TurnInFlight -> json { status: "in_flight" }
+    TurnClosed -> json { status: "closed" }
+  end
+  Json.encode(payload)
+end
+
 fn execute(pool :: PoolHandle, meter :: PoolHandle) -> String!String do
   let thread = ResultThread {
     project_id: Option.ok_or(String.to_int(Env.get("FIXTURE_PROJECT", "")), "fixture project")?,
@@ -115,6 +144,15 @@ fn execute(pool :: PoolHandle, meter :: PoolHandle) -> String!String do
     end)
   end
   let request = Env.get("FIXTURE_REQUEST", "")
+  let deadline = Option.map(String.to_int(Env.get("FIXTURE_DEADLINE_MS", "")),
+    fn ms -> Monotonic.now_nanos() + ms * 1_000_000 end)
+  let options = ChatTurnOptions { try_harder: Env.get("FIXTURE_STRONG", "") == "1", deadline_ns: deadline }
+  if Env.get("FIXTURE_EXECUTE_CLAIM", "") == "1" do
+    let configure = fn(_turn :: ResultTurn) -> fixture_config(pool, meter) end
+    let database_url = Env.get("FIXTURE_DATABASE_URL", "")
+    let result = execute_chat_turn(pool, database_url, token, thread, request, configure, options)?
+    return Ok(render_execution(result))
+  end
   let turn = open_result_turn(pool, thread, request)?
   let attempt = Env.get("FIXTURE_FRAME_ATTEMPT", "")
   if attempt != "" do
@@ -133,25 +171,9 @@ fn execute(pool :: PoolHandle, meter :: PoolHandle) -> String!String do
   else
     turn
   end
-  let reader = ClickHouseLogReader { endpoint: Env.get("FIXTURE_CLICKHOUSE", ""), user: "bind_chat",
-    password: Env.get("FIXTURE_PASSWORD", "") }
-  let executor = start_query_executor(reader, None)?
-  let dispatch = ChatDispatchConfig { pool: pool, chat_executor: Some(executor), dashboard_executor: None,
-    search_logs: Some(SearchLogsConfig { reader: reader, retention_sql: "SELECT '30' AS days WHERE $1::bigint > 0" }),
-    alert_preview: None, expected_dashboard_head: Some(1),
-    source_expiry: fixture_expiry }
+  let config = fixture_config(pool, meter)?
   let preload = Env.get("FIXTURE_PRELOAD_QUERY", "")
-  if preload != "" do preload_query(dispatch, turn, preload)? end
-  let guard = GuardPolicy { model_processing: Env.get("FIXTURE_CONSENT", "1") == "1",
-    target_host: model_host(), context: Investigate(0), time_budget_ms: 1_000, extra_vendor_prefixes: [] }
-  let fast = LlmRoute { tier: Fast, model: "deepseek/deepseek-v4.1-flash-1017", endpoints: ["fixture/us"] }
-  let strong = LlmRoute { tier: Strong, model: "openai/gpt-6.2-sol", endpoints: ["fixture/us"] }
-  let config = ChatTurnConfig { dispatch: dispatch, meter_pool: meter, guard: guard,
-    fast: ChatTurnRoute { route: fast, reserved_nusd: 100 },
-    strong: ChatTurnRoute { route: strong, reserved_nusd: 200 } }
-  let deadline = Option.map(String.to_int(Env.get("FIXTURE_DEADLINE_MS", "")),
-    fn ms -> Monotonic.now_nanos() + ms * 1_000_000 end)
-  let options = ChatTurnOptions { try_harder: Env.get("FIXTURE_STRONG", "") == "1", deadline_ns: deadline }
+  if preload != "" do preload_query(config.dispatch, turn, preload)? end
   let output = run_chat_turn(config, authority, options)?
   let staged = stage_turn_actions(pool, token, authority, output.artifacts)?
   let replay = stage_turn_actions(pool, token, authority, output.artifacts)?

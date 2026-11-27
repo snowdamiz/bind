@@ -102,7 +102,7 @@ def native(binary, url, op, *, token=OWNER_TOKEN, project=1, **values):
 
 
 @contextmanager
-def drop_commit_ack(url):
+def drop_commit_ack(url, *, statement=None, after_commit=None):
     destination = urlsplit(url)
     dropped = Event()
 
@@ -110,6 +110,8 @@ def drop_commit_ack(url):
         def handle(self):
             with create_connection((destination.hostname, destination.port), timeout=5) as pg:
                 pending = bytearray()
+                recent = b""
+                armed = statement is None
                 while True:
                     readable, _, _ = select([self.request, pg], [], [], 10)
                     if not readable:
@@ -119,6 +121,10 @@ def drop_commit_ack(url):
                         if not chunk:
                             return
                         if source is self.request:
+                            if statement is not None and not armed:
+                                recent += chunk
+                                armed = statement in recent
+                                recent = recent[-len(statement):]
                             pg.sendall(chunk)
                             continue
                         pending.extend(chunk)
@@ -128,8 +134,11 @@ def drop_commit_ack(url):
                                 break
                             frame = pending[:end]
                             del pending[:end]
-                            if frame[0] == ord("C") and frame[5:] == b"COMMIT\0":
+                            if (armed and not dropped.is_set()
+                                    and frame[0] == ord("C") and frame[5:] == b"COMMIT\0"):
                                 dropped.set()
+                                if after_commit is not None:
+                                    after_commit()
                                 return
                             self.request.sendall(frame)
 
