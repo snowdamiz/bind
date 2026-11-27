@@ -1,0 +1,7 @@
+[package]
+name = "bind-github-lifecycle-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-github-lifecycle = { path = ".." }
+bind-github-uninstall = { path = "../../github_uninstall" }
