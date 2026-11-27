@@ -1,9 +1,13 @@
 import * as v from "valibot";
-import type { LogFilter } from "../logs/filters.ts";
+import type { LogIrFilter } from "../dashboard/controls/query-ir.ts";
 import { apiSocketUrl, ApiFailure, readBody, readError, send, unexpectedStatus, type ApiErrorBody, type ApiPath } from "./client.ts";
 import { decimal, I64_MAX, U64_MAX } from "./wire.ts";
 
-const TimestampNs = decimal(I64_MAX, "Int64");
+const TimestampNs = v.union([
+  decimal(I64_MAX, "Int64"),
+  v.pipe(v.string(), v.check((text) => /^-[1-9][0-9]{0,18}$/.test(text)
+    && (text.length < 20 || text.slice(1) <= "9223372036854775808"), "must fit in Int64")),
+]);
 const U64 = decimal(U64_MAX, "UInt64");
 
 const WireCursor = v.object({ ts_ns: TimestampNs, rec_seq: U64 });
@@ -79,7 +83,7 @@ export type LogsQueryBody = {
   from_ns: string;
   until_ns: string;
   text?: string;
-  filters?: LogFilter[];
+  filters?: readonly LogIrFilter[];
   limit?: number;
   page_after?: WireCursor;
 };
@@ -93,9 +97,9 @@ export type LogsResult =
 
 const projectPath = (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/logs` as const;
 
-export async function queryLogs(projectId: string, body: LogsQueryBody, csrfToken: string): Promise<LogsResult> {
+export async function queryLogs(projectId: string, body: LogsQueryBody, csrfToken: string, signal?: AbortSignal): Promise<LogsResult> {
   const path: ApiPath = `${projectPath(projectId)}/query`;
-  const response = await send(path, { method: "POST", json: body, csrfToken });
+  const response = await send(path, { method: "POST", json: body, csrfToken, ...(signal ? { signal } : {}) });
   if (response.status === 401) return { kind: "signed_out" };
   if (!response.ok) {
     const error = await readError(response);
@@ -118,7 +122,11 @@ export async function queryLogs(projectId: string, body: LogsQueryBody, csrfToke
 }
 
 const LiveEnvelope = v.object({ type: v.string() });
-const LiveRows = v.object({ type: v.literal("logs"), rows: v.array(v.pipe(WireRow, v.transform(toLine))) });
+const LiveRows = v.object({
+  type: v.literal("logs"),
+  item: v.optional(v.string()),
+  rows: v.array(v.pipe(WireRow, v.transform(toLine))),
+});
 
 export type LiveStatus =
   | { kind: "connecting" }
@@ -132,13 +140,38 @@ type LiveHandlers = {
   onProblem: (detail: string) => void;
 };
 
+type DashboardLogSubscription = { id: string; query: LogsQueryBody };
+
 const RETRY_MS = [1000, 2000, 5000, 10_000];
 const HEALTHY_AFTER_MS = 10_000;
 
 export function watchLogs(projectId: string, handlers: LiveHandlers): () => void {
+  return watchProjectLogs(projectId, handlers.subscription, handlers, (message) => {
+    if (message.item === undefined) handlers.onRows(message.rows);
+  });
+}
+
+export function watchDashboardLogs(projectId: string, handlers: {
+  subscription: () => readonly DashboardLogSubscription[];
+  onStatus: LiveHandlers["onStatus"];
+  onRows: (item: string, rows: LogLine[]) => void;
+  onProblem: LiveHandlers["onProblem"];
+}): () => void {
+  return watchProjectLogs(projectId, () => ({ type: "dashboard_logs", streams: handlers.subscription() }), handlers, (message) => {
+    if (message.item !== undefined) handlers.onRows(message.item, message.rows);
+  });
+}
+
+function watchProjectLogs(
+  projectId: string,
+  subscription: () => object,
+  handlers: Pick<LiveHandlers, "onStatus" | "onProblem">,
+  onMessage: (message: v.InferOutput<typeof LiveRows>) => void,
+): () => void {
   const url = apiSocketUrl(`${projectPath(projectId)}/live`);
   let socket: WebSocket | null = null;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let healthy: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
   let stopped = false;
 
@@ -146,20 +179,19 @@ export function watchLogs(projectId: string, handlers: LiveHandlers): () => void
   // then closes at once still backs off.
   function connect() {
     let opened = false;
-    let healthy: ReturnType<typeof setTimeout> | undefined;
     handlers.onStatus({ kind: "connecting" });
     const ws = new WebSocket(url);
     socket = ws;
     ws.onopen = () => {
       opened = true;
       healthy = setTimeout(() => (attempt = 0), HEALTHY_AFTER_MS);
-      ws.send(JSON.stringify(handlers.subscription()));
+      ws.send(JSON.stringify(subscription()));
       handlers.onStatus({ kind: "open" });
     };
     ws.onmessage = (event) => {
       attempt = 0;
-      const rows = parseMessage(event.data, handlers.onProblem);
-      if (rows && rows.length > 0) handlers.onRows(rows);
+      const message = parseMessage(event.data, handlers.onProblem);
+      if (message && message.rows.length > 0) onMessage(message);
     };
     ws.onclose = (event) => {
       clearTimeout(healthy);
@@ -175,13 +207,14 @@ export function watchLogs(projectId: string, handlers: LiveHandlers): () => void
   return () => {
     stopped = true;
     clearTimeout(retry);
+    clearTimeout(healthy);
     if (!socket) return;
     socket.onopen = socket.onmessage = socket.onclose = null;
     socket.close();
   };
 }
 
-function parseMessage(data: unknown, onProblem: (detail: string) => void): LogLine[] | null {
+function parseMessage(data: unknown, onProblem: (detail: string) => void): v.InferOutput<typeof LiveRows> | null {
   let json: unknown;
   try {
     json = JSON.parse(String(data));
@@ -196,5 +229,5 @@ function parseMessage(data: unknown, onProblem: (detail: string) => void): LogLi
     onProblem(`a logs message is in an unexpected shape: ${v.summarize(parsed.issues)}`);
     return null;
   }
-  return parsed.output.rows;
+  return parsed.output;
 }

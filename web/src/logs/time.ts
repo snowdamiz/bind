@@ -37,19 +37,26 @@ export function resolveRange(range: TimeRange, now: bigint): Bounds {
 const RFC3339 = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/;
 
 export function parseInstant(text: string): bigint | null {
+  const instant = parseSignedInstant(text);
+  return instant !== null && instant >= 0n ? instant : null;
+}
+
+export function parseSignedInstant(text: string): bigint | null {
   const match = RFC3339.exec(text);
   if (!match) return null;
   const [, date, time, fraction = "", zone] = match;
   const ms = Date.parse(`${date}T${time}${zone}`);
-  if (Number.isNaN(ms) || ms < 0) return null;
+  if (Number.isNaN(ms)) return null;
   const local = new Date(`${date}T${time}Z`);
   if (local.toISOString().slice(0, 19) !== `${date}T${time}`) return null;
-  return BigInt(ms) * NS_PER_MS + BigInt(fraction.padEnd(9, "0"));
+  const ns = BigInt(ms) * NS_PER_MS + BigInt(fraction.padEnd(9, "0"));
+  return ns >= -INT64_MAX - 1n && ns <= INT64_MAX ? ns : null;
 }
 
 export function formatInstant(ns: bigint): string {
-  const seconds = ns / NS_PER_S;
-  const fraction = (ns % NS_PER_S).toString().padStart(9, "0").replace(/0+$/, "");
+  const remainder = (ns % NS_PER_S + NS_PER_S) % NS_PER_S;
+  const seconds = (ns - remainder) / NS_PER_S;
+  const fraction = remainder.toString().padStart(9, "0").replace(/0+$/, "");
   const base = new Date(Number(seconds) * 1000).toISOString().slice(0, 19);
   return `${base}${fraction ? `.${fraction}` : ""}Z`;
 }

@@ -472,6 +472,33 @@ def verify_event_rows(port, cookie, csrf, sql, current, observed, ch, ids):
     print("PASS rows authorized projection, exact ordered values, tied timestamps, filters and saved evidence")
 
 
+def verify_log_stream(port, cookie, csrf, sql, current, base):
+    path = f"/v1/projects/{PROJECT}/dashboard"
+    item = json.loads((ROOT / "lib/query/schema/fixtures/valid/item-log-stream.json").read_text())
+    item["ownership"]["origin"] = "user"
+    item["query"] = {"kind": "logs", "text": "restart timeout", "limit": 1,
+                     "time": {"from_ns": str(base + 1), "until_ns": str(base + 3)}}
+    candidate = fixture(current)
+    candidate["items"] = [item]
+    candidate["pages"][0]["sections"][0]["items"] = [item["id"]]
+    request = {"expected_revision": "9", "snapshot": candidate}
+    got = status(call(port, "POST", path, request, cookie=cookie, csrf=csrf), 200)[1]
+    assert got == {"revision": "10"}, got
+    scoped = f"/v1/projects/{PROJECT}/logs/query"
+    _, first = status(call(port, "POST", scoped, item["query"], cookie=cookie, csrf=csrf), 200)
+    assert first["next_cursor"]["rec_seq"] == str(2**64 - 1) and len(first["rows"]) == 1, first
+    body = {"kind": "logs", "text": "restart timeout", "limit": 1,
+            **item["query"]["time"], "page_after": first["next_cursor"]}
+    _, older = status(call(port, "POST", scoped, body, cookie=cookie, csrf=csrf), 200)
+    assert older["rows"][0]["rec_seq"] == str(2**64 - 2) and older["next_cursor"] is None, older
+    saved = json.loads(sql("-c", f"SELECT snapshot FROM dashboard_revisions WHERE project_id = {PROJECT} AND revision = 10"))
+    evidence, = saved["items"][0]["validation"]["queries"]
+    expected = [{key: value.replace("\x00", "␀") if isinstance(value, str) else value
+                 for key, value in row.items()} for row in first["rows"]]
+    assert "\x00" in first["rows"][0]["body"] and evidence["sample_rows"] == expected, evidence
+    print("PASS saved log stream, exact history cursor and validation samples")
+
+
 def main():
     with TemporaryDirectory(prefix="bind-dashboard-save-api-") as temp:
         work = Path(temp)
@@ -488,7 +515,7 @@ def main():
             ids = prepare_registry(sql, current)
             apply_dashboard_migrations(sql)
             password = secrets.token_hex(24)
-            seed(ch, password)
+            logs_base = seed(ch, password)
             seed_events(ch, ids, current, previous)
             (work / "email_api_key").write_text("fixture-server-token\n")
             (work / "clickhouse_password").write_text(password + "\n")
@@ -511,6 +538,7 @@ def main():
                     verify_breakdown_save(port, cookie, csrf, sql, current)
                     verify_distribution(port, cookie, csrf, sql, current, observed)
                     verify_event_rows(port, cookie, csrf, sql, current, observed, ch, ids)
+                    verify_log_stream(port, cookie, csrf, sql, current, logs_base)
 
 
 if __name__ == "__main__":

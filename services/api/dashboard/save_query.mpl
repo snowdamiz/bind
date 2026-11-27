@@ -11,6 +11,10 @@ from DashboardValidation import (
 )
 from EventVisibility import EventDeletionJournal
 from Ir.AggregateIr import AggregateKind, decode_aggregate_ir
+from Kinds.Logs.ScopedLogs import ScopedLogOrder, compile_logs, decode_scoped_logs_page
+from Logs import LogRow, LogsPage, LogsQuery
+from LogsInput import decode_saved_logs_query
+from LogsRoute import log_row_json
 from QueryExecution import QueryExecutor, QueryScope, ScopedQuery, execute
 from QueryRelation import ScopedRelation
 from RecordJson import JsonValue, encode_json_value, parse_json_value
@@ -21,6 +25,17 @@ fn compile_save_query(pool :: PoolHandle,
   value :: JsonValue,
   now_ns :: Int) -> DashboardCompiledQuery!String do
   let body = encode_json_value(value)?
+  if member(value, "kind") == JsonString("logs") do
+    let query :: LogsQuery = decode_saved_logs_query(body, now_ns)?
+    let plan = compile_logs(journal.project_id, journal, query, ScopedLogOrder.History)?
+    return Ok(DashboardCompiledQuery {
+      project_id: plan.project_id,
+      sql: plan.sql,
+      parameters: plan.parameters,
+      oldest_event_read_ns: Some(query.from_ns),
+      result_shape: DashboardResultShape.LogPage(query.limit)
+    })
+  end
   let ir = decode_aggregate_ir(body, now_ns)?
   case prepare_dashboard_query(pool, org, journal, ir, now_ns / 1_000_000) do
     Ok(plan) ->
@@ -115,6 +130,17 @@ fn distribution_health(rows :: List<JsonValue>) -> (DashboardDataHealth, Int)!St
   end
 end
 
+# PostgreSQL JSONB cannot represent a NUL. Evidence is a display preview.
+fn log_preview(row :: LogRow, zero :: String) -> JsonValue!String do
+  let preview = %{row |
+    env: String.replace(row.env, zero, "␀"),
+    service_name: String.replace(row.service_name, zero, "␀"),
+    release: String.replace(row.release, zero, "␀"),
+    body: String.replace(row.body, zero, "␀")
+  }
+  parse_json_value(log_row_json(preview))
+end
+
 fn execute_save_query(executor :: Option<QueryExecutor>,
   scope :: QueryScope,
   plan :: DashboardCompiledQuery,
@@ -130,9 +156,18 @@ fn execute_save_query(executor :: Option<QueryExecutor>,
     scope,
     ScopedQuery { statement: statement, from_ns: oldest, bucket: None })?
   let data = parse_json_value(result.body)?
-  let rows = case member(data, "data") do
-    JsonArray(rows) -> rows
-    _ -> return Err("dashboard result has no data array")
+  let rows = case plan.result_shape do
+    DashboardResultShape.LogPage(limit) ->
+      let page :: LogsPage = decode_scoped_logs_page(result.body, limit)?
+      let zero = Bytes.to_utf8(Bytes.from_hex("00")?)?
+      for row in page.rows do
+        log_preview(row, zero)?
+      end
+    _ ->
+      case member(data, "data") do
+        JsonArray(rows) -> rows
+        _ -> return Err("dashboard result has no data array")
+      end
   end
   let read = case member(member(data, "statistics"), "rows_read") do
     JsonNumber(number) -> Option.ok_or(String.to_int(number), "invalid dashboard rows-read metric")?
@@ -144,7 +179,7 @@ fn execute_save_query(executor :: Option<QueryExecutor>,
   let (health, groups) = case plan.result_shape do
     DashboardResultShape.AggregateRows -> display_health(rows)?
     DashboardResultShape.DistributionPeriods -> distribution_health(rows)?
-    DashboardResultShape.EventRows ->
+    _ ->
       if List.length(rows) > 0 do
         (HasData, List.length(rows))
       else

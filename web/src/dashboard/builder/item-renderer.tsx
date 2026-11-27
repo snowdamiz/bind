@@ -1,4 +1,5 @@
 import { createMemo } from "solid-js";
+import type { LogCursor } from "../../api/logs.ts";
 import type { NumberFormat } from "../charts/format.ts";
 import type { PageControlState, QueryIr } from "../controls/index.ts";
 import type { InspectItem } from "../inspect/index.ts";
@@ -32,6 +33,7 @@ export type ResolvedItemRenderData = {
     readonly pageSize?: number;
   };
   readonly log_stream?: LogStreamState;
+  readonly logControls?: { readonly loadOlder: (cursor: LogCursor) => void; readonly loadingOlder: boolean };
   readonly entity_list?: EntityListState;
   readonly entity_timeline?: EntityTimelineState;
   readonly alert_list?: AlertListState;
@@ -55,19 +57,8 @@ export type ItemRendererProps = {
   readonly now?: (() => number) | undefined;
 };
 
-function mapLogColumn(col: LogStreamColumnConfig): LogColumn | null {
-  switch (col) {
-    case "ts":
-      return "timestamp";
-    case "severity":
-    case "service":
-    case "env":
-    case "release":
-    case "body":
-      return col;
-    case "event":
-      return null;
-  }
+function mapLogColumn(col: LogStreamColumnConfig): LogColumn {
+  return col === "ts" ? "timestamp" : col;
 }
 
 function mapIncidentState(state: string): IncidentState | null {
@@ -211,8 +202,7 @@ export function ItemRenderer(props: ItemRendererProps) {
       }
       case "log_stream": {
         const cols = (item.config.columns ?? ["ts", "severity", "service", "body"])
-          .map(mapLogColumn)
-          .filter((c): c is LogColumn => c !== null);
+          .map(mapLogColumn);
         return (
           <LogStream
             title={item.title}
@@ -222,6 +212,9 @@ export function ItemRenderer(props: ItemRendererProps) {
               wrap: item.config.wrap ?? false,
             }}
             state={props.data.log_stream ?? { kind: "empty", filter: emptyReason() }}
+            {...(props.data.logControls ? {
+              onLoadOlder: props.data.logControls.loadOlder, loadingOlder: props.data.logControls.loadingOlder,
+            } : {})}
           />
         );
       }

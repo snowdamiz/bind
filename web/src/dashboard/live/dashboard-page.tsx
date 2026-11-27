@@ -19,6 +19,8 @@ import grid from "../builder/builder.module.css";
 import { createPageControls, createPageQueryRunner, FilterBar, PageControlsProvider } from "../controls/index.ts";
 import type { ItemId, PageItemBinding } from "../controls/index.ts";
 import { executeItem, fetchedLabel, resolveLiveItem, type ItemEntry } from "./results.ts";
+import { createDashboardLogSocket } from "./logs.ts";
+import { DashboardLogTile } from "./log-tile.tsx";
 import styles from "./dashboard-page.module.css";
 
 const EMPTY_CATALOG: BuilderRegistryCatalog = { events: [], entities: [], alertRules: [] };
@@ -94,13 +96,15 @@ function binding(item: ItemSpec): PageItemBinding {
 }
 
 function supportsLiveData(item: ItemSpec): boolean {
-  if (item.primitive === "note") return true;
+  if (item.primitive === "note" || item.primitive === "log_stream") return true;
   if (item.primitive === "alert_list") return false;
   return isLiveQuery(item.query);
 }
 
 function PageCanvas(props: { project: Project; page: PageSpec; snapshot: DashboardSnapshot }) {
   const { state, reload } = useContext(SessionContext);
+  const token = () => signedIn(state())?.csrfToken;
+  const sessionExpired = () => { void reload().catch(() => undefined); };
   const items = createMemo(() => new Map(props.snapshot.items.map((item) => [item.id, item])));
   const controls = createPageControls({ spec: () => props.page.filter_bar });
   const [seen, setSeen] = createSignal<ReadonlySet<ItemId>>(new Set());
@@ -140,20 +144,28 @@ function PageCanvas(props: { project: Project; page: PageSpec; snapshot: Dashboa
     requests,
     trackHistory: false,
     execute: async (request, signal) => {
-      const session = signedIn(state());
-      if (!session) throw new Error("Sign in to load dashboard data.");
+      const csrfToken = token();
+      if (!csrfToken) throw new Error("Sign in to load dashboard data.");
       try {
         const item = items().get(request.itemId);
         const sparkline = item?.primitive === "metric_tile" ? item.config.sparkline : undefined;
-        return await executeItem({ project: props.project.id, request, csrfToken: session.csrfToken, signal, sparkline });
+        const followLogs = item?.primitive === "log_stream" ? item.config.live : undefined;
+        return await executeItem({ project: props.project.id, request, csrfToken, signal, sparkline, followLogs });
       } catch (failure) {
         if (failure instanceof ApiFailure && failure.reason.kind === "status" && failure.reason.status === 401) {
-          void reload().catch(() => undefined);
+          sessionExpired();
         }
         throw failure;
       }
     },
   });
+  const subscribe = createDashboardLogSocket(props.project.id, () => requests().every((request) => {
+    if (request.query.kind !== "logs" || !("range" in request.query.time)) return true;
+    const item = items().get(request.itemId);
+    if (item?.primitive !== "log_stream" || !item.config.live) return true;
+    const entry = runner.entryFor(request.itemId);
+    return entry?.request.requestKey === request.requestKey && entry.status !== "loading";
+  }));
   const target = { org: props.project.org.slug, slug: props.project.slug };
 
   return (
@@ -174,7 +186,8 @@ function PageCanvas(props: { project: Project; page: PageSpec; snapshot: Dashboa
                           data-col-span={item().layout.w} data-row-span={item().layout.h}
                           ref={(element) => watch(element, id)}>
                           <Tile item={item()} entryFor={runner.entryFor} filter={controls.activeFilterSummary()}
-                            project={target} />
+                            project={target} projectId={props.project.id} token={token}
+                            onExpired={sessionExpired} subscribe={subscribe} />
                         </div>
                       )}
                     </Show>
@@ -194,6 +207,10 @@ function Tile(props: {
   entryFor: (id: string) => ItemEntry | undefined;
   filter: string;
   project: { org: string; slug: string };
+  projectId: string;
+  token: () => string | undefined;
+  onExpired: () => void;
+  subscribe: ReturnType<typeof createDashboardLogSocket>;
 }): JSX.Element {
   const itemToRender = createMemo(() => {
     const item = props.item;
@@ -212,6 +229,13 @@ function Tile(props: {
     const entry = props.entryFor(props.item.id);
     return entry?.status === "ready" ? fetchedLabel(entry.data) : undefined;
   });
+  const logs = createMemo(() => {
+    const item = props.item;
+    const entry = props.entryFor(item.id);
+    return item.primitive === "log_stream" && entry?.status === "ready" && entry.data.kind === "logs"
+      ? { item, initial: entry.data }
+      : null;
+  }, { equals: (left, right) => left?.item === right?.item && left?.initial === right?.initial });
   return (
     <div class={grid.itemBody}>
       <Show when={supportsLiveData(props.item)} fallback={
@@ -220,8 +244,14 @@ function Tile(props: {
         <Show when={props.item.primitive === "table" || props.item.primitive === "note"}>
           <h4 class={styles.tileTitle}>{props.item.title}</h4>
         </Show>
-        <ItemRenderer item={itemToRender()} data={data()} catalog={EMPTY_CATALOG}
-          activeFilterSummary={props.filter} project={props.project} />
+        <Show when={logs()} keyed fallback={
+          <ItemRenderer item={itemToRender()} data={data()} catalog={EMPTY_CATALOG}
+            activeFilterSummary={props.filter} project={props.project} />
+        }>
+          {(value) => <DashboardLogTile item={value.item} initial={value.initial} project={props.projectId}
+            filter={props.filter || "the selected window"} token={props.token} onExpired={props.onExpired}
+            subscribe={props.subscribe} />}
+        </Show>
         <Show when={ready()}>{(stamp) => <p class={styles.updated}>Queried {stamp()}</p>}</Show>
       </Show>
     </div>

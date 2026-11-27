@@ -119,7 +119,7 @@ fn has_any_key(value :: Json, keys :: List<String>) -> Bool do
     end end)
 end
 
-fn decode_window(body :: Json, history :: Bool) -> QueryWindow!String do
+fn decode_window(body :: Json, history :: Bool, now_ns :: Int) -> QueryWindow!String do
   case Json.object_get(body, "time") do
     Err(_) ->
       Ok(QueryWindow {
@@ -130,25 +130,27 @@ fn decode_window(body :: Json, history :: Bool) -> QueryWindow!String do
       if !history || has_any_key(body, ["from_ns", "until_ns", "page_after"]) do
         return Err("Use resolved nanosecond bounds for a subscription or page cursor.")
       end
-      let source = Json.object_get(body, "source")?
-      if Json.as_string(Json.object_get(source, "scope")?)? != "project"
-        || has_any_key(source, ["event", "events"]) do
-        return Err("Use project scope for a logs query.")
+      case Json.object_get(body, "source") do
+        Err(_) -> ()
+        Ok(source) ->
+          if Json.as_string(Json.object_get(source, "scope")?)? != "project"
+            || has_any_key(source, ["event", "events"]) do
+            return Err("Use project scope for a logs query.")
+          end
       end
       if has_any_key(time, ["interval", "compare"]) do
         return Err("Logs time ranges do not accept grouping or comparison.")
       end
-      let now_ns = DateTime.to_unix_ms(DateTime.utc_now()) * 1_000_000
       let decoded = decode_query_time(time, now_ns)?
       Ok(decoded.window)
   end
 end
 
-fn decode_query(body :: Json, history :: Bool) -> LogsQuery!String do
+fn decode_query(body :: Json, history :: Bool, now_ns :: Int) -> LogsQuery!String do
   if Json.as_string(Json.object_get(body, "kind")?)? != "logs" do
     return Err("Use kind logs.")
   end
-  let window = decode_window(body, history)?
+  let window = decode_window(body, history, now_ns)?
   let from_ns = window.from_ns
   let until_ns = window.until_ns
   let max_span = 2_592_000_000_000_000
@@ -176,13 +178,20 @@ fn decode_query(body :: Json, history :: Bool) -> LogsQuery!String do
 end
 
 pub fn decode_logs_query(raw :: String) -> LogsQuery!String do
-  decode_query(Json.parse(raw)?, true)
+  decode_query(Json.parse(raw)?, true, DateTime.to_unix_ms(DateTime.utc_now()) * 1_000_000)
+end
+
+## The saved ItemSpec has passed the closed query schema before compilation.
+pub fn decode_saved_logs_query(raw :: String, now_ns :: Int) -> LogsQuery!String do
+  let body = Json.parse(raw)?
+  let _ = Json.object_get(body, "time")?
+  decode_query(body, true, now_ns)
 end
 
 pub fn decode_logs_subscription(raw :: String) -> LogsQuery!String do
   let body = Json.parse(raw)?
   case (Json.object_get(body, "project_id"), Json.object_get(body, "scope")) do
-    (Err(_), Err(_)) -> decode_query(body, false)
+    (Err(_), Err(_)) -> decode_query(body, false, 0)
     _ -> Err("The live scope is the project in the socket path.")
   end
 end

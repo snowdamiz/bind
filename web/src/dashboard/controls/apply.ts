@@ -569,14 +569,14 @@ export function applyControlsToQuery<Q extends QueryIr>(
       break;
     }
     case "logs": {
-      const time = buildTimeRangeSpec(state.time.selection);
+      const timed = hasTimeControl ? { ...base, time: buildTimeRangeSpec(state.time.selection) } : base;
       const logScopeFilters: LogIrFilter[] = scopeFilters.map((filter) =>
         filter.op === "exists"
           ? { field: filter.field, op: "exists", value: true }
           : filter,
       );
       const filters = mergeFilters<LogIrFilter>(base.filters, logScopeFilters, MAX_LOG_FILTERS);
-      updated = filters !== undefined ? { ...base, time, filters } : { ...base, time };
+      updated = filters !== undefined ? { ...timed, filters } : timed;
       break;
     }
     case "entities": {

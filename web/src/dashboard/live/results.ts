@@ -8,12 +8,14 @@ import type { EffectiveItemRequest, QueryExecutionEntry } from "../controls/inde
 import type { DistributionData, DistributionState } from "../primitives/distribution/index.tsx";
 import type { TableColumn } from "../primitives/table/table.tsx";
 import type { TimeSeriesPoint, TimeSeriesSeries } from "../primitives/timeseries/index.ts";
+import { readLogHistory, type LogHistoryResult } from "./logs.ts";
 
 export type ItemResult =
   | ScalarResult
   | GroupedResult
   | DistributionResult
   | EventRowsResult
+  | LogHistoryResult
   | { kind: "sparkline"; value: ScalarResult; buckets: GroupedResult };
 
 export type ItemEntry = QueryExecutionEntry<ItemResult>;
@@ -24,8 +26,12 @@ export async function executeItem(options: {
   csrfToken: string;
   signal: AbortSignal;
   sparkline?: boolean | undefined;
+  followLogs?: boolean | undefined;
 }): Promise<ItemResult> {
   const { query, primitive } = options.request;
+  if (query.kind === "logs") {
+    return readLogHistory(options.project, query, options.followLogs === true, options.csrfToken, options.signal);
+  }
   if (!isLiveQuery(query)) throw new Error("This query is not available on live dashboards yet.");
   if (query.kind !== "series" || primitive !== "metric_tile") {
     return fetchDashboardQuery({ ...options, query });
@@ -235,6 +241,7 @@ export function resolveLiveItem(
     switch (item.primitive) {
       case "bar": return { bar: state };
       case "distribution": return { distribution: state };
+      case "log_stream": return { log_stream: state };
       case "heatmap": return { heatmap: state };
       case "metric_tile": return { metric_tile: state };
       case "timeseries": return { timeseries: state };

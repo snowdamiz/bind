@@ -26,9 +26,14 @@ type ReadPermission do
   Closed
 end
 
-struct LiveSubscription do
+struct LiveStream do
+  item :: Option<String>
   query :: LogsQuery
   after_seq :: Option<U64>
+end
+
+struct LiveSubscription do
+  streams :: List<LiveStream>
   deadline :: Int
 end
 
@@ -189,15 +194,23 @@ fn pack_rows(rows :: List<LogRow>,
   end
 end
 
-fn emit_rows(watch, socket :: Int, room :: String, rows :: List<LogRow>, after_seq :: Option<U64>) -> Option<U64>!String do
+fn emit_rows(watch,
+  socket :: Int,
+  room :: String,
+  rows :: List<LogRow>,
+  stream :: LiveStream) -> Option<U64>!String do
   if List.length(rows) == 0 do
-    return Ok(after_seq)
+    return Ok(stream.after_seq)
   end
-  let (encoded, last) = pack_rows(rows, [], 262_100, None)
+  let item = case stream.item do
+    Some(item) -> "\"item\":#{Json.encode_string(item)},"
+    None -> ""
+  end
+  let (encoded, last) = pack_rows(rows, [], 262_100 - Bytes.length(Bytes.from_utf8(item)), None)
   if last == None do
     return Err("A log row exceeds the live frame limit. Read history.")
   end
-  let msg = "{\"type\":\"logs\",\"rows\":[#{String.join(encoded, ",")}]}"
+  let msg = "{\"type\":\"logs\",#{item}\"rows\":[#{String.join(encoded, ",")}]}"
   if !LiveSessions.publish(watch, socket, room, msg) do
     return Err("Live delivery stopped.")
   end
@@ -220,15 +233,18 @@ fn poll_once(watch,
   reader :: ClickHouseLogReader,
   token :: String,
   project :: Int,
-  query :: LogsQuery,
-  after_seq :: Option<U64>) -> Option<U64>!String do
+  stream :: LiveStream) -> Option<U64>!String do
   let scope = log_access(pool, token, project)?
   let deletion = case read_project_deletions(pool, scope.org_id, scope.id) do
     Ok(value) -> value
     Err(_) -> return Err("Live logs are temporarily unavailable.")
   end
   # This connection advances through rows it sent. Loader claims precede settlement.
-  let rows = case read_scoped_logs_after(reader, project, deletion.journal, query, after_seq) do
+  let rows = case read_scoped_logs_after(reader,
+    project,
+    deletion.journal,
+    stream.query,
+    stream.after_seq) do
     Ok(value) -> value
     Err(LogQueryError.InvalidLogQuery(error)) -> return Err(error)
     Err(LogQueryError.LogReadUnavailable(_)) -> return Err("Live logs are temporarily unavailable.")
@@ -243,18 +259,49 @@ fn poll_once(watch,
       _ -> return Err("Live results changed. Refresh history and reconnect.")
     end
   end
-  emit_rows(watch, socket, room, rows, after_seq)
+  emit_rows(watch, socket, room, rows, stream)
 end
 
-fn prepare(raw :: String) -> LiveSubscription!String do
+fn prepare_stream(raw :: String, item :: Option<String>, now_ns :: Int) -> LiveStream!String do
   let query = case decode_logs_subscription(raw) do
     Ok(value) -> value
     Err(_) -> return Err("Send a valid logs query for this project.")
   end
-  let bounded = live_bounds(query, DateTime.to_unix_ms(DateTime.utc_now()) * 1_000_000)?
-  Ok(LiveSubscription {
-    query: bounded, after_seq: None, deadline: Monotonic.now_nanos() + 1_800_000_000_000
-  })
+  let bounded = live_bounds(query, now_ns)?
+  Ok(LiveStream { item: item, query: bounded, after_seq: None })
+end
+
+fn prepare(raw :: String) -> LiveSubscription!String do
+  let now_ns = DateTime.to_unix_ms(DateTime.utc_now()) * 1_000_000
+  let body = Json.parse(raw)?
+  let kind = case Json.object_get(body, "type") do
+    Ok(value) -> Json.as_string(value)?
+    Err(_) -> ""
+  end
+  let streams = if kind == "dashboard_logs" do
+    let entries = Json.object_get(body, "streams")?
+    let count = Json.array_length(entries)?
+    if count < 1 || count > 6 do
+      return Err("Send one to six dashboard log streams.")
+    end
+    let values = for index in 0..count do
+      let entry = Json.array_get(entries, index)?
+      let item = Json.as_string(Json.object_get(entry, "id")?)?
+      if !Regex.is_match(~r/\Aitm_[A-Za-z0-9]{4,64}\z/, item) do
+        return Err("Use valid dashboard item IDs for live streams.")
+      end
+      let query = Json.object_get(entry, "query")?
+      prepare_stream(Json.encode(query), Some(item), now_ns)?
+    end
+    if Set.size(Set.from_list(List.map(values,
+      fn stream -> Option.unwrap_or(stream.item, "") end))) != count do
+      return Err("Dashboard log stream IDs must be distinct.")
+    end
+    values
+  else
+    [prepare_stream(raw, None, now_ns)?]
+  end
+  Ok(LiveSubscription { streams: streams, deadline: Monotonic.now_nanos() + 1_800_000_000_000 })
 end
 
 actor watch_logs(watch,
@@ -274,24 +321,37 @@ actor watch_logs(watch,
             Err(reason) -> LiveSessions.finish(watch, socket, room, reason)
           end
         LiveCommand.Stop -> LiveSessions.finish(watch, socket, room, "Live delivery stopped.")
-        after 5000 -> LiveSessions.finish(watch, socket, room, "Send a logs query after opening the socket.")
+        after 5000 -> LiveSessions.finish(watch,
+          socket,
+          room,
+          "Send a logs query after opening the socket.")
       end
     Some(current) ->
+      let stream = List.head(current.streams)
       let next = if Process.shutdown_requested() || Monotonic.now_nanos() >= current.deadline do
         Err("Live session ended. Reconnect to continue.")
       else
         case LiveSessions.begin_read(watch, socket, room) do
           Closed -> Err("Live delivery stopped.")
-          Wait -> Result.map(log_access(pool, token, project), fn _ -> current.after_seq end)
-          Read -> poll_once(watch, socket, room, pool, reader, token, project, current.query, current.after_seq)
+          Wait -> Result.map(log_access(pool, token, project), fn _ -> current.streams end)
+          Read ->
+            Result.map(poll_once(watch, socket, room, pool, reader, token, project, stream),
+              fn after_seq -> List.drop(current.streams, 1)
+                ++ [%{stream | after_seq: after_seq}] end)
         end
       end
       case next do
-        Ok(after_seq) ->
+        Ok(streams) ->
           receive do
             _ -> LiveSessions.finish(watch, socket, room, "Live delivery stopped.")
-            after 5000 -> watch_logs(watch, socket, room, pool, reader, token, project,
-              Some(%{current | after_seq: after_seq}))
+            after 5000 -> watch_logs(watch,
+              socket,
+              room,
+              pool,
+              reader,
+              token,
+              project,
+              Some(%{current | streams: streams}))
           end
         Err(reason) -> LiveSessions.finish(watch, socket, room, reason)
       end

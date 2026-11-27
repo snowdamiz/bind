@@ -205,6 +205,107 @@ test("pages saved event rows and sorts signed integers without losing precision"
   expect(requests).toEqual([query]);
 });
 
+function logItem(id: string, title: string, query: object, live: boolean) {
+  return {
+    id, title, primitive: "log_stream", ownership, layout: { w: 6, h: 4 },
+    config: { live, columns: ["ts", "event", "body"] }, query,
+  };
+}
+
+const logApi = "/v1/projects/42/logs/query";
+const logSocket = "**/v1/projects/42/logs/live";
+const logTick = BigInt(measuredAt) * 1_000_000n + 17n;
+function logRow(body: string, ns: bigint, sequence: string) {
+  return {
+    body, ts_ns: String(ns), rec_seq: sequence, env: "production", service: "checkout",
+    release: "v1", severity: 17, template_id: "0", event_id: "9007199254740997",
+  };
+}
+
+test("pages historical log tiles with the saved nanosecond window and cursor", async ({ page }) => {
+  const cursor = { ts_ns: String(logTick), rec_seq: "18446744073709551615" };
+  const time = { from_ns: String(logTick - 1n), until_ns: String(logTick + 1n) };
+  const query = { kind: "logs", time, limit: 1, text: "checkout" };
+  const item = logItem("itm_Historical", "Checkout history", query, false);
+  const requests: object[] = [];
+  await page.route(`**${logApi}`, (route) => {
+    expect(route.request().headers()["x-csrf-token"]).toBe("fixture-dashboard-csrf");
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    return body.page_after
+      ? route.fulfill({ json: { rows: [logRow("Earlier checkout", logTick, "18446744073709551614")], next_cursor: null } })
+      : route.fulfill({ json: { rows: [logRow("Latest checkout", logTick, cursor.rec_seq)], next_cursor: cursor } });
+  });
+  await openDashboard(page, [{
+    id: "pg_Logs", title: "Logs", sections: [{ id: "sec_Logs", title: "Log history", items: [item.id] }],
+  }], [item]);
+  const panel = page.getByRole("region", { name: "Checkout history" });
+  await expect(panel.getByText("Latest checkout")).toBeVisible();
+  await expect(panel.getByRole("cell", { name: "9007199254740997" })).toBeVisible();
+  await panel.getByRole("button", { name: "Load older lines" }).click();
+  await expect(panel.getByText("Earlier checkout")).toBeVisible();
+  await expect(panel.getByText("End of range")).toBeVisible();
+  const body = { kind: "logs", ...time, limit: 1, text: "checkout" };
+  expect(requests).toEqual([body, { ...body, page_after: cursor }]);
+});
+
+test("multiplexes live log tiles on one socket and closes it when leaving the page", async ({ page }) => {
+  const items = ["Orders", "Payments"].map((name) => logItem(`itm_${name}`, `${name} log`, {
+    kind: "logs", time: { range: "1h" }, filters: [{ field: "service", op: "eq", value: name.toLowerCase() }],
+  }, true));
+  const history = new Map<string, bigint>();
+  let releasePayments = () => {};
+  const paymentsHistory = new Promise<void>((resolve) => { releasePayments = resolve; });
+  await page.route(`**${logApi}`, async (route) => {
+    const body = route.request().postDataJSON();
+    const service = String(body.filters[0].value);
+    history.set(service, BigInt(body.until_ns));
+    if (service === "payments") await paymentsHistory;
+    await route.fulfill({ json: { rows: [logRow(`${service} history`, BigInt(body.until_ns) - 1n, "11")], next_cursor: null } });
+  });
+  let sockets = 0;
+  let closed = 0;
+  await page.routeWebSocket(logSocket, (socket) => {
+    sockets += 1;
+    socket.onClose(() => { closed += 1; });
+    socket.onMessage((payload) => {
+      const subscription = JSON.parse(String(payload));
+      expect(subscription.type).toBe("dashboard_logs");
+      expect(subscription.streams).toHaveLength(2);
+      for (const stream of subscription.streams) {
+        const service = String(stream.query.filters[0].value);
+        const from = history.get(service);
+        expect(from).toBeDefined();
+        expect(stream.query.from_ns).toBe(String(from));
+        const frame = JSON.stringify({
+          type: "logs", item: stream.id, rows: [logRow(`${service} arrived`, BigInt(stream.query.from_ns) + 1n, "12")],
+        });
+        socket.send(frame);
+        socket.send(frame);
+      }
+    });
+  });
+  await openDashboard(page, [
+    { id: "pg_LiveLogs", title: "Live logs", sections: [{ id: "sec_Live", title: "Follow", items: items.map((item) => item.id) }] },
+    { id: "pg_Another", title: "Another page", sections: [] },
+  ], items);
+  const orders = page.getByRole("region", { name: "Orders log" });
+  const payments = page.getByRole("region", { name: "Payments log" });
+  try {
+    await expect(orders.getByText("orders history")).toBeVisible();
+    expect(sockets).toBe(0);
+  } finally {
+    releasePayments();
+  }
+  await expect(orders.getByText("orders arrived")).toHaveCount(1);
+  await expect(orders.getByText("payments arrived")).toHaveCount(0);
+  await expect(payments.getByText("payments arrived")).toHaveCount(1);
+  await expect(payments.getByText("orders arrived")).toHaveCount(0);
+  expect(sockets).toBe(1);
+  await page.getByRole("link", { name: "Another page" }).click();
+  await expect.poll(() => closed).toBe(1);
+});
+
 test("limits live requests and waits for offscreen items", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 720 });
   const items = Array.from({ length: 9 }, (_, index) => metric(`itm_Tile${index}`, `Tile ${index}`, {

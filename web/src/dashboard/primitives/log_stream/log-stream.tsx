@@ -5,7 +5,7 @@ import { formatInstant } from "../../../logs/time";
 import { Button } from "../../../ui/button";
 import styles from "./log-stream.module.css";
 
-export type LogColumn = "timestamp" | "severity" | "service" | "env" | "release" | "body";
+export type LogColumn = "timestamp" | "severity" | "service" | "env" | "release" | "event" | "body";
 export type LogStreamConfig = {
   columns?: readonly LogColumn[];
   live?: boolean;
@@ -26,12 +26,13 @@ type Props = {
   config: LogStreamConfig;
   state: LogStreamState;
   onLoadOlder?: (cursor: LogCursor) => void;
+  loadingOlder?: boolean;
 };
 
 const defaults: readonly LogColumn[] = ["timestamp", "severity", "service", "body"];
 const labels: Record<LogColumn, string> = {
   timestamp: "Time (UTC)", severity: "Level", service: "Service",
-  env: "Environment", release: "Release", body: "Message",
+  env: "Environment", release: "Release", event: "Event", body: "Message",
 };
 
 function Cell(props: { column: LogColumn; line: LogLine }) {
@@ -44,6 +45,7 @@ function Cell(props: { column: LogColumn; line: LogLine }) {
     case "service": return props.line.service;
     case "env": return props.line.env;
     case "release": return props.line.release;
+    case "event": return props.line.eventId === "0" ? "—" : props.line.eventId;
     case "body": return props.line.body;
   }
 }
@@ -91,7 +93,9 @@ export function LogStream(props: Props) {
         <footer class={styles.footer}>
           <span>{rows().length} {rows().length === 1 ? "line" : "lines"} shown · Newest first</span>
           <Show when={cursor() && props.onLoadOlder} fallback={<span>{cursor() ? "More lines available" : "End of range"}</span>}>
-            <Button size="sm" onClick={() => { const next = cursor(); if (next) props.onLoadOlder?.(next); }}>Load older lines</Button>
+            <Button size="sm" disabled={props.loadingOlder} onClick={() => { const next = cursor(); if (next) props.onLoadOlder?.(next); }}>
+              {props.loadingOlder ? "Loading older lines…" : "Load older lines"}
+            </Button>
           </Show>
         </footer>
       </Show>

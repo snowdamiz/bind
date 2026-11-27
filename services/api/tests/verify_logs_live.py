@@ -240,6 +240,30 @@ def verify_rows(http_port, ws_port, cookie, csrf, second_cookie, ch, base):
     print("PASS HTTP/WS DTO parity, bounded catch-up, new and late writes, independent tenant delivery and reconnect overlap")
 
 
+def verify_dashboard_streams(ws_port, cookie, ch, base):
+    insert(ch, PROJECT, base + 30, SEQ + 10, "Orders pane", service="orders")
+    insert(ch, PROJECT, base + 30, SEQ + 11, "Payments pane", service="payments")
+    query = {"kind": "logs", "from_ns": str(base + 30), "until_ns": str(2**63 - 1)}
+    streams = [
+        {"id": "itm_Orders", "query": query | {"filters": [{"field": "service", "op": "eq", "value": "orders"}]}},
+        {"id": "itm_Payments", "query": query | {"filters": [{"field": "service", "op": "eq", "value": "payments"}]}},
+    ]
+    envelope = {"type": "dashboard_logs", "streams": streams}
+    with socket_at(ws_port, cookie) as ws:
+        subscribe(ws, envelope)
+        for item, body in (("itm_Orders", "Orders pane"), ("itm_Payments", "Payments pane")):
+            message = json.loads(ws.recv(timeout=13))
+            assert message["type"] == "logs" and message["item"] == item, message
+            assert [row["body"] for row in message["rows"]] == [body], message
+        insert(ch, PROJECT, base + 31, SEQ + 12, "Orders continued", service="orders")
+        message = json.loads(ws.recv(timeout=13))
+        assert message["item"] == "itm_Orders" and [row["body"] for row in message["rows"]] == ["Orders continued"]
+    with socket_at(ws_port, cookie) as ws:
+        subscribe(ws, envelope | {"streams": [streams[0], streams[0]]})
+        assert_closed(ws, reason="IDs must be distinct")
+    print("PASS one dashboard socket, isolated stream filters, independent read positions and duplicate ID rejection")
+
+
 def verify_deletion(http_port, ws_port, cookie, csrf, sql, ch, base, barrier):
     same_tick = {"kind": "logs", "from_ns": str(base + 2), "until_ns": str(base + 3)}
 
@@ -328,6 +352,7 @@ def main():
         status(call(http_port, "GET", SESSION, cookie=second_cookie), 200)
         verify_rejections(ws_port, cookie, ch, base)
         verify_rows(http_port, ws_port, cookie, csrf, second_cookie, ch, base)
+        verify_dashboard_streams(ws_port, cookie, ch, base)
         verify_deletion(http_port, ws_port, cookie, csrf, sql, ch, base, barrier)
         verify_revocation(ws_port, cookie, second_cookie, sql, ch, base, barrier)
 

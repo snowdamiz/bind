@@ -4,6 +4,8 @@ The API has an opt-in WebSocket listener for `/v1/projects/{project_id}/logs/liv
 
 Mesh sends HTTP 101 before admission. The listener either admits the session or closes the socket before sending any rows. The project in the URL fixes the read scope. The listener checks the session and project before each read and again before sending a nonempty result. A policy failure closes the socket with a reason. Data queued before the server observes a revocation can still reach the client.
 
+A dashboard page can send `{"type":"dashboard_logs","streams":[{"id":"itm_Example","query":{...}}]}` as its first message. Each `query` uses the existing wire format, and the one to six distinct item IDs identify streams on that socket. The listener cycles through streams under the same per-socket read limit. Each stream advances its own read position. Dashboard frames add an `item` key to identify the receiving tile.
+
 Each socket has its own polling actor and bounded reactor queue. When a client disconnects, the actor stops scheduling reads and discards any returned page. An in-flight ClickHouse HTTP request has a three-second transport timeout.
 
 ## Limits

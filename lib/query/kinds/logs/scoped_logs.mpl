@@ -292,7 +292,7 @@ fn decode_row(row :: Json) -> LogRow!String do
   })
 end
 
-fn decode_page(body :: String, limit :: Int) -> LogsPage!String do
+pub fn decode_scoped_logs_page(body :: String, limit :: Int) -> LogsPage!String do
   let result = Json.parse(body)?
   let data = Json.object_get(result, "data")?
   let count = Json.as_int(Json.object_get(result, "rows")?)?
@@ -320,7 +320,7 @@ fn fetch_logs(request :: Int, limit :: Int) -> LogsPage!String do
   case Http.send(request) do
     Ok(response) ->
       if response.status == 200 do
-        case decode_page(response.body, limit) do
+        case decode_scoped_logs_page(response.body, limit) do
           Ok(page)
           Err(_) -> Err("invalid ClickHouse log response")
         end
