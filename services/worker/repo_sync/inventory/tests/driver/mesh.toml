@@ -1,0 +1,7 @@
+[package]
+name = "bind-repo-sync-inventory-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-repo-sync = { path = "../../.." }
+bind-repo-sync-inventory = { path = "../.." }
