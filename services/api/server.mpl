@@ -1,3 +1,4 @@
+from Alerts.Route import register_alert_routes
 from AuthEmail import register_email_auth
 from AuthGithub import register_github_auth
 from AuthSession import register_session_auth
@@ -219,6 +220,7 @@ fn serve_api(config :: MagicLinkConfig,
     |> register_dashboard_read_routes(config.pool, config.app_origin)
     |> register_dashboard_write_routes(config.pool, config.app_origin, dashboard_query)
     |> register_dashboard_query_route(config.pool, config.app_origin, dashboard_query)
+    |> register_alert_routes(config.pool, config.app_origin, dashboard_query)
     |> register_registry_routes(config.pool, config.app_origin, logs)
   register_install(router, config, port)?
     |> HTTP.route("/v1/*", fn(request :: Request) -> preflight(request, config.app_origin) end)
