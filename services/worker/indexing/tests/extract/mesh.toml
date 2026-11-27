@@ -1,0 +1,8 @@
+[package]
+name = "bind-index-extract-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-indexing = { path = "../.." }
+bind-repo-sync = { path = "../../../repo_sync" }
+bind-repo-sync-inventory = { path = "../../../repo_sync/inventory" }

@@ -1,10 +1,14 @@
 from Launcher import launch_parser
+from GitBlob import matches_git_blob
 from RepoSyncAttempt import (
   lock_repo_sync_authority_in,
   lock_repo_sync_lease_in,
+  set_repo_sync_scope_in,
   validate_repo_sync_job_target
 )
-from RepoSyncAuthority import RepoSyncTarget
+from RepoSyncAuthority import RepoSyncBasis, RepoSyncTarget
+from RepoSyncInventory import RepoSyncInventoryScope, read_repo_sync_inventory_chunk_in
+from RepoSyncRun import RepoSyncRunKey
 
 pub struct CommitKey do
   project_id :: Int
@@ -49,9 +53,43 @@ pub struct RepoSyncIndexRequest do
   work :: IndexWork
 end
 
-struct RepoSyncIndexAuthority do
-  target :: RepoSyncTarget
-  context :: String
+pub struct RepoSyncExtractChunk do
+  revision :: Int
+  inventory_digest :: String
+  chunk_no :: Int
+end
+
+pub struct RepoSyncExtractReceipt do
+  revision :: Int
+  inventory_digest :: String
+  chunk_no :: Int
+  job_id :: String
+  effect_key :: String
+  byte_size :: Int
+  facts_count :: Int
+  poison_count :: Int
+  excluded_count :: Int
+  outcome_digest :: String
+end deriving(Row, Json)
+
+struct ExtractScopeRow do
+  revision :: Int
+  project_id :: Int
+  org_id :: String
+  installation_id :: Int
+  repository_id :: Int
+  git_ref :: String
+  deletion_epoch :: Int
+  generation :: String
+  head_sha :: String
+  extractor_version :: Int
+  inventory_digest :: String
+  chunk_no :: Int
+end deriving(Row)
+
+type RepoSyncIndexAuthority do
+  TargetClaim(RepoSyncTarget, String)
+  ChunkClaim(RepoSyncRunKey, String)
 end
 
 struct IndexAttempt do
@@ -92,6 +130,19 @@ pub fn runner_config(namespace :: String, concurrency :: Int) -> Json!String do
     workers: workers,
     execution: "fresh_process"
   })
+end
+
+## Enqueue in bind-github after the revision's inventory seal has committed.
+pub fn repo_sync_extract_job(chunk :: RepoSyncExtractChunk) -> Json do
+  json {
+    worker: "repo.sync", queue: "github", version: 1,
+    request_key: "repo.sync.extract.v1/#{chunk.revision}/#{chunk.chunk_no}",
+    timeout_ms: 60000,
+    max_attempts: 5,
+    args: json {
+      phase: "extract", revision: chunk.revision, inventory_digest: chunk.inventory_digest, chunk_no: chunk.chunk_no
+    }
+  }
 end
 
 pub fn enqueue_index(pool :: PoolHandle,
@@ -208,7 +259,7 @@ fn decode_repo_sync_attempt(context :: String,
     run_id: run_id,
     attempt: attempt,
     extraction_deadline: extraction_deadline,
-    repo_sync: Some(RepoSyncIndexAuthority { target: target, context: context })
+    repo_sync: Some(TargetClaim(target, context))
   })
 end
 
@@ -305,14 +356,18 @@ fn lock_index_authority(tx :: borrow PgConn,
   authority :: Option<RepoSyncIndexAuthority>) -> ()!String do
   case authority do
     None -> Ok(())
-    Some(sync) -> lock_repo_sync_authority_in(tx, sync.context, sync.target)
+    Some(TargetClaim(target, context)) -> lock_repo_sync_authority_in(tx, context, target)
+    Some(ChunkClaim(key, context)) ->
+      set_repo_sync_scope_in(tx, key.org_id, key.project_id)?
+      let _ = Pg.query(tx, "SELECT 1 FROM public.repo_sync_lock_extract_chunk($1::jsonb)", [context])?
+      Ok(())
   end
 end
 
 fn recheck_index_lease(tx :: borrow PgConn,
   authority :: Option<RepoSyncIndexAuthority>) -> ()!String do
   case authority do
-    Some(sync) -> lock_repo_sync_lease_in(tx, sync.context)
+    Some(TargetClaim(_, context)) | Some(ChunkClaim(_, context)) -> lock_repo_sync_lease_in(tx, context)
     None -> Ok(())
   end
 end
@@ -426,25 +481,32 @@ fn parse_file(conn :: borrow PgConn,
   end
 end
 
-fn cached_or_parse(conn :: borrow PgConn,
-  job :: IndexAttempt,
-  blob :: BlobKey,
-  executable :: String,
-  file :: CheckoutFile,
-  read_checkout :: Fun(CommitKey, CheckoutFile) -> Bytes!String) -> Option<Json>!String do
+type BlobWork do
+  CachedFacts(Json)
+  CachedTerminal
+  RecordPoison
+  UnfinishedParse
+  ParseSource
+end
+
+fn blob_work(conn :: borrow PgConn, job :: IndexAttempt, blob :: BlobKey) -> BlobWork!String do
   let rows = Pg.query(conn,
     "SELECT status, facts::text AS payload FROM public.index_blob_facts WHERE " <> blob_where(),
     blob_params(job.commit, blob))?
   case rows do
     [row] ->
       if Map.get(row, "status") == "facts" do
-        Ok(Some(decode_facts(Map.get(row, "payload"), job.commit, blob)?))
+        Ok(CachedFacts(decode_facts(Map.get(row, "payload"), job.commit, blob)?))
       else
-        Ok(None)
+        Ok(CachedTerminal)
       end
     _ ->
+      let params = blob_params(job.commit, blob) ++ [job.commit.commit_sha, job.run_id, "#{job.attempt}"]
       let counts = Pg.query(conn,
-        "SELECT count(*) FILTER (WHERE started.commit_sha = $6::public.repo_git_sha)::text AS own, count(*)::text AS total
+        "SELECT count(*) FILTER (WHERE started.commit_sha = $6::public.repo_git_sha)::text AS same_commit,
+        count(*) FILTER (WHERE started.run_id = $7 AND started.attempt = $8::integer)::text AS same_claim,
+        count(*) FILTER (WHERE started.run_id <> $7 OR started.attempt <> $8::integer)::text AS previous,
+        count(*)::text AS total
         FROM (SELECT commit_sha, run_id, attempt, event FROM public.index_blob_parse_events WHERE "
           <> blob_where()
           <> ") AS started
@@ -453,21 +515,55 @@ fn cached_or_parse(conn :: borrow PgConn,
           <> ") AS released
           ON (released.run_id, released.attempt, released.event) = (started.run_id, started.attempt, 'released')
         WHERE started.event = 'started' AND released.run_id IS NULL",
-        blob_params(job.commit, blob) ++ [job.commit.commit_sha])?
+        params)?
       let counts = List.head(counts)
-      case String.to_int(Map.get(counts, "total")) do
+      let (own, failures) = case job.repo_sync do
+        Some(ChunkClaim(_, _)) -> (Map.get(counts, "same_claim"), Map.get(counts, "previous"))
+        _ -> (Map.get(counts, "same_commit"), Map.get(counts, "total"))
+      end
+      case String.to_int(failures) do
         Some(total) ->
           if total >= 2 do
-            let _ = record_facts(conn, job, blob, "poison", "null")?
-            return Ok(None)
+            return Ok(RecordPoison)
           end
-          if Map.get(counts, "own") != "0" do
-            return Ok(None)
+          if own != "0" do
+            return Ok(UnfinishedParse)
           end
-          parse_file(conn, job, blob, executable, file, read_checkout)
+          Ok(ParseSource)
         None -> Err("invalid parse ledger count")
       end
   end
+end
+
+fn cached_or_parse(conn :: borrow PgConn,
+  job :: IndexAttempt,
+  blob :: BlobKey,
+  executable :: String,
+  file :: CheckoutFile,
+  read_checkout :: Fun(CommitKey, CheckoutFile) -> Bytes!String) -> Option<Json>!String do
+  case blob_work(conn, job, blob)? do
+    CachedFacts(facts) -> Ok(Some(facts))
+    CachedTerminal -> Ok(None)
+    RecordPoison ->
+      let _ = record_facts(conn, job, blob, "poison", "null")?
+      Ok(None)
+    UnfinishedParse ->
+      case job.repo_sync do
+        Some(ChunkClaim(_, _)) -> Err("repo.sync extract claim has an unfinished parse marker")
+        _ -> Ok(None)
+      end
+    ParseSource -> parse_file(conn, job, blob, executable, file, read_checkout)
+  end
+end
+
+fn read_sealed_source(conn :: borrow PgConn, job :: IndexAttempt, file :: CheckoutFile,
+  read_checkout :: Fun(CommitKey, CheckoutFile) -> Bytes!String) -> Bytes!String do
+  Pg.transaction(conn, fn(tx :: borrow PgConn) do lock_index_authority(tx, job.repo_sync) end)?
+  let source = read_checkout(job.commit, file)?
+  if Bytes.length(source) != file.size || !matches_git_blob(source, file.blob_sha) do
+    return Err("checkout bytes do not match the sealed Git blob and size")
+  end
+  Ok(source)
 end
 
 fn extract_file(conn :: borrow PgConn,
@@ -477,6 +573,21 @@ fn extract_file(conn :: borrow PgConn,
   executable :: String,
   read_checkout :: Fun(CommitKey, CheckoutFile) -> Bytes!String) -> Option<Json>!String do
   let blob = BlobKey { sha: file.blob_sha, language: tag }
+  let source_reader = case job.repo_sync do
+    Some(ChunkClaim(_, _)) ->
+      case blob_work(conn, job, blob)? do
+        CachedFacts(facts) -> return Ok(Some(facts))
+        CachedTerminal -> return Ok(None)
+        ParseSource ->
+          let source = read_sealed_source(conn, job, file, read_checkout)?
+          fn(_key :: CommitKey, _file :: CheckoutFile) do Ok(source) end
+        _ ->
+          fn(_key :: CommitKey, _file :: CheckoutFile) do
+            Err("repo.sync blob state changed before the parser acquired its lock")
+          end
+      end
+    _ -> read_checkout
+  end
   let lock = String.join(blob_params(job.commit, blob), "/")
   let rows = Pg.query(conn,
     "SELECT pg_try_advisory_lock(hashtextextended($1, 958432))::text AS locked",
@@ -484,7 +595,7 @@ fn extract_file(conn :: borrow PgConn,
   if Map.get(List.head(rows), "locked") != "true" do
     return Err("blob is being indexed by another attempt")
   end
-  let result = cached_or_parse(conn, job, blob, executable, file, read_checkout)
+  let result = cached_or_parse(conn, job, blob, executable, file, source_reader)
   let _ = Pg.query(conn, "SELECT pg_advisory_unlock(hashtextextended($1, 958432))", [lock])?
   result
 end
@@ -631,6 +742,112 @@ fn run_index(conn :: borrow PgConn,
           end?
           recheck_index_lease(tx, job.repo_sync)
         end)
+  end
+end
+
+fn prepare_repo_sync_extract(tx :: borrow PgConn,
+  context :: String) -> (RepoSyncInventoryScope, RepoSyncExtractChunk, List<CheckoutFile>)!String do
+  set_repo_sync_scope_in(tx, "", 0)?
+  let rows = Pg.query_as(tx, "SELECT * FROM public.repo_sync_lock_extract_chunk($1::jsonb)",
+    [context], ExtractScopeRow.from_row)?
+  let row = case rows do
+    [item] -> item?
+    _ -> return Err("expected one repo.sync extract scope")
+  end
+  let key = RepoSyncRunKey { revision: row.revision, project_id: row.project_id, org_id: row.org_id }
+  let scope = RepoSyncInventoryScope {
+    key: key,
+    installation_id: row.installation_id,
+    repository_id: row.repository_id,
+    git_ref: row.git_ref,
+    basis: RepoSyncBasis { deletion_epoch: row.deletion_epoch, generation: row.generation },
+    head_sha: row.head_sha,
+    extractor_version: row.extractor_version
+  }
+  let chunk = RepoSyncExtractChunk {
+    revision: row.revision, inventory_digest: row.inventory_digest, chunk_no: row.chunk_no
+  }
+  let entries = read_repo_sync_inventory_chunk_in(tx, key, chunk.inventory_digest, chunk.chunk_no)?
+  if List.length(entries) == 0 || List.length(entries) > 200 do
+    return Err("invalid sealed source chunk file count")
+  end
+  let files = for entry in entries do
+    case (entry.blob_sha, entry.byte_size) do
+      (Some(sha), Some(size)) when entry.chunk_no == Some(chunk.chunk_no)
+        && entry.kind == Some("source") && entry.reason == None && entry.ordinal > 0
+        && size <= 524288 && language(entry.path) != "" ->
+        CheckoutFile { path: entry.path, blob_sha: sha, size: size }
+      _ -> return Err("invalid sealed source chunk entry")
+    end
+  end
+  validate_files(files, Set.new(), 0)?
+  lock_repo_sync_lease_in(tx, context)?
+  Ok((scope, chunk, files))
+end
+
+fn run_repo_sync_extract(conn :: borrow PgConn,
+  context :: String,
+  executables :: Map<Int, String>,
+  extraction_deadline :: Int,
+  read_checkout :: Fun(RepoSyncInventoryScope, CheckoutFile) -> Bytes!String) -> RepoSyncExtractReceipt!String do
+  Pg.begin(conn)?
+  let (scope, chunk, files) = prepare_repo_sync_extract(conn, context)?
+  Pg.commit(conn)?
+  let commit = CommitKey {
+    project_id: scope.key.project_id,
+    repo_id: scope.repository_id,
+    commit_sha: scope.head_sha,
+    extractor_version: scope.extractor_version
+  }
+  check_commit(commit)?
+  let body = Json.parse(context)?
+  let job = IndexAttempt {
+    commit: commit,
+    work: Extract("#{chunk.chunk_no}"),
+    run_id: Json.as_string(Json.object_get(body, "effect_key")?)?,
+    attempt: Json.as_int(Json.object_get(body, "attempt")?)?,
+    extraction_deadline: extraction_deadline,
+    repo_sync: Some(ChunkClaim(scope.key, context))
+  }
+  project_scope(conn, commit)?
+  let _ = extract_files(conn, job, files, Map.get(executables, commit.extractor_version),
+    fn(_key :: CommitKey, file :: CheckoutFile) do read_checkout(scope, file) end, [])?
+  Pg.begin(conn)?
+  set_repo_sync_scope_in(conn, scope.key.org_id, scope.key.project_id)?
+  let rows = Pg.query_as(conn, "SELECT * FROM public.repo_sync_finish_extract_chunk($1::jsonb)",
+    [context], RepoSyncExtractReceipt.from_row)?
+  let receipt = case rows do
+    [row] -> row?
+    _ -> return Err("expected one repo.sync extract receipt")
+  end
+  Pg.commit(conn)?
+  Ok(receipt)
+end
+
+## Run one sealed chunk with the original claim from the bind-github Jobs runner.
+## The reader may lazily open the admitted checkout on a cache miss. Its bytes
+## are verified before parsing. Cache hits and completed replays need no checkout.
+pub fn extract_repo_sync_chunk(context :: String,
+  database_url :: String,
+  executables :: Map<Int, String>,
+  read_checkout :: Fun(RepoSyncInventoryScope, CheckoutFile) -> Bytes!String) -> RepoSyncExtractReceipt!String do
+  let deadline = Monotonic.now_nanos() + 50000000000
+  let conn = Pg.connect(database_url)?
+  let result = run_repo_sync_extract(conn, context, executables, deadline, read_checkout)
+  Pg.close(conn)
+  result
+end
+
+## Read the committed receipt for the exact seal and chunk inside a short transaction.
+pub fn read_repo_sync_extract_receipt_in(tx :: borrow PgConn, key :: RepoSyncRunKey,
+  inventory_digest :: String, chunk_no :: Int) -> Option<RepoSyncExtractReceipt>!String do
+  set_repo_sync_scope_in(tx, key.org_id, key.project_id)?
+  let rows = Pg.query_as(tx, "SELECT * FROM public.repo_sync_read_extract_receipt($1::bigint, $2, $3::integer)",
+    ["#{key.revision}", inventory_digest, "#{chunk_no}"], RepoSyncExtractReceipt.from_row)?
+  case rows do
+    [] -> Ok(None)
+    [row] -> Ok(Some(row?))
+    _ -> Err("expected one repo.sync extract receipt")
   end
 end
 

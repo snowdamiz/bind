@@ -41,4 +41,5 @@ sha256 = "$sha"
 MANIFEST
 
 "$root/native/mesh-treesitter/build-native.sh" "$target"
+"$root/lib/github_app/incremental/blob/build-native.sh"
 "${MESHC:-meshc}" build parser --output "$out/parser"
