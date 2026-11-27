@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the opt-in native logs WebSocket against PostgreSQL and ClickHouse."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from http.client import HTTPConnection
@@ -16,8 +17,8 @@ from websockets.sync.client import connect
 
 from verify_auth import HIDDEN_ORG, SESSION, call, digest, status
 from verify_logs import (
-    FOREIGN, LITERAL, ORIGIN, PROJECT, RESTRICTED, U64_BEFORE_MAX, U64_MAX, USER_ID,
-    VISIBLE_ORG, login, logs_api,
+    EMPTY, FOREIGN, LITERAL, ORIGIN, PROJECT, RESTRICTED, U64_BEFORE_MAX, U64_MAX, USER_ID,
+    VISIBLE_ORG, append_deletion, login, logs_api,
 )
 
 OTHER_USER = "10000000-0000-0000-0000-000000000003"
@@ -239,6 +240,49 @@ def verify_rows(http_port, ws_port, cookie, csrf, second_cookie, ch, base):
     print("PASS HTTP/WS DTO parity, bounded catch-up, new and late writes, independent tenant delivery and reconnect overlap")
 
 
+def verify_deletion(http_port, ws_port, cookie, csrf, sql, ch, base, barrier):
+    same_tick = {"kind": "logs", "from_ns": str(base + 2), "until_ns": str(base + 3)}
+
+    def history(query, project=PROJECT):
+        return call(http_port, "POST", f"/v1/projects/{project}/logs/query", query, cookie=cookie, csrf=csrf)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        arrived, release = barrier.hold(PROJECT)
+        result = executor.submit(history, same_tick)
+        try:
+            assert arrived.wait(3), "historical read did not reach the response barrier"
+            assert append_deletion(sql, 1, "record_ids", [U64_MAX]) == "1"
+        finally:
+            release.set()
+        status(result.result(timeout=5), 503, "logs_unavailable")
+    _, page = status(history(same_tick), 200)
+    assert [row["rec_seq"] for row in page["rows"]] == [U64_BEFORE_MAX], page
+    assert ch.execute(f"SELECT count() FROM bind.logs WHERE project_id = {PROJECT} AND rec_seq = {U64_MAX}",
+                      user="logs_seed") == "1"
+
+    timestamp = base + 28
+    live_seq = SEQ + 9
+    live_query = same_tick | {"from_ns": str(timestamp), "until_ns": str(timestamp + 1)}
+    insert(ch, PROJECT, timestamp, live_seq, "held WebSocket record")
+    with socket_at(ws_port, cookie) as ws:
+        arrived, release = barrier.hold(PROJECT)
+        subscribe(ws, live_query)
+        try:
+            assert arrived.wait(9), "live read did not reach the response barrier"
+            assert append_deletion(sql, 2, "record_ids", [live_seq]) == "2"
+        finally:
+            release.set()
+        assert_closed(ws, reason="Refresh history and reconnect")
+    assert status(history(live_query), 200)[1] == {"rows": [], "next_cursor": None}
+    print("PASS held HTTP and WebSocket responses are discarded when the deletion epoch advances")
+
+    reads_before = reads(ch, EMPTY)
+    assert append_deletion(sql, 3, "actor", project=EMPTY, value_digest="a" * 64) == "1"
+    status(history(same_tick, EMPTY), 503, "logs_unavailable")
+    assert reads(ch, EMPTY) == reads_before
+    print("PASS pending deletion closes history before ClickHouse")
+
+
 def verify_revocation(ws_port, cookie, second_cookie, sql, ch, base, barrier):
     query = {"kind": "logs", "from_ns": str(base + 2), "until_ns": str(base + 3)}
     membership = f"WHERE org_id = '{VISIBLE_ORG}' AND user_id = '{USER_ID}'"
@@ -284,6 +328,7 @@ def main():
         status(call(http_port, "GET", SESSION, cookie=second_cookie), 200)
         verify_rejections(ws_port, cookie, ch, base)
         verify_rows(http_port, ws_port, cookie, csrf, second_cookie, ch, base)
+        verify_deletion(http_port, ws_port, cookie, csrf, sql, ch, base, barrier)
         verify_revocation(ws_port, cookie, second_cookie, sql, ch, base, barrier)
 
 

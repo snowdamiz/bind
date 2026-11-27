@@ -141,8 +141,13 @@ fn field_projection(field :: ResolvedReadField, index :: Int) -> String!String d
   Ok("if(event_id = #{U64.to_string(field.event_id)}, multiIf(#{values}, #{missing}), #{missing}) AS f#{index}")
 end
 
-fn log_deletion_filter(deletions :: EventDeletions) -> String!String do
-  case deletions do
+## Compile record exclusions for a query that reads bind.logs.
+pub fn compile_log_deletion_filter(project_id :: Int,
+  journal :: EventDeletionJournal) -> String!String do
+  if project_id < 1 || project_id > 4_294_967_295 || journal.project_id != project_id do
+    return Err("query and deletion journal require the same authorized project")
+  end
+  case journal.deletions do
     ProjectDeleted -> Ok("0")
     ExcludeRecords(records) ->
       let count = List.length(records)
@@ -205,7 +210,7 @@ fn compile_scoped_relation(project_id :: Int,
       if List.length(fields) != 0 do
         return Err("log relations cannot select registry fields")
       end
-      let deletions = log_deletion_filter(journal.deletions)?
+      let deletions = compile_log_deletion_filter(project_id, journal)?
       ("bind.logs",
         ", body",
         "project_id = #{project_id} AND #{deletions}",

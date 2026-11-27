@@ -1,6 +1,8 @@
 from BrowserHttp import browser_error, browser_response
+from DeletionJournal import read_project_deletions
+from EventVisibility import EventDeletions
 from Logs import ClickHouseLogReader
-from LogsAccess import logs_project_id, visible_project
+from LogsAccess import VisibleProject, logs_project_id, visible_project_scope
 from RegistryLogs import RegistryObservation, read_registry_observations
 from Session import authenticate_session, matches_app_origin, read_session_cookie
 
@@ -149,17 +151,17 @@ fn decode_template(row :: Map<String, String>) -> CatalogTemplate!String do
 end
 
 fn load_catalog(pool :: PoolHandle, token :: String,
-  project_id :: String, requested_id :: Option<String>) -> (Int, List<CatalogTemplate>)!String do
+  project_id :: String, requested_id :: Option<String>) -> (VisibleProject, List<CatalogTemplate>)!String do
   Repo.transaction(pool,
     fn(conn :: borrow PgConn) do
       let _ = Pg.query(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
       let session = Option.ok_or(authenticate_session(conn, token)?, "unauthenticated")?
-      let project = visible_project(conn, session, project_id)?
+      let project = visible_project_scope(conn, session, project_id)?
       let template = Option.unwrap_or(requested_id, "")
       if Option.is_some(requested_id) && !Regex.is_match(~r/\Atpl_[A-Za-z0-9]+\z/, template) do
         return Err("template_not_found")
       end
-      let _ = Pg.query(conn, "SELECT set_config('bind.project_id', $1, true)", ["#{project}"])?
+      let _ = Pg.query(conn, "SELECT set_config('bind.project_id', $1, true)", ["#{project.id}"])?
       let rows = Pg.query(conn,
         """
         SELECT t.storage_id::text, t.id, t.status, t.event_type_id,
@@ -171,7 +173,7 @@ fn load_catalog(pool :: PoolHandle, token :: String,
         WHERE t.project_id = $1::bigint AND ($2 = '' OR t.id = $2)
         ORDER BY t.id
         LIMIT 1001
-        """, ["#{project}", template])?
+        """, ["#{project.id}", template])?
       if List.length(rows) > 1000 do
         return Err("registry_catalog_limit")
       end
@@ -210,6 +212,11 @@ end
 fn registry_json(pool :: PoolHandle, reader :: Option<ClickHouseLogReader>, token :: String,
   project_id :: String, requested_id :: Option<String>) -> String!String do
   let (project, templates) = load_catalog(pool, token, project_id, requested_id)?
+  let deletion = read_project_deletions(pool, project.org_id, project.id)?
+  case deletion.journal.deletions do
+    EventDeletions.ProjectDeleted -> return Err("project_not_found")
+    _ -> ()
+  end
   let detail = Option.is_some(requested_id)
   if List.length(templates) == 0 do
     if detail do return Err("template_not_found") end
@@ -217,7 +224,11 @@ fn registry_json(pool :: PoolHandle, reader :: Option<ClickHouseLogReader>, toke
   end
   let client = Option.ok_or(reader, "registry_reader_unavailable")?
   let ids = List.map(templates, fn template -> template.storage_id end)
-  let observations = read_registry_observations(client, project, ids, detail)?
+  let observations = read_registry_observations(client, project.id, deletion.journal, ids, detail)?
+  let current = read_project_deletions(pool, project.org_id, project.id)?
+  if current.epoch != deletion.epoch do
+    return Err("registry observations changed during the read")
+  end
   let encoded = for template in templates do
     let id = template.storage_id
     let observation = if Map.has_key(observations, id) do Some(Map.get(observations, id)) else None end

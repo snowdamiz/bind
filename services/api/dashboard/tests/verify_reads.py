@@ -13,18 +13,15 @@ sys.path.insert(0, str(HERE.parents[2] / "tests"))
 from verify_auth import HIDDEN_ORG
 from verify_logs import (CLIENT_HEADER, EMPTY, FOREIGN, ORIGIN, PROJECT,
                          RESTRICTED, ROOT, TEMPLATE, USER_ID, VISIBLE_ORG, api_process, call,
-                         cors, database, login, mock_email, open_port, provision, status)
+                         append_deletion, cors, database, login, mock_email, open_port,
+                         provision, provision_logs_authority, status)
 
 
 def prepare(sql):
     provision(sql)
-    sql("-c", "CREATE ROLE bind_worker LOGIN NOBYPASSRLS; CREATE ROLE bind_loader LOGIN NOBYPASSRLS")
-    migrations = ROOT / "db/migrations/postgres"
-    for name in ("loader_metadata", "load_plan", "load_write_authority", "load_finish", "install_progress",
-                 "load_policy", "load_install_sample", "registry", "registry_parser_spec_source", "event_visibility",
-                 "dashboard_revisions", "deletion_journal"):
-        path, = migrations.glob(f"*_{name}.up.sql")
-        sql("-1", "-f", path)
+    provision_logs_authority(sql)
+    migration, = (ROOT / "db/migrations/postgres").glob("*_dashboard_revisions.up.sql")
+    sql("-1", "-f", migration)
     sql("-c", f"INSERT INTO projects (org_id, slug, name) VALUES ('{VISIBLE_ORG}', 'empty', 'Empty dashboard')")
 
 
@@ -106,24 +103,13 @@ def test_reads(port, cookie, sql):
     assert newest == recent, newest
     print("PASS bounded changelog and exclusive decimal cursor, including immutable revert links")
 
-    def append_deletion(number, selector):
-        return sql("-c", f"""
-          BEGIN;
-          SET LOCAL ROLE bind_worker;
-          SET LOCAL bind.org_id = '{VISIBLE_ORG}';
-          SET LOCAL bind.project_id = '{PROJECT}';
-          SELECT public.deletion_append_request({PROJECT}, '00000000-0000-0000-0000-{number:012d}',
-            $selector${json.dumps(selector)}$selector$::jsonb);
-          COMMIT;
-        """)
-
     sql("-c", f"UPDATE memberships SET role = 'viewer' WHERE user_id = '{USER_ID}' AND org_id = '{VISIBLE_ORG}'")
     status(read(), 200)
     status(read(suffix="/changelog"), 200)
-    assert append_deletion(1, {"kind": "actor", "value_digest": "a" * 64}) == "1"
+    assert append_deletion(sql, 1, "actor", value_digest="a" * 64) == "1"
     status(read(), 503, "dashboard_read_unavailable")
     status(read(suffix="/changelog"), 503, "dashboard_read_unavailable")
-    assert append_deletion(2, {"kind": "project"}) == "2"
+    assert append_deletion(sql, 2, "project") == "2"
     status(read(), 404, "project_not_found")
     status(read(suffix="/changelog"), 404, "project_not_found")
     sql("-c", f"DELETE FROM memberships WHERE user_id = '{USER_ID}' AND org_id = '{VISIBLE_ORG}'")

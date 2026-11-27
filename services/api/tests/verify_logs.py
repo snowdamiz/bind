@@ -30,6 +30,29 @@ U64_BEFORE_MAX = "18446744073709551614"
 LITERAL = "' OR 1=1 -- \\N\t\n&SQL_bind_project=4294967292# café\x00"
 
 
+def provision_logs_authority(sql):
+    sql("-c", "CREATE ROLE bind_worker LOGIN NOBYPASSRLS; CREATE ROLE bind_loader LOGIN NOBYPASSRLS")
+    for name in ("loader_metadata", "load_plan", "load_write_authority", "load_finish", "install_progress",
+                 "load_policy", "load_install_sample", "registry", "registry_parser_spec_source",
+                 "event_visibility", "deletion_journal"):
+        migration, = (ROOT / "db/migrations/postgres").glob(f"*_{name}.up.sql")
+        sql("-1", "-f", migration)
+
+
+def append_deletion(sql, request, kind, records=(), *, project=PROJECT, **selector):
+    payload = json.dumps(dict(kind=kind, **selector))
+    identities = ",".join(map(str, records))
+    return sql("-c", f"""
+      BEGIN;
+      SET LOCAL ROLE bind_worker;
+      SET LOCAL bind.org_id = '{VISIBLE_ORG}';
+      SET LOCAL bind.project_id = '{project}';
+      SELECT public.deletion_append_request({project}, '00000000-0000-0000-0000-{request:012d}',
+        $selector${payload}$selector$, ARRAY[{identities}]::public.event_rec_seq[]);
+      COMMIT;
+    """)
+
+
 @contextmanager
 def clickhouse():
     env = {**os.environ, "COMPOSE_PROJECT": f"bind-logs-{secrets.token_hex(5)}",
@@ -207,10 +230,16 @@ def logs_api(*, live=False, reader_proxy=None, seed_clickhouse=seed):
         binary = directory / "api"
         subprocess.run([os.environ.get("MESHC", "meshc"), "build", ROOT / "services/api",
                         "--output", binary], cwd=ROOT, check=True)
-        with database(directory) as (url, sql), mock_email() as mail, clickhouse() as ch:
+        if os.environ.get("CLICKHOUSE_BIN"):
+            from native_clickhouse import native_clickhouse
+            engine = native_clickhouse(directory)
+        else:
+            engine = clickhouse()
+        with database(directory) as (url, sql), mock_email() as mail, engine as ch:
             print(f"PostgreSQL {sql('-c', 'SHOW server_version')} / ClickHouse {ch.execute('SELECT version()')}")
             provision(sql)
             sql("-c", f"INSERT INTO projects (org_id, slug, name) VALUES ('{VISIBLE_ORG}', 'empty', 'Empty')")
+            provision_logs_authority(sql)
             auth_url = directory / "auth-database-url"
             auth_url.write_text(url.replace("//postgres@", "//bind_api@") + "\n")
             (directory / "email_api_key").write_text("fixture-server-token\n")
@@ -240,6 +269,8 @@ def logs_api(*, live=False, reader_proxy=None, seed_clickhouse=seed):
                 env["BIND_LOGS_WS_PORT"] = str(ws_port)
                 stock = directory / "stock-api"
                 stock_env = {key: value for key, value in os.environ.items() if key != "MESH_RT_LIB_PATH"}
+                if stock_archive := os.environ.get("MESH_STOCK_RT_LIB_PATH"):
+                    stock_env["MESH_RT_LIB_PATH"] = stock_archive
                 subprocess.run([os.environ.get("MESHC", "meshc"), "build", ROOT / "services/api",
                                 "--output", stock], cwd=ROOT, env=stock_env, check=True)
                 result = subprocess.run([stock], env={**env, "HTTP_PORT": str(port)}, timeout=8,

@@ -1,5 +1,7 @@
 from BrowserHttp import browser_error, browser_post_rejection, browser_response
-from Logs import ClickHouseLogReader, LogCursor, LogQueryError, LogRow, LogsPage, read_logs
+from DeletionJournal import read_project_deletions
+from Kinds.Logs.ScopedLogs import read_scoped_logs
+from Logs import ClickHouseLogReader, LogCursor, LogQueryError, LogRow, LogsPage
 from LogsAccess import authorize_logs, logs_project_id
 from LogsInput import decode_logs_query
 from Session import read_session_cookie
@@ -125,8 +127,20 @@ fn respond_to_query(request :: Request,
     Some(value) -> value
     None -> return unavailable(request, origin)
   end
-  case read_logs(client, project, query) do
-    Ok(page) -> browser_response(request, origin, 200, page_json(page), %{})
+  let deletion = case read_project_deletions(pool, project.org_id, project.id) do
+    Ok(value) -> value
+    Err(_) -> return unavailable(request, origin)
+  end
+  case read_scoped_logs(client, project.id, deletion.journal, query) do
+    Ok(page) ->
+      case read_project_deletions(pool, project.org_id, project.id) do
+        Ok(current) when current.epoch == deletion.epoch -> browser_response(request,
+          origin,
+          200,
+          page_json(page),
+          %{})
+        _ -> unavailable(request, origin)
+      end
     Err(LogQueryError.InvalidLogQuery(error)) -> invalid_query(request, origin, error)
     Err(LogQueryError.LogReadUnavailable(_)) -> unavailable(request, origin)
   end

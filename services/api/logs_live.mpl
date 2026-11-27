@@ -1,6 +1,8 @@
+from DeletionJournal import read_project_deletions
+from Kinds.Logs.ScopedLogs import read_scoped_logs_after
 from Live import live_bounds
-from Logs import ClickHouseLogReader, LogQueryError, LogRow, LogsQuery, read_logs_after
-from LogsAccess import authorize_logs_live, logs_project_id
+from Logs import ClickHouseLogReader, LogQueryError, LogRow, LogsQuery
+from LogsAccess import VisibleProject, authorize_logs_live, logs_project_id
 from LogsInput import decode_logs_subscription
 from LogsRoute import log_row_json
 from Session import matches_app_origin, read_session_cookie
@@ -202,9 +204,9 @@ fn emit_rows(watch, socket :: Int, room :: String, rows :: List<LogRow>, after_s
   Ok(last)
 end
 
-fn log_access(pool :: PoolHandle, token :: String, project :: Int) -> Unit!String do
+fn log_access(pool :: PoolHandle, token :: String, project :: Int) -> VisibleProject!String do
   case authorize_logs_live(pool, token, project) do
-    Ok(_) -> Ok(())
+    Ok(scope) -> Ok(scope)
     Err("unauthenticated") -> Err("Your session ended. Sign in again.")
     Err("project_not_found") -> Err("You no longer have access to this project.")
     Err(_) -> Err("Live authorization is temporarily unavailable.")
@@ -220,9 +222,13 @@ fn poll_once(watch,
   project :: Int,
   query :: LogsQuery,
   after_seq :: Option<U64>) -> Option<U64>!String do
-  log_access(pool, token, project)?
+  let scope = log_access(pool, token, project)?
+  let deletion = case read_project_deletions(pool, scope.org_id, scope.id) do
+    Ok(value) -> value
+    Err(_) -> return Err("Live logs are temporarily unavailable.")
+  end
   # This connection advances through rows it sent. Loader claims precede settlement.
-  let rows = case read_logs_after(reader, project, query, after_seq) do
+  let rows = case read_scoped_logs_after(reader, project, deletion.journal, query, after_seq) do
     Ok(value) -> value
     Err(LogQueryError.InvalidLogQuery(error)) -> return Err(error)
     Err(LogQueryError.LogReadUnavailable(_)) -> return Err("Live logs are temporarily unavailable.")
@@ -231,7 +237,11 @@ fn poll_once(watch,
     if !LiveSessions.active(watch, socket, room) do
       return Err("Live delivery stopped.")
     end
-    log_access(pool, token, project)?
+    let current_scope = log_access(pool, token, project)?
+    case read_project_deletions(pool, current_scope.org_id, current_scope.id) do
+      Ok(current) when current.epoch == deletion.epoch -> ()
+      _ -> return Err("Live results changed. Refresh history and reconnect.")
+    end
   end
   emit_rows(watch, socket, room, rows, after_seq)
 end

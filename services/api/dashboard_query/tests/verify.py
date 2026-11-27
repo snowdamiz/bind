@@ -16,34 +16,16 @@ HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parents[1] / "tests"))
 from verify_logs import (CLIENT_HEADER, FOREIGN, ORIGIN, PROJECT, RESTRICTED, ROOT, TEMPLATE, USER_ID, VISIBLE_ORG,
-                         api_process, call, cors, database, login, mock_email, open_port, provision, seed, status)
+                         api_process, append_deletion, call, cors, database, login, mock_email, open_port,
+                         provision, provision_logs_authority, seed, status)
 from native_clickhouse import native_clickhouse
 
 EVENT = "evt_01JD8Q2KZZ"
 PRICE = "fld_01JD8Q2M9B"
 
 
-def append_deletion(sql, request, kind, records=(), **selector):
-    payload = json.dumps(dict(kind=kind, **selector))
-    identities = ",".join(map(str, records))
-    return sql("-c", f"""
-      BEGIN;
-      SET LOCAL ROLE bind_worker;
-      SET LOCAL bind.org_id = '{VISIBLE_ORG}';
-      SET LOCAL bind.project_id = '{PROJECT}';
-      SELECT public.deletion_append_request({PROJECT}, '00000000-0000-0000-0000-{request:012d}',
-        $selector${payload}$selector$, ARRAY[{identities}]::public.event_rec_seq[]);
-      COMMIT;
-    """)
-
-
 def prepare_registry(sql, current):
-    sql("-c", "CREATE ROLE bind_worker LOGIN NOBYPASSRLS; CREATE ROLE bind_loader LOGIN NOBYPASSRLS")
-    for name in ("loader_metadata", "load_plan", "load_write_authority", "load_finish", "install_progress",
-                 "load_policy", "load_install_sample", "registry", "registry_parser_spec_source",
-                 "event_visibility", "deletion_journal"):
-        migration, = (ROOT / "db/migrations/postgres").glob(f"*_{name}.up.sql")
-        sql("-1", "-f", migration)
+    provision_logs_authority(sql)
     sql("-c", f"""
       INSERT INTO registry_event_types (project_id, id, name) VALUES
         ({PROJECT}, '{EVENT}', 'order.paid'), ({FOREIGN}, 'evt_Foreign', 'Foreign');
@@ -181,6 +163,11 @@ def verify(port, cookie, csrf, sql, ch, logs_base, current):
     assert [int(row["m0"]) for row in project_series["rows"]] == [3], project_series
     print("PASS bounded raw Logs source for project-wide series")
 
+    logs_query = {"kind": "logs", "from_ns": str(logs_base + 1), "until_ns": str(logs_base + 3), "limit": 1}
+    logs_route = f"/v1/projects/{PROJECT}/logs/query"
+    _, logs = status(post(logs_query, route=logs_route), 200)
+    assert set(logs) == {"rows", "next_cursor"} and len(logs["rows"]) == 1 and logs["next_cursor"], logs
+
     # Neither registry epoch refresh nor deletion invalidation relies on a process restart.
     sql("-c", f"INSERT INTO registry_project_snapshots (project_id, bundle) VALUES ({PROJECT}, '{{}}')")
     _, refreshed = status(post(), 200)
@@ -205,9 +192,7 @@ def verify(port, cookie, csrf, sql, ch, logs_base, current):
     assert quota_keys == PROJECT, quota_keys
     print("PASS scoped read-only roles, durable registry and deletion invalidation, pending journal fails closed")
 
-    _, logs = status(post({"kind": "logs", "from_ns": str(logs_base + 1), "until_ns": str(logs_base + 3), "limit": 1},
-                          route=f"/v1/projects/{PROJECT}/logs/query"), 200)
-    assert set(logs) == {"rows", "next_cursor"} and len(logs["rows"]) == 1 and logs["next_cursor"], logs
+    assert status(post(logs_query, route=logs_route), 200)[1] == {"rows": [], "next_cursor": None}
     sql("-c", f"DELETE FROM memberships WHERE org_id = '{VISIBLE_ORG}' AND user_id = '{USER_ID}'")
     status(post(), 404, "project_not_found")
     print("PASS existing Logs response envelope and current membership revocation")

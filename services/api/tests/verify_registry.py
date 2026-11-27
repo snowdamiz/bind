@@ -11,7 +11,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from verify_auth import HIDDEN_ORG, ROOT, USER_ID, VISIBLE_ORG, call, cors, digest, status
-from verify_logs import EMPTY, FOREIGN, PROJECT, RESTRICTED, U64_MAX, login, logs_api
+from verify_logs import EMPTY, FOREIGN, PROJECT, RESTRICTED, U64_MAX, append_deletion, login, logs_api
 
 PAID = "tpl_fxOrderPaid"
 DORMANT = "tpl_fxProviderTimeout"
@@ -40,8 +40,6 @@ def seed_reader(ch, password):
 
 
 def seed_catalog(sql, fixture):
-    migration, = (ROOT / "db/migrations/postgres").glob("*_registry.up.sql")
-    sql("-1", "-f", migration)
     sql("-c", f"""
         INSERT INTO users (id) VALUES ('{FOREIGN_USER}');
         INSERT INTO memberships (org_id, user_id, role) VALUES ('{HIDDEN_ORG}', '{FOREIGN_USER}', 'viewer');
@@ -214,6 +212,14 @@ def verify(port, mail, sql, ch, fixture):
     status(get(EMPTY), 503, "registry_unavailable")
     assert status(get(EMPTY, "tpl_OverLimit"), 200)[1]["template"]["record_count"] == "0"
     print("PASS catalog and ClickHouse read budgets fail with an error instead of partial data")
+
+    assert append_deletion(sql, 1, "record_ids", [U64_MAX]) == "1"
+    _, after = status(get(template=PAID), 200)
+    assert after["template"]["record_count"] == "48209", after
+    assert paid["samples"][0] not in after["template"]["samples"], after
+    assert ch.execute(f"SELECT count() FROM bind.logs WHERE project_id = {PROJECT} AND rec_seq = {U64_MAX}",
+                      user=SEED_USER) == "1"
+    print("PASS journal removes an exact UInt64 row from registry counts and samples while it remains on disk")
 
     ch.execute("SYSTEM FLUSH LOGS")
     reads = ch.execute("SELECT count() " + query_log)

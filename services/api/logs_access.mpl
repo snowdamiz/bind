@@ -1,9 +1,14 @@
 from Session import AuthenticatedSession, allow_session_mutation, authenticate_session
 
+pub struct VisibleProject do
+  id :: Int
+  org_id :: String
+end
+
 fn find_project(conn :: borrow PgConn,
   session :: AuthenticatedSession,
   project_id :: String,
-  memberships :: List<Map<String, String>>) -> Int!String do
+  memberships :: List<Map<String, String>>) -> VisibleProject!String do
   case memberships do
     [] -> Err("project_not_found")
     membership :: remaining ->
@@ -17,7 +22,9 @@ fn find_project(conn :: borrow PgConn,
         """,
         [project_id, org_id, session.user_id])?
       case rows do
-        [row] -> Option.ok_or(String.to_int(Map.get(row, "id")), "invalid_stored_project_id")
+        [row] ->
+          let id = Option.ok_or(String.to_int(Map.get(row, "id")), "invalid_stored_project_id")?
+          Ok(VisibleProject { id: id, org_id: org_id })
         _ -> find_project(conn, session, project_id, remaining)
       end
   end
@@ -30,9 +37,9 @@ pub fn logs_project_id(id :: String) -> Option<Int> do
   end
 end
 
-pub fn visible_project(conn :: borrow PgConn,
+pub fn visible_project_scope(conn :: borrow PgConn,
   session :: AuthenticatedSession,
-  project_id :: String) -> Int!String do
+  project_id :: String) -> VisibleProject!String do
   let _ = Pg.query(conn, "SELECT set_config('bind.user_id', $1, true)", [session.user_id])?
   let memberships = Pg.query(conn,
     "SELECT org_id FROM public.memberships WHERE user_id = $1::uuid ORDER BY org_id",
@@ -40,12 +47,21 @@ pub fn visible_project(conn :: borrow PgConn,
   find_project(conn, session, project_id, memberships)
 end
 
-pub fn authorize_logs_live(pool :: PoolHandle, token :: String, project_id :: Int) -> Int!String do
+pub fn visible_project(conn :: borrow PgConn,
+  session :: AuthenticatedSession,
+  project_id :: String) -> Int!String do
+  let scope = visible_project_scope(conn, session, project_id)?
+  Ok(scope.id)
+end
+
+pub fn authorize_logs_live(pool :: PoolHandle,
+  token :: String,
+  project_id :: Int) -> VisibleProject!String do
   Repo.transaction(pool,
     fn(conn :: borrow PgConn) do
       let _ = Pg.query(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
       let session = Option.ok_or(authenticate_session(conn, token)?, "unauthenticated")?
-      visible_project(conn, session, "#{project_id}")
+      visible_project_scope(conn, session, "#{project_id}")
     end)
 end
 
@@ -53,7 +69,7 @@ pub fn authorize_logs(pool :: PoolHandle,
   origin :: String,
   request :: Request,
   token :: String,
-  project_id :: String) -> Int!String do
+  project_id :: String) -> VisibleProject!String do
   Repo.transaction(pool,
     fn(conn :: borrow PgConn) do
       let session = Option.ok_or(authenticate_session(conn, token)?, "unauthenticated")?
@@ -64,6 +80,6 @@ pub fn authorize_logs(pool :: PoolHandle,
         Request.header(request, "X-CSRF-Token")) do
         return Err("csrf_mismatch")
       end
-      visible_project(conn, session, project_id)
+      visible_project_scope(conn, session, project_id)
     end)
 end

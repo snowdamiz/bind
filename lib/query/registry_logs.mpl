@@ -1,4 +1,6 @@
+from EventVisibility import EventDeletionJournal
 from Logs import ClickHouseLogReader, scoped_log_request
+from QueryRelation import compile_log_deletion_filter
 
 pub struct RegistryObservation do
   count :: U64
@@ -43,8 +45,10 @@ end
 # keys keep the newest 20 entries with stored bodies.
 pub fn read_registry_observations(reader :: ClickHouseLogReader,
   project :: Int,
+  journal :: EventDeletionJournal,
   catalog_ids :: List<Int>,
   detail :: Bool) -> Map<Int, RegistryObservation>!String do
+  let deletions = compile_log_deletion_filter(project, journal)?
   if List.length(catalog_ids) == 0 do
     return Ok(%{})
   end
@@ -66,6 +70,7 @@ pub fn read_registry_observations(reader :: ClickHouseLogReader,
     FROM bind.logs
     WHERE project_id = {project:UInt32}
       AND template_id IN {templates:Array(UInt64)}
+      AND #{deletions}
       AND toDateTime(ts) + toIntervalDay(retention_days) > now()
     GROUP BY template_id
     FORMAT JSON
