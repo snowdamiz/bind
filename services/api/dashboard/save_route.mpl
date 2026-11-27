@@ -1,4 +1,10 @@
 from BrowserHttp import browser_error, browser_post_rejection, browser_response
+from Dashboard.Revisions.Inverse import DashboardInverse
+from Dashboard.Revisions.Revert import (
+  DashboardRevert,
+  prepare_dashboard_revert,
+  publish_user_dashboard_revert
+)
 from Dashboard.SaveQuery import dashboard_save_dependencies
 from DashboardSave import (
   DashboardSaveActor,
@@ -30,15 +36,33 @@ struct SaveBasis do
   deletion :: Int
 end
 
+fn decimal_revision(text :: String) -> Option<Int> do
+  let number = Option.unwrap_or(String.to_int(text), 0)
+  if number > 0 && "#{number}" == text do
+    Some(number)
+  else
+    None
+  end
+end
+
 fn revision(value :: JsonValue) -> Option<Int>!String do
   case value do
     JsonNull -> Ok(None)
     JsonString(text) ->
-      case String.to_int(text) do
-        Some(number) when number > 0 && "#{number}" == text -> Ok(Some(number))
+      case decimal_revision(text) do
+        Some(number) -> Ok(Some(number))
         _ -> Err("invalid_dashboard_save")
       end
     _ -> Err("invalid_dashboard_save")
+  end
+end
+
+fn decode_revert(raw :: String) -> Int!String do
+  let decoded = Result.map_err(parse_json_value(raw), fn _ -> "invalid_dashboard_revert" end)?
+  case decoded do
+    JsonObject([("expected_revision", JsonString(head))]) ->
+      Option.ok_or(decimal_revision(head), "invalid_dashboard_revert")
+    _ -> Err("invalid_dashboard_revert")
   end
 end
 
@@ -154,9 +178,7 @@ end
 
 fn authorize_publication(conn :: borrow PgConn,
   token :: String,
-  basis :: SaveBasis,
-  expected :: Option<Int>,
-  snapshot :: String) -> String!String do
+  basis :: SaveBasis) -> Unit!String do
   let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
   let session = Option.ok_or(authenticate_session(conn, token)?, "unauthenticated")?
   let project = require_editor(conn, session, "#{basis.project.id}")?
@@ -167,7 +189,7 @@ fn authorize_publication(conn :: borrow PgConn,
     "SELECT public.dashboard_lock_save_basis($1::bigint, $2::bigint, $3::bigint) AS locked",
     ["#{project.id}", "#{basis.registry}", "#{basis.deletion}"])?
   case rows do
-    [row] when Map.get(row, "locked") == "t" -> manual_changes(conn, basis, expected, snapshot)
+    [row] when Map.get(row, "locked") == "t" -> Ok(())
     _ -> Err("dashboard_save_authority_changed")
   end
 end
@@ -191,6 +213,18 @@ fn failure(request :: Request, origin :: String, reason :: String) -> Response d
       reason,
       "The dashboard save request is invalid.",
       "Supply a snapshot and an expected_revision decimal string, or null when creating a dashboard.")
+    "invalid_dashboard_revert" -> (400,
+      reason,
+      "The revert request is invalid.",
+      "Supply the expected_revision as a decimal string.")
+    "dashboard_revert_not_found" -> (404,
+      reason,
+      "The dashboard revision was not found.",
+      "Reload the changelog and choose a revision.")
+    "dashboard_revert_stale_head" -> (409,
+      reason,
+      "The dashboard changed during editing.",
+      "Load the latest revision and retry.")
     "dashboard_save_too_large" -> (413,
       reason,
       "The dashboard save request exceeds 1 MiB.",
@@ -204,7 +238,12 @@ fn failure(request :: Request, origin :: String, reason :: String) -> Response d
       "Project data changed during validation.",
       "Load the current dashboard and retry.")
     _ ->
-      if (String.starts_with(reason, "dashboard_validation_shape ")
+      if String.starts_with(reason, "dashboard_revert_conflict ") do
+        (409,
+          "dashboard_revert_conflict",
+          "A later edit conflicts with this revert.",
+          String.replace(reason, "dashboard_revert_conflict ", "Review the change at "))
+      else if (String.starts_with(reason, "dashboard_validation_shape ")
         || String.starts_with(reason, "dashboard_validation_references ")
         || String.starts_with(reason, "dashboard_validation_compilation "))
         && !String.starts_with(reason, "dashboard_validation_references registry")
@@ -217,17 +256,10 @@ fn failure(request :: Request, origin :: String, reason :: String) -> Response d
   browser_error(request, origin, status, code, message, fix)
 end
 
-fn save(request :: Request,
-  pool :: PoolHandle,
-  origin :: String,
+fn validate_edit(pool :: PoolHandle,
   executor :: Option<QueryExecutor>,
-  token :: String,
-  requested :: String) -> Int!String do
-  let basis = open_save(pool, request, origin, token, requested)?
-  if Bytes.length(Request.body_bytes(request)) > 1048576 do
-    return Err("dashboard_save_too_large")
-  end
-  let input = decode_save(Request.body(request))?
+  basis :: SaveBasis,
+  candidate :: DashboardSaveRequest) -> String!String do
   let project = basis.project.id
   let org = basis.project.org_id
   let deletion = Result.map_err(read_project_deletions(pool, org, project),
@@ -242,8 +274,21 @@ fn save(request :: Request,
     deletion_epoch: basis.deletion
   }
   let deps = dashboard_save_dependencies(pool, org, deletion.journal, scope, executor)
+  let refresh = DashboardRefreshBudget { interval_ms: 30000, query_ms: 1000 }
+  validate_dashboard_save(candidate, now, refresh, deps)
+end
+
+fn save(request :: Request,
+  pool :: PoolHandle,
+  executor :: Option<QueryExecutor>,
+  token :: String,
+  basis :: SaveBasis) -> Int!String do
+  if Bytes.length(Request.body_bytes(request)) > 1048576 do
+    return Err("dashboard_save_too_large")
+  end
+  let input = decode_save(Request.body(request))?
   let candidate = DashboardSaveRequest {
-    project_id: project,
+    project_id: basis.project.id,
     expected_head: input.expected,
     snapshot: input.snapshot,
     author: DashboardSaveActor.User,
@@ -252,19 +297,68 @@ fn save(request :: Request,
     summary: "Manual dashboard edit",
     suggested: 0
   }
-  let refresh = DashboardRefreshBudget { interval_ms: 30000, query_ms: 1000 }
-  let snapshot = validate_dashboard_save(candidate, now, refresh, deps)?
+  let snapshot = validate_edit(pool, executor, basis, candidate)?
   Repo.transaction(pool,
     fn(conn :: borrow PgConn) do
-      let changes = authorize_publication(conn, token, basis, input.expected, snapshot)?
+      authorize_publication(conn, token, basis)?
+      let changes = manual_changes(conn, basis, input.expected, snapshot)?
       publish_dashboard_save(conn, candidate, snapshot, changes)
+    end)
+end
+
+fn revert(request :: Request,
+  pool :: PoolHandle,
+  executor :: Option<QueryExecutor>,
+  token :: String,
+  basis :: SaveBasis,
+  ip_header :: String) -> Int!String do
+  let target_param = Option.unwrap_or(Request.param(request, "revision"), "")
+  let target = Option.ok_or(decimal_revision(target_param), "dashboard_revert_not_found")?
+  let head = decode_revert(Request.body(request))?
+  let project = basis.project.id
+  let action = DashboardRevert {
+    project_id: project,
+    expected_head: head,
+    target_revision: target,
+    actor_kind: "user",
+    actor_id: basis.user
+  }
+  let inverse :: DashboardInverse = Repo.transaction(pool,
+    fn(conn :: borrow PgConn) do
+      let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
+      let _ = Pg.query(conn, "SELECT set_config('bind.project_id', $1, true)", ["#{project}"])?
+      prepare_dashboard_revert(conn, action)
+    end)?
+  let candidate = DashboardSaveRequest {
+    project_id: project,
+    expected_head: Some(head),
+    snapshot: inverse.snapshot,
+    author: DashboardSaveActor.User,
+    actor_id: basis.user,
+    trigger: "revert",
+    summary: "Reverted dashboard revision #{target}.",
+    suggested: 0
+  }
+  let snapshot = validate_edit(pool, executor, basis, candidate)?
+  let client = if ip_header == "" do
+    ""
+  else
+    Option.unwrap_or(Request.header(request, ip_header), "")
+  end
+  let agent = Option.unwrap_or(Request.header(request, "User-Agent"), "")
+  Repo.transaction(pool,
+    fn(conn :: borrow PgConn) do
+      authorize_publication(conn, token, basis)?
+      publish_user_dashboard_revert(conn, action, snapshot, inverse.changes, client, agent)
     end)
 end
 
 fn respond(request :: Request,
   pool :: PoolHandle,
   origin :: String,
-  executor :: Option<QueryExecutor>) -> Response do
+  executor :: Option<QueryExecutor>,
+  run_revert :: Bool,
+  ip_header :: String) -> Response do
   case browser_post_rejection(request, origin) do
     Some(rejection) -> return rejection
     None -> ()
@@ -277,7 +371,16 @@ fn respond(request :: Request,
   if logs_project_id(requested) == None do
     return failure(request, origin, "project_not_found")
   end
-  case save(request, pool, origin, executor, token, requested) do
+  let basis = case open_save(pool, request, origin, token, requested) do
+    Ok(basis) -> basis
+    Err(reason) -> return failure(request, origin, reason)
+  end
+  let result = if run_revert do
+    revert(request, pool, executor, token, basis, ip_header)
+  else
+    save(request, pool, executor, token, basis)
+  end
+  case result do
     Ok(revision) -> browser_response(request,
       origin,
       200,
@@ -287,11 +390,14 @@ fn respond(request :: Request,
   end
 end
 
-pub fn register_dashboard_save_route(router :: Router,
+pub fn register_dashboard_write_routes(router :: Router,
   pool :: PoolHandle,
   origin :: String,
   executor :: Option<QueryExecutor>) -> Router do
-  HTTP.on_post(router,
-    "/v1/projects/:project_id/dashboard",
-    fn(request :: Request) -> respond(request, pool, origin, executor) end)
+  let ip_header = Env.get("BIND_AUTH_CLIENT_IP_HEADER", "")
+  router
+    |> HTTP.on_post("/v1/projects/:project_id/dashboard",
+      fn(request :: Request) -> respond(request, pool, origin, executor, false, ip_header) end)
+    |> HTTP.on_post("/v1/projects/:project_id/dashboard/changelog/:revision/revert",
+      fn(request :: Request) -> respond(request, pool, origin, executor, true, ip_header) end)
 end

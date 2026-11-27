@@ -73,6 +73,10 @@ def apply_dashboard_migrations(sql):
     sql("-1", "-f", authority)
     sql("-1", "-f", authority.with_name(authority.name.replace(".up.", ".down.")))
     sql("-1", "-f", authority)
+    audit, = migrations.glob("*_dashboard_revert_audit.up.sql")
+    sql("-1", "-f", audit)
+    sql("-1", "-f", audit.with_name(audit.name.replace(".up.", ".down.")))
+    sql("-1", "-f", audit)
 
 
 def fixture(current):
@@ -181,6 +185,132 @@ def verify(port, cookie, csrf, sql, current, observed, ready, release):
     print("PASS stale head and in-flight registry, membership, deletion and session changes")
 
 
+def verify_reverts(port, cookie, csrf, sql, current, observed, ready, release):
+    path = f"/v1/projects/{PROJECT}/dashboard"
+    candidate = fixture(current)
+    item, restored_item = candidate["items"]
+    changed = deepcopy(candidate)
+    changed["items"] = [dict(item, title="Renamed by agent")]
+    changed["pages"][0]["title"] = "Commerce"
+    changed["pages"][0]["sections"][0]["items"] = [item["id"]]
+    agent_snapshot = deepcopy(changed)
+    agent_snapshot["items"][0]["validation"] = {"sample_rows": [{"m0": "obsolete"}]}
+    sql("-c", f"""
+      SET LOCAL bind.project_id = '{PROJECT}';
+      SET LOCAL ROLE bind_worker;
+      SELECT public.dashboard_publish_revision({PROJECT}, 2, $spec${json.dumps(agent_snapshot)}$spec$,
+        'agent', 'run_Test', 'scheduled', 'Agent changed two items', '[]');
+    """)
+    changed["pages"][0]["title"] = "Later user page name"
+    assert status(call(port, "POST", path, {"expected_revision": "3", "snapshot": changed},
+                       cookie=cookie, csrf=csrf), 200)[1] == {"revision": "4"}
+
+    def revert(expected="4", target="3", *, project=PROJECT, body=None, **options):
+        route = f"/v1/projects/{project}/dashboard/changelog/{target}/revert"
+        payload = {"expected_revision": expected} if body is None else body
+        return call(port, "POST", route, payload, **({"cookie": cookie, "csrf": csrf,
+                    "headers": {"User-Agent": "Dashboard revert fixture"}} | options))
+
+    def audit_count():
+        return sql("-c", "SELECT count(*) FROM audit_log WHERE action = 'dashboard.revert'")
+
+    def history(before):
+        return sql("-c", f"""
+          SELECT jsonb_agg(snapshot ORDER BY revision) FROM dashboard_revisions
+          WHERE project_id = {PROJECT} AND revision < {before}
+        """)
+
+    def head():
+        return sql("-c", f"SELECT head_revision FROM dashboards WHERE project_id = {PROJECT}")
+
+    original = history(5)
+    baseline = len(observed)
+    status(revert(cookie=None), 401, "unauthenticated")
+    status(revert(csrf="wrong"), 403, "csrf_mismatch")
+    status(revert(project=FOREIGN), 404, "project_not_found")
+    status(revert(target="99"), 404, "dashboard_revert_not_found")
+    status(revert(expected="3"), 409, "dashboard_revert_stale_head")
+    status(revert(body={"expected_revision": "4", "snapshot": {}}), 400, "invalid_dashboard_revert")
+    member = f"WHERE org_id = '{VISIBLE_ORG}' AND user_id = '{USER_ID}'"
+    sql("-c", f"UPDATE memberships SET role = 'viewer' {member}")
+    status(revert(), 403, "dashboard_edit_denied")
+    sql("-c", f"UPDATE memberships SET role = 'member' {member}")
+    field = f"WHERE project_id = {PROJECT} AND id = '{PRICE}'"
+    sql("-c", f"UPDATE registry_fields SET retired_at = now() {field}")
+    status(revert(), 422, "dashboard_save_invalid_snapshot")
+    sql("-c", f"UPDATE registry_fields SET retired_at = NULL {field}")
+    assert len(observed) == baseline and head() == "4" and audit_count() == "0"
+
+    def concurrent_publish():
+        sql("-c", f"""
+          SET LOCAL bind.project_id = '{PROJECT}';
+          SET LOCAL ROLE bind_worker;
+          SELECT public.dashboard_publish_revision({PROJECT}, 4, snapshot,
+            'user', '{USER_ID}', 'manual_edit', 'Concurrent publish', '[]')
+          FROM dashboard_revisions WHERE project_id = {PROJECT} AND revision = 4
+        """)
+
+    def race(mutate, code):
+        ready.clear()
+        release.clear()
+        with ThreadPoolExecutor(max_workers=1) as requests:
+            pending = requests.submit(revert)
+            try:
+                assert ready.wait(3), "no completed revert query reached the witness"
+                mutate()
+            finally:
+                release.set()
+            status(pending.result(timeout=5), 409, code)
+        assert audit_count() == "0"
+
+    race(lambda: append_deletion(sql, 3, "record_ids", [9]), "dashboard_save_authority_changed")
+    assert head() == "4"
+    race(concurrent_publish, "dashboard_revert_stale_head")
+    assert head() == "5"
+    sql("-c", """
+      CREATE FUNCTION reject_revert_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.action = 'dashboard.revert' THEN RAISE EXCEPTION 'fixture audit unavailable'; END IF;
+        RETURN NEW;
+      END;
+      $$;
+      CREATE TRIGGER reject_revert_audit BEFORE INSERT ON audit_log
+      FOR EACH ROW EXECUTE FUNCTION reject_revert_audit();
+    """)
+    status(revert("5"), 503, "dashboard_save_unavailable")
+    assert head() == "5" and audit_count() == "0"
+    sql("-c", "DROP TRIGGER reject_revert_audit ON audit_log")
+    assert status(revert("5"), 200)[1] == {"revision": "6"}
+    _, result = status(call(port, "GET", path, cookie=cookie), 200)
+    assert result["revision"] == "6"
+    assert result["snapshot"]["items"] == [item, restored_item]
+    assert result["snapshot"]["pages"][0]["title"] == "Later user page name"
+    saved = json.loads(sql("-c", f"SELECT snapshot FROM dashboard_revisions WHERE project_id = {PROJECT} AND revision = 6"))
+    for spec in saved["items"]:
+        evidence, = spec["validation"]["queries"]
+        assert evidence["rows_read"] > 0
+        assert sum(int(row["m0"]) for row in evidence["sample_rows"] if row["m0"] is not None) == 57
+    assert history(5) == original
+    assert sql("-c", f"""
+      SELECT org_id, project_id, actor_id, target_id, host(client_address), user_agent,
+             metadata->>'published_revision' FROM audit_log WHERE action = 'dashboard.revert'
+    """) == f"{VISIBLE_ORG}|{PROJECT}|{USER_ID}|3|198.51.100.1|Dashboard revert fixture|6"
+    assert sql("-c", f"""
+      SET LOCAL ROLE bind_worker;
+      SET LOCAL bind.project_id = '{PROJECT}';
+      SELECT source.actor_id, undo.revision, undo.base_revision
+      FROM dashboard_changelog undo JOIN dashboard_changelog source
+        ON (source.project_id, source.revision) = (undo.project_id, undo.reverts_revision)
+      WHERE undo.trigger = 'revert' AND source.actor_kind = 'agent'
+    """) == "run_Test|6|5"
+    baseline = len(observed)
+    _, conflict = status(revert("6"), 409, "dashboard_revert_conflict")
+    assert "/items/" in conflict["error"]["fix"], conflict
+    assert head() == "6" and audit_count() == "1" and len(observed) == baseline
+    print("PASS authenticated revert restores items, regenerates evidence and preserves a later edit")
+    print("PASS revert audit and agent signal, stale-head and journal races, and audit rollback")
+
+
 def main():
     with TemporaryDirectory(prefix="bind-dashboard-save-api-") as temp:
         work = Path(temp)
@@ -215,6 +345,8 @@ def main():
                 with api_process(api, env, port):
                     cookie, csrf = login(port, mail)
                     verify(port, cookie, csrf, sql, current, observed, ready, release)
+                    cookie, csrf = login(port, mail)
+                    verify_reverts(port, cookie, csrf, sql, current, observed, ready, release)
 
 
 if __name__ == "__main__":

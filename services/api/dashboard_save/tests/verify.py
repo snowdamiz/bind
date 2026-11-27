@@ -94,11 +94,22 @@ def verify_authority(db):
         FROM public.dashboard_save_basis(1);
     """
     assert db.query(check, "bind_api") == "t|f|t"
+    assert db.query(f"""
+        BEGIN;
+        SET LOCAL bind.org_id = '{org}';
+        SET LOCAL bind.user_id = '{user}';
+        SET LOCAL bind.project_id = '1';
+        SELECT public.dashboard_publish_revision(1, NULL, '{{"spec_version":1,"pages":[],"items":[]}}',
+            'user', '{user}', 'manual_edit', 'Fixture', '[]');
+        SELECT public.dashboard_publish_user_revert(1, 1, 1,
+            '{{"spec_version":1,"pages":[],"items":[]}}', '[]', NULL, NULL);
+        ROLLBACK;
+    """, "bind_api") == "1\n2"
     db.query(f"UPDATE public.memberships SET role = 'viewer' WHERE user_id = '{user}'")
     assert db.query(check, "bind_api") == "f|f|t"
     assert db.query("""SELECT pg_get_userbyid(proowner) FROM pg_proc
                        WHERE oid = 'public.dashboard_user_can_edit(bigint,uuid)'::regprocedure""") == "bind_migrator"
-    print("PASS editor and epoch checks under the deployed database roles")
+    print("PASS editor, epoch and audited publication checks under the deployed database roles")
 
 
 def series(item_id="itm_AAAA", field="fld_Price", *, days=7, compare=False):

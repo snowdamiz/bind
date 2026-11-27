@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -52,6 +53,24 @@ def history(db, project):
     """), API))
 
 
+def run_mesh_tests(db, meshc):
+    # Compile the actual revision modules without scanning unrelated API fixtures.
+    with TemporaryDirectory(prefix="bind-revert-mesh-tests-") as scratch:
+        project = Path(scratch)
+        manifest = project / "mesh.toml"
+        manifest.write_text("[package]\nname = 'revert-gate'\nversion = '0.1.0'\n"
+                            f"[dependencies]\nbind-record = {{ path = {json.dumps(str(ROOT / 'lib/record'))} }}\n")
+        destination = project / "dashboard/revisions"
+        destination.mkdir(parents=True)
+        for source in HERE.parent.glob("*.mpl"):
+            shutil.copyfile(source, destination / source.name)
+        tests = project / "tests"
+        tests.mkdir()
+        shutil.copyfile(HERE / "revert.test.mpl", tests / "revert.test.mpl")
+        subprocess.run([meshc, "test", tests], check=True, timeout=120,
+                       env={**os.environ, "BIND_DASHBOARD_REVERT_TEST_URL": db.url(API, "bind_test")})
+
+
 def verify(db):
     a = {"id": "a", "title": "Gross sales", "description": "Original",
          "ownership": {"origin": "agent", "user_modified": []},
@@ -77,6 +96,7 @@ def verify(db):
     live["view_settings"] = {"theme": "light"}
     restored_a = a | {"description": "Later user edit", "config": a["config"] | {"color": "blue"},
                        "ownership": a["ownership"] | {"user_modified": ["description"]}}
+    restored_a.pop("validation")
     restored = snapshot(3, [restored_a, b, c, d, later], section("main", "a", "b", "c", "d", "later"),
                         section("secondary", "later")) | {"view_settings": {"theme": "light"}}
 
@@ -101,8 +121,7 @@ def verify(db):
     publish(db, 7, 2, dependent)
 
     meshc = os.environ.get("MESHC", "meshc")
-    subprocess.run([meshc, "test", HERE / "revert.test.mpl"], check=True, timeout=120,
-                   env={**os.environ, "BIND_DASHBOARD_REVERT_TEST_URL": db.url(API, "bind_test")})
+    run_mesh_tests(db, meshc)
 
     saved = history(db, 1)
     assert saved[:3] == [before, target, live], saved[:3]

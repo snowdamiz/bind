@@ -1,4 +1,4 @@
-from Dashboard.Revisions.Inverse import dashboard_inverse
+from Dashboard.Revisions.Inverse import DashboardInverse, dashboard_inverse
 
 pub struct DashboardRevert do
   project_id :: Int
@@ -8,9 +8,8 @@ pub struct DashboardRevert do
   actor_id :: String
 end
 
-# The caller supplies a transaction scoped to an authorized project.
-pub fn revert_dashboard_revision(conn :: borrow PgConn, request :: DashboardRevert,
-  validate :: Fun(String) -> Unit!String) -> Int!String do
+pub fn prepare_dashboard_revert(conn :: borrow PgConn,
+  request :: DashboardRevert) -> DashboardInverse!String do
   let project = "#{request.project_id}"
   let head = "#{request.expected_head}"
   let target = "#{request.target_revision}"
@@ -28,7 +27,8 @@ pub fn revert_dashboard_revision(conn :: borrow PgConn, request :: DashboardReve
     LEFT JOIN public.dashboard_revisions before
       ON (before.project_id, before.revision) = (entry.project_id, entry.base_revision)
     WHERE d.project_id = $1::bigint
-    """, [project, target])?
+    """,
+    [project, target])?
   let row = case rows do
     [row] -> row
     _ -> return Err("dashboard_revert_not_found")
@@ -41,18 +41,69 @@ pub fn revert_dashboard_revision(conn :: borrow PgConn, request :: DashboardReve
     return Err("dashboard_revert_not_found")
   end
   let reason = "Reverted dashboard revision #{target}."
-  let inverse = dashboard_inverse(Map.get(row, "predecessor_snapshot"), target_snapshot,
-    Map.get(row, "current_snapshot"), reason)?
-  validate(inverse.snapshot)?
+  dashboard_inverse(Map.get(row, "predecessor_snapshot"),
+    target_snapshot,
+    Map.get(row, "current_snapshot"),
+    reason)
+end
+
+pub fn revert_dashboard_revision(conn :: borrow PgConn,
+  request :: DashboardRevert,
+  validate :: Fun(String) -> String!String) -> Int!String do
+  let inverse = prepare_dashboard_revert(conn, request)?
+  let validated = validate(inverse.snapshot)?
+  let reason = "Reverted dashboard revision #{request.target_revision}."
   let published = Pg.query(conn,
     """
     SELECT public.dashboard_publish_revision($1::bigint, $2::bigint, $3::jsonb,
       $4, $5, 'revert', $6, $7::jsonb, 0, $8::bigint)::text AS revision
-    """, [project, head, inverse.snapshot, request.actor_kind, request.actor_id, reason, inverse.changes, target])
+    """,
+    [
+      "#{request.project_id}",
+      "#{request.expected_head}",
+      validated,
+      request.actor_kind,
+      request.actor_id,
+      reason,
+      inverse.changes,
+      "#{request.target_revision}"
+    ])
+  published_revision(published)
+end
+
+pub fn publish_user_dashboard_revert(conn :: borrow PgConn,
+  request :: DashboardRevert,
+  snapshot :: String,
+  changes :: String,
+  client :: String,
+  agent :: String) -> Int!String do
+  let rows = Pg.query(conn,
+    """
+    SELECT public.dashboard_publish_user_revert($1::bigint, $2::bigint, $3::bigint,
+      $4::jsonb, $5::jsonb, nullif($6, '')::inet, nullif($7, ''))::text AS revision
+    """,
+    [
+      "#{request.project_id}",
+      "#{request.expected_head}",
+      "#{request.target_revision}",
+      snapshot,
+      changes,
+      client,
+      agent
+    ])
+  published_revision(rows)
+end
+
+fn published_revision(published :: List<Map<String, String>>!String) -> Int!String do
   case published do
-    Ok([revision]) -> Option.ok_or(String.to_int(Map.get(revision, "revision")), "invalid published revision")
+    Ok([revision]) -> Option.ok_or(String.to_int(Map.get(revision, "revision")),
+      "invalid published revision")
     Ok(_) -> Err("missing published revision")
     Err(error) ->
-      if String.starts_with(error, "55000\t") do Err("dashboard_revert_stale_head") else Err(error) end
+      if String.starts_with(error, "55000\t") do
+        Err("dashboard_revert_stale_head")
+      else
+        Err(error)
+      end
   end
 end
