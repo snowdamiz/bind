@@ -84,7 +84,7 @@ pub fn decode_metric_snapshot(text :: String,
     _ -> return Err("invalid persisted alert availability")
   end
   let error = case snapshot.last_error do
-    None -> None
+    None
     Some("timeout") -> Some(WorkerError.Timeout)
     Some("read_failed") -> Some(WorkerError.ReadFailed)
     Some("invalid_observation") -> Some(WorkerError.InvalidObservation)

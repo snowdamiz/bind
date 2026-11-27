@@ -82,7 +82,7 @@ end
 fn main() do
   let result = case Pool.open(Env.get("ALERT_FIXTURE_PG", ""), 1, 1, 5000) do
     Ok(pool) -> run(pool, List.drop(Env.args(), 1))
-    Err(error) -> Err(error)
+    Err(error)
   end
   case result do
     Ok(value) -> println(value)

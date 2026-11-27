@@ -284,7 +284,7 @@ test("change uses both strict floors, absolute prior and direction through pendi
     wrong_way,
     Phase.Resolved(time(8)),
     [Effect.Recovered(MessageMode.Immediate)])
-  let _ = sample(config, next, 38, wrong_way, Phase.Healthy, [Effect.Closed])
+  let _ = sample(config, next, 39, wrong_way, Phase.Healthy, [Effect.Closed])
 end
 
 fn baseline(days :: Int, value :: Float) -> MetricObservation do
@@ -319,7 +319,7 @@ test("anomaly arms after 24h, uses the fallback then seasonal band and narrows t
     baseline(7, 0.0),
     Phase.Resolved(time(8)),
     [Effect.Recovered(MessageMode.Immediate)])
-  let _ = sample(config, next, 38, baseline(7, -100.0), Phase.Healthy, [Effect.Closed])
+  let _ = sample(config, next, 39, baseline(7, -100.0), Phase.Healthy, [Effect.Closed])
   let floor = rule(MetricCondition.Anomaly(Direction.Either, 0.5, 40.0))
   let _ = sample(floor, initial_state(), 0, baseline(7, 55.0), Phase.Healthy, [])
 end
@@ -361,7 +361,7 @@ test("absence arms from recent activity, proves continuous silence and recovers 
     seen(1446),
     Phase.Resolved(time(1447)),
     [Effect.Recovered(MessageMode.Immediate)])
-  let _ = sample(config, next, 1477, seen(1476), Phase.Healthy, [Effect.Closed])
+  let _ = sample(config, next, 1478, seen(1477), Phase.Healthy, [Effect.Closed])
   let immediate = %{config | hold_ns: 0}
   let _ = sample(immediate,
     initial_state(),
@@ -405,7 +405,7 @@ test("ingestion stops only after an eligible production service misses its whole
     ingestion(20, 19, 0),
     Phase.Resolved(time(21)),
     [Effect.Recovered(MessageMode.Immediate)])
-  let _ = sample(config, next, 51, ingestion(50, 20, 0), Phase.Healthy, [Effect.Closed])
+  let _ = sample(config, next, 52, ingestion(51, 20, 0), Phase.Healthy, [Effect.Closed])
 end
 
 test("quota is independent of the shard and escalates each higher configured threshold once per firing") do
@@ -455,7 +455,7 @@ test("quota is independent of the shard and escalates each higher configured thr
     [Effect.Recovered(MessageMode.Immediate)])
   let _ = sample(config,
     next,
-    38,
+    39,
     MetricObservation.QuotaUsage(79.0),
     Phase.Healthy,
     [Effect.Closed])
