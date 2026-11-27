@@ -258,6 +258,22 @@ test("empty holes and holes that touch a token boundary keep their values") do
     """{"matched":true,"fields":{"left":{"status":"ok","type":"string","value":"left"},"empty":{"status":"ok","type":"string","value":""},"digest":{"status":"redacted","token":"<redacted>"},"right":{"status":"ok","type":"string","value":"right"}}}"""))
 end
 
+test("a following colon takes a whole custom word token only at its end") do
+  let spec = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"label","class":"word"},
+      {"lit":":"},{"hole":"rest","class":"rest"}]},
+      "fields":[{"name":"label","from":{"hole":"label"},"type":"string"},
+      {"name":"rest","from":{"hole":"rest"},"type":"string"}]}
+    """
+  let tag = "<user:~" <> String.repeat("a", 64) <> ">"
+  verify(check(spec,
+    TextInput(tag),
+    """{"matched":true,"fields":{"label":{"status":"redacted","token":"<redacted>"},"rest":{"status":"redacted","token":"<redacted>"}}}"""))
+  verify(check(spec,
+    TextInput(tag <> ":ok"),
+    """{"matched":true,"fields":{"label":{"status":"redacted","token":"<redacted>"},"rest":{"status":"ok","type":"string","value":"ok"}}}"""))
+end
+
 test("decoded inner-edge tags mask quoted text and whole JSON captures") do
   let escaped = "\\u003cuser\\u003a\\u007e" <> String.repeat("\\u0061", 64) <> "\\u003e"
   let hidden = """{"matched":true,"fields":{"value":{"status":"redacted","token":"<redacted>"}}}"""
@@ -273,6 +289,15 @@ test("decoded inner-edge tags mask quoted text and whole JSON captures") do
       "fields":[{"name":"value","from":{"hole":"v"},"type":"json","transforms":[{"op":"cast","to":"json"},{"op":"drop"}]}]}
     """
   verify(check(cast_spec, TextInput(payload), hidden))
+  let duplicate = "{\"a\":\"" <> escaped <> "\",\"a\":\"safe\"}"
+  verify(check(simple_text_spec("json"), TextInput(duplicate), hidden))
+  verify(check(cast_spec, TextInput(duplicate), hidden))
+  let literal = String.replace(escaped, "\\", "\\\\")
+  let clean = "{\"a\":\"" <> literal <> "\",\"a\":\"safe\"}"
+  verify(check(simple_text_spec("json"), TextInput(clean), expected_text(clean)))
+  verify(check(cast_spec,
+    TextInput(clean),
+    """{"matched":true,"fields":{"value":{"status":"dropped"}}}"""))
 end
 
 test("structured subtrees and object message holes mask inner-edge tags") do
@@ -437,6 +462,45 @@ end
 
 test("hash applies both project HMAC stages and requires keys") do
   verify(keyed_transform())
+end
+
+fn structured_scalar_hashes() -> Unit!String do
+  let spec = decode_spec("""
+    {"spec_version":1,"match":{"kind":"args","strings":["",""]},"fields":[
+      {"name":"value","from":{"arg":0},"type":"string","transforms":[{"op":"hash","kind":"user"}]}]}
+    """)?
+  let context = ParserContext {
+    syslog_year: 1970,
+    hash_keys: Some((Bytes.from_utf8("bind-fixture-edge"), Bytes.from_utf8("bind-fixture-server")))
+  }
+  let examples = [
+    ("4.2e1", "a5d24a0e993073e0"),
+    ("1e-6", "80f5b11b42440f87"),
+    ("1e-7", "ffd85d29743b03a5"),
+    ("1e20", "a5b30c91b7b78a45"),
+    ("1e21", "e6e2022375f6c7ca"),
+    ("-0.0", "1684ea10a1f2a869"),
+    ("true", "3378794552861859"),
+    ("-1.25e20", "76bfcdf9c1e6108e")
+  ]
+  for (lexeme, digest) in examples do
+    let value = parse_json_value(lexeme)?
+    let tpl = TemplateCapture { strings: ["", ""], args: [value] }
+    let output = encode_json_value(result_json(run(spec, ArgsInput(tpl), context)))?
+    assert_eq(output, expected_text("<user:" <> digest <> ">"))
+  end
+  for lexeme in ["1e9999", "[]", "{}"] do
+    let value = parse_json_value(lexeme)?
+    let tpl = TemplateCapture { strings: ["", ""], args: [value] }
+    let output = encode_json_value(result_json(run(spec, ArgsInput(tpl), context)))?
+    assert_eq(output,
+      """{"matched":true,"fields":{"value":{"status":"parse_error","code":"type_mismatch"}}}""")
+  end
+  Ok(())
+end
+
+test("hash uses canonical text for finite structured scalars") do
+  verify(structured_scalar_hashes())
 end
 
 fn restrictive_transforms() -> Unit!String do

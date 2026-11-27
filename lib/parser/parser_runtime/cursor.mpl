@@ -39,27 +39,28 @@ pub fn ascii_space(c :: Int) -> Bool do
 end
 
 pub fn scan_while(src :: ScanInput, at :: Int, limit :: Int, accepts) -> Int do
-  if at >= limit do
-    return at
+  if at >= limit || !accepts(List.get(src.bytes, at)) do
+    at
+  else
+    scan_while(src, at + 1, limit, accepts)
   end
-  for offset in at..limit do
-    if !accepts(List.get(src.bytes, offset)) do
-      return offset
-    end
-  end
-  limit
 end
 
 pub fn literal_at(src :: ScanInput, at :: Int, lit :: ScanInput) -> Bool do
   if lit.size > src.size - at do
     return false
   end
-  for i in 0..lit.size do
-    if byte(src, at + i) != byte(lit, i) do
-      return false
-    end
+  literal_bytes_match(src, at, lit, 0)
+end
+
+fn literal_bytes_match(src :: ScanInput, at :: Int, lit :: ScanInput, offset :: Int) -> Bool do
+  if offset == lit.size do
+    true
+  else if byte(src, at + offset) != byte(lit, offset) do
+    false
+  else
+    literal_bytes_match(src, at, lit, offset + 1)
   end
-  true
 end
 
 fn utf8_boundary(src :: ScanInput, stop :: Int) -> Int do

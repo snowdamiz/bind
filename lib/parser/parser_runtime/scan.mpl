@@ -190,6 +190,10 @@ fn lower_hex(c :: Int) -> Bool do
   digit(c) || (c >= 97 && c <= 102)
 end
 
+fn kind_char(c :: Int) -> Bool do
+  lower_alpha(c) || digit(c) || c == 95
+end
+
 fn tag_category(src :: ScanInput, start :: Int, stop :: Int) -> RedactionToken do
   let size = stop - start
   if size == 16 && scan_while(src, start, stop, lower_hex) == stop do
@@ -207,7 +211,7 @@ fn token_kind_end(src :: ScanInput, at :: Int) -> Int do
   if byte(src, at) != 60 || !lower_alpha(byte(src, at + 1)) do
     return at
   end
-  scan_while(src, at + 2, src.size, fn c -> lower_alpha(c) || digit(c) || c == 95 end)
+  scan_while(src, at + 2, src.size, kind_char)
 end
 
 pub fn token_prefix(src :: ScanInput, at :: Int) -> (Int, RedactionToken) do
@@ -239,14 +243,14 @@ pub fn token_prefix(src :: ScanInput, at :: Int) -> (Int, RedactionToken) do
   end
 end
 
-fn inner_edge_end(src :: ScanInput, at :: Int) -> Int do
+pub fn inner_edge_end(src :: ScanInput, at :: Int) -> Int do
   let kind_end = token_kind_end(src, at)
+  if kind_end == at || byte(src, kind_end) != 58 || byte(src, kind_end + 1) != 126 do
+    return at
+  end
   let digest = kind_end + 2
   let end_of_digest = digest + 64
-  if kind_end > at
-    && byte(src, kind_end) == 58
-    && byte(src, kind_end + 1) == 126
-    && byte(src, end_of_digest) == 62
+  if byte(src, end_of_digest) == 62
     && scan_while(src, digest, end_of_digest, lower_hex) == end_of_digest do
     end_of_digest + 1
   else
@@ -254,16 +258,21 @@ fn inner_edge_end(src :: ScanInput, at :: Int) -> Int do
   end
 end
 
-# The label grammar includes custom hash kinds. Labels cannot contain '<',
-# so probing each candidate start scans at most one label per input byte.
-pub fn next_inner_edge(src :: ScanInput, offset :: Int, capture_start :: Int) -> (Int, Int) do
-  for at in offset..src.size do
-    let stop = inner_edge_end(src, at)
-    if stop > at && stop > capture_start do
-      return (at, stop)
+# A label cannot contain '<'. Candidate labels are disjoint, and probing a
+# digest examines at most 64 bytes. A tail call advances without a range list.
+pub fn next_inner_edge(src :: ScanInput, offset :: Int, capture_start :: Int) -> Int do
+  if offset >= src.size do
+    src.size
+  else
+    let stop = inner_edge_end(src, offset)
+    if stop == offset do
+      next_inner_edge(src, offset + 1, capture_start)
+    else if stop <= capture_start do
+      next_inner_edge(src, stop, capture_start)
+    else
+      offset
     end
   end
-  (src.size, src.size)
 end
 
 pub fn contains_inner_edge(text :: String) -> Bool do
@@ -271,8 +280,7 @@ pub fn contains_inner_edge(text :: String) -> Bool do
     return false
   end
   let src = scan_input(text)
-  let (start, _) = next_inner_edge(src, 0, 0)
-  start < src.size
+  next_inner_edge(src, 0, 0) < src.size
 end
 
 pub fn json_contains_inner_edge(value :: JsonValue) -> Bool do
@@ -286,6 +294,7 @@ pub fn json_contains_inner_edge(value :: JsonValue) -> Bool do
       end
       false
     JsonObject(members) ->
+      # RecordJson retains every pair, including overwritten names.
       for (name, entry) in members do
         if contains_inner_edge(name) || json_contains_inner_edge(entry) do
           return true
@@ -330,14 +339,10 @@ pub fn scan_hole(src :: ScanInput,
     _ -> ()
   end
   let (token, _) = token_prefix(src, at)
-  let token = case class do
-    Word -> token
-    _ ->
-      if token == at do
-        inner_edge_end(src, at)
-      else
-        token
-      end
+  let token = if token == at do
+    inner_edge_end(src, at)
+  else
+    token
   end
   if token > at do
     let bounded = case following do
