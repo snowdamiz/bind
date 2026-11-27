@@ -443,6 +443,7 @@ def verify_event_rows(port, cookie, csrf, sql, current, observed, ch, ids):
     assert result["columns"] == columns and result["sort"] == query["sort"] and result["row_count"] == 3, result
     assert [row[PRICE] for row in result["rows"]] == ["9007199254740997", "42", "15"], result
     ts_ns = str(int(current.timestamp()) * 1_000_000_000)
+    assert result["window"] == {"from_ns": ts_ns, "until_ns": str(int(ts_ns) + 1_000_000)}, result
     for row in result["rows"]:
         assert set(row) == set(columns) and row["event"] == EVENT and row["ts"] == ts_ns and row["service"] == "checkout"
     assert [row[PLAN] for row in result["rows"]] == [None, "growth", None]

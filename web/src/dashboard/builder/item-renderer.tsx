@@ -14,7 +14,7 @@ import { LogStream, type LogColumn, type LogStreamState } from "../primitives/lo
 import { MetricTile, type MetricTileState } from "../primitives/metric_tile/metric_tile.tsx";
 import { Note, type NoteState } from "../primitives/note/note.tsx";
 import { Retention, type RetentionState } from "../primitives/retention/retention.tsx";
-import { Table, type TableColumn, type TableSort, type TableState } from "../primitives/table/table.tsx";
+import { Table, type TableColumn, type TableProps, type TableSort, type TableState } from "../primitives/table/table.tsx";
 import { TimeSeries, type TimeSeriesState } from "../primitives/timeseries/index.ts";
 import type { BuilderRegistryCatalog, ItemSpec, LogStreamColumnConfig } from "./spec.ts";
 
@@ -31,6 +31,7 @@ export type ResolvedItemRenderData = {
     readonly columns?: readonly TableColumn<Record<string, unknown>>[];
     readonly orderedBy?: TableSort;
     readonly pageSize?: number;
+    readonly rowHref?: TableProps<Record<string, unknown>>["rowHref"];
   };
   readonly log_stream?: LogStreamState;
   readonly logControls?: { readonly loadOlder: (cursor: LogCursor) => void; readonly loadingOlder: boolean };
@@ -194,6 +195,7 @@ export function ItemRenderer(props: ItemRendererProps) {
             {...(sort ? { sort } : {})}
             {...(props.data.table?.orderedBy ? { orderedBy: props.data.table.orderedBy } : {})}
             {...(props.data.table?.pageSize ? { pageSize: props.data.table.pageSize } : {})}
+            {...(props.data.table?.rowHref ? { rowHref: props.data.table.rowHref } : {})}
             state={props.data.table?.state ?? { kind: "empty", reason: emptyReason() }}
           />
         );

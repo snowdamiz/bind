@@ -1,18 +1,20 @@
 import {
-  fetchDashboardQuery, isLiveQuery, type DistributionResult, type EventRowsResult, type GroupedResult, type QueryCell,
+  fetchDashboardQuery, isLiveQuery, type DistributionResult, type EventRowsResult, type GroupedResult, type QueryCell, type QueryRow,
   type EntitiesResult, type FunnelResult, type RetentionResult, type ScalarResult, type TimelineResult,
 } from "../../api/dashboard.ts";
 import { dateTime } from "../../lib/when.ts";
 import type { ResolvedItemRenderData } from "../builder/item-renderer.tsx";
 import type { ItemSpec } from "../builder/spec.ts";
 import type { EffectiveItemRequest, QueryExecutionEntry } from "../controls/index.ts";
+import type { DrillDownProject } from "../inspect/drill-down.ts";
 import type { DistributionData, DistributionState } from "../primitives/distribution/index.tsx";
 import type { EntityListState, EntityValue } from "../primitives/entity_list/entity-list.tsx";
 import type { FunnelData, FunnelState, FunnelStep, FunnelSteps } from "../primitives/funnel/funnel.tsx";
 import type { RetentionCohort, RetentionState } from "../primitives/retention/retention.tsx";
-import type { TableColumn } from "../primitives/table/table.tsx";
+import type { TableColumn, TableProps } from "../primitives/table/table.tsx";
 import type { TimeSeriesPoint, TimeSeriesSeries } from "../primitives/timeseries/index.ts";
 import { readLogHistory, type LogHistoryResult } from "./logs.ts";
+import { liveDrillDown, type DrillDestination } from "./drill-down.ts";
 
 export type ItemResult =
   | ScalarResult
@@ -127,6 +129,7 @@ function breakdown(
   item: Extract<ItemSpec, { primitive: "bar" | "heatmap" | "table" }>,
   data: GroupedResult,
   filter: string,
+  rowHref?: (row: QueryRow) => DrillDestination | null,
 ): ResolvedItemRenderData {
   const current = data.rows.filter((row) => row.period !== 1);
   switch (item.primitive) {
@@ -162,7 +165,11 @@ function breakdown(
         ...data.group_by.map((field, index) => [field, row.is_other ? (index === 0 ? "Other" : null) : row[`d${index}`]]),
         ...data.measures.map((name, index) => [name, row[`m${index}`]]),
       ]));
-      return tableResult(item, rows, filter);
+      const source = rowHref ? new Map(rows.map((row, index) => [row, current[index]!])) : undefined;
+      return tableResult(item, rows, filter, undefined, source && rowHref ? (row) => {
+        const raw = source.get(row);
+        return raw ? rowHref(raw) : null;
+      } : undefined);
     }
   }
 }
@@ -177,6 +184,7 @@ function tableResult(
   rows: readonly Record<string, unknown>[],
   filter: string,
   wire?: EventRowsResult,
+  rowHref?: TableProps<Record<string, unknown>>["rowHref"],
 ): ResolvedItemRenderData {
   if (!rows.length) return { table: { state: { kind: "empty", reason: filter } } };
   const columns = item.config.columns.map<TableColumn<Record<string, unknown>>>((column) => {
@@ -210,6 +218,7 @@ function tableResult(
   });
   return { table: {
     state: { kind: "ready", rows }, columns,
+    rowHref,
     ...(wire ? {
       orderedBy: { column: wire.sort.field, direction: wire.sort.direction === "asc" ? "ascending" : "descending" },
       pageSize: 50,
@@ -239,6 +248,7 @@ export function resolveLiveItem(
   item: ItemSpec,
   entry: (id: string) => ItemEntry | undefined,
   filter: string,
+  project?: DrillDownProject,
 ): ResolvedItemRenderData {
   if (item.primitive === "note") return note(item, entry);
   const result = entry(item.id);
@@ -277,14 +287,21 @@ export function resolveLiveItem(
     return { entity_list: entities(data, filter) };
   }
   if (item.primitive === "table" && data.kind === "rows") {
-    return tableResult(item, data.rows, filter, data);
+    const link = item.config.row_link ?? item.link;
+    const source = link && project ? new Map<Record<string, unknown>, QueryRow>(data.rows.map((row) => [row, row])) : undefined;
+    return tableResult(item, data.rows, filter, data, source && link && project ? (row) => {
+      const raw = source.get(row);
+      return raw ? liveDrillDown(project, link, result.request.query, raw, [], data.window) : null;
+    } : undefined);
   }
   if (item.primitive === "timeseries" && data.kind === "series") {
     const series = lineSeries(data);
     return { timeseries: series.length === 0 ? { kind: "empty", filter } : { kind: "ready", data: { series } } };
   }
   if ((item.primitive === "bar" || item.primitive === "heatmap" || item.primitive === "table") && data.kind === "breakdown") {
-    return breakdown(item, data, filter);
+    const link = item.primitive === "table" ? item.config.row_link ?? item.link : undefined;
+    return breakdown(item, data, filter, link && project ? (row) =>
+      liveDrillDown(project, link, result.request.query, row, data.group_by, data.window) : undefined);
   }
   return {};
 }

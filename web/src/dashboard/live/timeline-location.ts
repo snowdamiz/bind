@@ -1,14 +1,14 @@
 import * as v from "valibot";
 import { I64_MAX } from "../../api/wire.ts";
 import { parseSignedInstant } from "../../logs/time.ts";
-import type { EntitiesResult } from "../../api/dashboard.ts";
+import type { EntitiesResult, ReadWindow } from "../../api/dashboard.ts";
 import {
   isEventTypeId, isFieldId, isRelativeDuration, querySourceEventIds,
-  type EntitiesQuery, type EntityRef, type EntityTimelineQuery, type FieldId, type TimeRangeSpec,
+  type EntitiesQuery, type EntityRef, type EntityTimelineQuery, type EventTypeId, type FieldId, type TimeRangeSpec,
 } from "../controls/query-ir.ts";
 import {
   isValidEntityKind, isValidEntityValue, resolveDrillDown,
-  type DrillDownProject, type EntityTimelineItemLink,
+  type DrillDownFilter, type DrillDownProject, type EntityTimelineItemLink,
 } from "../inspect/drill-down.ts";
 
 const Comparison = v.picklist(["eq", "ne", "gt", "gte", "lt", "lte"]);
@@ -120,17 +120,25 @@ export function rankedEntityHref(project: DrillDownProject, link: EntityTimeline
   query: EntitiesQuery, result: EntitiesResult, entity: EntityRef, id: string): string | null {
   if (entity !== query.entity || (link.entity && link.entity !== entity)
     || !result.rows.some((row) => row.entity_value === id)) return null;
-  const target = resolveDrillDown({ ...link, filters_from: ["entity"] }, { project, entity: { kind: entity, id } });
-  if (!target) return null;
   const sources = new Set(link.filters_from ?? ["time", "scope"]);
-  const params = new URLSearchParams();
-  for (const event of querySourceEventIds(query)) params.append("event", event);
-  if (sources.has("time")) {
-    params.set("from_ns", result.window.from_ns);
-    params.set("until_ns", result.window.until_ns);
-  }
   const predicates = query.filters?.filter((filter) => sources.has("filters")
-    || (sources.has("scope") && ["env", "service", "release"].includes(filter.field)));
-  if (predicates?.length) params.set("predicates", JSON.stringify(predicates));
-  return target.href + "?" + params.toString();
+    || (sources.has("scope") && ["env", "service", "release"].includes(filter.field))) ?? [];
+  return scopedTimelineHref(project, entity, id, querySourceEventIds(query), predicates,
+    sources.has("time") ? result.window : undefined);
+}
+
+export function scopedTimelineHref(project: DrillDownProject, entity: EntityRef, id: string,
+  events: readonly EventTypeId[], predicates: readonly DrillDownFilter[], window?: ReadWindow): string | null {
+  const target = resolveDrillDown({ to: "entity_timeline", filters_from: ["entity"] }, { project, entity: { kind: entity, id } });
+  if (!target) return null;
+  const params = new URLSearchParams();
+  for (const event of events) params.append("event", event);
+  if (window) {
+    params.set("from_ns", window.from_ns);
+    params.set("until_ns", window.until_ns);
+  }
+  if (predicates.length) params.set("predicates", JSON.stringify(predicates));
+  const search = params.toString();
+  if (!parseTimelineLocation(entity, id, search)) return null;
+  return search ? target.href + "?" + search : target.href;
 }

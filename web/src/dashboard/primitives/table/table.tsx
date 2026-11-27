@@ -12,6 +12,7 @@ export type TableColumn<Row> = {
 );
 
 export type TableSort = { column: string; direction: "ascending" | "descending" };
+export type TableRowDestination = { href: string; label: string };
 
 export type TableState<Row> =
   | { kind: "loading" }
@@ -27,6 +28,7 @@ export interface TableProps<Row> {
   sort?: TableSort;
   orderedBy?: TableSort;
   pageSize?: number;
+  rowHref?: (row: Row) => TableRowDestination | null;
   rowLink?: { label: (row: Row) => string; open: (row: Row) => void };
 }
 
@@ -115,7 +117,7 @@ export function Table<Row>(props: TableProps<Row>) {
                     </button>
                   </th>
                 )}</For>
-                <Show when={props.rowLink}><th scope="col">Details</th></Show>
+                <Show when={props.rowHref || props.rowLink}><th scope="col">Details</th></Show>
               </tr>
             </thead>
             <tbody>
@@ -124,9 +126,17 @@ export function Table<Row>(props: TableProps<Row>) {
                   <For each={props.columns}>{(column) => (
                     <td class={column.kind === "number" ? styles.numeric : undefined}>{display(column, row)}</td>
                   )}</For>
-                  <Show when={props.rowLink}>{(link) => (
-                    <td><button class={styles.link} type="button" onClick={() => link().open(row)}>{link().label(row)} <span aria-hidden="true">→</span></button></td>
-                  )}</Show>
+                  <Show when={props.rowHref || props.rowLink}>
+                    <td><Show when={props.rowHref?.(row)} fallback={
+                      <Show when={props.rowLink} fallback="—">{(action) => (
+                        <button class={styles.link} type="button" onClick={() => action().open(row)}>
+                          {action().label(row)} <span aria-hidden="true">→</span>
+                        </button>
+                      )}</Show>
+                    }>{(link) => (
+                      <a class={styles.link} href={link().href}>{link().label} <span aria-hidden="true">→</span></a>
+                    )}</Show></td>
+                  </Show>
                 </tr>
               )}</For>
             </tbody>

@@ -240,13 +240,13 @@ function Tile(props: {
   });
   const data = createMemo(() => {
     const item = itemToRender();
-    const resolved = resolveLiveItem(item, props.entryFor, props.filter || "the selected window");
+    const project = { slug: props.project.slug, org: { slug: props.project.org } };
+    const resolved = resolveLiveItem(item, props.entryFor, props.filter || "the selected window", project);
     if (item.primitive !== "entity_list") return resolved;
     const entry = props.entryFor(item.id);
     const link = item.config.row_link;
     if (link?.to !== "entity_timeline" || entry?.status !== "ready"
       || entry.data.kind !== "entities" || entry.request.query.kind !== "entities") return resolved;
-    const project = { slug: props.project.slug, org: { slug: props.project.org } };
     const { data, request: { query } } = entry;
     return { ...resolved, entityHref: (entity: typeof query.entity, id: string) => rankedEntityHref(project, link, query, data, entity, id) };
   });

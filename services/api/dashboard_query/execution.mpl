@@ -116,6 +116,7 @@ end
 pub struct PreparedQuery do
   query :: ScopedQuery
   interval_seconds :: Option<Int>
+  window :: QueryWindow
 end
 
 fn align_window(window :: QueryWindow,
@@ -167,7 +168,8 @@ fn prepare_series(ir :: AggregateIr,
   let from_ns = oldest_scan(window, time.compare_previous)
   Ok(PreparedQuery {
     query: ScopedQuery { statement: statement, from_ns: from_ns, bucket: Some(bucket) },
-    interval_seconds: Some(series.interval_seconds)
+    interval_seconds: Some(series.interval_seconds),
+    window: window
   })
 end
 
@@ -191,7 +193,8 @@ fn prepare_scalar(ir :: AggregateIr,
   let from_ns = oldest_scan(window, time.compare_previous)
   Ok(PreparedQuery {
     query: ScopedQuery { statement: statement, from_ns: from_ns, bucket: Some(bucket) },
-    interval_seconds: None
+    interval_seconds: None,
+    window: window
   })
 end
 
@@ -211,7 +214,8 @@ fn prepare_breakdown(ir :: AggregateIr,
     query: ScopedQuery {
       statement: compiled.statement, from_ns: compiled.from_ns, bucket: Some(bucket)
     },
-    interval_seconds: None
+    interval_seconds: None,
+    window: window
   })
 end
 
@@ -233,7 +237,8 @@ fn prepare_distribution(ir :: AggregateIr,
     window, source, journal, fields, spec))?
   Ok(PreparedQuery {
     query: ScopedQuery { statement: statement, from_ns: from_ns, bucket: Some(bucket) },
-    interval_seconds: None
+    interval_seconds: None,
+    window: window
   })
 end
 
@@ -247,7 +252,8 @@ fn prepare_rows(ir :: AggregateIr,
   let statement = invalid(compile_rows_selection(%{scope | window: window}, selection, filters))?
   Ok(PreparedQuery {
     query: ScopedQuery { statement: statement, from_ns: window.from_ns, bucket: Some(bucket) },
-    interval_seconds: None
+    interval_seconds: None,
+    window: window
   })
 end
 
@@ -292,7 +298,8 @@ fn prepare_retention(pool :: PoolHandle,
     fields, query, time.compare_previous))?
   Ok(PreparedQuery {
     query: ScopedQuery { statement: statement, from_ns: from_ns, bucket: Some(bucket) },
-    interval_seconds: None
+    interval_seconds: None,
+    window: window
   })
 end
 
@@ -339,7 +346,8 @@ fn prepare_funnel(pool :: PoolHandle,
     fields, spec, time.compare_previous))?
   Ok(PreparedQuery {
     query: ScopedQuery { statement: statement, from_ns: from_ns, bucket: Some(bucket) },
-    interval_seconds: None
+    interval_seconds: None,
+    window: window
   })
 end
 
@@ -402,7 +410,8 @@ fn prepare_entities(pool :: PoolHandle,
   }
   Ok(PreparedQuery {
     query: ScopedQuery { statement: relation, from_ns: earliest, bucket: Some(bucket) },
-    interval_seconds: None
+    interval_seconds: None,
+    window: window
   })
 end
 
@@ -477,12 +486,14 @@ fn prepare_timeline(pool :: PoolHandle,
     TimelinePage { identity: entity, order: timeline.order, limit: timeline.limit, cursor: timeline.cursor }))?
   Ok(PreparedQuery {
     query: ScopedQuery { statement: statement, from_ns: window.from_ns, bucket: Some(bucket) },
-    interval_seconds: None
+    interval_seconds: None,
+    window: window
   })
 end
 
 fn grouped_response(ir :: AggregateIr,
   interval :: Option<Int>,
+  window :: QueryWindow,
   rows :: Json,
   result :: QueryResult, inspection :: Json) -> String!String do
   let size = if result.rows < 5 do
@@ -499,6 +510,7 @@ fn grouped_response(ir :: AggregateIr,
   let group_keys = ir.group_names
   Ok(Json.encode(json {
     interval_seconds: interval,
+    window: json { from_ns: "#{window.from_ns}", until_ns: "#{window.until_ns}" },
     measures: measure_keys,
     group_by: group_keys,
     rows: rows,
@@ -592,7 +604,7 @@ fn distribution_response(selection :: DistributionSelection,
   }))
 end
 
-fn rows_response(selection :: RowsSelection, rows :: Json, result :: QueryResult, inspection :: Json) -> String do
+fn rows_response(selection :: RowsSelection, window :: QueryWindow, rows :: Json, result :: QueryResult, inspection :: Json) -> String do
   let direction = case selection.direction do
     RowsDirection.Ascending -> "asc"
     RowsDirection.Descending -> "desc"
@@ -600,6 +612,7 @@ fn rows_response(selection :: RowsSelection, rows :: Json, result :: QueryResult
   let sort = json { field: selection_name(selection.sort), direction: direction }
   Json.encode(json {
     rows: rows,
+    window: json { from_ns: "#{window.from_ns}", until_ns: "#{window.until_ns}" },
     columns: List.map(selection.columns, selection_name),
     sort: sort,
     row_count: result.rows,
@@ -826,7 +839,7 @@ pub fn run_dashboard_query(executor :: QueryExecutor,
     AggregateKind.Distribution(selection) ->
       let time :: QueryTime = ir.timing
       unavailable(distribution_response(selection, time.compare_previous, rows, result, inspection))?
-    AggregateKind.Rows(selection) -> rows_response(selection, rows, result, inspection)
+    AggregateKind.Rows(selection) -> rows_response(selection, prepared.window, rows, result, inspection)
     AggregateKind.EntityTimeline(timeline) -> unavailable(timeline_response(pool, org_id, project_id,
       ir, timeline, rows, result, now_ms, inspection))?
     AggregateKind.Retention(_) ->
@@ -834,7 +847,7 @@ pub fn run_dashboard_query(executor :: QueryExecutor,
       unavailable(retention_response(time.compare_previous, rows, result, inspection))?
     AggregateKind.Funnel(selection) -> unavailable(funnel_response(ir, selection, rows, result, inspection))?
     AggregateKind.Entities(_) -> unavailable(entities_response(ir, result, now_ms, inspection))?
-    _ -> unavailable(grouped_response(ir, prepared.interval_seconds, rows, result, inspection))?
+    _ -> unavailable(grouped_response(ir, prepared.interval_seconds, prepared.window, rows, result, inspection))?
   end
   let latest_epoch = unavailable(registry_epoch(pool, org_id, project_id))?
   let latest_deletion = unavailable(read_project_deletions(pool, org_id, project_id))?

@@ -165,6 +165,71 @@ test("inspects the current query, SQL, provenance and a ten-row sample", async (
   expect(requests).toHaveLength(1);
 });
 
+test("drills from a grouped table row into logs scoped to that row", async ({ page }) => {
+  const item = { id: "itm_LogDrill", title: "Orders by service", primitive: "table", ownership,
+    layout: { w: 12, h: 4 }, config: { columns: [{ key: "service" }, { key: "orders" }],
+      row_link: { to: "logs", filters_from: ["time", "scope", "group"] } },
+    query: { kind: "breakdown", source: event, group_by: ["service"], measures: [total],
+      time: { range: "7d" }, filters: [{ field: "service", op: "in", value: ["checkout", "orders"] },
+        { field: "env", op: "eq", value: "production" }] } };
+  const window = { from_ns: "1795651200000000001", until_ns: "1795737600000000000" };
+  await page.route(`**${api}/query`, (route) => route.fulfill({ json: {
+    ...grouped([{ d0: "checkout", m0: "11" }, { d0: null, m0: "3", is_other: true }], ["orders"], ["service"]), window,
+  } }));
+  const posts: unknown[] = [];
+  await page.route("**/v1/projects/42/logs/query", (route) => {
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({ json: { rows: [], next_cursor: null } });
+  });
+  await openDashboard(page, [{ id: "pg_ServiceDrill", title: "Orders", sections: [
+    { id: "sec_ServiceDrill", title: "Services", items: [item.id] },
+  ] }], [item]);
+  const table = page.getByRole("table", { name: "Orders by service" });
+  const other = table.getByRole("row").filter({ hasText: "Other" });
+  await expect(other).toBeVisible();
+  await expect(other.getByRole("link")).toHaveCount(0);
+  const action = table.getByRole("row").filter({ hasText: "checkout" }).getByRole("link", { name: "Open logs" });
+  await action.focus();
+  await action.press("Enter");
+  await expect(page).toHaveURL(/\/acme\/storefront\/logs\?/);
+  await expect.poll(() => posts).toEqual([{
+    kind: "logs", ...window, limit: 200, filters: [
+      { field: "service", op: "eq", value: "checkout" }, { field: "env", op: "eq", value: "production" },
+    ],
+  }]);
+});
+
+test("opens the projected actor's timeline from an event table", async ({ page }) => {
+  const id = "actor_雪";
+  const window = { from_ns: "1795651200000000001", until_ns: "1795737600000000000" };
+  const item = { id: "itm_ActorDrill", title: "Order actors", primitive: "table", ownership,
+    layout: { w: 12, h: 4 }, config: { columns: [{ key: "actor" }, { key: "env" }],
+      row_link: { to: "entity_timeline", entity: "actor", filters_from: ["time", "group", "entity"] } },
+    query: { kind: "rows", source: event, fields: ["actor", "env"], time: window } };
+  const posts: unknown[] = [];
+  await page.route(`**${api}/query`, (route) => {
+    const request = route.request().postDataJSON();
+    if (request.kind === "rows") return route.fulfill({ json: {
+      rows: [{ actor: id, env: "production" }, { actor: "", env: "staging" }],
+      row_count: 2, columns: ["actor", "env"], sort: { field: "actor", direction: "asc" },
+      window, queried_at_ms: measuredAt,
+    } });
+    posts.push(request);
+    return route.fulfill({ json: { events: [], next_cursor: null, window, queried_at_ms: measuredAt } });
+  });
+  await openDashboard(page, [{ id: "pg_ActorDrill", title: "Orders", sections: [
+    { id: "sec_ActorDrill", title: "Actors", items: [item.id] },
+  ] }], [item]);
+  const table = page.getByRole("table", { name: "Order actors" });
+  const action = table.getByRole("link", { name: "Open actor timeline" });
+  await expect(action).toHaveCount(1);
+  await action.click();
+  await expect(page.getByRole("heading", { name: "Entity timeline" })).toBeVisible();
+  await expect.poll(() => posts).toEqual([{ kind: "entity_timeline", entity: "actor", entity_value: id,
+    source: { events: [event.event] }, time: window, order: "desc", filters: [{ field: "env", op: "eq", value: "production" }],
+  }]);
+});
+
 test("renders distribution counts and percentiles for both saved periods", async ({ page }) => {
   const query = {
     kind: "distribution", source: event, field: "fld_Basket",

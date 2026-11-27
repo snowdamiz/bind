@@ -154,12 +154,22 @@ const Scalar = v.object({
 
 const Cell = v.nullable(v.union([v.string(), v.number(), v.boolean()]));
 const Row = v.record(v.string(), Cell);
+const ExactTimelineInteger = v.pipe(v.string(), v.check((text) => {
+  if (!/^(0|-?[1-9]\d{0,18})$/.test(text)) return false;
+  const number = BigInt(text);
+  return number >= -I64_MAX - 1n && number <= I64_MAX;
+}, "Use an exact signed 64-bit decimal."));
+const ReadWindow = v.pipe(v.object({ from_ns: ExactTimelineInteger, until_ns: ExactTimelineInteger }),
+  v.check(({ from_ns, until_ns }) => BigInt(from_ns) < BigInt(until_ns), "Use a nonempty query window."));
+export type ReadWindow = v.InferOutput<typeof ReadWindow>;
+
 const Grouped = v.pipe(
   v.object({
     rows: v.array(Row),
     row_count: v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(10_000)),
     measures: v.array(v.string()),
     group_by: v.array(v.string()),
+    window: v.optional(ReadWindow),
     ...Freshness,
   }),
   v.check((value) => value.rows.length === value.row_count, "The row count does not match the results."),
@@ -169,6 +179,7 @@ const builtinRowColumns: ReadonlySet<string> = new Set(["ts", "event", "env", "s
 const RowColumn = v.pipe(v.string(), v.check((column) => builtinRowColumns.has(column) || isFieldId(column), "Unexpected row column."));
 const EventRows = v.pipe(v.object({
   rows: v.pipe(v.array(Row), v.maxLength(10_000)),
+  window: v.optional(ReadWindow),
   columns: v.pipe(v.array(RowColumn), v.minLength(1), v.maxLength(32)),
   sort: v.object({ field: RowColumn, direction: v.picklist(["asc", "desc"]) }),
   row_count: v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(10_000)),
@@ -181,18 +192,12 @@ const EventRows = v.pipe(v.object({
   });
 }, "Event rows do not match their declared columns and count."));
 
-const ExactTimelineInteger = v.pipe(v.string(), v.check((text) => {
-  if (!/^(0|-?[1-9]\d{0,18})$/.test(text)) return false;
-  const number = BigInt(text);
-  return number >= -I64_MAX - 1n && number <= I64_MAX;
-}, "Use an exact signed 64-bit decimal."));
 const TimelineKey = {
   ts_ms: v.pipe(ExactTimelineInteger, v.check((text) =>
     /^-?\d{1,13}$/.test(text) && Math.abs(Number(text)) <= 9_223_372_036_854, "Use a valid event timestamp.")),
   rec_seq: decimal(U64_MAX, "UInt64"),
 };
 const TimelineCursor = v.object(TimelineKey);
-const ReadWindow = v.object({ from_ns: ExactTimelineInteger, until_ns: ExactTimelineInteger });
 const Timeline = v.pipe(v.object({
   events: v.pipe(v.array(v.object({
     ...TimelineKey,
