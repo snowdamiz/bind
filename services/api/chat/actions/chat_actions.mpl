@@ -1,0 +1,364 @@
+from ActionDraft import ActionDraft, EncodedDraft, decode_draft, encode_draft
+from ChatToolScope import ChatToolScope
+from ResultAuthority import (
+  ResultBasis, ResultThread, ResultTurn, current_basis, durable_result_write, exact_uuid,
+  load_turn, matching_basis, result_thread, thread_params
+)
+from Session import authenticate_session
+
+pub struct ActionKey do
+  thread :: ResultThread
+  turn_id :: String
+  action_id :: String
+end
+
+pub struct ActionStamp do
+  action_id :: String
+  draft_digest :: String
+end
+
+pub struct PendingAction do
+  stamp :: ActionStamp
+  turn :: ResultTurn
+  draft :: ActionDraft
+end
+
+pub type ActionOutcome do
+  ItemSaved(String, Int)
+  ItemUpdated(String, Int)
+  AlertCreated(String, Int)
+end
+
+pub struct ActionReceipt do
+  action_id :: String
+  outcome :: ActionOutcome
+end
+
+pub type ActionState do
+  Pending(PendingAction)
+  Applied(ActionReceipt)
+  Rejected
+  Expired
+end
+
+pub struct ChatDashboardPublication do
+  snapshot :: String
+  summary :: String
+  changes :: String
+end
+
+pub type ActionPublication do
+  PublishDashboard(ChatDashboardPublication)
+  PublishAlert(String)
+end
+
+pub struct PreparedAction do
+  expected :: ActionStamp
+  publication :: ActionPublication
+end
+
+fn action_error(reason :: String) -> String do
+  case reason do
+    "action_scope_denied" | "action_authority_changed" | "action_base_changed" -> reason
+    "action_invalid" | "action_call_conflict" | "action_preparation_changed" -> reason
+    "action_rejected" | "action_expired" | "action_effect_failed" | "action_channel_changed" -> reason
+    _ -> "action_store_unavailable"
+  end
+end
+
+fn authorize(conn :: borrow PgConn, session_token :: String, thread :: ResultThread) -> ResultBasis!String do
+  if thread.project_id < 1 || thread.project_id > 4294967295 || !exact_uuid(thread.org_id)
+    || !exact_uuid(thread.user_id) || !exact_uuid(thread.thread_id) do
+    return Err("action_scope_denied")
+  end
+  let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED", [])?
+  let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
+  let session = Option.ok_or(authenticate_session(conn, session_token)?, "action_scope_denied")?
+  if session.user_id != thread.user_id do return Err("action_scope_denied") end
+  let _ = Pg.query(conn,
+    "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true), set_config('bind.user_id', $3, true)",
+    [thread.org_id, "#{thread.project_id}", thread.user_id])?
+  let rows = Pg.query(conn, "SELECT public.dashboard_user_can_edit($1::bigint, $2::uuid) AS allowed",
+    ["#{thread.project_id}", thread.user_id])?
+  case rows do
+    [row] when Map.get(row, "allowed") == "t" -> ()
+    _ -> return Err("action_scope_denied")
+  end
+  case current_basis(conn, thread.project_id) do
+    Err("result_scope_denied") | Err("result_authority_changed") -> Err("action_authority_changed")
+    result -> result
+  end
+end
+
+fn authorize_turn(conn :: borrow PgConn, thread :: ResultThread, turn_id :: String) -> ResultTurn!String do
+  if !exact_uuid(turn_id) do return Err("action_scope_denied") end
+  let rows = Pg.query(conn, """
+    SELECT public.chat_action_lock_ask($1::bigint, $2::uuid, $3::uuid, $4::uuid) AS allowed
+    """, thread_params(thread) ++ [turn_id])?
+  case rows do
+    [row] when Map.get(row, "allowed") == "t" ->
+      Option.ok_or(load_turn(conn, thread, turn_id)?, "action_scope_denied")
+    _ -> Err("action_scope_denied")
+  end
+end
+
+fn require_base(conn :: borrow PgConn, project :: Int, kind :: String, expected :: String) -> Unit!String do
+  if kind == "create_alert" do return Ok(()) end
+  let rows = Pg.query(conn, "SELECT head_revision FROM public.dashboards WHERE project_id = $1::bigint",
+    ["#{project}"])?
+  let head = case rows do
+    [row] -> Map.get(row, "head_revision")
+    _ -> ""
+  end
+  if head == expected do Ok(()) else Err("action_base_changed") end
+end
+
+fn existing_slot(conn :: borrow PgConn, slot :: List<String>, digest :: String) -> Option<String>!String do
+  let rows = Pg.query(conn, """
+    SELECT id, draft_digest FROM public.chat_pending_actions
+    WHERE (project_id, user_id, thread_id, turn_id, call_index) =
+          ($1::bigint, $2::uuid, $3::uuid, $4::uuid, $5::smallint)
+    """, slot)?
+  case rows do
+    [] -> Ok(None)
+    [row] when Map.get(row, "draft_digest") == digest -> Ok(Some(Map.get(row, "id")))
+    _ -> Err("action_call_conflict")
+  end
+end
+
+fn allocate(conn :: borrow PgConn, slot :: List<String>, digest :: String, draft :: EncodedDraft) -> String!String do
+  durable_result_write(conn)?
+  let _ = Pg.execute(conn, """
+    INSERT INTO public.chat_pending_actions
+      (project_id, user_id, thread_id, turn_id, call_index, draft_digest, kind, target_id, base_revision, draft)
+    VALUES ($1::bigint, $2::uuid, $3::uuid, $4::uuid, $5::smallint, $6, $7, $8, nullif($9, '')::bigint, $10::json)
+    ON CONFLICT (project_id, user_id, thread_id, turn_id, call_index) DO NOTHING
+    """, slot ++ [digest, draft.kind, draft.target_id, draft.base_revision, draft.body])?
+  Option.ok_or(existing_slot(conn, slot, digest)?, "action_store_unavailable")
+end
+
+## Idempotency uses the server's per-turn call index. The same checked draft
+## returns the original UUID, including after the draft has been cleared.
+pub fn stage_action(pool :: PoolHandle, session_token :: String, source :: ResultTurn, call_index :: Int,
+  draft :: ActionDraft) -> String!String do
+  if call_index < 0 || call_index > 9 do return Err("action_invalid") end
+  let encoded = encode_draft(draft)?
+  let digest = Crypto.sha256_hex(Bytes.from_utf8(
+    "#{encoded.kind}:#{encoded.target_id}:#{encoded.base_revision}:#{encoded.body}"))
+  let thread = result_thread(source.scope)
+  let result = Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    let current = authorize(conn, session_token, thread)?
+    let turn = authorize_turn(conn, thread, source.scope.turn_id)?
+    if turn.scope.cutoff_ns != source.scope.cutoff_ns || !matching_basis(turn.basis, source.basis) do
+      return Err("action_authority_changed")
+    end
+    let slot = thread_params(thread) ++ [turn.scope.turn_id, "#{call_index}"]
+    case existing_slot(conn, slot, digest)? do
+      Some(id) -> Ok(id)
+      None ->
+        if !matching_basis(turn.basis, current) do return Err("action_authority_changed") end
+        require_base(conn, thread.project_id, encoded.kind, encoded.base_revision)?
+        allocate(conn, slot, digest, encoded)
+    end
+  end)
+  Result.map_err(result, action_error)
+end
+
+fn action_params(key :: ActionKey) -> List<String> do
+  thread_params(key.thread) ++ [key.turn_id, key.action_id]
+end
+
+fn lock_action(conn :: borrow PgConn, key :: ActionKey) -> Unit!String do
+  let rows = Pg.query(conn, """
+    SELECT id FROM public.chat_pending_actions
+    WHERE (project_id, user_id, thread_id, turn_id, id) = ($1::bigint, $2::uuid, $3::uuid, $4::uuid, $5::uuid)
+    FOR NO KEY UPDATE
+    """, action_params(key))?
+  case rows do
+    [_] -> Ok(())
+    _ -> Err("action_scope_denied")
+  end
+end
+
+fn read_row(conn :: borrow PgConn, key :: ActionKey, include_draft :: Bool) -> Map<String, String>!String do
+  let rows = Pg.query(conn, """
+    SELECT kind, target_id, base_revision, draft_digest, effect_version,
+      CASE WHEN status = 'pending' AND expires_at <= statement_timestamp() THEN 'expired' ELSE status END AS status,
+      CASE WHEN $6::boolean AND status = 'pending' AND expires_at > statement_timestamp() THEN draft END AS draft
+    FROM public.chat_pending_actions
+    WHERE (project_id, user_id, thread_id, turn_id, id) = ($1::bigint, $2::uuid, $3::uuid, $4::uuid, $5::uuid)
+    """, action_params(key) ++ [Json.encode_bool(include_draft)])?
+  case rows do
+    [row] -> Ok(row)
+    _ -> Err("action_scope_denied")
+  end
+end
+
+fn receipt(action_id :: String, kind :: String, target :: String, version :: Int) -> ActionReceipt!String do
+  let outcome = case kind do
+    "save_item" -> ItemSaved(target, version)
+    "update_item" -> ItemUpdated(target, version)
+    "create_alert" -> AlertCreated(target, version)
+    _ -> return Err("action_store_unavailable")
+  end
+  Ok(ActionReceipt { action_id: action_id, outcome: outcome })
+end
+
+fn stored_receipt(id :: String, row :: Map<String, String>) -> ActionReceipt!String do
+  let version = Option.ok_or(String.to_int(Map.get(row, "effect_version")), "action_store_unavailable")?
+  receipt(id, Map.get(row, "kind"), Map.get(row, "target_id"), version)
+end
+
+fn pending_action(key :: ActionKey, turn :: ResultTurn, row :: Map<String, String>) -> PendingAction!String do
+  let stamp = ActionStamp { action_id: key.action_id, draft_digest: Map.get(row, "draft_digest") }
+  Ok(PendingAction { stamp: stamp, turn: turn, draft: decode_draft(row)? })
+end
+
+## Read the private draft for display or validation. Applied actions yield only
+## their receipt, even if another write has advanced the original base.
+pub fn read_action(pool :: PoolHandle, session_token :: String, key :: ActionKey) -> ActionState!String do
+  if !exact_uuid(key.action_id) do return Err("action_scope_denied") end
+  let result = Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    let current = authorize(conn, session_token, key.thread)?
+    let turn = authorize_turn(conn, key.thread, key.turn_id)?
+    let matches = matching_basis(current, turn.basis)
+    let row = read_row(conn, key, matches)?
+    case Map.get(row, "status") do
+      "pending" ->
+        if !matches do return Err("action_authority_changed") end
+        require_base(conn, key.thread.project_id, Map.get(row, "kind"), Map.get(row, "base_revision"))?
+        Ok(Pending(pending_action(key, turn, row)?))
+      "applied" -> Ok(Applied(stored_receipt(key.action_id, row)?))
+      "rejected" -> Ok(Rejected)
+      "expired" -> Ok(Expired)
+      _ -> Err("action_store_unavailable")
+    end
+  end)
+  Result.map_err(result, action_error)
+end
+
+## The adapter rebuilds and validates the publication from this exact stored
+## draft. It can perform expensive reads before any confirmation locks are held.
+pub fn prepare_action(pending :: PendingAction,
+  adapter :: Fun(PendingAction) -> ActionPublication!String) -> PreparedAction!String do
+  let publication = adapter(pending)?
+  Ok(PreparedAction { expected: pending.stamp, publication: publication })
+end
+
+fn finish_action(conn :: borrow PgConn, key :: ActionKey, status :: String, version :: String) -> Unit!String do
+  let count = Pg.execute(conn, """
+    UPDATE public.chat_pending_actions
+    SET status = $6, effect_version = nullif($7, '')::bigint, draft = NULL
+    WHERE (project_id, user_id, thread_id, turn_id, id) = ($1::bigint, $2::uuid, $3::uuid, $4::uuid, $5::uuid)
+      AND status = 'pending'
+    """, action_params(key) ++ [status, version])?
+  if count == 1 do Ok(()) else Err("action_store_unavailable") end
+end
+
+fn publish_dashboard(conn :: borrow PgConn, pending :: PendingAction, base :: Option<Int>,
+  details :: ChatDashboardPublication) -> Int!String do
+  let expected = Option.map(base, fn version -> "#{version}" end)
+  let rows = Pg.query(conn, """
+    SELECT public.dashboard_publish_revision($1::bigint, nullif($2, '')::bigint, $3::jsonb,
+      'chat', $4, 'chat_confirmation', $5, $6::jsonb) AS version
+    """, ["#{pending.turn.scope.project_id}", Option.unwrap_or(expected, ""), details.snapshot,
+      pending.stamp.action_id, details.summary, details.changes])
+  case rows do
+    Ok([row]) -> Option.ok_or(String.to_int(Map.get(row, "version")), "action_effect_failed")
+    Err(reason) when String.contains(reason, "dashboard head changed") -> Err("action_base_changed")
+    _ -> Err("action_effect_failed")
+  end
+end
+
+fn publish_alert(conn :: borrow PgConn, pending :: PendingAction, id :: String,
+  policy :: String, validation :: String) -> Int!String do
+  let scope = pending.turn.scope
+  let basis = pending.turn.basis
+  let rows = Pg.query(conn, """
+    SELECT public.chat_action_publish_alert($1::bigint, $2, $3::jsonb, $4::jsonb,
+      $5::uuid, $6::bigint, $7::bigint) AS version
+    """, ["#{scope.project_id}", id, policy, validation, scope.user_id,
+      "#{basis.registry_epoch}", "#{basis.deletion_epoch}"])?
+  case rows do
+    [row] ->
+      case Map.get(row, "version") do
+        "alert_head_conflict" -> Err("action_base_changed")
+        "action_channel_changed" -> Err("action_channel_changed")
+        value -> Option.ok_or(String.to_int(value), "action_effect_failed")
+      end
+    _ -> Err("action_effect_failed")
+  end
+end
+
+fn publish_effect(conn :: borrow PgConn, pending :: PendingAction, publication :: ActionPublication) -> Int!String do
+  case (pending.draft, publication) do
+    (SaveItem(base, _, _), PublishDashboard(details)) -> publish_dashboard(conn, pending, base, details)
+    (UpdateItem(base, _, _), PublishDashboard(details)) -> publish_dashboard(conn, pending, Some(base), details)
+    (CreateAlert(id, policy), PublishAlert(validation)) -> publish_alert(conn, pending, id, policy, validation)
+    _ -> Err("action_effect_failed")
+  end
+end
+
+## A trusted adapter prepares the typed publication outside the transaction.
+## The store writes it with the stored scope and base through the business CAS.
+pub fn confirm_action(pool :: PoolHandle, session_token :: String, key :: ActionKey,
+  prepared :: PreparedAction) -> ActionReceipt!String do
+  if !exact_uuid(key.action_id) do return Err("action_scope_denied") end
+  let result = Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    let current = authorize(conn, session_token, key.thread)?
+    let turn = authorize_turn(conn, key.thread, key.turn_id)?
+    lock_action(conn, key)?
+    let matches = matching_basis(current, turn.basis)
+    let row = read_row(conn, key, matches)?
+    case Map.get(row, "status") do
+      "applied" -> return stored_receipt(key.action_id, row)
+      "rejected" -> return Err("action_rejected")
+      "expired" -> return Err("action_expired")
+      "pending" -> ()
+      _ -> return Err("action_store_unavailable")
+    end
+    if !matches do return Err("action_authority_changed") end
+    if prepared.expected.action_id != key.action_id || prepared.expected.draft_digest != Map.get(row, "draft_digest") do
+      return Err("action_preparation_changed")
+    end
+    let pending = pending_action(key, turn, row)?
+    let kind = Map.get(row, "kind")
+    require_base(conn, key.thread.project_id, kind, Map.get(row, "base_revision"))?
+    durable_result_write(conn)?
+    let version = publish_effect(conn, pending, prepared.publication)?
+    finish_action(conn, key, "applied", "#{version}")?
+    receipt(key.action_id, kind, Map.get(row, "target_id"), version)
+  end)
+  Result.map_err(result, action_error)
+end
+
+pub fn reject_action(pool :: PoolHandle, session_token :: String, key :: ActionKey) -> ActionState!String do
+  if !exact_uuid(key.action_id) do return Err("action_scope_denied") end
+  let result = Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    let _ = authorize(conn, session_token, key.thread)?
+    let _ = authorize_turn(conn, key.thread, key.turn_id)?
+    lock_action(conn, key)?
+    let row = read_row(conn, key, false)?
+    case Map.get(row, "status") do
+      "pending" ->
+        durable_result_write(conn)?
+        finish_action(conn, key, "rejected", "")?
+        Ok(Rejected)
+      "applied" -> Ok(Applied(stored_receipt(key.action_id, row)?))
+      "rejected" -> Ok(Rejected)
+      "expired" -> Ok(Expired)
+      _ -> Err("action_store_unavailable")
+    end
+  end)
+  Result.map_err(result, action_error)
+end
+
+pub fn purge_expired_actions(pool :: PoolHandle, limit :: Int) -> Int!String do
+  if limit < 1 || limit > 1000 do return Err("action_invalid") end
+  let result = Pool.query(pool, "SELECT public.chat_action_purge_expired($1::integer) AS cleared",
+    ["#{limit}"])
+  case result do
+    Ok([row]) -> Option.ok_or(String.to_int(Map.get(row, "cleared")), "action_store_unavailable")
+    _ -> Err("action_store_unavailable")
+  end
+end

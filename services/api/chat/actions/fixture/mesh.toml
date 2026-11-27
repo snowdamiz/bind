@@ -1,0 +1,8 @@
+[package]
+name = "bind-chat-actions-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-actions = { path = ".." }
+bind-chat-result-store = { path = "../../result_store" }
+bind-chat-tools = { path = "../../tools" }
