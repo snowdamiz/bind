@@ -1,0 +1,51 @@
+WITH grouped AS (
+SELECT env AS key0, f0 AS key1, countState() AS s0, uniqExactState(f2) AS s1, sumOrNullState(toInt128(f1)) AS s2, avgOrNullState(f1) AS s3, quantileExactOrNullState(0.50)(f1) AS s4, minOrNullState(f1) AS s5, maxOrNullState(f1) AS s6, quantileExactOrNullState(0.90)(f1) AS s7, quantileExactOrNullState(0.95)(f1) AS s8, quantileExactOrNullState(0.99)(f1) AS s9, countState(if(severity >= {breakdown_m10_0:UInt8}, toUInt8(1), NULL)) AS s10, countState(if(severity >= {breakdown_m11_0:UInt8}, toUInt8(1), NULL)) AS s11
+FROM (SELECT ts, rec_seq, event_id, template_id, env, service, release, severity, actor, account, if(event_id = 9007199254740995, multiIf(template_id = 9223372036854775807 AND parser_version = 1, s01, template_id = 9223372036854775807 AND parser_version = 2, if(mapContains(extra, unhex('666c645f7365676d656e74')), extra[unhex('666c645f7365676d656e74')], NULL), CAST(NULL AS Nullable(String))), CAST(NULL AS Nullable(String))) AS f0, if(event_id = 9007199254740995, multiIf(template_id = 9223372036854775807 AND parser_version = 1, i01, template_id = 9223372036854775807 AND parser_version = 2, toInt64OrNull(if(mapContains(extra, unhex('666c645f616d6f756e74')), extra[unhex('666c645f616d6f756e74')], NULL)), CAST(NULL AS Nullable(Int64))), CAST(NULL AS Nullable(Int64))) AS f1, if(event_id = 9007199254740995, multiIf(template_id = 9223372036854775807 AND parser_version = 1, s02, template_id = 9223372036854775807 AND parser_version = 2, if(mapContains(extra, unhex('666c645f637573746f6d6572')), extra[unhex('666c645f637573746f6d6572')], NULL), CAST(NULL AS Nullable(String))), CAST(NULL AS Nullable(String))) AS f2, if(event_id = 9007199254740995, multiIf(template_id = 9223372036854775807 AND parser_version = 1, f01, template_id = 9223372036854775807 AND parser_version = 2, toFloat64OrNull(if(mapContains(extra, unhex('666c645f726174696f')), extra[unhex('666c645f726174696f')], NULL)), CAST(NULL AS Nullable(Float64))), CAST(NULL AS Nullable(Float64))) AS f3, if(event_id = 9007199254740995, multiIf(template_id = 9223372036854775807 AND parser_version = 1, b01, template_id = 9223372036854775807 AND parser_version = 2, multiIf(if(mapContains(extra, unhex('666c645f666c6167')), extra[unhex('666c645f666c6167')], NULL) = 'true', true, if(mapContains(extra, unhex('666c645f666c6167')), extra[unhex('666c645f666c6167')], NULL) = 'false', false, NULL), CAST(NULL AS Nullable(Bool))), CAST(NULL AS Nullable(Bool))) AS f4, if(event_id = 9007199254740995, multiIf(template_id = 9223372036854775807 AND parser_version = 1, t01, template_id = 9223372036854775807 AND parser_version = 2, fromUnixTimestamp64Milli(toInt64OrNull(if(mapContains(extra, unhex('666c645f7374616d70')), extra[unhex('666c645f7374616d70')], NULL)), 'UTC'), CAST(NULL AS Nullable(DateTime64(3, 'UTC')))), CAST(NULL AS Nullable(DateTime64(3, 'UTC')))) AS f5
+FROM bind.events
+WHERE (project_id = 1 AND rec_seq NOT IN (9) AND gen NOT IN (8) AND (gen = 0 OR (edge = 0 AND (template_id, parser_version, gen, rec_seq) IN ((9223372036854775807,2,7,1)))) AND (edge != 0 OR (template_id, parser_version, gen, rec_seq) NOT IN ((9223372036854775807,1,0,1)))) AND event_id IN (9007199254740995)
+  AND ts >= fromUnixTimestamp64Milli({read_from:Int64}, 'UTC')
+  AND ts < fromUnixTimestamp64Milli({read_until:Int64}, 'UTC')) AS scoped
+WHERE service = unhex({breakdown_where_0:String})
+GROUP BY key0, key1
+),
+ranked AS (
+SELECT *, row_number() OVER (ORDER BY m0 DESC NULLS LAST, key0 ASC NULLS LAST, key1 ASC NULLS LAST) AS group_rank
+FROM (SELECT *, (toFloat64(m0) / nullIf({breakdown_f14_1:Float64}, 0)) AS m14
+FROM (
+SELECT *, (((toFloat64(m3) + {breakdown_f13_1:Float64}) * toFloat64(m12)) - {breakdown_f13_5:Float64}) AS m13
+FROM (
+SELECT *, (toFloat64(m10) / nullIf(toFloat64(m0), 0)) AS m12
+FROM (
+SELECT *, finalizeAggregation(s0) AS m0, finalizeAggregation(s1) AS m1, finalizeAggregation(s2) AS m2, finalizeAggregation(s3) AS m3, finalizeAggregation(s4) AS m4, finalizeAggregation(s5) AS m5, finalizeAggregation(s6) AS m6, finalizeAggregation(s7) AS m7, finalizeAggregation(s8) AS m8, finalizeAggregation(s9) AS m9, finalizeAggregation(s10) AS m10, (finalizeAggregation(s11) / ((toInt128({breakdown_until_ns:Int64}) - toInt128({breakdown_from_ns:Int64})) / 1000000000)) AS m11 FROM grouped
+)
+)
+))
+)
+SELECT is_other, d0, d1, m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14
+FROM (SELECT *, (toFloat64(m0) / nullIf({breakdown_f14_1:Float64}, 0)) AS m14
+FROM (
+SELECT *, (((toFloat64(m3) + {breakdown_f13_1:Float64}) * toFloat64(m12)) - {breakdown_f13_5:Float64}) AS m13
+FROM (
+SELECT *, (toFloat64(m10) / nullIf(toFloat64(m0), 0)) AS m12
+FROM (
+SELECT toBool(group_rank > {breakdown_top:UInt64}) AS is_other,
+       if(is_other, NULL, key0) AS d0, if(is_other, NULL, key1) AS d1, countMerge(s0) AS m0, uniqExactMerge(s1) AS m1, sumOrNullMerge(s2) AS m2, avgOrNullMerge(s3) AS m3, quantileExactOrNullMerge(0.50)(s4) AS m4, minOrNullMerge(s5) AS m5, maxOrNullMerge(s6) AS m6, quantileExactOrNullMerge(0.90)(s7) AS m7, quantileExactOrNullMerge(0.95)(s8) AS m8, quantileExactOrNullMerge(0.99)(s9) AS m9, countMerge(s10) AS m10, (countMerge(s11) / ((toInt128({breakdown_until_ns:Int64}) - toInt128({breakdown_from_ns:Int64})) / 1000000000)) AS m11,
+       min(group_rank) AS output_position
+FROM ranked
+GROUP BY is_other, d0, d1
+)
+)
+))
+ORDER BY output_position
+-- parameters --
+param_read_from=1760000000001
+param_read_until=1760000005001
+param_breakdown_where_0=6170695c72617709272d2d20e29883
+param_breakdown_m10_0=17
+param_breakdown_m11_0=17
+param_breakdown_f13_1=2.0
+param_breakdown_f13_5=1.0
+param_breakdown_f14_1=0.0
+param_breakdown_from_ns=1760000000000000001
+param_breakdown_until_ns=1760000005000000001
+param_breakdown_top=2
