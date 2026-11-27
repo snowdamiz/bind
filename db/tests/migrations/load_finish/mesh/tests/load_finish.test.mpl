@@ -13,9 +13,9 @@ from LoadPlanStore import pin_unit, select_batches, prepare_unit, unmarked_parts
 from Record import RawRecord, decode_segment_record
 from Segment import SegmentBatch, RejectCounts, encode_segment
 
-fn fixture(project_id :: Int, ts :: Int, text :: String) -> RawRecord!String do
-  decode_segment_record("{\"project_id\":#{project_id},\"ts\":#{ts},\"body\":\"#{text}\","
-    <> """"env":"prod","service":"test","release":"r1","observed_ts":1,"severity":3,"attrs":{}}""")
+fn fixture(project_id :: Int, ts :: Int, text :: String, release :: String) -> RawRecord!String do
+  decode_segment_record("{\"project_id\":#{project_id},\"ts\":#{ts},\"body\":\"#{text}\",\"release\":\"#{release}\","
+    <> """"env":"prod","service":"test","observed_ts":1,"severity":3,"attrs":{}}""")
 end
 
 fn project(_snapshot :: Int,
@@ -65,10 +65,10 @@ fn exercise(gateway :: borrow PgConn, conn :: borrow PgConn) -> Unit!String do
     None -> return Err("could not acquire the test lease")
   end
   let first_records = [
-    fixture(1, flush, String.repeat("a", 317))?,
-    fixture(1, flush, String.repeat("b", 500))?,
-    fixture(1, flush - 31 * day, "old")?,
-    fixture(1, flush, "deleted")?
+    fixture(1, flush, String.repeat("a", 317), "r1")?,
+    fixture(1, flush, String.repeat("b", 500), "deleted-at-finish")?,
+    fixture(1, flush - 31 * day, "old", "too-old")?,
+    fixture(1, flush, "deleted", "deleted-before-plan")?
   ]
   let rejects = RejectCounts { unknown_key: 0, rate_limit: 0, quota: 2, oversize: 0 }
   let first_wire = encode_segment(flush,
@@ -81,9 +81,13 @@ fn exercise(gateway :: borrow PgConn, conn :: borrow PgConn) -> Unit!String do
       SegmentBatch {
         project_id: 1,
         batch_id: "primary",
-        records: [fixture(1, flush, "duplicate")?]
+        records: [fixture(1, flush, "duplicate", "duplicate-batch")?]
       },
-      SegmentBatch { project_id: 2, batch_id: "secondary", records: [fixture(2, flush, "other")?] }
+      SegmentBatch {
+        project_id: 2,
+        batch_id: "secondary",
+        records: [fixture(2, flush, "other", "r1")?]
+      }
     ],
     [])?
   let first = case read_segment(a, 1, first_wire) do

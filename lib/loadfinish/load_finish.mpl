@@ -27,33 +27,55 @@ fn count_json(count :: ProjectCounts) -> JsonValue do
   ])
 end
 
-fn record_json(ordinal :: Int,
+fn deploy_label(text :: String) -> Bool do
+  String.trim(text) != ""
+    && !String.contains(text, "\0")
+    && Bytes.length(Bytes.from_utf8(text)) <= 1024
+end
+
+fn release_observation(record :: RawRecord, deleted :: Bool) -> JsonValue do
+  if deleted
+    || record.observed_ts < 0
+    || !deploy_label(record.service_name)
+    || !deploy_label(record.release) do
+    return JsonNull
+  end
+  JsonArray([
+    JsonString(record.service_name),
+    JsonString(record.release),
+    number(record.observed_ts)
+  ])
+end
+
+fn record_evidence(ordinal :: Int,
   row :: IndexedRecord,
-  deleted :: Fun(Int, Int, RawRecord) -> Result<Bool, String>) -> JsonValue!String do
+  deleted :: Fun(Int, Int, RawRecord) -> Result<Bool, String>) -> (JsonValue, JsonValue)!String do
   case row.disposition do
-    BadRecord(_, _) -> Ok(JsonNull)
+    BadRecord(_, _) -> Ok((JsonNull, JsonNull))
     ValidRecord(record) ->
-      Ok(JsonArray([
-        number(billable_bytes(record)?),
-        JsonBool(deleted(ordinal, row.index, record)?)
-      ]))
+      let hidden = deleted(ordinal, row.index, record)?
+      let billing = JsonArray([number(billable_bytes(record)?), JsonBool(hidden)])
+      Ok((billing, release_observation(record, hidden)))
   end
 end
 
 fn finish_request(inputs :: UnitInputs,
   deleted :: Fun(Int, Int, RawRecord) -> Result<Bool, String>) -> String!String do
   let segments = for (member, source) in List.zip(inputs.pin.segments, inputs.segments) do
-    let records = for batch in source.decoded.batches do
+    let batches = for batch in source.decoded.batches do
       for row in batch.records do
-        record_json(member.ordinal, row, deleted)?
+        record_evidence(member.ordinal, row, deleted)?
       end
     end
+    let records = List.flatten(batches)
     ("#{member.ordinal}",
       JsonObject([
         ("wire_sha256", JsonString(source.wire_sha256)),
         ("wire_billable_bytes", number(source.decoded.billable_bytes)),
         ("counts", JsonArray(List.map(source.decoded.counts, count_json))),
-        ("records", JsonArray(List.flatten(records)))
+        ("records", JsonArray(List.map(records, fn((billing, _)) -> billing end))),
+        ("release_observations",
+          JsonArray(List.map(records, fn((_, observation)) -> observation end)))
       ]))
   end
   encode_json_value(JsonObject(segments))
