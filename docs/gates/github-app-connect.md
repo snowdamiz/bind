@@ -31,4 +31,39 @@ MESHC=/path/to/pinned/meshc python3 lib/github_app/connect/tests/verify.py
 PASS GitHub App connect provider (60 loopback cases)
 ```
 
+## Assembled API
+
+`POST /v1/projects/:project_id/github/connect` accepts an empty JSON object
+from the authenticated app origin with the session CSRF token. Owners and
+admins receive `201` and the GitHub App installation URL. The URL carries the
+committed one-time state.
+
+Register `/v1/github/connect/callback` at the API origin on the GitHub App
+with user authorization during installation enabled. The callback requires
+the original session, `state`, `code`, and `installation_id`. After verifying
+the full user-visible list, it records that subset and redirects to the
+project's `/onboarding/repo` with the installation ID. The redirect carries
+neither the code nor the state. The picker and automatic single-repository
+link are separate integration steps.
+[GitHub App callback settings](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration#requesting-user-authorization-oauth-during-installation)
+
+Set `BIND_GITHUB_APP_SLUG` and `BIND_GITHUB_APP_CLIENT_ID` for the read-only
+GitHub App. Deliver its separate `github_app_client_secret` credential under
+`$CREDENTIALS_DIRECTORY`. Apply the installation authority and pending
+connect migrations before enabling the routes. The callback from a
+GitHub-initiated install without pending Bind state still needs project
+selection.
+
+```sh
+MESHC=/path/to/pinned/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
+  PG_BINDIR=/path/to/postgresql@17/bin python3 -B services/api/tests/verify_github_connect.py
+```
+
+The assembled Mesh listener, PostgreSQL 17.11, and loopback GitHub provider
+passed. The gate covered owner and viewer access, CSRF, wrong session,
+exact wide IDs, percent-encoded OAuth code, refused installation access,
+and replay with zero additional provider calls. The fixture changed only
+the provider origins in its disposable API build. Live callback delivery
+from GitHub still requires the configured App.
+
 The gate used separate loopback OAuth and REST origins and a third listener to detect redirect or Link traversal. It checked the form, REST headers, reuse of the same user token, membership before repository access, bigint neighbors beyond `2^53`, and the signed bigint maximum. It exercised 1,000 repositories and rejected malformed JSON, ambiguous fields and page links, count changes, duplicate IDs, truncation, byte and page overflow, redirects, and a deadline across individually timely requests. The gate closed its listeners and removed its temporary credential and executable. All OAuth traffic was synthetic.

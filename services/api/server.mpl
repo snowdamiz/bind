@@ -13,6 +13,7 @@ from Dashboard.RunRoute import register_dashboard_run_routes
 from Dashboard.SaveRoute import register_dashboard_write_routes
 from DashboardQuery.Route import register_dashboard_query_route
 from Drift.Route import register_drift_inbox_routes
+from Github.ConnectRoute import register_github_connect
 from Github.WebhookRoute import register_github_webhook
 from GithubProvider import GithubOAuth
 from Health import serve_health
@@ -258,6 +259,7 @@ fn serve_api(config :: MagicLinkConfig,
     |> register_registry_routes(config.pool, config.app_origin, logs)
     |> register_drift_inbox_routes(config.pool, config.app_origin)
   let router = register_github_webhook(router, config.pool)?
+  let router = register_github_connect(router, config.pool, config.app_origin)?
   register_install(router, config, port)?
     |> HTTP.route("/v1/*", fn(request :: Request) -> preflight(request, config.app_origin) end)
     |> HTTP.serve(port)
@@ -331,6 +333,9 @@ pub fn run_api_server(configure :: ConfigureGithub) -> Result<Unit, String> do
     end
     if Env.get("BIND_GITHUB_WEBHOOK", "") == "1" do
       return Err("GitHub webhook requires the API database")
+    end
+    if Env.get("BIND_GITHUB_APP_SLUG", "") != "" do
+      return Err("GitHub App connection requires the authenticated API database")
     end
     serve_health("api", 8082)
     Ok(())

@@ -8,6 +8,8 @@ bind-magiclink = { path = "../../lib/magiclink" }
 bind-session = { path = "../../lib/session" }
 bind-projects = { path = "../../lib/projects" }
 bind-oauth = { path = "../../lib/oauth" }
+bind-github-app-connect = { path = "../../lib/github_app/connect" }
+bind-github-connect-state = { path = "../../lib/github_app/connect_state" }
 bind-github-webhook = { path = "../../lib/github_app/webhook" }
 bind-query = { path = "../../lib/query" }
 bind-record = { path = "../../lib/record" }

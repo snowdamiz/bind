@@ -29,10 +29,9 @@ pending rows. The trusted API has execution grants for the three state
 functions. Direct access to the table or its scope helper is denied.
 [Mesh adapter](../../lib/github_app/connect_state/github_connect_state.mpl) · [Installation authority](github-installation-authority.md)
 
-The HTTP start and callback still need to compose the provider exchange and
-the browser picker. The gate supplies verified repository responses as
-synthetic data. GitHub recommends verifying the returned installation through
-the user's access token. [GitHub installation callback guidance](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-setup-url)
+The native state gate supplies verified repository responses as synthetic
+data. The normal API also exercises the state through the OAuth start and
+callback, with the complete provider exchange on loopback. [Assembled callback gate](github-app-connect.md#assembled-api)
 
 ## Native gate
 
