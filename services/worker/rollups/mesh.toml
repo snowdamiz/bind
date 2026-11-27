@@ -1,0 +1,7 @@
+[package]
+name = "bind-worker-rollups"
+version = "0.1.0"
+
+[dependencies]
+bind-loadmeta = { path = "../../../lib/loadmeta" }
+bind-query = { path = "../../../lib/query" }
