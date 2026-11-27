@@ -85,7 +85,7 @@ def _add_runner_args(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--bind-oss-ref",
-        default=os.environ.get("BIND_OSS_REF", "corpus:8695ca3+pr6:8174b1d"),
+        default=os.environ.get("BIND_OSS_REF", "corpus:32b99e0+pr6:f131008"),
         help="Pinned bind-oss baseline provenance tag recorded in reports.",
     )
     parser.add_argument(
