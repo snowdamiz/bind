@@ -19,7 +19,7 @@ fn result_json(outcome :: RunQueryOutput) -> Json!String do
   let first = if web.row_count == 0 do
     "[]"
   else
-    "[" <> String.join(List.map(List.head(web.rows), fn cell -> Json.encode(cell) end), ",") <> "]"
+    "[" <> String.join(List.head(web.rows), ",") <> "]"
   end
   let result = json {
     result_id: web.result_id, rows: List.length(web.rows), row_count: web.row_count,

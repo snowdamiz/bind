@@ -1,0 +1,85 @@
+from Chat.Dispatch import ChatDispatchArtifact, ChatDispatchConfig
+from Chat.Turn import ChatTurnConfig, ChatTurnOptions, ChatTurnOutput, ChatTurnRoute, run_chat_turn
+from ChatResultStore import open_result_turn
+from ChatReadBudget import ChatReadBudget
+from ChatToolScope import ChatToolScope
+from ChatUpdateItem import UpdateItemDraft
+from GroundedAnswer import GroundedSentence
+from Guard import GuardPolicy, model_host
+from LlmClient import LlmRoute
+from Logs import ClickHouseLogReader
+from QueryExecution import start_query_executor
+from ResultAuthority import ResultBasis, ResultThread, ResultTurn
+from SearchLogs import SearchLogsConfig
+
+fn render(output :: ChatTurnOutput) -> String do
+  let sentences = List.map(output.sentences, fn sentence -> Json.encode(json {
+    text: sentence.text, bindings: List.length(sentence.sources)
+  }) end)
+  let artifacts = for item in output.artifacts do
+    let (kind, id) = case item.artifact do
+      DispatchedQuery(id) -> ("query", id)
+      DispatchedPreview(id, _, _) -> ("preview", id)
+      DispatchedLogs(_) -> ("logs", "")
+      DispatchedUpdate(draft) -> ("update", draft.idempotency_key)
+      _ -> ("other", "")
+    end
+    Json.encode(json { kind: kind, id: id, call_index: item.call_index })
+  end
+  let status = Json.encode(json { outcome: output.outcome, models: output.budget.model_calls_left,
+    tools: output.budget.tools_left, repairs: output.budget.repairs_left,
+    strong: output.budget.strong_tier, unseen: output.unseen_tool_artifacts })
+  "{\"status\":" <> status <> ",\"sentences\":[" <> String.join(sentences, ",")
+    <> "],\"artifacts\":[" <> String.join(artifacts, ",") <> "]}"
+end
+
+fn execute(pool :: PoolHandle, meter :: PoolHandle) -> String!String do
+  let thread = ResultThread {
+    project_id: Option.ok_or(String.to_int(Env.get("FIXTURE_PROJECT", "")), "fixture project")?,
+    org_id: Env.get("FIXTURE_ORG", ""), user_id: Env.get("FIXTURE_USER", ""),
+    thread_id: Env.get("FIXTURE_THREAD", "")
+  }
+  let turn = open_result_turn(pool, thread, Env.get("FIXTURE_REQUEST", ""))?
+  let authority = if Env.get("FIXTURE_FORGE", "") == "1" do
+    %{turn | basis: %{turn.basis | deletion_epoch: turn.basis.deletion_epoch + 1}}
+  else
+    turn
+  end
+  let reader = ClickHouseLogReader { endpoint: Env.get("FIXTURE_CLICKHOUSE", ""), user: "bind_chat",
+    password: Env.get("FIXTURE_PASSWORD", "") }
+  let executor = start_query_executor(reader, None)?
+  let dispatch = ChatDispatchConfig { pool: pool, chat_executor: Some(executor), dashboard_executor: None,
+    search_logs: Some(SearchLogsConfig { reader: reader, retention_sql: "SELECT '30' AS days WHERE $1::bigint > 0" }),
+    alert_preview: None, expected_dashboard_head: Some(1),
+    source_expiry: fn(_scope :: ChatToolScope, _from_ns :: Int) -> Ok(None) end }
+  let guard = GuardPolicy { model_processing: Env.get("FIXTURE_CONSENT", "1") == "1",
+    target_host: model_host(), context: Investigate(0), time_budget_ms: 1_000, extra_vendor_prefixes: [] }
+  let fast = LlmRoute { tier: Fast, model: "deepseek/deepseek-v4.1-flash-1017", endpoints: ["fixture/us"] }
+  let strong = LlmRoute { tier: Strong, model: "openai/gpt-6.2-sol", endpoints: ["fixture/us"] }
+  let config = ChatTurnConfig { dispatch: dispatch, meter_pool: meter, guard: guard,
+    fast: ChatTurnRoute { route: fast, reserved_nusd: 100 },
+    strong: ChatTurnRoute { route: strong, reserved_nusd: 200 } }
+  let deadline = Option.map(String.to_int(Env.get("FIXTURE_DEADLINE_MS", "")),
+    fn ms -> Monotonic.now_nanos() + ms * 1_000_000 end)
+  let options = ChatTurnOptions { try_harder: Env.get("FIXTURE_STRONG", "") == "1", deadline_ns: deadline }
+  let output = run_chat_turn(config, authority, options)?
+  Ok(render(output))
+end
+
+fn main() do
+  let pool = case Pool.open(Env.get("FIXTURE_DATABASE_URL", ""), 2, 2, 3000) do
+    Ok(pool) -> pool
+    Err(reason) -> panic(reason)
+  end
+  let meter = case Pool.open(Env.get("FIXTURE_METER_URL", ""), 1, 1, 3000) do
+    Ok(pool) -> pool
+    Err(reason) -> panic(reason)
+  end
+  let outcome = execute(pool, meter)
+  Pool.close(meter)
+  Pool.close(pool)
+  case outcome do
+    Ok(transcript) -> println(transcript)
+    Err(reason) -> println(Json.encode(json { error: reason }))
+  end
+end

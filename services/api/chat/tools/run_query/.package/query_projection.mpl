@@ -1,3 +1,5 @@
+from RecordJson import JsonValue, encode_json_value, parse_json_value
+
 pub struct RunQueryColumn do
   name :: String
   type_name :: String
@@ -6,7 +8,8 @@ end
 pub struct RunQueryWeb do
   result_id :: String
   columns :: List<RunQueryColumn>
-  rows :: List<List<Json>>
+  # Each cell is an encoded JSON value with the engine's original number tokens.
+  rows :: List<List<String>>
   row_count :: Int
   duration_ms :: Int
   compiled_sql :: String
@@ -15,7 +18,7 @@ end
 pub struct RunQueryModel do
   result_id :: String
   columns :: List<RunQueryColumn>
-  rows :: List<List<Json>>
+  rows :: List<List<String>>
   row_count :: Int
   truncated :: Bool
   duration_ms :: Int
@@ -31,8 +34,8 @@ pub struct RunQueryOutput do
   unused_scan_rows :: Int
 end
 
-fn row_json(row :: List<Json>) -> String do
-  "[" <> String.join(List.map(row, fn cell -> Json.encode(cell) end), ",") <> "]"
+fn row_json(row :: List<String>) -> String do
+  "[" <> String.join(row, ",") <> "]"
 end
 
 pub fn run_query_columns_json(columns :: List<RunQueryColumn>) -> String do
@@ -45,7 +48,7 @@ pub fn run_query_columns_json(columns :: List<RunQueryColumn>) -> String do
   "[" <> String.join(encoded, ",") <> "]"
 end
 
-pub fn run_query_rows_json(rows :: List<List<Json>>) -> String do
+pub fn run_query_rows_json(rows :: List<List<String>>) -> String do
   "[" <> String.join(List.map(rows, row_json), ",") <> "]"
 end
 
@@ -131,22 +134,42 @@ fn bounded_model(web :: RunQueryWeb) -> Option<RunQueryModel> do
   Some(model)
 end
 
-pub fn project_run_query(body :: Json,
+fn object(value :: JsonValue) -> Map<String, JsonValue>!String do
+  case value do
+    JsonObject(fields) ->
+      let members = Map.from_list(fields)
+      if Map.size(members) != List.length(fields) do return Err("ambiguous query response fields") end
+      Ok(members)
+    _ -> Err("expected a query response object")
+  end
+end
+
+fn required_field(fields :: Map<String, JsonValue>, name :: String) -> JsonValue!String do
+  if !Map.has_key(fields, name) do return Err("missing query response field") end
+  Ok(Map.get(fields, name))
+end
+
+pub fn project_run_query(body :: String,
   row_count :: Int,
   duration_ms :: Int,
   result_id :: String,
   sql :: String,
   aliases :: Map<String, String>) -> (RunQueryWeb, Option<RunQueryModel>)!String do
-  let meta = Json.object_get(body, "meta")?
-  let width = Json.array_length(meta)?
+  let response = object(parse_json_value(body)?)?
+  let meta = case required_field(response, "meta")? do
+    JsonArray(entries) -> entries
+    _ -> return Err("invalid query response metadata")
+  end
+  let width = List.length(meta)
   if width < 1 || width > 64 || row_count < 0 || row_count > 5000 do
     return Err("invalid query response dimensions")
   end
-  let raw = for index in 0..width do
-    let entry = Json.array_get(meta, index)?
-    let name = Json.as_string(Json.object_get(entry, "name")?)?
-    let type_name = Json.as_string(Json.object_get(entry, "type")?)?
-    (name, type_name)
+  let raw = for column in meta do
+    let entry = object(column)?
+    case (required_field(entry, "name")?, required_field(entry, "type")?) do
+      (JsonString(name), JsonString(type_name)) -> (name, type_name)
+      _ -> return Err("invalid query response column")
+    end
   end
   let keys = List.map(raw, fn((name, _)) -> name end)
   if Set.size(Set.from_list(keys)) != width do
@@ -156,14 +179,17 @@ pub fn project_run_query(body :: Json,
   let columns = for (name, (_, type_name)) in List.zip(names, raw) do
     RunQueryColumn { name: name, type_name: type_name }
   end
-  let data = Json.object_get(body, "data")?
-  if Json.array_length(data)? != row_count do
+  let data = case required_field(response, "data")? do
+    JsonArray(entries) -> entries
+    _ -> return Err("invalid query response data")
+  end
+  if List.length(data) != row_count do
     return Err("invalid query row count")
   end
-  let rows = for index in 0..row_count do
-    let row = Json.array_get(data, index)?
+  let rows = for entry in data do
+    let row = object(entry)?
     let cells = for name in keys do
-      Json.object_get(row, name)?
+      encode_json_value(required_field(row, name)?)?
     end
     cells
   end

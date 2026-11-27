@@ -144,8 +144,9 @@ fn dispatch<T>(pool :: PoolHandle,
   budget :: CallBudget,
   prepared :: GuardedInput!TransportError,
   timeout :: Int,
+  deadline_ns :: Option<Int>,
   accept :: String,
-  observe :: Fun(HttpResponse, String, Int) -> (T!ReplyError, LlmFinalCall)) -> T!TransportError do
+  observe :: Fun(HttpResponse, String, Int) -> (T!ReplyError, LlmFinalCall)) -> (T, GuardedInput)!TransportError do
   let attempt = metered_attempt(route, budget)
   let sealed = case prepared do
     Ok(value) -> value
@@ -154,6 +155,7 @@ fn dispatch<T>(pool :: PoolHandle,
       return Err(error)
     Err(error) -> return Err(error)
   end
+  if deadline_ns_expired(deadline_ns) do return Err(DispatchExpired) end
   let key = credential()?
   let permit = admit(pool, attempt, budget.reserved_nusd)?
   let request = Http.build(:post, production_endpoint())
@@ -163,11 +165,20 @@ fn dispatch<T>(pool :: PoolHandle,
     |> Http.body(request_body(sealed))
     |> Http.max_redirects(0)
     |> Http.max_response_bytes(262_144)
-    |> Http.timeout(timeout)
-    |> Http.stage_timeout(:first_byte, timeout)
-    |> Http.stage_timeout(:body, timeout)
+  let remaining = case deadline_ns do
+    Some(deadline) -> Math.min(timeout, (deadline - Monotonic.now_nanos()) / 1_000_000)
+    None -> timeout
+  end
+  if remaining <= 0 do
+    let _ = Http.cancel(request)
+    return Err(DispatchExpired)
+  end
+  let request = request
+    |> Http.timeout(remaining)
+    |> Http.stage_timeout(:first_byte, remaining)
+    |> Http.stage_timeout(:body, remaining)
   let started = Monotonic.now_nanos()
-  if !can_dispatch(permit) do
+  if !can_dispatch(permit) || deadline_ns_expired(deadline_ns) do
     let _ = Http.cancel(request)
     return Err(DispatchExpired)
   end
@@ -179,9 +190,16 @@ fn dispatch<T>(pool :: PoolHandle,
       (Err(reply), failure_call(reply.failure, latency))
   end
   case finalize(pool, budget.key, settlement) do
-    Ok(Finalized) | Ok(SameFinalization) -> Result.map_err(result, fn error -> ProviderFailed(error) end)
+    Ok(Finalized) | Ok(SameFinalization) ->
+      if deadline_ns_expired(deadline_ns) do return Err(DispatchExpired) end
+      let reply = Result.map_err(result, fn error -> ProviderFailed(error) end)?
+      Ok((reply, sealed))
     _ -> Err(SettlementFailed)
   end
+end
+
+fn deadline_ns_expired(deadline_ns :: Option<Int>) -> Bool do
+  Option.unwrap_or(Option.map(deadline_ns, fn deadline -> Monotonic.now_nanos() >= deadline end), false)
 end
 
 fn complete<T>(pool :: PoolHandle,
@@ -190,12 +208,14 @@ fn complete<T>(pool :: PoolHandle,
   input :: ModelInput,
   budget :: CallBudget,
   decode :: Fun(HttpResponse, String, Int) -> Completion<T>!ReplyError) -> Completion<T>!TransportError do
-  dispatch(pool, route, budget, prepare_model(route, policy, input), production_timeout_ms(), "application/json",
+  let (completion, _) = dispatch(pool, route, budget, prepare_model(route, policy, input), production_timeout_ms(),
+    None, "application/json",
     fn(response, model, latency) do
       let decoded = decode(response, model, latency)
       let observed = (decoded, response_call(response, model, reply_failure(decoded), latency))
       observed
-    end)
+    end)?
+  Ok(completion)
 end
 
 fn prepare_chat(route :: LlmRoute, policy :: GuardPolicy, input :: ChatModelInput) -> GuardedInput!TransportError do
@@ -205,15 +225,17 @@ end
 
 fn chat_timeout_ms() -> Int = 60_000
 
-## Reserve a chat attempt and return a complete checked reply for the server's tool loop.
-pub fn complete_chat(pool :: PoolHandle,
+fn complete_chat_dispatch(pool :: PoolHandle,
   route :: LlmRoute,
   policy :: GuardPolicy,
   input :: ChatModelInput,
   key :: LlmAttemptKey,
-  reserved_nusd :: Int) -> ChatModelCompletion!TransportError do
+  reserved_nusd :: Int,
+  deadline_ns :: Option<Int>) -> (ChatModelCompletion, GuardedInput)!TransportError do
   let budget = CallBudget { key: key, purpose: "chat.answer", shapes: 0, reserved_nusd: reserved_nusd }
-  dispatch(pool, route, budget, prepare_chat(route, policy, input), chat_timeout_ms(), "text/event-stream, application/json",
+  if deadline_ns_expired(deadline_ns) do return Err(DispatchExpired) end
+  dispatch(pool, route, budget, prepare_chat(route, policy, input), chat_timeout_ms(),
+    deadline_ns, "text/event-stream, application/json",
     fn(response, model, latency) do
       case normalize_chat_body(response) do
         Ok(body) ->
@@ -226,6 +248,28 @@ pub fn complete_chat(pool :: PoolHandle,
         Err(error) -> (Err(error), response_call(response, model, Some(error.failure), latency))
       end
     end)
+end
+
+## Reserve a chat attempt and return a complete checked reply.
+pub fn complete_chat(pool :: PoolHandle,
+  route :: LlmRoute,
+  policy :: GuardPolicy,
+  input :: ChatModelInput,
+  key :: LlmAttemptKey,
+  reserved_nusd :: Int) -> ChatModelCompletion!TransportError do
+  let (completion, _) = complete_chat_dispatch(pool, route, policy, input, key, reserved_nusd, None)?
+  Ok(completion)
+end
+
+## Return the exact guarded request used by this reply so callers can bind its evidence.
+pub fn complete_chat_before(pool :: PoolHandle,
+  route :: LlmRoute,
+  policy :: GuardPolicy,
+  input :: ChatModelInput,
+  key :: LlmAttemptKey,
+  reserved_nusd :: Int,
+  deadline_ns :: Int) -> (ChatModelCompletion, GuardedInput)!TransportError do
+  complete_chat_dispatch(pool, route, policy, input, key, reserved_nusd, Some(deadline_ns))
 end
 
 ## Reserve the worst-case charge across all allowed endpoints. Each provider attempt uses a new turn.
