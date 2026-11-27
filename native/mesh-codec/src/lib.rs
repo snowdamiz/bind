@@ -38,6 +38,13 @@ fn mesh_error(message: &str) -> MeshResult {
     }
 }
 
+fn mesh_output(response: Vec<u8>) -> MeshResult {
+    MeshResult {
+        tag: 0,
+        value: unsafe { mesh_bytes_copy_from(response.as_ptr(), response.len() as u64) }.cast(),
+    }
+}
+
 unsafe fn run_codec(
     input: *const MeshBytes,
     invalid_input: &str,
@@ -194,12 +201,49 @@ pub unsafe extern "C" fn bind_mesh_codec_otlp_decode_logs(
     unsafe {
         run_codec(input, "OTLP_INVALID_INPUT", |input| {
             match otlp::decode(input, authenticated_project_id, received_at_ns) {
-                Ok(response) => MeshResult {
-                    tag: 0,
-                    value: mesh_bytes_copy_from(response.as_ptr(), response.len() as u64).cast(),
-                },
+                Ok(response) => mesh_output(response),
                 Err(error) => mesh_error(error),
             }
         })
+    }
+}
+
+/// # Safety
+/// `input` must be null or a live Mesh ABI 1 Bytes allocation for this call.
+#[no_mangle]
+pub unsafe extern "C" fn bind_mesh_codec_otlp_decode_json_logs(
+    input: *const MeshBytes,
+    authenticated_project_id: i64,
+    received_at_ns: i64,
+) -> MeshResult {
+    unsafe {
+        run_codec(
+            input,
+            "OTLP_INVALID_INPUT",
+            |input| match otlp::decode_json(input, authenticated_project_id, received_at_ns) {
+                Ok(response) => mesh_output(response),
+                Err(error) => mesh_error(error),
+            },
+        )
+    }
+}
+
+/// # Safety
+/// `message` must be null or a live Mesh ABI 1 Bytes allocation for this call.
+#[no_mangle]
+pub unsafe extern "C" fn bind_mesh_codec_otlp_protobuf_response(
+    message: *const MeshBytes,
+    status: i64,
+    rejected: i64,
+) -> MeshResult {
+    unsafe {
+        run_codec(
+            message,
+            "OTLP_INVALID_INPUT",
+            |input| match core::str::from_utf8(input) {
+                Ok(message) => mesh_output(otlp::protobuf_response(status, rejected, message)),
+                Err(_) => mesh_error("OTLP_INVALID_INPUT"),
+            },
+        )
     }
 }

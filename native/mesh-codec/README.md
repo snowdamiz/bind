@@ -23,7 +23,11 @@ members, checksum failures, and trailing garbage. A valid empty gzip member
 decodes with a zero limit. `gzip_encode` returns `GZIP_INPUT_TOO_LARGE` for an
 oversized input and `GZIP_ENCODE_FAILED` for an encoder failure.
 
-## OTLP protobuf logs
+## OTLP logs
+
+`otlp_decode_logs` accepts binary protobuf. `otlp_decode_json_logs` accepts
+OTLP JSON with lowerCamelCase fields, numeric enums, and hex trace and span
+IDs. Both functions return the same report and candidate records.
 
 The successful return is UTF-8. Its first line is a JSON report, followed by
 one candidate `RawRecord` per line in export order. Every line ends with LF.
@@ -60,17 +64,17 @@ once, in the order severity, timestamp, then size.
   and event name are available under `otlp.log.*` when set. Scope names,
   versions, schema URLs, and dropped-attribute counts also use `otlp.*` keys.
 
-The decoder accepts up to 1 MiB of protobuf, 4,096 combined resource and scope
+The decoder accepts up to 1 MiB of input, 4,096 combined resource and scope
 groups, and 4,096 records. Each candidate line can contain up to 64 KiB of JSON
 excluding LF. Candidate NDJSON can total up to 8 MiB including LF, excluding the
-report. Prost bounds protobuf nesting. A whole-export error returns no rows.
+report. Prost and serde_json bound nesting. A whole-export error returns no rows.
 
 | Error | Meaning |
 | --- | --- |
 | `OTLP_INVALID_CONTEXT` | The project ID is outside 1 through 2³²−1, or the receive time is negative. |
-| `OTLP_INPUT_TOO_LARGE` | The protobuf exceeds 1 MiB. |
+| `OTLP_INPUT_TOO_LARGE` | The input exceeds 1 MiB. |
 | `OTLP_TOO_MANY_GROUPS`, `OTLP_TOO_MANY_RECORDS` | The export exceeds a group or record limit. |
-| `OTLP_DECODE_FAILED` | The protobuf is malformed or exceeds Prost's nesting limit. |
+| `OTLP_DECODE_FAILED` | The input is malformed or exceeds the nesting limit. |
 | `OTLP_OUTPUT_TOO_LARGE` | The candidate NDJSON exceeds 8 MiB. |
 | `OTLP_INVALID_INPUT`, `OTLP_ENCODE_FAILED` | The ABI input is invalid or the decoder cannot serialize the result. |
 

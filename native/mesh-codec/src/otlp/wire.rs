@@ -11,6 +11,27 @@ pub(super) struct ExportLogsServiceRequest {
 }
 
 #[derive(Message)]
+pub(super) struct ExportLogsServiceResponse {
+    #[prost(message, optional, tag = "1")]
+    pub partial_success: Option<ExportLogsPartialSuccess>,
+}
+
+#[derive(Message)]
+pub(super) struct ExportLogsPartialSuccess {
+    #[prost(int64, tag = "1")]
+    pub rejected_log_records: i64,
+    #[prost(string, tag = "2")]
+    pub error_message: String,
+}
+
+// google.rpc.Status. OTLP permits omitting code and details.
+#[derive(Message)]
+pub(super) struct Status {
+    #[prost(string, tag = "2")]
+    pub message: String,
+}
+
+#[derive(Message)]
 pub(super) struct ResourceLogs {
     #[prost(message, optional, tag = "1")]
     pub resource: Option<Resource>,

@@ -10,6 +10,7 @@ from RecordJson import (
 from Redact import ingest_policy
 from ScrubRecord import (
   checked_identity,
+  scope_matches,
   scrub_record
 )
 
@@ -74,13 +75,6 @@ pub fn decode_sdk_batch(text :: String,
     scrub_result(scrub_record(record, policy))?
   end
   Ok(SdkBatch { batch_id: String.to_lower(id), records: records, dropped: dropped })
-end
-
-fn scope_matches(restriction :: Option<String>, value :: String) -> Bool do
-  case restriction do
-    None -> true
-    Some(allowed) -> allowed == value
-  end
 end
 
 fn valid<T>(result :: T!String) -> T!BatchError do

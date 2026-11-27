@@ -327,3 +327,122 @@ fn bounds_batch_size_count_depth_and_output() {
     assert!(amplified.len() < MAX_INPUT_BYTES);
     assert_eq!(decode(&amplified, 42, 17), Err("OTLP_OUTPUT_TOO_LARGE"));
 }
+
+#[test]
+fn json_and_protobuf_share_normalization() {
+    let json = br#"{
+      "resourceLogs": [{
+        "resource": {"attributes": [
+          {"key": "service.name", "value": {"stringValue": "fixture"}},
+          {"key": "deployment.environment.name", "value": {"stringValue": "test"}}
+        ]},
+        "scopeLogs": [{
+          "scope": {"name": "scope"},
+          "logRecords": [
+            {
+              "timeUnixNano": "9007199254740993",
+              "observedTimeUnixNano": 9007199254740995,
+              "traceId": "5B8EFFF798038103D269B633813FC60C",
+              "spanId": "EEE19B7EC3C1B174",
+              "body": {"kvlistValue": {"values": [
+                {"key": "wide", "value": {"intValue": "-9223372036854775808"}},
+                {"key": "bytes", "value": {"bytesValue": "_w"}},
+                {"key": "items", "value": {"arrayValue": {"values": [
+                  {"boolValue": true}, {"doubleValue": "NaN"}
+                ]}}}
+              ]}},
+              "attributes": null,
+              "projectId": 99,
+              "futureField": true
+            },
+            {"severityNumber": 25}
+          ]
+        }]
+      }],
+      "future": [{"name": "ignored"}]
+    }"#;
+    let expected = export([ResourceLogs {
+        resource: Some(wire::Resource {
+            attributes: vec![
+                attr("service.name", text("fixture")),
+                attr("deployment.environment.name", text("test")),
+            ],
+            ..Default::default()
+        }),
+        scope_logs: vec![encoded(ScopeLogs {
+            scope: Some(wire::InstrumentationScope {
+                name: "scope".into(),
+                ..Default::default()
+            }),
+            log_records: vec![
+                encoded(LogRecord {
+                    time_unix_nano: 9_007_199_254_740_993,
+                    observed_time_unix_nano: 9_007_199_254_740_995,
+                    trace_id: vec![
+                        0x5b, 0x8e, 0xff, 0xf7, 0x98, 0x03, 0x81, 0x03, 0xd2, 0x69, 0xb6, 0x33,
+                        0x81, 0x3f, 0xc6, 0x0c,
+                    ],
+                    span_id: vec![0xee, 0xe1, 0x9b, 0x7e, 0xc3, 0xc1, 0xb1, 0x74],
+                    body: Some(any(Otlp::Map(KeyValueList {
+                        values: vec![
+                            attr("wide", Otlp::Int(i64::MIN)),
+                            attr("bytes", Otlp::Bytes(vec![255])),
+                            attr(
+                                "items",
+                                Otlp::Array(ArrayValue {
+                                    values: vec![
+                                        any(Otlp::Bool(true)),
+                                        any(Otlp::Double(f64::NAN)),
+                                    ],
+                                }),
+                            ),
+                        ],
+                    }))),
+                    ..Default::default()
+                }),
+                encoded(LogRecord {
+                    severity_number: 25,
+                    ..Default::default()
+                }),
+            ],
+            ..Default::default()
+        })],
+        ..Default::default()
+    }]);
+    assert_eq!(decode_json(json, 42, 17), decode(&expected, 42, 17));
+}
+
+#[test]
+fn json_rejects_invalid_types_and_multiple_any_values() {
+    for entry in [
+        json!([]),
+        json!({"severityNumber": "SEVERITY_NUMBER_INFO"}),
+        json!({"timeUnixNano": "18446744073709551616"}),
+        json!({"body": {"stringValue": "text", "boolValue": true}}),
+        json!({"body": {"bytesValue": "!!!"}}),
+        json!({"traceId": "zz"}),
+    ] {
+        let request = json!({"resourceLogs": [{"scopeLogs": [{"logRecords": [entry]}]}]});
+        assert_eq!(
+            decode_json(&serde_json::to_vec(&request).unwrap(), 42, 17),
+            Err("OTLP_DECODE_FAILED")
+        );
+    }
+}
+
+#[test]
+fn serializes_otlp_protobuf_responses() {
+    assert!(protobuf_response(200, 0, "").is_empty());
+    let response = protobuf_response(200, 130, "invalid records");
+    let partial = wire::ExportLogsServiceResponse::decode(response.as_slice())
+        .unwrap()
+        .partial_success
+        .unwrap();
+    assert_eq!(partial.rejected_log_records, 130);
+    assert_eq!(partial.error_message, "invalid records");
+    let error = protobuf_response(503, 0, "unavailable");
+    assert_eq!(
+        wire::Status::decode(error.as_slice()).unwrap().message,
+        "unavailable"
+    );
+}

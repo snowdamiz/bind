@@ -1,3 +1,4 @@
+mod json;
 mod wire;
 
 use std::borrow::Cow;
@@ -97,9 +98,59 @@ struct Batch {
     ndjson: Vec<u8>,
     line: Line,
     report: Report,
+    groups: usize,
+    records: usize,
 }
 
 impl Batch {
+    fn count_groups(&mut self, count: usize) -> Result<(), &'static str> {
+        self.groups += count;
+        if self.groups > MAX_GROUPS {
+            return Err("OTLP_TOO_MANY_GROUPS");
+        }
+        Ok(())
+    }
+
+    fn count_records(&mut self, count: usize) -> Result<(), &'static str> {
+        self.records += count;
+        if self.records > MAX_RECORDS {
+            return Err("OTLP_TOO_MANY_RECORDS");
+        }
+        Ok(())
+    }
+
+    fn push_log(
+        &mut self,
+        log: LogRecord,
+        resource: &Resource,
+        scope: &Attributes<'_>,
+        project_id: i64,
+        received_at_ns: i64,
+    ) -> Result<(), &'static str> {
+        if !(0..=24).contains(&log.severity_number) {
+            self.report.rejected.severity_out_of_range += 1;
+            return Ok(());
+        }
+        let ts = match (log.time_unix_nano, log.observed_time_unix_nano) {
+            (0, 0) => Ok(received_at_ns),
+            (0, observed) => i64::try_from(observed),
+            (event, _) => i64::try_from(event),
+        };
+        let Ok(ts) = ts else {
+            self.report.rejected.timestamp_out_of_range += 1;
+            return Ok(());
+        };
+        let attrs = resource.attrs.iter().chain(scope.iter());
+        self.push(normalize(
+            log,
+            resource,
+            attrs,
+            project_id,
+            received_at_ns,
+            ts,
+        ))
+    }
+
     fn push(&mut self, record: Record<'_>) -> Result<(), &'static str> {
         self.line.bytes.clear();
         self.line.oversize = false;
@@ -136,6 +187,46 @@ pub(super) fn decode(
     project_id: i64,
     received_at_ns: i64,
 ) -> Result<Vec<u8>, &'static str> {
+    validate_context(input, project_id, received_at_ns)?;
+    let request: ExportLogsServiceRequest = decode_message(Bytes::copy_from_slice(input))?;
+    let mut batch = Batch::default();
+    batch.count_groups(request.resource_logs.len())?;
+    for encoded in request.resource_logs {
+        let resource_logs: ResourceLogs = decode_message(encoded)?;
+        batch.count_groups(resource_logs.scope_logs.len())?;
+        let resource = resource_context(resource_logs.resource, resource_logs.schema_url);
+        for encoded in resource_logs.scope_logs {
+            let scope_logs: ScopeLogs = decode_message(encoded)?;
+            batch.count_records(scope_logs.log_records.len())?;
+            let scope = scope_attributes(scope_logs.scope, scope_logs.schema_url);
+            for encoded in scope_logs.log_records {
+                batch.push_log(
+                    decode_message(encoded)?,
+                    &resource,
+                    &scope,
+                    project_id,
+                    received_at_ns,
+                )?;
+            }
+        }
+    }
+    batch.finish()
+}
+
+pub(super) fn decode_json(
+    input: &[u8],
+    project_id: i64,
+    received_at_ns: i64,
+) -> Result<Vec<u8>, &'static str> {
+    validate_context(input, project_id, received_at_ns)?;
+    json::decode(input, project_id, received_at_ns)
+}
+
+fn validate_context(
+    input: &[u8],
+    project_id: i64,
+    received_at_ns: i64,
+) -> Result<(), &'static str> {
     if project_id <= 0 || project_id > i64::from(u32::MAX) || received_at_ns < 0 {
         return Err("OTLP_INVALID_CONTEXT");
     }
@@ -143,56 +234,22 @@ pub(super) fn decode(
         return Err("OTLP_INPUT_TOO_LARGE");
     }
 
-    let request: ExportLogsServiceRequest = decode_message(Bytes::copy_from_slice(input))?;
-    let mut group_count = request.resource_logs.len();
-    let mut record_count = 0;
-    let mut batch = Batch::default();
-    if group_count > MAX_GROUPS {
-        return Err("OTLP_TOO_MANY_GROUPS");
-    }
-    for encoded in request.resource_logs {
-        let resource_logs: ResourceLogs = decode_message(encoded)?;
-        group_count += resource_logs.scope_logs.len();
-        if group_count > MAX_GROUPS {
-            return Err("OTLP_TOO_MANY_GROUPS");
+    Ok(())
+}
+
+pub(super) fn protobuf_response(status: i64, rejected: i64, message: &str) -> Vec<u8> {
+    if status == 200 {
+        let partial_success = (rejected > 0).then(|| wire::ExportLogsPartialSuccess {
+            rejected_log_records: rejected,
+            error_message: message.into(),
+        });
+        wire::ExportLogsServiceResponse { partial_success }.encode_to_vec()
+    } else {
+        wire::Status {
+            message: message.into(),
         }
-        let resource = resource_context(resource_logs.resource, resource_logs.schema_url);
-        for encoded in resource_logs.scope_logs {
-            let scope_logs: ScopeLogs = decode_message(encoded)?;
-            record_count += scope_logs.log_records.len();
-            if record_count > MAX_RECORDS {
-                return Err("OTLP_TOO_MANY_RECORDS");
-            }
-            let scope = scope_attributes(scope_logs.scope, scope_logs.schema_url);
-            for encoded in scope_logs.log_records {
-                let log: LogRecord = decode_message(encoded)?;
-                let severity = log.severity_number;
-                if !(0..=24).contains(&severity) {
-                    batch.report.rejected.severity_out_of_range += 1;
-                    continue;
-                }
-                let ts = match (log.time_unix_nano, log.observed_time_unix_nano) {
-                    (0, 0) => Ok(received_at_ns),
-                    (0, observed) => i64::try_from(observed),
-                    (event, _) => i64::try_from(event),
-                };
-                let Ok(ts) = ts else {
-                    batch.report.rejected.timestamp_out_of_range += 1;
-                    continue;
-                };
-                let attrs = resource.attrs.iter().chain(scope.iter());
-                batch.push(normalize(
-                    log,
-                    &resource,
-                    attrs,
-                    project_id,
-                    received_at_ns,
-                    ts,
-                ))?;
-            }
-        }
+        .encode_to_vec()
     }
-    batch.finish()
 }
 
 fn resource_context(resource: Option<wire::Resource>, schema_url: String) -> Resource {
@@ -247,7 +304,7 @@ fn scope_attributes(
 fn normalize<'a>(
     log: LogRecord,
     resource: &'a Resource,
-    inherited: impl Iterator<Item = (&'a String, &'a Cow<'static, str>)>,
+    inherited: impl Iterator<Item = (&'a String, &'a Cow<'a, str>)>,
     project_id: i64,
     observed_ts: i64,
     ts: i64,
