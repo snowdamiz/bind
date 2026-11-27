@@ -76,3 +76,6 @@ tables. A link-generation change or project deletion invalidates old
 authority and base selection. GitHub link removal cascades the durable ref
 history. Uninstall also removes the linked index data through the existing
 repository anchor.
+
+The observation driver composes reservation, the provider lookup, and admission
+with the push cursor and inventory handoff. [Driver contract and gate](repo-sync-observation-driver.md)
