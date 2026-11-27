@@ -308,6 +308,7 @@ const Distribution = v.pipe(v.object({
 ), "The quantiles do not match the requested percentiles."));
 
 export type QueryCell = v.InferOutput<typeof Cell>;
+export { DistributionPeriod, FunnelRow, RetentionCell, Row as DashboardQueryRow, validFunnelRows };
 export type QueryRow = v.InferOutput<typeof Row>;
 export type ScalarResult = { kind: "scalar" } & v.InferOutput<typeof Scalar>;
 export type GroupedResult = { kind: "series" | "breakdown" } & v.InferOutput<typeof Grouped>;

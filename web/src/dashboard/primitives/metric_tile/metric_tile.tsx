@@ -1,5 +1,5 @@
 import { Chart } from "../../charts/chart";
-import { formatNumber, type NumberFormat } from "../../charts/format";
+import { formatNumber, type DecimalText, type NumberFormat } from "../../charts/format";
 import type { EChartsOption } from "echarts";
 import styles from "./metric_tile.module.css";
 
@@ -9,12 +9,13 @@ export type MetricTileConfig = {
   good_direction: "up" | "down" | "neutral";
 };
 
+type MetricNumber = number | bigint | DecimalText;
 type PeriodComparison =
-  | { kind: "available"; value: number }
+  | { kind: "available"; value: MetricNumber }
   | { kind: "unavailable" };
 
 type MetricValue = {
-  value: number;
+  value: MetricNumber;
   previous: PeriodComparison;
 };
 
@@ -36,16 +37,19 @@ function Comparison(props: { result: MetricResult; config: MetricTileConfig }) {
   const previous = () => props.result.previous;
   const difference = () => {
     const period = previous();
-    return period.kind === "available" ? props.result.value - period.value : null;
+    if (period.kind !== "available") return null;
+    const { value } = props.result;
+    return typeof value === "bigint" && typeof period.value === "bigint"
+      ? Number(value - period.value) : Number(value) - Number(period.value);
   };
   const change = () => {
     const period = previous();
     const delta = difference();
     if (period.kind !== "available" || delta === null) return "No previous period data";
-    if (period.value === 0) {
+    if (Number(period.value) === 0) {
       return delta === 0 ? "No change" : formatNumber(delta, props.config.format) + " from zero";
     }
-    return (delta > 0 ? "+" : "") + formatNumber(delta / Math.abs(period.value), "percent");
+    return (delta > 0 ? "+" : "") + formatNumber(delta / Math.abs(Number(period.value)), "percent");
   };
   const direction = () => {
     const delta = difference();

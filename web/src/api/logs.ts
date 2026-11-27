@@ -73,6 +73,7 @@ const Rows = v.pipe(
   v.array(v.pipe(WireRow, v.transform(toLine))),
   v.check((rows) => rows.every((row, i) => i === 0 || compareLines(rows[i - 1]!, row) < 0), "rows must be newest first by (ts_ns, rec_seq), each once"),
 );
+export { Rows as LogRows };
 
 const Page = v.object({
   rows: Rows,

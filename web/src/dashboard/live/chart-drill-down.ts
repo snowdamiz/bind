@@ -6,11 +6,13 @@ import { liveDrillDown } from "./drill-down.ts";
 
 const NS_PER_SECOND = 1_000_000_000n;
 
+type GroupedRead = Pick<GroupedResult, "group_by" | "window" | "interval_seconds">;
+
 export type ChartDrillDown = {
   project: DrillDownProject;
   link: ItemLink;
   query: QueryIr;
-  result: GroupedResult;
+  result: GroupedRead;
 };
 
 export function seriesBucketStart(value: QueryCell | undefined): bigint | null {
@@ -19,7 +21,7 @@ export function seriesBucketStart(value: QueryCell | undefined): bigint | null {
   return parseSignedInstant(utc.endsWith("Z") ? utc : `${utc}Z`);
 }
 
-function seriesWindow(result: GroupedResult, bucketStart: bigint, period: QueryCell | undefined): ReadWindow | undefined {
+function seriesWindow(result: GroupedRead, bucketStart: bigint, period: QueryCell | undefined): ReadWindow | undefined {
   if (!result.window || !result.interval_seconds || (period !== 0 && period !== 1)) return undefined;
   const from = BigInt(result.window.from_ns);
   const until = BigInt(result.window.until_ns);
