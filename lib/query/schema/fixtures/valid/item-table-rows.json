@@ -1,0 +1,81 @@
+{
+  "spec_version": 1,
+  "id": "itm_01JDA0V709",
+  "primitive": "table",
+  "title": "Large paid orders",
+  "query": {
+    "kind": "rows",
+    "source": {
+      "event": "evt_01JD8Q2KZZ"
+    },
+    "fields": [
+      "ts",
+      "service",
+      "fld_01JD8Q2M9A",
+      "fld_01JD8Q2M9B",
+      "actor"
+    ],
+    "filters": [
+      {
+        "field": "env",
+        "op": "eq",
+        "value": "production"
+      },
+      {
+        "field": "fld_01JD8Q2M9B",
+        "op": "gte",
+        "value": 100
+      }
+    ],
+    "sort": {
+      "field": "ts",
+      "direction": "desc"
+    },
+    "limit": 100,
+    "time": {
+      "range": "7d"
+    }
+  },
+  "config": {
+    "columns": [
+      {
+        "key": "ts",
+        "label": "Time",
+        "format": "timestamp"
+      },
+      {
+        "key": "fld_01JD8Q2M9A",
+        "label": "Order ID"
+      },
+      {
+        "key": "fld_01JD8Q2M9B",
+        "label": "Amount",
+        "format": "currency_usd"
+      }
+    ],
+    "sort": {
+      "column": "ts",
+      "direction": "desc"
+    },
+    "row_link": {
+      "to": "entity_timeline",
+      "entity": "actor",
+      "filters_from": [
+        "time",
+        "entity"
+      ]
+    }
+  },
+  "layout": {
+    "w": 12,
+    "h": 5
+  },
+  "ownership": {
+    "origin": "user",
+    "pinned": true,
+    "user_modified": [
+      "title",
+      "query.filters"
+    ]
+  }
+}

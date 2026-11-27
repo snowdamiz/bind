@@ -1,0 +1,22 @@
+{
+  "kind": "scalar",
+  "source": {
+    "scope": "project"
+  },
+  "measures": [
+    {
+      "name": "bad",
+      "agg": "count",
+      "where": [
+        {
+          "field": "severity",
+          "op": "contains",
+          "value": "17"
+        }
+      ]
+    }
+  ],
+  "time": {
+    "range": "7d"
+  }
+}

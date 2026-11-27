@@ -1,0 +1,22 @@
+{
+  "kind": "scalar",
+  "source": {
+    "event": "evt_01JD8Q2KZZ"
+  },
+  "measures": [
+    {
+      "name": "bad",
+      "agg": "count",
+      "where": [
+        {
+          "field": "env",
+          "op": "in",
+          "value": []
+        }
+      ]
+    }
+  ],
+  "time": {
+    "range": "7d"
+  }
+}

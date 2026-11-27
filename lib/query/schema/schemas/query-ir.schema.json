@@ -1,0 +1,808 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.bind.dev/v1/query-ir.schema.json",
+  "title": "Bind Query IR",
+  "description": "Closed declarative Query IR covering the ten query kinds defined in section 7. Tenant/project scoping is injected by the compiler, never carried in the IR.",
+  "type": "object",
+  "required": ["kind"],
+  "properties": {
+    "kind": {
+      "$ref": "./query-common.schema.json#/$defs/QueryKind"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": { "kind": { "const": "scalar" } }
+      },
+      "then": { "$ref": "#/$defs/ScalarQuery" }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": { "kind": { "const": "series" } }
+      },
+      "then": { "$ref": "#/$defs/SeriesQuery" }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": { "kind": { "const": "breakdown" } }
+      },
+      "then": { "$ref": "#/$defs/BreakdownQuery" }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": { "kind": { "const": "funnel" } }
+      },
+      "then": { "$ref": "#/$defs/FunnelQuery" }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": { "kind": { "const": "retention" } }
+      },
+      "then": { "$ref": "#/$defs/RetentionQuery" }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": { "kind": { "const": "distribution" } }
+      },
+      "then": { "$ref": "#/$defs/DistributionQuery" }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": { "kind": { "const": "rows" } }
+      },
+      "then": { "$ref": "#/$defs/RowsQuery" }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": { "kind": { "const": "logs" } }
+      },
+      "then": { "$ref": "#/$defs/LogsQuery" }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": { "kind": { "const": "entities" } }
+      },
+      "then": { "$ref": "#/$defs/EntitiesQuery" }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": { "kind": { "const": "entity_timeline" } }
+      },
+      "then": { "$ref": "#/$defs/EntityTimelineQuery" }
+    }
+  ],
+  "$defs": {
+    "ScalarQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "source", "measures"],
+      "properties": {
+        "kind": { "const": "scalar" },
+        "source": { "$ref": "./query-common.schema.json#/$defs/Source" },
+        "measures": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16
+        },
+        "filters": {
+          "type": "array",
+          "maxItems": 32
+        },
+        "time": { "$ref": "./query-common.schema.json#/$defs/TimeRangeWithCompareSpec" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["source"],
+            "properties": {
+              "source": {
+                "type": "object",
+                "required": ["scope"],
+                "properties": { "scope": { "const": "project" } }
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "measures": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/ProjectMeasure" }
+              },
+              "filters": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/ProjectFilter" }
+              }
+            }
+          },
+          "else": {
+            "type": "object",
+            "properties": {
+              "measures": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/EventMeasure" }
+              },
+              "filters": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/EventFilter" }
+              }
+            }
+          }
+        }
+      ],
+      "description": "One value per measure, compiled as an aggregate over events or a rollup."
+    },
+    "SeriesQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "source", "measures", "time"],
+      "properties": {
+        "kind": { "const": "series" },
+        "source": { "$ref": "./query-common.schema.json#/$defs/Source" },
+        "measures": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16
+        },
+        "filters": {
+          "type": "array",
+          "maxItems": 32
+        },
+        "group_by": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 2,
+          "uniqueItems": true
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "time": { "$ref": "./query-common.schema.json#/$defs/SeriesTimeSpec" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["source"],
+            "properties": {
+              "source": {
+                "type": "object",
+                "required": ["scope"],
+                "properties": { "scope": { "const": "project" } }
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "measures": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/ProjectMeasure" }
+              },
+              "filters": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/ProjectFilter" }
+              },
+              "group_by": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/BuiltinGroupByDimension" }
+              }
+            }
+          },
+          "else": {
+            "type": "object",
+            "properties": {
+              "measures": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/EventMeasure" }
+              },
+              "filters": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/EventFilter" }
+              },
+              "group_by": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/EventGroupByDimension" }
+              }
+            }
+          }
+        }
+      ],
+      "description": "Values per time bucket, optionally grouped by one or two dimensions."
+    },
+    "BreakdownEventSort": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["by", "direction"],
+      "properties": {
+        "by": {
+          "anyOf": [
+            { "$ref": "./query-common.schema.json#/$defs/MeasureName" },
+            { "$ref": "./query-common.schema.json#/$defs/EventGroupByDimension" }
+          ]
+        },
+        "direction": { "$ref": "./query-common.schema.json#/$defs/SortDirection" }
+      }
+    },
+    "BreakdownProjectSort": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["by", "direction"],
+      "properties": {
+        "by": {
+          "anyOf": [
+            { "$ref": "./query-common.schema.json#/$defs/MeasureName" },
+            { "$ref": "./query-common.schema.json#/$defs/BuiltinGroupByDimension" }
+          ]
+        },
+        "direction": { "$ref": "./query-common.schema.json#/$defs/SortDirection" }
+      }
+    },
+    "BreakdownQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "source", "measures", "group_by"],
+      "properties": {
+        "kind": { "const": "breakdown" },
+        "source": { "$ref": "./query-common.schema.json#/$defs/Source" },
+        "measures": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16
+        },
+        "group_by": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "uniqueItems": true
+        },
+        "filters": {
+          "type": "array",
+          "maxItems": 32
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "other_bucket": {
+          "type": "boolean"
+        },
+        "sort": { "type": "object" },
+        "time": { "$ref": "./query-common.schema.json#/$defs/TimeRangeWithCompareSpec" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["source"],
+            "properties": {
+              "source": {
+                "type": "object",
+                "required": ["scope"],
+                "properties": { "scope": { "const": "project" } }
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "measures": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/ProjectMeasure" }
+              },
+              "filters": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/ProjectFilter" }
+              },
+              "group_by": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/BuiltinGroupByDimension" }
+              },
+              "sort": { "$ref": "#/$defs/BreakdownProjectSort" }
+            }
+          },
+          "else": {
+            "type": "object",
+            "properties": {
+              "measures": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/EventMeasure" }
+              },
+              "filters": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/EventFilter" }
+              },
+              "group_by": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/EventGroupByDimension" }
+              },
+              "sort": { "$ref": "#/$defs/BreakdownEventSort" }
+            }
+          }
+        }
+      ],
+      "description": "Values per group for one or two fields with top-N and optional 'other' bucket."
+    },
+    "FunnelStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event"],
+      "properties": {
+        "event": { "$ref": "./query-common.schema.json#/$defs/EventTypeId" },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "where": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "./query-common.schema.json#/$defs/EventFilter" }
+        }
+      }
+    },
+    "FunnelQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "source", "steps", "window", "time"],
+      "properties": {
+        "kind": { "const": "funnel" },
+        "source": { "$ref": "./query-common.schema.json#/$defs/EventSource" },
+        "entity": {
+          "$ref": "./query-common.schema.json#/$defs/EntityRef",
+          "default": "actor"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 10,
+          "items": { "$ref": "#/$defs/FunnelStep" }
+        },
+        "window": { "$ref": "./query-common.schema.json#/$defs/RelativeDuration" },
+        "filters": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "./query-common.schema.json#/$defs/EventFilter" }
+        },
+        "group_by": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "./query-common.schema.json#/$defs/EventGroupByDimension" }
+        },
+        "time": { "$ref": "./query-common.schema.json#/$defs/TimeRangeWithCompareSpec" }
+      },
+      "description": "Ordered conversion steps compiled to ClickHouse windowFunnel over an event source."
+    },
+    "RetentionCohortSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event"],
+      "properties": {
+        "event": { "$ref": "./query-common.schema.json#/$defs/EventTypeId" },
+        "where": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "./query-common.schema.json#/$defs/EventFilter" }
+        }
+      }
+    },
+    "RetentionReturnSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event": { "$ref": "./query-common.schema.json#/$defs/EventTypeId" },
+        "events": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "$ref": "./query-common.schema.json#/$defs/EventTypeId" }
+        },
+        "where": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "./query-common.schema.json#/$defs/EventFilter" }
+        }
+      },
+      "if": {
+        "type": "object",
+        "required": ["event"],
+        "properties": { "event": {} }
+      },
+      "then": {
+        "type": "object",
+        "properties": { "events": false }
+      }
+    },
+    "RetentionQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "source", "cohort", "period", "periods", "time"],
+      "properties": {
+        "kind": { "const": "retention" },
+        "source": { "$ref": "./query-common.schema.json#/$defs/EventSource" },
+        "entity": {
+          "$ref": "./query-common.schema.json#/$defs/EntityRef",
+          "default": "actor"
+        },
+        "cohort": { "$ref": "#/$defs/RetentionCohortSpec" },
+        "return": { "$ref": "#/$defs/RetentionReturnSpec" },
+        "period": { "$ref": "./query-common.schema.json#/$defs/RetentionPeriod" },
+        "periods": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 52
+        },
+        "filters": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "./query-common.schema.json#/$defs/EventFilter" }
+        },
+        "time": { "$ref": "./query-common.schema.json#/$defs/TimeRangeWithCompareSpec" }
+      },
+      "description": "Returning actors per cohort and period."
+    },
+    "DistributionQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "source", "field", "time"],
+      "properties": {
+        "kind": { "const": "distribution" },
+        "source": { "$ref": "./query-common.schema.json#/$defs/EventSource" },
+        "field": { "$ref": "./query-common.schema.json#/$defs/FieldId" },
+        "buckets": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 200
+        },
+        "percentiles": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": { "$ref": "./query-common.schema.json#/$defs/PercentileName" }
+        },
+        "filters": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "./query-common.schema.json#/$defs/EventFilter" }
+        },
+        "time": { "$ref": "./query-common.schema.json#/$defs/TimeRangeWithCompareSpec" }
+      },
+      "description": "Histogram buckets and quantiles for a numeric event field."
+    },
+    "RowsSort": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "direction"],
+      "properties": {
+        "field": { "$ref": "./query-common.schema.json#/$defs/RowColumn" },
+        "direction": { "$ref": "./query-common.schema.json#/$defs/SortDirection" }
+      }
+    },
+    "RowsQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "source", "fields", "time"],
+      "properties": {
+        "kind": { "const": "rows" },
+        "source": { "$ref": "./query-common.schema.json#/$defs/EventSource" },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "$ref": "./query-common.schema.json#/$defs/RowColumn" }
+        },
+        "filters": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "./query-common.schema.json#/$defs/EventFilter" }
+        },
+        "sort": { "$ref": "#/$defs/RowsSort" },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "time": { "$ref": "./query-common.schema.json#/$defs/TimeRangeSpec" }
+      },
+      "description": "Individual events with chosen fields compiled to a bounded SELECT with LIMIT."
+    },
+    "LogsIrQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "time"],
+      "properties": {
+        "kind": { "const": "logs" },
+        "source": { "$ref": "./query-common.schema.json#/$defs/ProjectSource" },
+        "filters": {
+          "type": "array",
+          "maxItems": 16,
+          "items": { "$ref": "./query-common.schema.json#/$defs/LogIrFilter" }
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "time": { "$ref": "./query-common.schema.json#/$defs/TimeRangeSpec" },
+        "page_after": {
+          "anyOf": [
+            { "$ref": "./query-common.schema.json#/$defs/LogCursor" },
+            { "type": "null" }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["page_after"],
+            "properties": {
+              "page_after": { "type": "object" }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "time": {
+                "type": "object",
+                "required": ["from_ns", "until_ns"],
+                "properties": {
+                  "from_ns": { "$ref": "./query-common.schema.json#/$defs/Int64String" },
+                  "until_ns": { "$ref": "./query-common.schema.json#/$defs/Int64String" }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "description": "Logs Query IR form using a closed TimeRangeSpec (relative, RFC 3339, or wire nanosecond bounds). Keyset pagination requires resolved nanosecond bounds."
+    },
+    "LogsItemQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "time"],
+      "properties": {
+        "kind": { "const": "logs" },
+        "source": { "$ref": "./query-common.schema.json#/$defs/ProjectSource" },
+        "filters": {
+          "type": "array",
+          "maxItems": 16,
+          "items": { "$ref": "./query-common.schema.json#/$defs/LogIrFilter" }
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "time": { "$ref": "./query-common.schema.json#/$defs/TimeRangeSpec" }
+      },
+      "description": "Persisted log_stream ItemSpec query form (no pagination cursor or template_id reference)."
+    },
+    "LogsWireQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "from_ns", "until_ns"],
+      "properties": {
+        "kind": { "const": "logs" },
+        "from_ns": { "$ref": "./query-common.schema.json#/$defs/Int64String" },
+        "until_ns": { "$ref": "./query-common.schema.json#/$defs/Int64String" },
+        "filters": {
+          "type": "array",
+          "maxItems": 16,
+          "items": { "$ref": "./query-common.schema.json#/$defs/LogWireFilter" }
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "page_after": {
+          "anyOf": [
+            { "$ref": "./query-common.schema.json#/$defs/LogCursor" },
+            { "type": "null" }
+          ]
+        }
+      },
+      "description": "Resolved logs read wire payload matching POST /v1/projects/:project_id/logs/query and live subscriptions in services/api/logs_input.mpl."
+    },
+    "LogsQuery": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "const": "logs" }
+      },
+      "if": {
+        "type": "object",
+        "anyOf": [
+          {
+            "required": ["from_ns"],
+            "properties": { "from_ns": {} }
+          },
+          {
+            "required": ["until_ns"],
+            "properties": { "until_ns": {} }
+          }
+        ]
+      },
+      "then": { "$ref": "#/$defs/LogsWireQuery" },
+      "else": { "$ref": "#/$defs/LogsIrQuery" },
+      "description": "Log lines by filter and text search, accepting either the persisted IR time form or the resolved nanosecond logs read wire form (never mixed)."
+    },
+    "EntitiesSort": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["by", "direction"],
+      "properties": {
+        "by": {
+          "anyOf": [
+            { "$ref": "./query-common.schema.json#/$defs/MeasureName" },
+            { "enum": ["first_seen", "last_seen"] }
+          ]
+        },
+        "direction": { "$ref": "./query-common.schema.json#/$defs/SortDirection" }
+      }
+    },
+    "EntitiesQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "source", "entity", "measures", "time"],
+      "properties": {
+        "kind": { "const": "entities" },
+        "source": { "$ref": "./query-common.schema.json#/$defs/EventSource" },
+        "entity": { "$ref": "./query-common.schema.json#/$defs/EntityRef" },
+        "measures": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "./query-common.schema.json#/$defs/EventMeasure" }
+        },
+        "filters": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "./query-common.schema.json#/$defs/EventFilter" }
+        },
+        "sort": { "$ref": "#/$defs/EntitiesSort" },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        },
+        "time": { "$ref": "./query-common.schema.json#/$defs/TimeRangeWithCompareSpec" }
+      },
+      "description": "Entities (actor, account, or registry EntityId) ranked by measures."
+    },
+    "EntityTimelineQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "source", "entity", "time"],
+      "properties": {
+        "kind": { "const": "entity_timeline" },
+        "source": { "$ref": "./query-common.schema.json#/$defs/Source" },
+        "entity": { "$ref": "./query-common.schema.json#/$defs/EntityRef" },
+        "entity_value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "filters": {
+          "type": "array",
+          "maxItems": 32
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "order": { "$ref": "./query-common.schema.json#/$defs/SortDirection" },
+        "time": { "$ref": "./query-common.schema.json#/$defs/TimeRangeSpec" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["source"],
+            "properties": {
+              "source": {
+                "type": "object",
+                "required": ["scope"],
+                "properties": { "scope": { "const": "project" } }
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "filters": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/ProjectFilter" }
+              }
+            }
+          },
+          "else": {
+            "type": "object",
+            "properties": {
+              "filters": {
+                "type": "array",
+                "items": { "$ref": "./query-common.schema.json#/$defs/EventFilter" }
+              }
+            }
+          }
+        }
+      ],
+      "description": "Events for one entity across event types in time order."
+    },
+    "BuiltinRollupQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["builtin"],
+      "properties": {
+        "builtin": { "$ref": "./query-common.schema.json#/$defs/BuiltinRollupShorthand" },
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "env": { "$ref": "./query-common.schema.json#/$defs/LogTextValue" },
+            "service": { "$ref": "./query-common.schema.json#/$defs/LogTextValue" },
+            "release": { "$ref": "./query-common.schema.json#/$defs/LogTextValue" }
+          }
+        },
+        "group_by": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 2,
+          "uniqueItems": true,
+          "items": { "$ref": "./query-common.schema.json#/$defs/BuiltinGroupByDimension" }
+        }
+      },
+      "description": "Named project-scoped rollup shorthand (section 7 / section 12 alert rules). Not part of the 10-kind Query IR root."
+    }
+  }
+}

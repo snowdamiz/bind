@@ -1,0 +1,56 @@
+{
+  "spec_version": 1,
+  "id": "itm_01JDA0V707",
+  "primitive": "heatmap",
+  "title": "Errors by service and severity",
+  "query": {
+    "kind": "breakdown",
+    "source": {
+      "scope": "project"
+    },
+    "measures": [
+      {
+        "name": "errors",
+        "agg": "count",
+        "where": [
+          {
+            "field": "severity",
+            "op": "gte",
+            "value": 17
+          }
+        ]
+      }
+    ],
+    "group_by": [
+      "service",
+      "severity"
+    ],
+    "filters": [
+      {
+        "field": "env",
+        "op": "eq",
+        "value": "production"
+      }
+    ],
+    "limit": 50,
+    "time": {
+      "from_ns": "1793491200000000000",
+      "until_ns": "1795651200000000000"
+    }
+  },
+  "config": {
+    "x": "service",
+    "y": "severity",
+    "scale": "log",
+    "format": "integer"
+  },
+  "layout": {
+    "w": 6,
+    "h": 4
+  },
+  "ownership": {
+    "origin": "agent",
+    "pinned": false,
+    "user_modified": []
+  }
+}

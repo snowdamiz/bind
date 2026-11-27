@@ -1,0 +1,20 @@
+{
+  "kind": "breakdown",
+  "source": {
+    "event": "evt_01JD8Q2KZZ"
+  },
+  "measures": [
+    {
+      "name": "orders",
+      "agg": "count"
+    }
+  ],
+  "group_by": [
+    "env",
+    "service",
+    "release"
+  ],
+  "time": {
+    "range": "7d"
+  }
+}

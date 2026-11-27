@@ -1,0 +1,34 @@
+{
+  "id": "itm_01JDA0V797",
+  "primitive": "alert_list",
+  "title": "Alerts with unexpected query",
+  "query": {
+    "kind": "scalar",
+    "source": {
+      "scope": "project"
+    },
+    "measures": [
+      {
+        "name": "total",
+        "agg": "count"
+      }
+    ],
+    "time": {
+      "range": "1h"
+    }
+  },
+  "config": {
+    "states": [
+      "firing"
+    ]
+  },
+  "layout": {
+    "w": 6,
+    "h": 4
+  },
+  "ownership": {
+    "origin": "system",
+    "pinned": false,
+    "user_modified": []
+  }
+}

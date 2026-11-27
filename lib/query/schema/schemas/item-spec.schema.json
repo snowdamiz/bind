@@ -1,0 +1,782 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.bind.dev/v1/item-spec.schema.json",
+  "title": "Bind Dashboard ItemSpec",
+  "description": "Closed specification for one dashboard display item: primitive, allowed Query IR pairing, primitive-specific configuration, drill-down link, grid layout, ownership, and provenance.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "primitive",
+    "title",
+    "config",
+    "layout",
+    "ownership"
+  ],
+  "properties": {
+    "spec_version": {
+      "const": 1,
+      "default": 1,
+      "description": "Schema version of this ItemSpec. Currently 1."
+    },
+    "id": {
+      "$ref": "./query-common.schema.json#/$defs/ItemId"
+    },
+    "primitive": {
+      "$ref": "#/$defs/DisplayPrimitive"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "description": "Human-readable item title."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "Optional explanatory subtitle."
+    },
+    "query": {
+      "type": "object",
+      "description": "Declarative Query IR bound to this display primitive. Required for query-backed primitives; forbidden for alert_list and note."
+    },
+    "config": {
+      "type": "object",
+      "description": "Primitive-specific closed configuration object. Unknown keys are rejected."
+    },
+    "link": {
+      "$ref": "#/$defs/ItemLink"
+    },
+    "layout": {
+      "$ref": "#/$defs/ItemLayout"
+    },
+    "ownership": {
+      "$ref": "#/$defs/Ownership"
+    },
+    "provenance": {
+      "$ref": "#/$defs/Provenance"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "required": ["primitive"],
+        "properties": { "primitive": { "const": "metric_tile" } }
+      },
+      "then": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": {
+            "allOf": [
+              { "$ref": "./query-ir.schema.json" },
+              {
+                "type": "object",
+                "required": ["kind"],
+                "properties": { "kind": { "enum": ["scalar", "series"] } }
+              }
+            ]
+          },
+          "config": { "$ref": "#/$defs/MetricTileConfig" }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["primitive"],
+        "properties": { "primitive": { "const": "timeseries" } }
+      },
+      "then": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": {
+            "allOf": [
+              { "$ref": "./query-ir.schema.json" },
+              {
+                "type": "object",
+                "required": ["kind"],
+                "properties": { "kind": { "const": "series" } }
+              }
+            ]
+          },
+          "config": { "$ref": "#/$defs/TimeseriesConfig" }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["primitive"],
+        "properties": { "primitive": { "const": "bar" } }
+      },
+      "then": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": {
+            "allOf": [
+              { "$ref": "./query-ir.schema.json" },
+              {
+                "type": "object",
+                "required": ["kind", "group_by"],
+                "properties": {
+                  "kind": { "const": "breakdown" },
+                  "group_by": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 1
+                  }
+                }
+              }
+            ]
+          },
+          "config": { "$ref": "#/$defs/BarConfig" }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["primitive"],
+        "properties": { "primitive": { "const": "funnel" } }
+      },
+      "then": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": {
+            "allOf": [
+              { "$ref": "./query-ir.schema.json" },
+              {
+                "type": "object",
+                "required": ["kind"],
+                "properties": { "kind": { "const": "funnel" } }
+              }
+            ]
+          },
+          "config": { "$ref": "#/$defs/FunnelConfig" }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["primitive"],
+        "properties": { "primitive": { "const": "retention" } }
+      },
+      "then": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": {
+            "allOf": [
+              { "$ref": "./query-ir.schema.json" },
+              {
+                "type": "object",
+                "required": ["kind"],
+                "properties": { "kind": { "const": "retention" } }
+              }
+            ]
+          },
+          "config": { "$ref": "#/$defs/RetentionConfig" }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["primitive"],
+        "properties": { "primitive": { "const": "distribution" } }
+      },
+      "then": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": {
+            "allOf": [
+              { "$ref": "./query-ir.schema.json" },
+              {
+                "type": "object",
+                "required": ["kind"],
+                "properties": { "kind": { "const": "distribution" } }
+              }
+            ]
+          },
+          "config": { "$ref": "#/$defs/DistributionConfig" }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["primitive"],
+        "properties": { "primitive": { "const": "heatmap" } }
+      },
+      "then": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": {
+            "allOf": [
+              { "$ref": "./query-ir.schema.json" },
+              {
+                "type": "object",
+                "required": ["kind", "group_by"],
+                "properties": {
+                  "kind": { "const": "breakdown" },
+                  "group_by": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                }
+              }
+            ]
+          },
+          "config": { "$ref": "#/$defs/HeatmapConfig" }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["primitive"],
+        "properties": { "primitive": { "const": "table" } }
+      },
+      "then": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": {
+            "allOf": [
+              { "$ref": "./query-ir.schema.json" },
+              {
+                "type": "object",
+                "required": ["kind"],
+                "properties": { "kind": { "enum": ["breakdown", "rows"] } }
+              }
+            ]
+          },
+          "config": { "$ref": "#/$defs/TableConfig" }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["primitive"],
+        "properties": { "primitive": { "const": "log_stream" } }
+      },
+      "then": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": { "$ref": "./query-ir.schema.json#/$defs/LogsItemQuery" },
+          "config": { "$ref": "#/$defs/LogStreamConfig" }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["primitive"],
+        "properties": { "primitive": { "const": "entity_list" } }
+      },
+      "then": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": {
+            "allOf": [
+              { "$ref": "./query-ir.schema.json" },
+              {
+                "type": "object",
+                "required": ["kind"],
+                "properties": { "kind": { "const": "entities" } }
+              }
+            ]
+          },
+          "config": { "$ref": "#/$defs/EntityListConfig" }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["primitive"],
+        "properties": { "primitive": { "const": "entity_timeline" } }
+      },
+      "then": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": {
+            "allOf": [
+              { "$ref": "./query-ir.schema.json" },
+              {
+                "type": "object",
+                "required": ["kind"],
+                "properties": { "kind": { "const": "entity_timeline" } }
+              }
+            ]
+          },
+          "config": { "$ref": "#/$defs/EntityTimelineConfig" }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["primitive"],
+        "properties": { "primitive": { "const": "alert_list" } }
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "query": false,
+          "config": { "$ref": "#/$defs/AlertListConfig" }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": ["primitive"],
+        "properties": { "primitive": { "const": "note" } }
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "query": false,
+          "config": { "$ref": "#/$defs/NoteConfig" }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "DisplayPrimitive": {
+      "type": "string",
+      "enum": [
+        "metric_tile",
+        "timeseries",
+        "bar",
+        "funnel",
+        "retention",
+        "distribution",
+        "heatmap",
+        "table",
+        "log_stream",
+        "entity_list",
+        "entity_timeline",
+        "alert_list",
+        "note"
+      ],
+      "description": "Closed catalog of the thirteen display primitives declared in section 7. No pie chart or custom primitive is permitted."
+    },
+    "MetricTileConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "format": { "$ref": "./query-common.schema.json#/$defs/ValueFormat" },
+        "compare": {
+          "type": "string",
+          "enum": ["none", "previous_period"]
+        },
+        "good_direction": {
+          "type": "string",
+          "enum": ["up", "down", "neutral"]
+        },
+        "sparkline": { "type": "boolean" }
+      }
+    },
+    "TimeseriesConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "style": {
+          "type": "string",
+          "enum": ["line", "area", "bar"]
+        },
+        "stack": { "type": "boolean" },
+        "y_format": { "$ref": "./query-common.schema.json#/$defs/ValueFormat" },
+        "annotations": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "./query-common.schema.json#/$defs/AnnotationSource" }
+        }
+      }
+    },
+    "BarConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "orientation": {
+          "type": "string",
+          "enum": ["horizontal", "vertical"]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "other_bucket": { "type": "boolean" },
+        "format": { "$ref": "./query-common.schema.json#/$defs/ValueFormat" },
+        "show_share": { "type": "boolean" }
+      }
+    },
+    "FunnelConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "window": { "$ref": "./query-common.schema.json#/$defs/RelativeDuration" },
+        "breakdown": { "$ref": "./query-common.schema.json#/$defs/EventGroupByDimension" }
+      }
+    },
+    "RetentionConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "period": { "$ref": "./query-common.schema.json#/$defs/RetentionPeriod" },
+        "periods_shown": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 52
+        }
+      }
+    },
+    "DistributionConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "buckets": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 200
+        },
+        "percentiles": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": { "$ref": "./query-common.schema.json#/$defs/PercentileName" }
+        },
+        "scale": { "$ref": "./query-common.schema.json#/$defs/ScaleType" },
+        "format": { "$ref": "./query-common.schema.json#/$defs/ValueFormat" }
+      }
+    },
+    "HeatmapConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "$ref": "./query-common.schema.json#/$defs/EventGroupByDimension" },
+        "y": { "$ref": "./query-common.schema.json#/$defs/EventGroupByDimension" },
+        "scale": { "$ref": "./query-common.schema.json#/$defs/ScaleType" },
+        "format": { "$ref": "./query-common.schema.json#/$defs/ValueFormat" }
+      }
+    },
+    "TableColumnKey": {
+      "anyOf": [
+        { "$ref": "./query-common.schema.json#/$defs/FieldId" },
+        { "$ref": "./query-common.schema.json#/$defs/MeasureName" },
+        {
+          "type": "string",
+          "enum": ["ts", "event", "template", "env", "service", "release", "severity", "actor", "account", "first_seen", "last_seen"]
+        }
+      ]
+    },
+    "TableColumn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key"],
+      "properties": {
+        "key": { "$ref": "#/$defs/TableColumnKey" },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "format": { "$ref": "./query-common.schema.json#/$defs/ValueFormat" }
+      }
+    },
+    "TableSort": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["column", "direction"],
+      "properties": {
+        "column": { "$ref": "#/$defs/TableColumnKey" },
+        "direction": { "$ref": "./query-common.schema.json#/$defs/SortDirection" }
+      }
+    },
+    "TableConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["columns"],
+      "properties": {
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/TableColumn" }
+        },
+        "sort": { "$ref": "#/$defs/TableSort" },
+        "row_link": { "$ref": "#/$defs/ItemLink" }
+      }
+    },
+    "LogStreamColumn": {
+      "type": "string",
+      "enum": ["ts", "severity", "service", "env", "release", "event", "body"]
+    },
+    "LogStreamConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 7,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/LogStreamColumn" }
+        },
+        "live": { "type": "boolean" },
+        "wrap": { "type": "boolean" }
+      }
+    },
+    "EntityListConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity", "columns"],
+      "properties": {
+        "entity": { "$ref": "./query-common.schema.json#/$defs/EntityRef" },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/TableColumn" }
+        },
+        "row_link": { "$ref": "#/$defs/ItemLink" }
+      }
+    },
+    "EntityTimelineConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity"],
+      "properties": {
+        "entity": { "$ref": "./query-common.schema.json#/$defs/EntityRef" },
+        "event_types": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "$ref": "./query-common.schema.json#/$defs/EventTypeId" }
+        }
+      }
+    },
+    "AlertIncidentState": {
+      "type": "string",
+      "enum": ["open", "pending", "firing", "acknowledged", "resolved"]
+    },
+    "AlertListConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": { "$ref": "./query-common.schema.json#/$defs/AlertRuleId" }
+        },
+        "states": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/AlertIncidentState" }
+        }
+      }
+    },
+    "NoteBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query"],
+      "properties": {
+        "query": { "$ref": "./query-ir.schema.json#/$defs/ScalarQuery" },
+        "measure": { "$ref": "./query-common.schema.json#/$defs/MeasureName" },
+        "format": { "$ref": "./query-common.schema.json#/$defs/ValueFormat" }
+      }
+    },
+    "NoteConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "bindings": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": { "$ref": "./query-common.schema.json#/$defs/MeasureName" },
+          "additionalProperties": { "$ref": "#/$defs/NoteBinding" }
+        }
+      }
+    },
+    "LinkFilterSource": {
+      "type": "string",
+      "enum": ["time", "group", "entity", "scope", "filters"]
+    },
+    "ItemLink": {
+      "type": "object",
+      "required": ["to"],
+      "properties": {
+        "to": {
+          "type": "string",
+          "enum": ["logs", "entity_timeline", "page"]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["to"],
+            "properties": { "to": { "const": "logs" } }
+          },
+          "then": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["to"],
+            "properties": {
+              "to": { "const": "logs" },
+              "filters_from": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 5,
+                "uniqueItems": true,
+                "items": { "$ref": "#/$defs/LinkFilterSource" }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["to"],
+            "properties": { "to": { "const": "entity_timeline" } }
+          },
+          "then": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["to"],
+            "properties": {
+              "to": { "const": "entity_timeline" },
+              "entity": { "$ref": "./query-common.schema.json#/$defs/EntityRef" },
+              "filters_from": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 5,
+                "uniqueItems": true,
+                "items": { "$ref": "#/$defs/LinkFilterSource" }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["to"],
+            "properties": { "to": { "const": "page" } }
+          },
+          "then": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["to", "page"],
+            "properties": {
+              "to": { "const": "page" },
+              "page": { "$ref": "./query-common.schema.json#/$defs/PageId" },
+              "filters_from": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 5,
+                "uniqueItems": true,
+                "items": { "$ref": "#/$defs/LinkFilterSource" }
+              }
+            }
+          }
+        }
+      ],
+      "description": "Drill-down link opening a filtered log_stream, an entity_timeline, or another dashboard page."
+    },
+    "ItemLayout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["w", "h"],
+      "properties": {
+        "w": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12,
+          "description": "Width in columns on the 12-column dashboard grid."
+        },
+        "h": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24,
+          "description": "Height in grid rows."
+        }
+      }
+    },
+    "OwnershipOrigin": {
+      "type": "string",
+      "enum": ["agent", "user", "system"],
+      "description": "Closed catalog of ItemSpec origins declared in section 7."
+    },
+    "UserModifiedPath": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "maxLength": 128,
+      "description": "Dot-separated path modified by a user (e.g. title, query.filters)."
+    },
+    "Ownership": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin", "pinned", "user_modified"],
+      "properties": {
+        "origin": { "$ref": "#/$defs/OwnershipOrigin" },
+        "pinned": { "type": "boolean" },
+        "user_modified": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/UserModifiedPath" }
+        }
+      }
+    },
+    "ProvenanceCreator": {
+      "type": "string",
+      "enum": ["dashboard-agent", "chat", "user", "system"]
+    },
+    "Provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["created_by"],
+      "properties": {
+        "created_by": { "$ref": "#/$defs/ProvenanceCreator" },
+        "run": { "$ref": "./query-common.schema.json#/$defs/RunId" },
+        "thread": { "$ref": "./query-common.schema.json#/$defs/ThreadId" },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "archetype": { "$ref": "./query-common.schema.json#/$defs/ArchetypeId" }
+      }
+    }
+  }
+}

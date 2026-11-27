@@ -1,0 +1,1100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.bind.dev/v1/query-common.schema.json",
+  "title": "Bind Query IR and ItemSpec Common Definitions",
+  "description": "Shared identifier formats, wire-compatible time and 64-bit integer forms, closed source/dimension/aggregation/filter catalogs, measures, and display formats for Bind Query IR and ItemSpec.",
+  "$defs": {
+    "EventTypeId": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]{4,64}$",
+      "description": "Stable registry identifier for an EventType (e.g. evt_01JD8Q2KZZ)."
+    },
+    "FieldId": {
+      "type": "string",
+      "pattern": "^fld_[0-9A-Za-z]{4,64}$",
+      "description": "Stable registry identifier for a Field (e.g. fld_01JD8Q2M9B)."
+    },
+    "TemplateId": {
+      "type": "string",
+      "pattern": "^tpl_[0-9A-Za-z]{4,64}$",
+      "description": "Stable registry identifier for a Template (e.g. tpl_01JD8Q2M4K)."
+    },
+    "EntityId": {
+      "type": "string",
+      "pattern": "^ent_[0-9A-Za-z]{4,64}$",
+      "description": "Stable registry identifier for an Entity (e.g. ent_01JD8Q2M1Z)."
+    },
+    "ItemId": {
+      "type": "string",
+      "pattern": "^itm_[0-9A-Za-z]{4,64}$",
+      "description": "Stable identifier for a dashboard ItemSpec (e.g. itm_01JDA0V7Q3)."
+    },
+    "PageId": {
+      "type": "string",
+      "pattern": "^pg_[0-9A-Za-z]{4,64}$",
+      "description": "Stable identifier for a dashboard PageSpec (e.g. pg_01JDA0V001)."
+    },
+    "RunId": {
+      "type": "string",
+      "pattern": "^run_[0-9A-Za-z]{4,64}$",
+      "description": "Stable identifier for an agent run (e.g. run_01JDA0TZ11)."
+    },
+    "AlertRuleId": {
+      "type": "string",
+      "pattern": "^alr_[0-9A-Za-z]{4,64}$",
+      "description": "Stable identifier for an alert rule (e.g. alr_01JDB2K8P0)."
+    },
+    "ThreadId": {
+      "type": "string",
+      "pattern": "^thr_[0-9A-Za-z]{4,64}$",
+      "description": "Stable identifier for a chat thread (e.g. thr_01JDB2J9AA)."
+    },
+    "MeasureName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$",
+      "description": "Snake-case identifier for a named measure or note binding (e.g. revenue, orders, aov)."
+    },
+    "ArchetypeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$",
+      "description": "Snake-case identifier for a dashboard metric archetype (e.g. revenue_over_time)."
+    },
+    "EntityRole": {
+      "type": "string",
+      "enum": ["actor", "account"],
+      "description": "Built-in ClickHouse events entity column role."
+    },
+    "EntityRef": {
+      "description": "Entity target: built-in actor/account column or a registry EntityId.",
+      "oneOf": [
+        { "$ref": "#/$defs/EntityRole" },
+        { "$ref": "#/$defs/EntityId" }
+      ]
+    },
+    "Int64String": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807|-(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-7]|9223372036854775808))$",
+      "description": "Canonical signed 64-bit decimal integer string matching the logs read wire (from_ns, until_ns, ts_ns)."
+    },
+    "UInt64String": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]|1844674407370955161[0-4]|18446744073709551615)$",
+      "description": "Canonical unsigned 64-bit decimal integer string matching the logs read wire (rec_seq, template_id)."
+    },
+    "Rfc3339Instant": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})$",
+      "description": "Strict RFC 3339 timestamp with uppercase T and explicit Z or numeric offset (up to nanosecond fractional precision)."
+    },
+    "RelativeDuration": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*(?:s|m|h|d|w)$",
+      "description": "Positive relative duration literal (e.g. 5m, 24h, 7d, 30d, 1w)."
+    },
+    "SeriesInterval": {
+      "description": "Time bucket width for series queries: 'auto' or a positive duration literal.",
+      "oneOf": [
+        { "const": "auto" },
+        { "$ref": "#/$defs/RelativeDuration" }
+      ]
+    },
+    "CompareMode": {
+      "type": "string",
+      "enum": ["previous_period"],
+      "description": "Time comparison mode."
+    },
+    "TimeRangeSpec": {
+      "description": "Closed half-open time window without bucket interval or comparison: relative range, RFC 3339 [from, until), or wire nanosecond [from_ns, until_ns).",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["range"],
+          "properties": {
+            "range": { "$ref": "#/$defs/RelativeDuration" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from", "until"],
+          "properties": {
+            "from": { "$ref": "#/$defs/Rfc3339Instant" },
+            "until": { "$ref": "#/$defs/Rfc3339Instant" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from_ns", "until_ns"],
+          "properties": {
+            "from_ns": { "$ref": "#/$defs/Int64String" },
+            "until_ns": { "$ref": "#/$defs/Int64String" }
+          }
+        }
+      ]
+    },
+    "TimeRangeWithCompareSpec": {
+      "description": "Closed time window allowing optional previous_period comparison (for scalar, breakdown, funnel, retention, distribution).",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["range"],
+          "properties": {
+            "range": { "$ref": "#/$defs/RelativeDuration" },
+            "compare": { "$ref": "#/$defs/CompareMode" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from", "until"],
+          "properties": {
+            "from": { "$ref": "#/$defs/Rfc3339Instant" },
+            "until": { "$ref": "#/$defs/Rfc3339Instant" },
+            "compare": { "$ref": "#/$defs/CompareMode" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from_ns", "until_ns"],
+          "properties": {
+            "from_ns": { "$ref": "#/$defs/Int64String" },
+            "until_ns": { "$ref": "#/$defs/Int64String" },
+            "compare": { "$ref": "#/$defs/CompareMode" }
+          }
+        }
+      ]
+    },
+    "SeriesTimeSpec": {
+      "description": "Closed time window for series queries, allowing optional bucket interval and previous_period comparison.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["range"],
+          "properties": {
+            "range": { "$ref": "#/$defs/RelativeDuration" },
+            "interval": { "$ref": "#/$defs/SeriesInterval" },
+            "compare": { "$ref": "#/$defs/CompareMode" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from", "until"],
+          "properties": {
+            "from": { "$ref": "#/$defs/Rfc3339Instant" },
+            "until": { "$ref": "#/$defs/Rfc3339Instant" },
+            "interval": { "$ref": "#/$defs/SeriesInterval" },
+            "compare": { "$ref": "#/$defs/CompareMode" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from_ns", "until_ns"],
+          "properties": {
+            "from_ns": { "$ref": "#/$defs/Int64String" },
+            "until_ns": { "$ref": "#/$defs/Int64String" },
+            "interval": { "$ref": "#/$defs/SeriesInterval" },
+            "compare": { "$ref": "#/$defs/CompareMode" }
+          }
+        }
+      ]
+    },
+    "LogCursor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ts_ns", "rec_seq"],
+      "properties": {
+        "ts_ns": { "$ref": "#/$defs/Int64String" },
+        "rec_seq": { "$ref": "#/$defs/UInt64String" }
+      },
+      "description": "Keyset pagination cursor matching the logs read wire (ts_ns, rec_seq)."
+    },
+    "SingleEventSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event"],
+      "properties": {
+        "event": { "$ref": "#/$defs/EventTypeId" }
+      },
+      "description": "Single event type source reading the project's ClickHouse events table."
+    },
+    "MultiEventSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["events"],
+      "properties": {
+        "events": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/EventTypeId" }
+        }
+      },
+      "description": "Multiple event types source reading the project's ClickHouse events table."
+    },
+    "ProjectSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope"],
+      "properties": {
+        "scope": { "const": "project" }
+      },
+      "description": "Project-wide source over the authenticated project's records (rollups or logs). Tenant/project authority is injected by the compiler, never supplied in the IR."
+    },
+    "EventSource": {
+      "description": "Event-backed source (single or multiple event types).",
+      "oneOf": [
+        { "$ref": "#/$defs/SingleEventSource" },
+        { "$ref": "#/$defs/MultiEventSource" }
+      ]
+    },
+    "Source": {
+      "description": "Closed catalog of Query IR sources: single event, multiple events, or project scope.",
+      "oneOf": [
+        { "$ref": "#/$defs/SingleEventSource" },
+        { "$ref": "#/$defs/MultiEventSource" },
+        { "$ref": "#/$defs/ProjectSource" }
+      ]
+    },
+    "QueryKind": {
+      "type": "string",
+      "enum": [
+        "scalar",
+        "series",
+        "breakdown",
+        "funnel",
+        "retention",
+        "distribution",
+        "rows",
+        "logs",
+        "entities",
+        "entity_timeline"
+      ],
+      "description": "Closed catalog of the ten Query IR kinds declared in section 7."
+    },
+    "BuiltinGroupByDimension": {
+      "type": "string",
+      "enum": ["event", "template", "env", "service", "release", "severity"],
+      "description": "Six built-in group_by dimensions declared in section 7."
+    },
+    "EventGroupByDimension": {
+      "description": "A group_by dimension on an event source: either a registry FieldId or one of the six built-in dimensions.",
+      "oneOf": [
+        { "$ref": "#/$defs/FieldId" },
+        { "$ref": "#/$defs/BuiltinGroupByDimension" }
+      ]
+    },
+    "BuiltinTextFilterField": {
+      "type": "string",
+      "enum": ["env", "service", "release"],
+      "description": "Built-in string filter dimensions."
+    },
+    "BuiltinFilterField": {
+      "type": "string",
+      "enum": ["env", "service", "release", "severity"],
+      "description": "Four built-in filter dimensions declared in section 7."
+    },
+    "FilterOp": {
+      "type": "string",
+      "enum": ["eq", "ne", "in", "gt", "gte", "lt", "lte", "contains", "exists"],
+      "description": "Closed catalog of the nine filter operators declared in section 7."
+    },
+    "ComparisonOp": {
+      "type": "string",
+      "enum": ["eq", "ne", "gt", "gte", "lt", "lte"],
+      "description": "Six ordered/equality comparison operators."
+    },
+    "SeverityLevel": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 255,
+      "description": "OpenTelemetry UInt8 severity number (0..255; >=17 is ERROR/FATAL)."
+    },
+    "LogTextValue": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "Text value bounded to the logs wire budget."
+    },
+    "BuiltinTextFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "op"],
+      "properties": {
+        "field": { "$ref": "#/$defs/BuiltinTextFilterField" },
+        "op": { "$ref": "#/$defs/FilterOp" },
+        "value": {}
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "enum": ["eq", "ne", "gt", "gte", "lt", "lte", "contains"] } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": { "$ref": "#/$defs/LogTextValue" }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "const": "in" } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": { "$ref": "#/$defs/LogTextValue" }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "const": "exists" } }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "value": { "type": ["boolean", "null"] }
+            }
+          }
+        }
+      ]
+    },
+    "SeverityFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "op"],
+      "properties": {
+        "field": { "const": "severity" },
+        "op": {
+          "type": "string",
+          "enum": ["eq", "ne", "in", "gt", "gte", "lt", "lte", "exists"]
+        },
+        "value": {}
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "$ref": "#/$defs/ComparisonOp" } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": { "$ref": "#/$defs/SeverityLevel" }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "const": "in" } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": { "$ref": "#/$defs/SeverityLevel" }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "const": "exists" } }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "value": { "type": ["boolean", "null"] }
+            }
+          }
+        }
+      ]
+    },
+    "FieldFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "op"],
+      "properties": {
+        "field": { "$ref": "#/$defs/FieldId" },
+        "op": { "$ref": "#/$defs/FilterOp" },
+        "value": {}
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "enum": ["eq", "ne"] } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": { "type": ["string", "number", "boolean"] }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "enum": ["gt", "gte", "lt", "lte"] } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": { "type": ["number", "string"] }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "const": "contains" } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "const": "in" } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": { "type": ["string", "number", "boolean"] }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "const": "exists" } }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "value": { "type": ["boolean", "null"] }
+            }
+          }
+        }
+      ]
+    },
+    "ProjectFilter": {
+      "description": "Filter allowed on project-scoped queries (built-in dimensions only; never FieldId or tenant columns).",
+      "type": "object",
+      "required": ["field", "op"],
+      "properties": {
+        "field": { "$ref": "#/$defs/BuiltinFilterField" },
+        "op": { "$ref": "#/$defs/FilterOp" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["field"],
+            "properties": { "field": { "$ref": "#/$defs/BuiltinTextFilterField" } }
+          },
+          "then": { "$ref": "#/$defs/BuiltinTextFilter" }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["field"],
+            "properties": { "field": { "const": "severity" } }
+          },
+          "then": { "$ref": "#/$defs/SeverityFilter" }
+        }
+      ]
+    },
+    "EventFilter": {
+      "description": "Filter allowed on event-backed queries: registry FieldId or one of the four built-in filter dimensions.",
+      "type": "object",
+      "required": ["field", "op"],
+      "properties": {
+        "field": {
+          "oneOf": [
+            { "$ref": "#/$defs/FieldId" },
+            { "$ref": "#/$defs/BuiltinFilterField" }
+          ]
+        },
+        "op": { "$ref": "#/$defs/FilterOp" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["field"],
+            "properties": { "field": { "$ref": "#/$defs/BuiltinTextFilterField" } }
+          },
+          "then": { "$ref": "#/$defs/BuiltinTextFilter" }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["field"],
+            "properties": { "field": { "const": "severity" } }
+          },
+          "then": { "$ref": "#/$defs/SeverityFilter" }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["field"],
+            "properties": { "field": { "$ref": "#/$defs/FieldId" } }
+          },
+          "then": { "$ref": "#/$defs/FieldFilter" }
+        }
+      ]
+    },
+    "LogExistsValue": {
+      "enum": [true, null],
+      "description": "Matches services/api/logs_input.mpl: an exists filter on logs accepts omitted, null, or true."
+    },
+    "LogTextFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "op"],
+      "properties": {
+        "field": { "$ref": "#/$defs/BuiltinTextFilterField" },
+        "op": { "$ref": "#/$defs/FilterOp" },
+        "value": {}
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "enum": ["eq", "ne", "gt", "gte", "lt", "lte", "contains"] } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": { "$ref": "#/$defs/LogTextValue" }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "const": "in" } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": { "$ref": "#/$defs/LogTextValue" }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "const": "exists" } }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "value": { "$ref": "#/$defs/LogExistsValue" }
+            }
+          }
+        }
+      ]
+    },
+    "LogSeverityFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "op"],
+      "properties": {
+        "field": { "const": "severity" },
+        "op": {
+          "type": "string",
+          "enum": ["eq", "ne", "in", "gt", "gte", "lt", "lte", "exists"]
+        },
+        "value": {}
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "$ref": "#/$defs/ComparisonOp" } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": { "$ref": "#/$defs/SeverityLevel" }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "const": "in" } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": { "$ref": "#/$defs/SeverityLevel" }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "const": "exists" } }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "value": { "$ref": "#/$defs/LogExistsValue" }
+            }
+          }
+        }
+      ]
+    },
+    "LogTemplateIdWireFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "op"],
+      "properties": {
+        "field": { "const": "template_id" },
+        "op": {
+          "type": "string",
+          "enum": ["eq", "ne", "in", "gt", "gte", "lt", "lte", "exists"]
+        },
+        "value": {}
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "$ref": "#/$defs/ComparisonOp" } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": { "$ref": "#/$defs/UInt64String" }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "const": "in" } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": { "$ref": "#/$defs/UInt64String" }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["op"],
+            "properties": { "op": { "const": "exists" } }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "value": { "$ref": "#/$defs/LogExistsValue" }
+            }
+          }
+        }
+      ]
+    },
+    "LogIrFilter": {
+      "description": "Log filter allowed in persisted IR and log_stream ItemSpecs (matches lib/query/logs.mpl without template_id references).",
+      "type": "object",
+      "required": ["field", "op"],
+      "properties": {
+        "field": { "$ref": "#/$defs/BuiltinFilterField" },
+        "op": { "$ref": "#/$defs/FilterOp" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["field"],
+            "properties": { "field": { "$ref": "#/$defs/BuiltinTextFilterField" } }
+          },
+          "then": { "$ref": "#/$defs/LogTextFilter" }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["field"],
+            "properties": { "field": { "const": "severity" } }
+          },
+          "then": { "$ref": "#/$defs/LogSeverityFilter" }
+        }
+      ]
+    },
+    "LogWireFilter": {
+      "description": "Log filter matching the resolved HTTP/WS logs read wire in services/api/logs_input.mpl.",
+      "type": "object",
+      "required": ["field", "op"],
+      "properties": {
+        "field": {
+          "type": "string",
+          "enum": ["env", "service", "release", "severity", "template_id"]
+        },
+        "op": { "$ref": "#/$defs/FilterOp" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["field"],
+            "properties": { "field": { "$ref": "#/$defs/BuiltinTextFilterField" } }
+          },
+          "then": { "$ref": "#/$defs/LogTextFilter" }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["field"],
+            "properties": { "field": { "const": "severity" } }
+          },
+          "then": { "$ref": "#/$defs/LogSeverityFilter" }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["field"],
+            "properties": { "field": { "const": "template_id" } }
+          },
+          "then": { "$ref": "#/$defs/LogTemplateIdWireFilter" }
+        }
+      ]
+    },
+    "Aggregation": {
+      "type": "string",
+      "enum": [
+        "count",
+        "count_distinct",
+        "sum",
+        "avg",
+        "min",
+        "max",
+        "p50",
+        "p90",
+        "p95",
+        "p99",
+        "rate"
+      ],
+      "description": "Closed catalog of the eleven aggregations declared in section 7."
+    },
+    "NumericAggregation": {
+      "type": "string",
+      "enum": ["sum", "avg", "min", "max", "p50", "p90", "p95", "p99"],
+      "description": "Aggregations that require a registry FieldId on an event source."
+    },
+    "FieldlessAggregation": {
+      "type": "string",
+      "enum": ["count", "rate"],
+      "description": "Row-count and rate aggregations that do not accept a field property."
+    },
+    "FormulaExpression": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^\\s*\\(*\\s*-?(?:[a-z][a-z0-9_]{0,63}|(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?)(?:\\s*\\)*\\s*[+\\-*/]\\s*\\(*\\s*-?(?:[a-z][a-z0-9_]{0,63}|(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?))*\\s*\\)*\\s*$",
+      "description": "Arithmetic formula over named measures limited to +, -, *, /, parentheses, and numeric constants. Rejects function calls, SQL syntax, and non-arithmetic operators."
+    },
+    "FormulaMeasure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "formula"],
+      "properties": {
+        "name": { "$ref": "#/$defs/MeasureName" },
+        "formula": { "$ref": "#/$defs/FormulaExpression" }
+      },
+      "description": "Derived arithmetic measure over sibling named measures. Cannot carry agg, field, or where."
+    },
+    "EventAggregateMeasure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "agg"],
+      "properties": {
+        "name": { "$ref": "#/$defs/MeasureName" },
+        "agg": { "$ref": "#/$defs/Aggregation" },
+        "field": {
+          "oneOf": [
+            { "$ref": "#/$defs/FieldId" },
+            { "$ref": "#/$defs/EntityRole" },
+            { "$ref": "#/$defs/BuiltinGroupByDimension" }
+          ]
+        },
+        "where": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/EventFilter" }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["agg"],
+            "properties": { "agg": { "$ref": "#/$defs/FieldlessAggregation" } }
+          },
+          "then": {
+            "type": "object",
+            "properties": { "field": false }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["agg"],
+            "properties": { "agg": { "const": "count_distinct" } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["field"],
+            "properties": {
+              "field": {
+                "oneOf": [
+                  { "$ref": "#/$defs/FieldId" },
+                  { "$ref": "#/$defs/EntityRole" },
+                  { "$ref": "#/$defs/BuiltinGroupByDimension" }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["agg"],
+            "properties": { "agg": { "$ref": "#/$defs/NumericAggregation" } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["field"],
+            "properties": {
+              "field": { "$ref": "#/$defs/FieldId" }
+            }
+          }
+        }
+      ]
+    },
+    "ProjectAggregateMeasure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "agg"],
+      "properties": {
+        "name": { "$ref": "#/$defs/MeasureName" },
+        "agg": {
+          "type": "string",
+          "enum": ["count", "count_distinct", "rate"]
+        },
+        "field": {
+          "oneOf": [
+            { "$ref": "#/$defs/EntityRole" },
+            { "$ref": "#/$defs/BuiltinGroupByDimension" }
+          ]
+        },
+        "where": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/ProjectFilter" }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": ["agg"],
+            "properties": { "agg": { "$ref": "#/$defs/FieldlessAggregation" } }
+          },
+          "then": {
+            "type": "object",
+            "properties": { "field": false }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": ["agg"],
+            "properties": { "agg": { "const": "count_distinct" } }
+          },
+          "then": {
+            "type": "object",
+            "required": ["field"],
+            "properties": {
+              "field": {
+                "oneOf": [
+                  { "$ref": "#/$defs/EntityRole" },
+                  { "$ref": "#/$defs/BuiltinGroupByDimension" }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "EventMeasure": {
+      "description": "Aggregate or formula measure for event-backed queries.",
+      "oneOf": [
+        { "$ref": "#/$defs/EventAggregateMeasure" },
+        { "$ref": "#/$defs/FormulaMeasure" }
+      ]
+    },
+    "ProjectMeasure": {
+      "description": "Aggregate or formula measure for project-scoped queries (no FieldId references or numeric field aggregations).",
+      "oneOf": [
+        { "$ref": "#/$defs/ProjectAggregateMeasure" },
+        { "$ref": "#/$defs/FormulaMeasure" }
+      ]
+    },
+    "SortDirection": {
+      "type": "string",
+      "enum": ["asc", "desc"]
+    },
+    "RetentionPeriod": {
+      "type": "string",
+      "enum": ["hour", "day", "week", "month"]
+    },
+    "PercentileName": {
+      "type": "string",
+      "enum": ["p25", "p50", "p75", "p90", "p95", "p99"]
+    },
+    "RowColumn": {
+      "description": "Column selectable in a rows query: registry FieldId or built-in event column.",
+      "oneOf": [
+        { "$ref": "#/$defs/FieldId" },
+        {
+          "type": "string",
+          "enum": ["ts", "event", "env", "service", "release", "severity", "actor", "account"]
+        }
+      ]
+    },
+    "BuiltinRollupShorthand": {
+      "type": "string",
+      "enum": ["log_count", "error_count", "error_rate", "event_count", "active_actors"],
+      "description": "Five named rollup shorthands declared in section 7 and used by alert rules in section 12."
+    },
+    "ValueFormat": {
+      "description": "Closed catalog of display value formats (including ISO 4217 currency_<code>).",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "number",
+            "integer",
+            "percent",
+            "ratio",
+            "duration_ns",
+            "duration_us",
+            "duration_ms",
+            "duration_s",
+            "bytes",
+            "rate_per_sec",
+            "rate_per_min",
+            "timestamp",
+            "string",
+            "boolean"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^currency_[a-z]{3}$",
+          "description": "Three-letter lowercase ISO 4217 currency code format (e.g. currency_usd)."
+        }
+      ]
+    },
+    "ScaleType": {
+      "type": "string",
+      "enum": ["linear", "log"]
+    },
+    "AnnotationSource": {
+      "type": "string",
+      "enum": ["deploys", "alerts", "parser_changes"],
+      "description": "Three timeseries annotation sources declared in section 7."
+    }
+  }
+}

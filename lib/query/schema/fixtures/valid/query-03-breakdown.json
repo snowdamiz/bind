@@ -1,0 +1,32 @@
+{
+  "kind": "breakdown",
+  "source": {
+    "event": "evt_01JD8Q2KZZ"
+  },
+  "measures": [
+    {
+      "name": "revenue",
+      "agg": "sum",
+      "field": "fld_01JD8Q2M9B"
+    }
+  ],
+  "group_by": [
+    "fld_01JD8Q2M9F"
+  ],
+  "filters": [
+    {
+      "field": "env",
+      "op": "eq",
+      "value": "production"
+    }
+  ],
+  "limit": 10,
+  "other_bucket": true,
+  "sort": {
+    "by": "revenue",
+    "direction": "desc"
+  },
+  "time": {
+    "range": "30d"
+  }
+}

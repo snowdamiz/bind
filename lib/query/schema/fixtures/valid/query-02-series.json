@@ -1,0 +1,41 @@
+{
+  "kind": "series",
+  "source": {
+    "event": "evt_01JD8Q2KZZ"
+  },
+  "measures": [
+    {
+      "name": "active_users",
+      "agg": "count_distinct",
+      "field": "actor"
+    },
+    {
+      "name": "rps",
+      "agg": "rate"
+    }
+  ],
+  "filters": [
+    {
+      "field": "env",
+      "op": "eq",
+      "value": "production"
+    },
+    {
+      "field": "fld_01JD8Q2M9F",
+      "op": "in",
+      "value": [
+        "pro",
+        "enterprise"
+      ]
+    }
+  ],
+  "group_by": [
+    "service"
+  ],
+  "limit": 10,
+  "time": {
+    "from": "2026-11-01T00:00:00Z",
+    "until": "2026-11-26T00:00:00Z",
+    "interval": "1d"
+  }
+}

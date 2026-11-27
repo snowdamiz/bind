@@ -1,0 +1,46 @@
+{
+  "kind": "series",
+  "source": {
+    "event": "evt_01JD8Q2KZZ"
+  },
+  "measures": [
+    {
+      "name": "errors",
+      "agg": "count",
+      "where": [
+        {
+          "field": "severity",
+          "op": "gte",
+          "value": 17
+        }
+      ]
+    },
+    {
+      "name": "total",
+      "agg": "count"
+    },
+    {
+      "name": "error_rate",
+      "formula": "errors / total",
+      "where": [
+        {
+          "field": "env",
+          "op": "eq",
+          "value": "production"
+        }
+      ]
+    }
+  ],
+  "filters": [
+    {
+      "field": "env",
+      "op": "eq",
+      "value": "production"
+    }
+  ],
+  "group_by": [],
+  "time": {
+    "range": "30d",
+    "interval": "auto"
+  }
+}

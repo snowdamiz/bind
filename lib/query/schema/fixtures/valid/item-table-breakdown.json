@@ -1,0 +1,71 @@
+{
+  "spec_version": 1,
+  "id": "itm_01JDA0V708",
+  "primitive": "table",
+  "title": "Revenue by plan table",
+  "query": {
+    "kind": "breakdown",
+    "source": {
+      "event": "evt_01JD8Q2KZZ"
+    },
+    "measures": [
+      {
+        "name": "revenue",
+        "agg": "sum",
+        "field": "fld_01JD8Q2M9B"
+      }
+    ],
+    "group_by": [
+      "fld_01JD8Q2M9F"
+    ],
+    "filters": [
+      {
+        "field": "env",
+        "op": "eq",
+        "value": "production"
+      }
+    ],
+    "limit": 10,
+    "other_bucket": true,
+    "sort": {
+      "by": "revenue",
+      "direction": "desc"
+    },
+    "time": {
+      "range": "30d"
+    }
+  },
+  "config": {
+    "columns": [
+      {
+        "key": "fld_01JD8Q2M9F",
+        "label": "Plan"
+      },
+      {
+        "key": "revenue",
+        "label": "Revenue",
+        "format": "currency_usd"
+      }
+    ],
+    "sort": {
+      "column": "revenue",
+      "direction": "desc"
+    },
+    "row_link": {
+      "to": "logs",
+      "filters_from": [
+        "time",
+        "group"
+      ]
+    }
+  },
+  "layout": {
+    "w": 6,
+    "h": 4
+  },
+  "ownership": {
+    "origin": "agent",
+    "pinned": false,
+    "user_modified": []
+  }
+}
