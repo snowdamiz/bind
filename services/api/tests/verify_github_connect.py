@@ -118,17 +118,31 @@ def verify(port, db, oauth, github):
     assert db.query("SELECT count(*) FROM public.github_installations") == "0"
     callback(port, state, 409)
 
-    state = start()
     repos = [PROVIDER["repo"](PROVIDER["MAX_ID"]), PROVIDER["repo"](INSTALLATION, "docs", "release", False)]
-    oauth.reset({PROVIDER["TOKEN_PATH"]: (200, PROVIDER["TOKEN"], {})})
-    github.reset({
-        PROVIDER["page"](PROVIDER["INSTALLATIONS"]): (
-            200, PROVIDER["payload"]("installations", [{"id": INSTALLATION}]), {},
-        ),
-        PROVIDER["page"](PROVIDER["REPOSITORIES"]): (
-            200, PROVIDER["payload"]("repositories", repos), {},
-        ),
-    })
+
+    def reachable_repositories():
+        oauth.reset({PROVIDER["TOKEN_PATH"]: (200, PROVIDER["TOKEN"], {})})
+        github.reset({
+            PROVIDER["page"](PROVIDER["INSTALLATIONS"]): (
+                200, PROVIDER["payload"]("installations", [{"id": INSTALLATION}]), {},
+            ),
+            PROVIDER["page"](PROVIDER["REPOSITORIES"]): (
+                200, PROVIDER["payload"]("repositories", repos), {},
+            ),
+        })
+
+    state = start()
+    reachable_repositories()
+    db.query("REVOKE SELECT ON public.organizations FROM bind_api; "
+             "GRANT SELECT (id) ON public.organizations TO bind_api")
+    callback(port, state, 503)
+    assert len(github.requests) == 2
+    assert db.query("SELECT count(*) FROM public.github_installations") == "0"
+    assert db.query("SELECT count(*) FROM public.github_pending_connects WHERE claimed") == "1"
+    db.query("GRANT SELECT ON public.organizations TO bind_api")
+
+    state = start()
+    reachable_repositories()
     headers, body = callback(port, state, 303)
     assert headers["location"] == f"{ORIGIN}/first/alpha/onboarding/repo?installation_id={INSTALLATION}"
     assert headers["referrer-policy"] == "no-referrer" and body == b""

@@ -4,7 +4,7 @@ from GithubConnectState import (
   GithubConnectTarget,
   begin_github_connect,
   claim_github_connect,
-  finish_github_connect
+  finish_github_connect_in_transaction
 )
 from LogsAccess import logs_project_id, visible_project_scope
 from OauthForm import decode_query
@@ -126,28 +126,18 @@ fn callback_args(request :: Request) -> (String, String, Int)!String do
   Ok((state, code, installation))
 end
 
-fn picker_path(pool :: PoolHandle,
-  token :: String,
-  target :: GithubConnectTarget) -> String!String do
-  Repo.transaction(pool,
-    fn(conn :: borrow PgConn) do
-      let session = Option.ok_or(authenticate_session(conn, token)?, "unauthenticated")?
-      let scope = visible_project_scope(conn, session, "#{target.project_id}")?
-      if scope.org_id != target.org_id do
-        return Err("project_not_found")
-      end
-      let rows = Pg.query(conn,
-        """
+fn picker_path(conn :: borrow PgConn, target :: GithubConnectTarget) -> String!String do
+  let rows = Pg.query(conn,
+    """
       SELECT organization.slug AS org_slug, project.slug AS project_slug
       FROM public.projects AS project JOIN public.organizations AS organization ON organization.id = project.org_id
       WHERE (project.id, organization.id) = ($1::bigint, $2::uuid)
       """,
-        ["#{target.project_id}", target.org_id])?
-      case rows do
-        [row] -> Ok("/#{Map.get(row, "org_slug")}/#{Map.get(row, "project_slug")}/onboarding/repo")
-        _ -> Err("project_not_found")
-      end
-    end)
+    ["#{target.project_id}", target.org_id])?
+  case rows do
+    [row] -> Ok("/#{Map.get(row, "org_slug")}/#{Map.get(row, "project_slug")}/onboarding/repo")
+    _ -> Err("project_not_found")
+  end
 end
 
 fn complete_connect(pool :: PoolHandle,
@@ -177,10 +167,17 @@ fn complete_connect(pool :: PoolHandle,
   let repository_subset = Json.parse("["
     <> String.join(List.map(repositories, Json.encode), ",")
     <> "]")?
-  if !finish_github_connect(pool, token, state, verified.installation_id, repository_subset)? do
-    return Err("github_connect_expired")
-  end
-  let path = picker_path(pool, token, target)?
+  let path = Repo.transaction(pool,
+    fn(conn :: borrow PgConn) do
+      if !finish_github_connect_in_transaction(conn,
+        token,
+        state,
+        verified.installation_id,
+        repository_subset)? do
+        return Err("github_connect_expired")
+      end
+      picker_path(conn, target)
+    end)?
   Ok("#{config.app_origin}#{path}?installation_id=#{verified.installation_id}")
 end
 

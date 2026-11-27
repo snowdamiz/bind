@@ -62,7 +62,8 @@ MESHC=/path/to/pinned/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
 The assembled Mesh listener, PostgreSQL 17.11, and loopback GitHub provider
 passed. The gate covered owner and viewer access, CSRF, wrong session,
 exact wide IDs, percent-encoded OAuth code, refused installation access,
-and replay with zero additional provider calls. The fixture changed only
+and replay with zero additional provider calls. Denying the callback's final
+redirect lookup rolled back the verified subset. The fixture changed only
 the provider origins in its disposable API build. Live callback delivery
 from GitHub still requires the configured App.
 

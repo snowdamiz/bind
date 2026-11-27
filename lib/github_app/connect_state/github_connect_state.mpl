@@ -68,29 +68,39 @@ pub fn claim_github_connect(pool :: PoolHandle,
 end
 
 ## Submit only the server-verified repository subset returned by the provider.
-pub fn finish_github_connect(pool :: PoolHandle,
+pub fn finish_github_connect_in_transaction(conn :: borrow PgConn,
   token :: String,
   state :: String,
   installation :: Int,
   repositories :: Json) -> Bool!String do
   let params = connect_params(token, state)? ++ ["#{installation}", Json.encode(repositories)]
-  Repo.transaction(pool,
-    fn(conn :: borrow PgConn) do
-      bind_github_connect_user(conn, token)?
-      let rows = Pg.query(conn,
-        """
+  bind_github_connect_user(conn, token)?
+  let rows = Pg.query(conn,
+    """
       SELECT public.github_finish_pending_connect(decode($1, 'hex'), decode($2, 'hex'),
         $3::bigint, $4::jsonb) AS recorded
       """,
-        params)?
-      case rows do
-        [row] ->
-          case Map.get(row, "recorded") do
-            "t" -> Ok(true)
-            "f" -> Ok(false)
-            _ -> Err("invalid_github_connect_receipt")
-          end
+    params)?
+  case rows do
+    [row] ->
+      case Map.get(row, "recorded") do
+        "t" -> Ok(true)
+        "f" -> Ok(false)
         _ -> Err("invalid_github_connect_receipt")
       end
-    end)
+    _ -> Err("invalid_github_connect_receipt")
+  end
+end
+
+pub fn finish_github_connect(pool :: PoolHandle,
+  token :: String,
+  state :: String,
+  installation :: Int,
+  repositories :: Json) -> Bool!String do
+  Repo.transaction(pool,
+    fn(conn :: borrow PgConn) -> finish_github_connect_in_transaction(conn,
+      token,
+      state,
+      installation,
+      repositories) end)
 end
