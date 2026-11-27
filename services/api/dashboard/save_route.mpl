@@ -5,7 +5,7 @@ from Dashboard.Revisions.Revert import (
   prepare_dashboard_revert,
   publish_user_dashboard_revert
 )
-from Dashboard.SaveQuery import dashboard_save_dependencies
+from DashboardLiveValidation import dashboard_save_dependencies
 from DashboardSave import (
   DashboardSaveActor,
   DashboardSaveRequest,

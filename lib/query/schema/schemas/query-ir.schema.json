@@ -651,7 +651,7 @@
           ]
         }
       },
-      "description": "Resolved logs read wire payload matching POST /v1/projects/:project_id/logs/query and live subscriptions in services/api/logs_input.mpl."
+      "description": "Resolved logs read wire payload matching POST /v1/projects/:project_id/logs/query and live subscriptions in lib/query/logs_input.mpl."
     },
     "LogsQuery": {
       "type": "object",

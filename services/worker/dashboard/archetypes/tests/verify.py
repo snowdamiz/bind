@@ -16,7 +16,6 @@ ROOT = HERE.parents[4]
 def build(scratch):
     source = scratch / "mesh"
     shutil.copytree(HERE / "mesh", source)
-    shutil.copy2(ROOT / "services/api/logs_input.mpl", source)
     dependencies = {
         "bind-dashboard-archetypes": HERE.parent,
         "bind-query": ROOT / "lib/query",

@@ -601,7 +601,7 @@
     },
     "LogExistsValue": {
       "enum": [true, null],
-      "description": "Matches services/api/logs_input.mpl: an exists filter on logs accepts omitted, null, or true."
+      "description": "Matches lib/query/logs_input.mpl: an exists filter on logs accepts omitted, null, or true."
     },
     "LogTextFilter": {
       "type": "object",
@@ -811,7 +811,7 @@
       ]
     },
     "LogWireFilter": {
-      "description": "Log filter matching the resolved HTTP/WS logs read wire in services/api/logs_input.mpl.",
+      "description": "Log filter matching the resolved HTTP/WS logs read wire in lib/query/logs_input.mpl.",
       "type": "object",
       "required": ["field", "op"],
       "properties": {

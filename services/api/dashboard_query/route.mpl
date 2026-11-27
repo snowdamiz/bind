@@ -1,5 +1,6 @@
 from BrowserHttp import browser_error, browser_post_rejection, browser_response
-from DashboardQuery.Execution import DashboardQueryError, run_dashboard_query
+from DashboardQuery.Execution import run_dashboard_query
+from DashboardQueryCompile import DashboardQueryError
 from Ir.AggregateIr import decode_dashboard_query
 from LogsAccess import logs_project_id, visible_project_scope
 from QueryExecution import QueryExecutor

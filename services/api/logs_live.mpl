@@ -4,7 +4,7 @@ from Live import live_bounds
 from Logs import ClickHouseLogReader, LogQueryError, LogRow, LogsQuery
 from LogsAccess import VisibleProject, authorize_logs_live, logs_project_id
 from LogsInput import decode_logs_subscription
-from LogsRoute import log_row_json
+from Kinds.Logs.Wire import log_row_json
 from Session import matches_app_origin, read_session_cookie
 
 type LiveCommand do

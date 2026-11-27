@@ -1,4 +1,4 @@
-from DashboardReferences import DashboardRegistry, array, member, string
+from DashboardReferences import DashboardRegistry, dashboard_array, dashboard_member, string
 from DashboardRegistrySource import read_dashboard_registry
 from DashboardSave import DashboardSaveActor, DashboardSaveRequest, publish_dashboard_save, validate_dashboard_save
 from DashboardValidation import (
@@ -26,30 +26,30 @@ end
 
 fn fixture_compile(registry :: DashboardRegistry, query :: JsonValue, now :: Int) -> DashboardCompiledQuery!String do
   println("compile")
-  let kind = string(member(query, "kind"))
+  let kind = string(dashboard_member(query, "kind"))
   if kind != "series" && kind != "scalar" do
     return Err("fixture compiles scalar and series only")
   end
-  let timing = member(query, "time")
-  let span = case string(member(timing, "range")) do
+  let timing = dashboard_member(query, "time")
+  let span = case string(dashboard_member(timing, "range")) do
     "7d" -> 7 * day()
     "30d" -> 30 * day()
     "31d" -> 31 * day()
     _ -> return Err("fixture time range is unsupported")
   end
-  let periods = case string(member(timing, "compare")) do
+  let periods = case string(dashboard_member(timing, "compare")) do
     "previous_period" -> SeriesPeriods.PreviousPeriod
     _ -> SeriesPeriods.Current
   end
   let project = registry.project_id
-  let source = string(member(member(query, "source"), "event"))
+  let source = string(dashboard_member(dashboard_member(query, "source"), "event"))
   let event_id = Map.get(registry.events, source).storage_id
   let template = U64.parse("99")?
   let snapshot = EventVisibilitySnapshot { project_id: project, pending: [], published: [], dirty: [] }
   let journal = EventDeletionJournal { project_id: project, deletions: ExcludeRecords([]) }
-  let attempts = for measure in array(member(query, "measures")) do
-    let name = string(member(measure, "name"))
-    let id = string(member(measure, "field"))
+  let attempts = for measure in dashboard_array(dashboard_member(query, "measures")) do
+    let name = string(dashboard_member(measure, "name"))
+    let id = string(dashboard_member(measure, "field"))
     let attempt = if id == "" do
       (SeriesMeasure.Aggregate(name, SeriesAggregation.Count, None, []), [])
     else
@@ -69,7 +69,7 @@ fn fixture_compile(registry :: DashboardRegistry, query :: JsonValue, now :: Int
       periods: periods, filters: [], group_by: [],
       measures: List.map(attempts, fn attempt -> Tuple.first(attempt) end)
     })?
-  let from = if string(member(timing, "compare")) == "previous_period" do now - 2 * span else now - span end
+  let from = if string(dashboard_member(timing, "compare")) == "previous_period" do now - 2 * span else now - span end
   Ok(DashboardCompiledQuery {
     project_id: compiled.project_id, sql: compiled.sql, parameters: compiled.parameters,
     oldest_event_read_ns: Some(from), result_shape: DashboardResultShape.AggregateRows
@@ -91,7 +91,7 @@ fn read_clickhouse(plan :: DashboardCompiledQuery, limits :: DashboardQueryLimit
   let stats = Json.object_get(result, "statistics")?
   let duration_s = Json.as_float(Json.object_get(stats, "elapsed")?)?
   let metrics = parse_json_value(response.body)?
-  let data = array(member(metrics, "data"))
+  let data = dashboard_array(dashboard_member(metrics, "data"))
   let health = if List.length(data) == 0 do NoData else HasData end
   Ok(DashboardExecution {
     duration_ms: Float.to_int(duration_s * 1000.0),

@@ -1,5 +1,5 @@
 from Alerts.Spec import AlertComparison, AlertQuery, Builtin, RuleSpec
-from DashboardQuery.Execution import DashboardQueryError, prepare_dashboard_query
+from DashboardQueryCompile import DashboardQueryError, prepare_dashboard_query
 from DeletionJournal import read_project_deletions
 from EventVisibility import EventDeletions, EventDeletionJournal
 from Ir.AggregateIr import decode_aggregate_ir
