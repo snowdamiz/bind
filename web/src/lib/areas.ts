@@ -14,7 +14,7 @@ export const AREAS = [
   { slug: "logs", label: "Logs", icon: logs, summary: "Search, filter and tail every log line." },
   { slug: "events", label: "Events", icon: events, summary: "The typed event catalog: fields, volume and lineage." },
   { slug: "registry", label: "Registry", icon: registry, summary: "Templates and parser specs, and the review queue." },
-  { slug: "drift", label: "Drift", icon: drift, summary: "Log changes found in pull requests and pushes." },
+  { slug: "drift", label: "Drift", icon: drift, summary: "Log changes found in analyzed pull requests." },
   { slug: "suggestions", label: "Suggestions", icon: suggestions, summary: "Rewrites for messy log statements and proposed dashboard changes." },
   { slug: "chat", label: "Chat", icon: chat, summary: "Ask questions and save the answers to a page." },
   { slug: "alerts", label: "Alerts", icon: alerts, summary: "Rules, open incidents, history and silences." },
