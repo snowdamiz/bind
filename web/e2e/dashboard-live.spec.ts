@@ -353,6 +353,8 @@ test("plots saved dashboard incident spans and keeps the series when annotations
   const until = "2026-11-26T18:00:00Z";
   const fromNs = BigInt(Date.parse(from)) * 1_000_000n;
   const untilNs = BigInt(Date.parse(until)) * 1_000_000n;
+  const resolvedId = "81000000-0000-4000-8000-000000000001";
+  const ongoingId = "81000000-0000-4000-8000-000000000002";
   const item = { id: "itm_Incidents", title: "Checkout over time", primitive: "timeseries", ownership,
     layout: { w: 12, h: 5 }, config: { style: "line", annotations: ["alerts", "deploys", "parser_changes"] },
     query: { kind: "series", source: event, measures: [total], time: { range: "7d", interval: "1h" } } };
@@ -368,12 +370,12 @@ test("plots saved dashboard incident spans and keeps the series when annotations
   await page.route("**/v1/projects/42/annotations?*", (route) => {
     requested.push(new URL(route.request().url()).searchParams);
     if (requested.length > 1) return route.fulfill({ status: 503, json: {} });
-    const overlap = { id: "alerts:overlap", kind: "alerts", ruleId: "alr_Checkout", ruleName: "Checkout spike",
+    const overlap = { id: `alerts:${resolvedId}`, kind: "alerts", ruleId: "alr_Checkout", ruleName: "Checkout spike",
       openedAt: "2026-11-26T13:00:00.123456Z", resolvedAt: "2026-11-26T15:30:00.123456Z",
       severity: "critical", eventTypes: [event.event], projectWide: false };
     return route.fulfill({ json: { truncated: false, annotations: [
       overlap,
-      { ...overlap, id: "alerts:ongoing", ruleId: "alr_Project", ruleName: "Ingestion delayed",
+      { ...overlap, id: `alerts:${ongoingId}`, ruleId: "alr_Project", ruleName: "Ingestion delayed",
         openedAt: "2026-11-26T16:30:00Z", resolvedAt: null, severity: "warning", eventTypes: [], projectWide: true },
       { ...overlap, id: "alerts:other", ruleName: "Other event", eventTypes: ["evt_Refund"] },
       { ...overlap, id: "alerts:test", ruleName: "Test incident", isTest: true },
@@ -388,10 +390,11 @@ test("plots saved dashboard incident spans and keeps the series when annotations
     sections: [{ id: "sec_Incidents", title: "Checkout", items: [item.id] }] }], [item]);
 
   const annotations = page.getByRole("list", { name: "Annotations", exact: true });
-  await expect(annotations.getByText("Checkout spike (critical)")).toBeVisible();
-  await expect(annotations.getByText("Ingestion delayed (warning)")).toBeVisible();
+  await expect(annotations.getByRole("link", { name: "Checkout spike (critical)" }))
+    .toHaveAttribute("href", `/acme/storefront/alerts/incidents/${resolvedId}`);
+  await expect(annotations.getByRole("link", { name: "Ingestion delayed (warning)" }))
+    .toHaveAttribute("href", `/acme/storefront/alerts/incidents/${ongoingId}`);
   await expect(annotations.getByText(/Other event|Test incident/)).toHaveCount(0);
-  await expect(annotations.getByRole("link")).toHaveCount(0);
   expect(requested.map((params) => Object.fromEntries(params))).toEqual([{
     from: "2026-11-26T14:00:00.000000001Z", until: "2026-11-26T18:00:00.000000009Z",
     event_types: event.event, sources: "deploys,alerts,parser_changes",

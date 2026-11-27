@@ -1,6 +1,7 @@
 import { useLocation, useParams } from "@solidjs/router";
 import { createMemo, createSignal, Errored, For, Loading, onCleanup, Show, useContext } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import { readIncidentId } from "../../api/alerts.ts";
 import { ApiFailure } from "../../api/client.ts";
 import { fetchDashboard, isLiveQuery } from "../../api/dashboard.ts";
 import type { Project } from "../../api/session.ts";
@@ -290,8 +291,13 @@ function Tile(props: {
     const resolved = resolveLiveItem(item, props.entryFor, props.filter || "the selected window", project);
     const chartAnnotations = annotations();
     if (resolved.timeseries?.kind === "ready" && chartAnnotations?.kind === "ready") {
+      const markers = toTimeSeriesAnnotations(chartAnnotations.prepared).map((annotation) => {
+        const incident = annotation.kind === "alerts" && annotation.id.startsWith("alerts:")
+          ? readIncidentId(annotation.id.slice("alerts:".length)) : null;
+        return incident ? { ...annotation, href: `${projectPath(project, "alerts")}/incidents/${incident}` } : annotation;
+      });
       return { ...resolved, timeseries: { ...resolved.timeseries, data: {
-        ...resolved.timeseries.data, annotations: toTimeSeriesAnnotations(chartAnnotations.prepared),
+        ...resolved.timeseries.data, annotations: markers,
         incidentOverlay: chartAnnotations.incidentOverlay,
       } } };
     }
