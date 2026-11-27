@@ -47,7 +47,7 @@ class RedeliveryHandler(APP_GATE["ProviderHandler"]):
         assert url.path == "/app/hook/deliveries", self.path
         query = parse_qs(url.query)
         cursor = query.pop("cursor", [""])[0]
-        assert query == {"status": ["failure"], "per_page": ["30"]}, query
+        assert query == {"per_page": ["30"]}, query
         status, body, headers = server.pages[cursor]
         self.reply(status, body, **headers)
 
@@ -163,6 +163,7 @@ def verify_dropped(db, work, api, inbox):
     assert INBOX["counts"](db) == "1|0|0"
 
     api.show([delivery(12, "dropped-push", 503), delivery(11, "dropped-push", 0),
+              delivery(81, "previously-delivered", 503), delivery(80, "previously-delivered", 202),
               delivery(10, "already-admitted", 503), delivery(9, "successful", 200)])
     api.post_responses[12] = (202, {})
     api.events[12] = ("dropped-push", "push", body)
@@ -179,6 +180,25 @@ def verify_dropped(db, work, api, inbox):
     inbox.deliver("dropped-push", "push", body)
     assert api.posts == [12] and INBOX["counts"](db) == "2|1|1"
     print("PASS original push returned 503, then the same GUID admitted one repo.sync job")
+
+
+def verify_no_response(db, work, api, inbox):
+    assert db.query("""
+        SELECT count(*) FROM mesh_jobs.claim(
+            'bind-github', 'github', '[{"worker":"repo.sync","version":1}]', 60000)
+    """, "bind_worker") == "1"
+    before = len(api.posts)
+    event = ("no-response-push", "push", INBOX["push"]())
+    api.show([delivery(70, event[0], None)])
+    api.post_responses[70] = (202, {})
+    api.events[70] = event
+    assert run_page(db, work, api.origin) == [f"{event[0]} requested 1"]
+    assert api.posts[before:] == [70] and api.pending == [70]
+    api.deliver_pending(inbox)
+    assert INBOX["counts"](db) == "3|2|2"
+    assert run_page(db, work, api.origin) == [f"{event[0]} admitted"]
+    assert api.posts[before:] == [70]
+    print("PASS a delivery with no HTTP status was discovered and admitted once through the signed inbox")
 
 
 def verify_attempt_cap(db, work, api):
@@ -271,6 +291,7 @@ def verify_transport_controls(db, work, api):
 
 
 def verify_migration(db):
+    existing = INBOX["counts"](db)
     db.query("UPDATE public.github_redeliveries SET attempts = 0", "bind_worker", error="42501")
     db.query("SELECT * FROM public.reserve_github_redelivery('blocked', NULL, NULL)",
              "bind_api", error="42501")
@@ -278,7 +299,7 @@ def verify_migration(db):
     assert db.query("SELECT to_regclass('public.github_redeliveries') IS NULL") == "t"
     migrate(db, "up")
     assert db.query("SELECT count(*) FROM public.github_redeliveries") == "0"
-    assert INBOX["counts"](db) == "2|1|1"
+    assert INBOX["counts"](db) == existing
     print("PASS only the worker reserve function can write as the worker, and migration replay preserves the inbox")
 
 
@@ -294,6 +315,7 @@ def main():
                 inbox, log = stack.enter_context(INBOX["server"](db, work / "inbox", [], "inbox"))
             assert "fixture bound IPv4 loopback" in log.read_text()
             verify_dropped(db, work, api, inbox)
+            verify_no_response(db, work, api, inbox)
             verify_attempt_cap(db, work, api)
             verify_oversized_and_pause(db, work, api)
             verify_transport_controls(db, work, api)

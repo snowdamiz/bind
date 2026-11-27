@@ -217,6 +217,10 @@ fn is_oversized(delivery :: Delivery) -> Bool do
   end
 end
 
+fn has_success(deliveries :: List<Delivery>, guid :: String) -> Bool do
+  List.any(deliveries, fn row -> row.guid == guid && row.status == Succeeded end)
+end
+
 fn process_page(pool :: PoolHandle,
   endpoint :: String,
   jwt :: String,
@@ -230,7 +234,7 @@ fn process_page(pool :: PoolHandle,
         return process_page(pool, endpoint, jwt, rest, seen, decisions)
       end
       let next_seen = Map.put(seen, delivery.guid, true)
-      if delivery.status == Succeeded do
+      if has_success(deliveries, delivery.guid) do
         return process_page(pool, endpoint, jwt, rest, next_seen, decisions)
       end
       let candidate = List.find(deliveries,
@@ -258,9 +262,11 @@ pub fn run_redelivery_page(pool :: PoolHandle,
     || !Regex.is_match(~r/\A[A-Za-z0-9_-]{1,128}\z/, client_id) do
     return Err("invalid GitHub App redelivery configuration")
   end
+  # The provider's failure filter selects HTTP 400–599. A delivery with
+  # no receiver response has no HTTP error status to match that filter.
   let query = case cursor do
-    None -> "status=failure&per_page=30"
-    Some(value) when valid_cursor(value) -> "status=failure&per_page=30&cursor=#{value}"
+    None -> "per_page=30"
+    Some(value) when valid_cursor(value) -> "per_page=30&cursor=#{value}"
     _ -> return Err("invalid GitHub deliveries cursor")
   end
   let jwt = app_jwt(client_id, private_key)?
