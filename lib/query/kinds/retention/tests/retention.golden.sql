@@ -1,5 +1,5 @@
-WITH (utc_day -> utc_day) AS start_of_period,
-     toDate32(fromUnixTimestamp64Milli({read_until:Int64} - 1, 'UTC'), 'UTC') AS last_observed_day,
+WITH (instant -> toDate32(instant, 'UTC')) AS start_of_period,
+     start_of_period(fromUnixTimestamp64Milli({read_until:Int64} - 1, 'UTC')) AS last_observed_period,
      scoped_events AS (
 SELECT ts, rec_seq, event_id, template_id, env, service, release, severity, actor, account
 FROM bind.events
@@ -8,7 +8,7 @@ WHERE (project_id = 1 AND rec_seq NOT IN (42,43) AND gen NOT IN (9) AND (gen = 0
   AND ts < fromUnixTimestamp64Milli({read_until:Int64}, 'UTC')
 ), entity_periods AS (
   SELECT actor AS entity_key,
-         start_of_period(toDate32(ts, 'UTC')) AS event_period,
+         start_of_period(ts) AS event_period,
          minOrNullIf(ts, event_id = {ret_anchor_event:UInt64}
            AND ts < fromUnixTimestamp64Milli({ret_cohort_until:Int64}, 'UTC')) AS first_anchor,
          maxOrNullIf(ts, event_id = {ret_return_event:UInt64}) AS last_return
@@ -19,7 +19,7 @@ WHERE (project_id = 1 AND rec_seq NOT IN (42,43) AND gen NOT IN (9) AND (gen = 0
   SELECT event_period, last_return, min(first_anchor) OVER (PARTITION BY entity_key) AS anchor
   FROM entity_periods
 ), entity_offsets AS (
-  SELECT start_of_period(toDate32(assumeNotNull(anchor), 'UTC')) AS cohort_start,
+  SELECT start_of_period(assumeNotNull(anchor)) AS cohort_start,
          dateDiff('day', cohort_start, event_period, 'UTC') AS period_offset,
          ifNull(last_return > anchor, false) AS returned
   FROM entity_cohorts
@@ -34,5 +34,5 @@ WHERE (project_id = 1 AND rec_seq NOT IN (42,43) AND gen NOT IN (9) AND (gen = 0
 SELECT cohort_start, period_index, cohort_size, returns_by_period[period_index] AS returning_entities
 FROM cohorts
 ARRAY JOIN range(toUInt64(least(toInt64({ret_periods:UInt16}),
-  dateDiff('day', cohort_start, last_observed_day, 'UTC') + 1))) AS period_index
+  dateDiff('day', cohort_start, last_observed_period, 'UTC') + 1))) AS period_index
 ORDER BY cohort_start, period_index
