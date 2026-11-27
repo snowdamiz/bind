@@ -2,6 +2,7 @@ from AuthEmail import register_email_auth
 from AuthGithub import register_github_auth
 from AuthSession import register_session_auth
 from BrowserHttp import browser_response, browser_error
+from Dashboard.ReadRoute import register_dashboard_read_routes
 from DashboardQuery.Execution import DashboardQueryBackend
 from DashboardQuery.Route import register_dashboard_query_route
 from GithubProvider import GithubOAuth
@@ -167,6 +168,7 @@ fn serve_api(config :: MagicLinkConfig,
     |> HTTP.on_get("/healthz", health)
     |> register_browser_auth(config, github, public_daily_byte_cap)
     |> register_logs_route(config.pool, config.app_origin, logs)
+    |> register_dashboard_read_routes(config.pool, config.app_origin)
     |> register_dashboard_query_route(config.pool, config.app_origin, dashboard_query)
     |> register_registry_routes(config.pool, config.app_origin, logs)
   register_install(router, config, port)?
@@ -189,7 +191,8 @@ fn github_config(app_origin :: String,
   Ok(Some(config))
 end
 
-fn run_auth(database_url :: String, configure :: ConfigureGithub,
+fn run_auth(database_url :: String,
+  configure :: ConfigureGithub,
   dashboard_query :: Option<DashboardQueryBackend>) -> Result<Unit, String> do
   let port = Option.unwrap_or(String.to_int(Env.get("HTTP_PORT", "8082")), 0)
   if port < 1 || port > 65535 do
