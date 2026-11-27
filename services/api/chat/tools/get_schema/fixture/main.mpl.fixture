@@ -1,0 +1,34 @@
+from GetSchema import run_get_schema
+from ChatToolContract import decode_chat_tool_call
+from ChatToolScope import ChatToolScope
+
+fn lookup(pool :: PoolHandle) -> String!String do
+  let invocation = Result.map_err(decode_chat_tool_call(Env.get("FIXTURE_TOOL", "get_schema"),
+      Env.get("FIXTURE_ARGUMENTS", "{}")),
+    fn error -> error.code end)?
+  let project = Option.ok_or(String.to_int(Env.get("FIXTURE_PROJECT", "")), "fixture_project")?
+  let cutoff = Option.ok_or(String.to_int(Env.get("FIXTURE_CUTOFF", "")), "fixture_cutoff")?
+  run_get_schema(pool,
+    ChatToolScope {
+      project_id: project,
+      org_id: Env.get("FIXTURE_ORG", ""),
+      user_id: Env.get("FIXTURE_USER", ""),
+      thread_id: Env.get("FIXTURE_THREAD", ""),
+      turn_id: "00000000-0000-4000-8000-000000000001",
+      cutoff_ns: cutoff
+    },
+    invocation)
+end
+
+fn main() -> Unit do
+  let pool = case Pool.open(Env.get("FIXTURE_DATABASE_URL", ""), 1, 1, 5000) do
+    Ok(value) -> value
+    Err(reason) -> panic(reason)
+  end
+  let result = lookup(pool)
+  Pool.close(pool)
+  case result do
+    Ok(body) -> println(body)
+    Err(code) -> println(Json.encode(json { error: code }))
+  end
+end
