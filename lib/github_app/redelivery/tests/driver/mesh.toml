@@ -1,0 +1,6 @@
+[package]
+name = "bind-github-redelivery-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-github-redelivery = { path = "../.." }

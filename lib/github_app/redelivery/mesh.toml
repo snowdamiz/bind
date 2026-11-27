@@ -1,0 +1,6 @@
+[package]
+name = "bind-github-redelivery"
+version = "0.1.0"
+
+[dependencies]
+mesh-rs256 = { path = "../../../native/mesh-rs256" }
