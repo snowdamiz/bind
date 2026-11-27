@@ -1,0 +1,6 @@
+[package]
+name = "bind-dashboard-negative-signals"
+version = "0.1.0"
+
+[dependencies]
+bind-dashboard-ranking = { path = "../ranking" }
