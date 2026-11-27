@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """One socket-activated GitHub tarball extraction under the sandbox UID."""
 
+from contextlib import ExitStack, contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -16,6 +18,7 @@ import time
 
 
 ATTEMPTS = ".tarball-attempts"
+RETIRED_PREFIX = ".expired-"
 REQUEST_LIMIT = 4608
 RECEIPT_LIMIT = 512
 INPUT_SECONDS = 5
@@ -80,6 +83,7 @@ def require_private_directory(path):
         or info.st_uid != os.geteuid()
     ):
         raise Failure("TARBALL_HANDOFF_STAGING")
+    return info
 
 
 def attempt_path(root, attempt_id):
@@ -91,7 +95,21 @@ def attempt_path(root, attempt_id):
     return attempts / attempt_id
 
 
-def extract(extractor, stage, data, deadline):
+@contextmanager
+def lock_attempt(stage):
+    fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        opened = os.fstat(fd)
+        current = require_private_directory(stage)
+        if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
+            raise Failure("TARBALL_HANDOFF_STAGING")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def extract(extractor, stage, stage_fd, data, deadline):
     if not extractor.is_absolute():
         raise Failure("TARBALL_HANDOFF_EXTRACTOR")
     # Buffer at most one validated request in a fresh anonymous socket. The
@@ -104,7 +122,7 @@ def extract(extractor, stage, data, deadline):
         child = subprocess.Popen(
             [str(extractor), str(stage)], cwd=stage, env={},
             stdin=reader, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            close_fds=True, start_new_session=True,
+            close_fds=True, pass_fds=(stage_fd,), start_new_session=True,
         )
     with child.stdout:
         try:
@@ -161,47 +179,60 @@ def respond(connection, payload, seconds):
     connection.sendall(json.dumps(payload, separators=(",", ":")).encode("ascii") + b"\n")
 
 
-def remove_attempt(stage):
+def discard_attempt(stage):
+    retired = stage.with_name(RETIRED_PREFIX + stage.name)
+    if os.path.lexists(retired):
+        raise FileExistsError(retired)
+    stage.rename(retired)
+    shutil.rmtree(retired)
+
+
+def cleanup_attempt(stage):
     try:
-        shutil.rmtree(stage)
+        with lock_attempt(stage):
+            discard_attempt(stage)
     except FileNotFoundError:
-        if os.path.lexists(stage):
-            raise
+        retired = stage.with_name(RETIRED_PREFIX + stage.name)
+        with lock_attempt(retired):
+            shutil.rmtree(retired)
 
 
 def serve(connection, root, extractor, attempt_id, *,
           input_seconds=INPUT_SECONDS, attempt_seconds=ATTEMPT_SECONDS):
     start = time.monotonic()
     deadline = start + attempt_seconds
-    stage = None
-    try:
-        data, repository, sha = read_request(
-            connection.fileno(), min(deadline, start + input_seconds)
-        )
-        candidate = attempt_path(root, attempt_id)
-        candidate.mkdir(mode=0o700)
-        stage = candidate
-        raw = extract(extractor, stage, data, deadline)
-        receipt = validate_receipt(raw, stage, repository, sha)
-        respond(connection, receipt, min(REPLY_SECONDS, remaining(deadline)))
-        return 0
-    except Failure as error:
-        code = str(error)
-    except (subprocess.TimeoutExpired, TimeoutError):
-        code = "TARBALL_HANDOFF_TIMEOUT"
-    except OSError:
-        code = "TARBALL_HANDOFF_IO"
-
-    if stage is not None:
+    with ExitStack() as locks:
+        stage = None
         try:
-            remove_attempt(stage)
+            data, repository, sha = read_request(
+                connection.fileno(), min(deadline, start + input_seconds)
+            )
+            candidate = attempt_path(root, attempt_id)
+            candidate.mkdir(mode=0o700)
+            stage_fd = locks.enter_context(lock_attempt(candidate))
+            stage = candidate
+            raw = extract(extractor, stage, stage_fd, data, deadline)
+            receipt = validate_receipt(raw, stage, repository, sha)
+            os.utime(stage_fd, None)
+            respond(connection, receipt, min(REPLY_SECONDS, remaining(deadline)))
+            return 0
+        except Failure as error:
+            code = str(error)
+        except (subprocess.TimeoutExpired, TimeoutError):
+            code = "TARBALL_HANDOFF_TIMEOUT"
         except OSError:
-            code = "TARBALL_HANDOFF_CLEANUP"
-    try:
-        respond(connection, {"error": code}, REPLY_SECONDS)
-    except OSError:
-        pass
-    return 1
+            code = "TARBALL_HANDOFF_IO"
+
+        if stage is not None:
+            try:
+                discard_attempt(stage)
+            except OSError:
+                code = "TARBALL_HANDOFF_CLEANUP"
+        try:
+            respond(connection, {"error": code}, REPLY_SECONDS)
+        except OSError:
+            pass
+        return 1
 
 
 def main():
@@ -214,7 +245,12 @@ def main():
         case ["cleanup", root]:
             if (os.environ.get("SERVICE_RESULT"), os.environ.get("EXIT_CODE"),
                     os.environ.get("EXIT_STATUS")) != ("success", "exited", "0"):
-                remove_attempt(attempt_path(Path(root), attempt_id))
+                stage = attempt_path(Path(root), attempt_id)
+                try:
+                    cleanup_attempt(stage)
+                except (FileNotFoundError, BlockingIOError):
+                    # A competing cleanup owns the stage, or has already removed it.
+                    pass
             return 0
         case _:
             return 2

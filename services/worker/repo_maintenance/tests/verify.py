@@ -16,7 +16,7 @@ import socket
 import subprocess
 import sys
 import tempfile
-from threading import Barrier, Thread
+from threading import Barrier, Event, Thread
 import time
 
 
@@ -68,7 +68,7 @@ def locked_directory(path):
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
+        yield fd
     finally:
         os.close(fd)
 
@@ -120,6 +120,61 @@ def verify_sweep(bin_path, work):
     run(args, expected="REMOVED 1")
     assert not abandoned.exists()
     print("PASS checkout sweep, strict 24h cutoff, active lease, and symlink boundaries", flush=True)
+
+
+def verify_stage_sweep(binary, work):
+    root = work / "stage-expiry"
+    root.mkdir(mode=0o700)
+    attempts = root / ".tarball-attempts"
+    attempts.mkdir(mode=0o700)
+    outside = work / "stage-expiry-outside"
+    outside.mkdir(mode=0o700)
+    (outside / "keep").write_text("outside")
+    cutoff_ns = CUTOFF * 1_000_000
+    directory = "bind-checkout-Ab012z"
+
+    def stage(name, time_ns):
+        attempt = attempts / name
+        attempt.mkdir(mode=0o700)
+        tree = attempt / directory
+        tree.mkdir(mode=0o700)
+        (tree / "src.ts").write_text("fixture")
+        os.utime(attempt, ns=(time_ns, time_ns))
+        return attempt
+
+    old = stage("a" * 32, cutoff_ns - 1)
+    active = stage("b" * 32, cutoff_ns - 1)
+    boundary = stage("c" * 32, cutoff_ns)
+    tombstone = stage(".expired-" + "d" * 32, NOW * 1_000_000)
+    unknown = stage("E" * 32, cutoff_ns - 1)
+    linked = attempts / ("f" * 32)
+    linked.symlink_to(outside, target_is_directory=True)
+    (old / directory / "link").symlink_to(outside, target_is_directory=True)
+    os.utime(old, ns=(cutoff_ns - 1, cutoff_ns - 1))
+
+    args = [binary, "sweep", root, str(NOW)]
+    admit = admission_args(binary, root, "1", "a" * 40, active.name, directory)
+    with ExitStack() as processes:
+        with locked_directory(active) as lease:
+            # The extractor's inherited lease stays live after the launcher closes its copy.
+            child = processes.enter_context(subprocess.Popen(
+                [sys.executable, "-I", "-S", "-B", "-c", "import sys; sys.stdin.buffer.read()"],
+                stdin=subprocess.PIPE, pass_fds=(lease,),
+            ))
+        try:
+            run(admit, expected="RETRY")
+            run(args, expected="REMOVED 2")
+            assert not old.exists() and not tombstone.exists()
+            assert active.is_dir()
+        finally:
+            if child.poll() is None:
+                child.kill()
+    run(args, expected="REMOVED 1")
+    run(admit, expected="RESTAGE")
+    run(args, expected="REMOVED 0")
+    assert set(attempts.iterdir()) == {boundary, unknown, linked}
+    assert (outside / "keep").read_text() == "outside"
+    print("PASS strict staging expiry, active lease, tombstone replay, and restaging", flush=True)
 
 
 def verify_eviction(bin_path, work):
@@ -396,6 +451,8 @@ def verify_archive_admission(binary, work):
     outside = work / "outside.ts"
     archive = archive_fixture["small_archive"](outside)
     requests = []
+    download_started = Event()
+    release_download = Event()
 
     class Provider(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -403,6 +460,10 @@ def verify_archive_admission(binary, work):
 
         def do_GET(self):
             requests.append(self.path)
+            download_started.set()
+            if not release_download.wait(10):
+                self.send_error(503)
+                return
             self.send_response(200)
             self.send_header("Content-Length", str(len(archive)))
             self.end_headers()
@@ -422,6 +483,12 @@ def verify_archive_admission(binary, work):
             with client_fixture["accept_client"](client_binary, path) as (client, peer):
                 with launcher["start"](peer, root, wrapper, attempt) as process:
                     peer.close()
+                    try:
+                        assert download_started.wait(5)
+                        run([binary, "sweep", root, str(NOW)], expected="REMOVED 0")
+                        assert (attempts / attempt).is_dir()
+                    finally:
+                        release_download.set()
                     stdout, stderr = client.communicate(timeout=15)
                     assert client.returncode == 0 and not stderr, (client.returncode, stderr)
                     assert client_fixture["TAINT"] not in stdout
@@ -628,6 +695,7 @@ def main():
         binary = work / "fixture"
         subprocess.run([compiler, "build", package / "tests", "--output", binary], check=True, timeout=60)
         verify_sweep(binary, work)
+        verify_stage_sweep(binary, work)
         verify_eviction(binary, work)
         verify_admission(binary, work)
         if args.tarball:

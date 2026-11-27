@@ -53,7 +53,7 @@ The encrypted root is `{{ disk_encryption_mount_point }}/worker-sandbox`, which 
 <sandbox root>/.tarball-attempts/<attempt_id>/<checkout_directory>/
 ```
 
-The launcher checks the receipt against the request and verifies that the attempt contains exactly one real, private, sandbox-owned checkout directory. On failure it kills and reaps a timed-out extractor and removes the attempt. Systemd stops the service cgroup and calls `ExecStopPost` to retry cleanup after an abnormal exit. A clean exit preserves the attempt for sandbox-side publication. The sandbox publisher uses `<sandbox root>/<repository_id>/<commit_sha>/`. It takes a typed launcher receipt after the caller has fenced live durable authority. Recovery for staged success receipts lost by callers and for host loss remains part of later lifecycle work. [Sandbox checkout API](../../services/worker/repo_maintenance/README.md#staged-tarball-admission) · [GitHub credential isolation](../plan/14-privacy-security-compliance.md#github-credentials)
+The launcher checks the receipt against the request and verifies that the attempt contains exactly one real, private, sandbox-owned checkout directory. It passes only the stage's directory lease to the extractor alongside the private input socket and stdout. On failure it kills and reaps a timed-out extractor, then renames the attempt before unlinking its files. Systemd stops the service cgroup and calls `ExecStopPost` to retry cleanup after an abnormal exit. A clean exit preserves the attempt for sandbox admission. The hourly sweeper removes unclaimed stages after 24 hours and skips held leases. If the authorized host loses an unpublished stage, the caller can request a fresh extraction. [Sandbox checkout API](../../services/worker/repo_maintenance/README.md#staged-tarball-admission) · [GitHub credential isolation](../plan/14-privacy-security-compliance.md#github-credentials)
 
 ### Verification and deployment status
 
@@ -94,3 +94,7 @@ Mesh socket client. The launcher invokes the pinned extractor against a
 loopback provider and the sandbox admission call consumes the client's receipt.
 The gate checks one exact provider request and the extracted file paths and
 bytes. The `--worker` lane also runs the assembled sandbox worker's sweep.
+The gate holds a download open during an expiry pass and verifies that the
+sweeper skips the active attempt. Separate fixtures verify the exact 24-hour
+boundary, protection from a lease held by an extractor after the launcher
+closes its copy, and replay of an interrupted removal.

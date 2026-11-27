@@ -8,11 +8,12 @@ services/worker/repo_maintenance/build-native.sh
 meshc build services/worker/repo_maintenance/sweep --output .build/repo-sweep
 ```
 
-The deployed sandbox worker sweeps its configured `BIND_SANDBOX_CHECKOUT_DIR`
-at startup and then hourly. The sandbox service sets this to its encrypted,
-worker-owned mount directory. `scripts/build-services` builds the filesystem
-binding before linking the worker. The standalone `repo-sweep` command runs
-the same sweep and accepts `--hourly` for independent use. [Sandbox gate](../../../docs/gates/github-checkout-sweep.md)
+The deployed sandbox worker sweeps published checkouts and abandoned tarball
+stages under `BIND_SANDBOX_CHECKOUT_DIR` at startup and then hourly. The sandbox
+service sets this to its encrypted, worker-owned mount directory.
+`scripts/build-services` builds the filesystem binding before linking the
+worker. The standalone `repo-sweep` command runs the same sweep and accepts
+`--hourly` for independent use. [Sandbox gate](../../../docs/gates/github-checkout-sweep.md)
 
 The root must exist and be owned by the worker UID. Use a real absolute path
 with no symlink components. Publish completed checkouts at
@@ -81,5 +82,10 @@ Production composition must bind each receipt to its live durable attempt,
 enforce the sandbox role, and qualify the authority fence for the duration
 of validation, publication, and cleanup. Tree validation holds one directory
 descriptor per nesting level and fails before publication if it runs out.
-Orphan reclamation for a stage whose receipt is lost remains a lifecycle
-concern. [Tarball gate](../../../docs/gates/github-tarball.md)
+
+The launcher and extractor share an exclusive lease on the attempt directory.
+Admission retries while the lease is held. Unclaimed stages expire after 24
+hours. The sweeper skips active stages and moves expired stages to a reserved
+name before removing files. A later sweep finishes interrupted removal. A
+receipt for an expired stage returns `TarballRestageRequired` if the cache
+also misses. [Tarball gate](../../../docs/gates/github-tarball.md)

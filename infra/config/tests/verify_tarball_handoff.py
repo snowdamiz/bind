@@ -42,10 +42,17 @@ import sys
 import time
 
 assert set(os.environ) <= {"LC_CTYPE", "__CF_USER_TEXT_ENCODING"}
+stage = Path(sys.argv[1])
+stage_stat = stage.stat()
+lease = None
 for fd in range(3, 128):
     try:
-        os.fstat(fd)
+        entry = os.fstat(fd)
     except OSError:
+        continue
+    if (entry.st_dev, entry.st_ino) == (stage_stat.st_dev, stage_stat.st_ino):
+        assert lease is None
+        lease = fd
         continue
     if sys.platform == "linux" and os.readlink(f"/proc/self/fd/{fd}") in {
         "/run/rosetta/rosetta", os.path.realpath(sys.executable)
@@ -53,7 +60,7 @@ for fd in range(3, 128):
         continue
     raise AssertionError("unexpected inherited fd")
 
-stage = Path(sys.argv[1])
+assert lease is not None
 assert len(sys.argv) == 2 and stage == Path.cwd() and stage.is_absolute()
 try:
     (stage.parents[2] / "trusted-credential").read_bytes()
@@ -209,6 +216,11 @@ def crash_cleanup(root, fake, attempts):
     stop_post(root, attempt_id, "signal", "killed", "KILL")
     stop_post(root, attempt_id, "signal", "killed", "KILL")
     assert not stage.exists()
+    retired = attempts / (".expired-" + attempt_id)
+    retired.mkdir(mode=0o700)
+    (retired / CHECKOUT).mkdir(mode=0o700)
+    stop_post(root, attempt_id, "signal", "killed", "KILL")
+    assert not retired.exists()
 
 
 def single_uid(work):
