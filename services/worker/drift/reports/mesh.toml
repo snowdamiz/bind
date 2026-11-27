@@ -1,0 +1,7 @@
+[package]
+name = "bind-drift-reports"
+version = "0.1.0"
+
+[dependencies]
+bind-drift-analysis = { path = "../analysis" }
+bind-drift-references = { path = "../references" }
