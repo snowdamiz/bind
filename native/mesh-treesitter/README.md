@@ -11,18 +11,25 @@ Bind's single-file extractor exports `Bindings.Treesitter.scan_file(language :: 
 
 Cargo checks the grammar crate hashes in `Cargo.lock`. Each grammar crate supplies its generated C parser and external scanner. The tree-sitter runtime is 0.26.13.
 
-## FileFacts version 1
+## FileFacts versions
 
 Facts appear in syntax tree preorder. Indices into `declarations` are zero-based and local to one response. Syntax values carry the grammar node `kind`, exact `text`, and a `span`. Each span starts at `start_byte` and ends before `end_byte`. Lines and UTF-8 byte columns are one-based at both endpoints. Optional values use JSON null.
 
 | Field | Content |
 | --- | --- |
-| `extractor_version`, `language` | Extractor version 1 and the input language tag. |
+| `extractor_version`, `language` | Extractor version 2 for Swift, version 1 for the other languages, and the input language tag. |
 | `has_syntax_errors` | The grammar reported an error or inserted a missing token. The response contains the facts the parser recovered. |
 | `declarations` | Declaration kind, name, span, enclosing declaration index, parameters, and initializer. A parameter has raw syntax, a name or binding pattern, an explicit Swift label when present, and a default expression when present. |
 | `imports`, `exports` | Raw module statements and their source expressions when available. Includes ES module syntax, dynamic `import`, syntactic CommonJS `require` and exports, and Swift imports and re-exports. |
 | `string_constants` | A declaration index and its string-bearing initializer. Includes JS and TS `const`, Swift `let`, and Swift enum raw values. The value is a source expression. |
 | `calls` | Raw callee, span, enclosing declaration index, and ordered arguments with labels and value expressions. Kinds include ordinary calls, tagged templates, macros, and constructor expressions. |
+
+Swift version 2 adds an optional `swift` field to the syntax entries that need child spans for skeleton reconstruction.
+
+- For a string literal argument or constant value, `shape` is `string`. The `interpolations` array carries each interpolation's delimiter span and its ordered raw arguments. A plain literal has an empty array.
+- For a dictionary literal passed as `metadata:`, `shape` is `dictionary`. The `entries` array carries each raw key and value. String keys carry the same `string` shape.
+
+The raw parent `text` and these child spans let Mesh recover literal text between interpolations, preserve the exact expressions, and handle nested syntax with the tree-sitter parse. Rescan cached Swift version 1 facts to recover these child spans. [Swift reconstruction gate](../../docs/gates/swift-skeleton.md)
 
 `has_string_like_argument` is a syntax hint. It recognizes literals and templates directly or through forms such as concatenation, branches, object values, and dictionary values. Calls with identifier-only arguments and calls with zero arguments also appear. The resolver needs those calls for constants, receiver bindings, and wrappers. Sink recognition, scope resolution, and skeleton derivation run in later tasks.
 

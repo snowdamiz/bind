@@ -1,0 +1,7 @@
+[package]
+name = "bind-swift-skeleton-tests"
+version = "0.1.0"
+
+[dependencies]
+bind-swift-skeleton = { path = ".." }
+mesh-treesitter = { path = "../../../../native/mesh-treesitter" }
