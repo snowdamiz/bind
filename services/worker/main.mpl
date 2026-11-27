@@ -1,5 +1,6 @@
 from AlertEmailService import start_alert_email_service
 from AppProfile import profile_database_url, start_app_profile_runner
+from DashboardRunService import start_dashboard_run_service
 from FieldStatsService import start_field_stats_service
 from Health import serve_health
 
@@ -50,8 +51,15 @@ fn serve_worker() -> Unit!String do
           let _ = stop_runners(runners)
           Err(error)
         Ok(email) ->
-          serve_health("worker", 8084)
-          Result.map_err(stop_runners(runners ++ email), fn _ -> "Jobs runner shutdown failed" end)
+          let runners = runners ++ email
+          case start_dashboard_run_service() do
+            Err(error) ->
+              let _ = stop_runners(runners)
+              Err(error)
+            Ok(dashboard) ->
+              serve_health("worker", 8084)
+              Result.map_err(stop_runners(runners ++ dashboard), fn _ -> "Jobs runner shutdown failed" end)
+          end
       end
   end
 end

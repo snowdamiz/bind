@@ -1,0 +1,7 @@
+[package]
+name = "bind-dashboard-run-jobs"
+version = "0.1.0"
+
+[dependencies]
+bind-dashboard-coordinator = { path = "../coordinator" }
+bind-dashboard-runs = { path = "../runs" }

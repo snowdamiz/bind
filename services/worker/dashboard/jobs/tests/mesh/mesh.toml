@@ -1,0 +1,7 @@
+[package]
+name = "bind-dashboard-job-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-dashboard-run-jobs = { path = "../.." }
+bind-dashboard-runs = { path = "../../../runs" }

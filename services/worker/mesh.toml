@@ -7,3 +7,4 @@ bind-alert-email-drain = { path = "notifications/drain" }
 bind-health = { path = "../../lib/health" }
 bind-app-profile = { path = "dashboard/app_profile" }
 bind-dashboard-worker = { path = "dashboard" }
+bind-dashboard-run-jobs = { path = "dashboard/jobs" }
