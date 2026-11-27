@@ -11,6 +11,7 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 MIGRATION = "20261126233727_event_visibility"
+ROLLUP_WORKER_MIGRATION = "20261127000438_event_rollup_worker"
 MIGRATIONS = ROOT / "db/migrations/postgres"
 POSTGRES = runpy.run_path(str(HERE.parent / "loader_metadata/verify.py"))["Postgres"]
 IMAGE = "postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"
@@ -307,13 +308,12 @@ def verify(db):
 
 def verify_down(db, runner, pairs):
     owner = "bind_migrator"
-    down = (MIGRATIONS / f"{MIGRATION}.down.sql").read_text()
-    db.query(f"""
-        BEGIN;
-        {down}
-        DELETE FROM bind_schema_migrations WHERE filename = '{MIGRATION}.up.sql';
-        COMMIT;
-    """, owner)
+    commands = ["BEGIN;"]
+    for migration in (ROLLUP_WORKER_MIGRATION, MIGRATION):
+        commands.append((MIGRATIONS / f"{migration}.down.sql").read_text())
+        commands.append(f"DELETE FROM bind_schema_migrations WHERE filename = '{migration}.up.sql';")
+    commands.append("COMMIT;")
+    db.query("\n".join(commands), owner)
     assert db.query("""
         SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace
           AND (relname LIKE 'event_%' OR relname LIKE 'rollup_dirty%')

@@ -1,0 +1,7 @@
+[package]
+name = "bind-event-rollup-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-query = { path = "../../../../../lib/query" }
+bind-worker-rollups = { path = "../.." }
