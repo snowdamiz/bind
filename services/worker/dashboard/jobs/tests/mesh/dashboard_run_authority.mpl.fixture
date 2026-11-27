@@ -1,0 +1,43 @@
+from ArchetypeInput import ArchetypeInput
+from CoordinatorInputs import DashboardCoordinatorError, DashboardLoadBasis, DashboardObservations
+from DashboardCoordinator import DashboardCoordinator, DashboardPlannerPolicy
+from DashboardRunJobs import DashboardJobAuthority, read_dashboard_job_placements
+from DashboardRuns import DashboardRunRef
+from DashboardValidation import DashboardRefreshBudget
+from Guard import GuardPolicy, model_host
+from Logs import ClickHouseLogReader
+from PatchTypes import ScopeChoices
+from QueryExecution import start_query_executor
+
+fn observe(basis :: DashboardLoadBasis) -> DashboardObservations!DashboardCoordinatorError do
+  let cutoff = basis.cutoff_ns / 1000000000
+  Ok(DashboardObservations {
+    archetypes: ArchetypeInput { events: [], actor_history: None, error_records: None, release_volume: [] },
+    last_seen_by_event: Map.new(), project_events_7d: Some(20000), project_last_seen: Some(cutoff - 1),
+    usage_by_archetype: Map.new(), retirements: Map.new(), scope: ScopeChoices { env: [], services: [], release: [] }
+  })
+end
+
+fn coordinator(pool :: PoolHandle, _ :: DashboardRunRef) -> DashboardCoordinator!DashboardCoordinatorError do
+  let endpoint = Env.get("CLICKHOUSE", "")
+  let hot = ClickHouseLogReader { endpoint: endpoint, user: "save_dash", password: "" }
+  let cold = ClickHouseLogReader { endpoint: endpoint, user: "save_dash_long", password: "" }
+  let stats = ClickHouseLogReader { endpoint: endpoint, user: "jobs_stats", password: "" }
+  let executor = Result.map_err(start_query_executor(hot, Some(cold)), fn reason -> Retry(reason) end)?
+  Ok(DashboardCoordinator {
+    pool: pool, executor: executor, refresh: DashboardRefreshBudget { interval_ms: 30000, query_ms: 20000 },
+    profile_repository: fn run -> Ok(if run.project_id == 2 do Some(13) else None end) end,
+    statistics_reader: fn _ -> Ok(Some(stats)) end,
+    observe: observe,
+    planner_policy: fn _ -> Ok(DashboardPlannerPolicy {
+      guard: GuardPolicy { model_processing: true, target_host: model_host(),
+        time_budget_ms: 500, context: Enrich, extra_vendor_prefixes: [] },
+      endpoints: ["wafer/us"], reserved_nusd: 100
+    }) end
+  })
+end
+
+pub fn load_dashboard_job_authority() -> DashboardJobAuthority!String do
+  let placements = read_dashboard_job_placements(Env.get("BIND_DASHBOARD_RUNS_PROJECTS_FILE", ""))?
+  Ok(DashboardJobAuthority { database_url: Env.get("DB", ""), placements: placements, coordinator: coordinator })
+end
