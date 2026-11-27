@@ -12,10 +12,12 @@ belong to the event.
   and ordered by ID.
 - `alert_filters_event_on_severity` is true when an enabled rule with an explicit
   source for the event uses severity in a query filter or a measure's `where`.
+- `deletion_epoch` identifies the deletion snapshot used for the read. The
+  analyzer must match it against the index read and use it at publication.
 
 The reader uses a read-only, repeatable-read transaction under `bind_worker`.
-It checks the organization and project pair and requires active row-level
-security on the tables it reads. The dashboard head supplies the only
+It checks the organization and project pair, the active deletion decision,
+and row-level security on the tables it reads. The dashboard head supplies the only
 `DashboardRevision` examined. An alert rule contributes its current version
 only while that version is enabled. The reader covers direct event and field
 references in Query IR, ItemSpec configuration, and note bindings. For the
@@ -45,6 +47,7 @@ and Homebrew PostgreSQL 17.11.
 PASS live heads, historical and uncurrent exclusions, disabled and tombstoned alerts, exact event/field/severity facts
 PASS overlapping tenant IDs, wrong organization or field owner, and RLS bypass rejection
 PASS item and alert count and byte limits fail explicitly
+PASS deletion epoch stamp and deleted-project rejection
 ```
 
 ## Remaining wiring

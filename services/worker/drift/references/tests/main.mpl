@@ -12,18 +12,18 @@ fn run(pool :: PoolHandle, args :: List<String>) -> Json!String do
     (field.field_id, field.users.item_ids, field.users.alert_rule_ids)
   end
   Ok(json { event: users(references.event), fields: fields,
-    severity: references.alert_filters_event_on_severity })
+    severity: references.alert_filters_event_on_severity, deletion_epoch: references.deletion_epoch })
+end
+
+fn run_fixture() -> Json!String do
+  let pool = Pool.open(Env.get("DRIFT_REFERENCES_PG", ""), 1, 1, 5000)?
+  let outcome = run(pool, List.drop(Env.args(), 1))
+  Pool.close(pool)
+  outcome
 end
 
 fn main() do
-  let result = case Pool.open(Env.get("DRIFT_REFERENCES_PG", ""), 1, 1, 5000) do
-    Ok(pool) ->
-      let outcome = run(pool, List.drop(Env.args(), 1))
-      Pool.close(pool)
-      outcome
-    Err(error) -> Err(error)
-  end
-  case result do
+  case run_fixture() do
     Ok(value) -> println(Json.encode(value))
     Err(error) ->
       println(error)

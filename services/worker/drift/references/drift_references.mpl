@@ -12,19 +12,21 @@ pub struct FieldReferences do
 end
 
 pub struct DriftReferences do
+  deletion_epoch :: Int
   event :: ReferenceUsers
   fields :: List<FieldReferences>
   alert_filters_event_on_severity :: Bool
 end
 
-fn check_scope(conn :: borrow PgConn, project :: String, org_id :: String) -> Unit!String do
+fn check_scope(conn :: borrow PgConn, project :: String, org_id :: String) -> Int!String do
   let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY", [])?
   let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
   let _ = Pg.query(conn,
     "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)",
     [org_id, project])?
   let rows = Pg.query(conn, """
-    SELECT 1 WHERE public.event_visibility_project() = $1::bigint
+    SELECT authority.epoch FROM public.deletion_read_snapshot($1::bigint) authority
+    WHERE authority.decision = 'exclude_records'
       AND row_security_active('public.registry_event_types'::regclass)
       AND row_security_active('public.registry_fields'::regclass)
       AND row_security_active('public.dashboards'::regclass)
@@ -32,10 +34,10 @@ fn check_scope(conn :: borrow PgConn, project :: String, org_id :: String) -> Un
       AND row_security_active('public.alert_rules'::regclass)
       AND row_security_active('public.alert_rule_versions'::regclass)
     """, [project])?
-  if List.length(rows) != 1 do
-    return Err("drift references require matching organization and project scopes under RLS")
+  case rows do
+    [row] -> Option.ok_or(String.to_int(Map.get(row, "epoch")), "invalid drift reference deletion epoch")
+    _ -> Err("drift references require matching organization and project scopes under RLS and active deletion authority")
   end
-  Ok(())
 end
 
 fn check_registry(conn :: borrow PgConn, project :: String, event_id :: String,
@@ -139,7 +141,7 @@ pub fn read_drift_references(pool :: PoolHandle, org_id :: String, project_id ::
   end
   let project = "#{project_id}"
   Repo.transaction(pool, fn (conn :: borrow PgConn) do
-    check_scope(conn, project, org_id)?
+    let deletion_epoch = check_scope(conn, project, org_id)?
     check_registry(conn, project, event_id, field_ids)?
     let items = read_items(conn, project)?
     let alerts = read_alerts(conn, project)?
@@ -153,6 +155,7 @@ pub fn read_drift_references(pool :: PoolHandle, org_id :: String, project_id ::
       }
     end
     Ok(DriftReferences {
+      deletion_epoch: deletion_epoch,
       event: ReferenceUsers { item_ids: matching_ids(items, uses_event),
         alert_rule_ids: matching_ids(alerts, uses_event) },
       fields: fields,

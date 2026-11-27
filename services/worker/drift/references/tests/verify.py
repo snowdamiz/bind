@@ -159,21 +159,23 @@ def verify(db, binary):
             [COST, ["itm_Table"], []], [RETIRED, ["itm_Funnel"], []],
             [HISTORY, [], []], [ALIAS, [], []],
         ],
-        "severity": True,
+        "severity": True, "deletion_epoch": 0,
     }
     assert read(1, OTHER) == {
         "event": {"items": ["itm_Funnel", "itm_Other"], "alerts": ["alr_Grouped"]},
-        "fields": [], "severity": False,
+        "fields": [], "severity": False, "deletion_epoch": 0,
     }
     assert read(1, "evt_Spare") == {
-        "event": {"items": [], "alerts": ["alr_Where"]}, "fields": [], "severity": True,
+        "event": {"items": [], "alerts": ["alr_Where"]}, "fields": [], "severity": True, "deletion_epoch": 0,
     }
-    assert read(1, "evt_Empty") == {"event": {"items": [], "alerts": []}, "fields": [], "severity": False}
+    assert read(1, "evt_Empty") == {
+        "event": {"items": [], "alerts": []}, "fields": [], "severity": False, "deletion_epoch": 0,
+    }
     print("PASS live heads, historical and uncurrent exclusions, disabled and tombstoned alerts, exact event/field/severity facts")
 
     assert read(2, PAID, PRICE) == {
         "event": {"items": ["itm_TenantTwo"], "alerts": ["alr_TenantTwo"]},
-        "fields": [[PRICE, ["itm_TenantTwo"], ["alr_TenantTwo"]]], "severity": False,
+        "fields": [[PRICE, ["itm_TenantTwo"], ["alr_TenantTwo"]]], "severity": False, "deletion_epoch": 0,
     }
     read(2, PAID, authority=1, error="matching organization and project scopes under RLS")
     read(1, PAID, role="bind_test_admin", error="matching organization and project scopes under RLS")
@@ -181,6 +183,14 @@ def verify(db, binary):
     read(2, PAID, COST, error="project registry")
     read(1, "evt_Unknown", error="project registry")
     print("PASS overlapping tenant IDs, wrong organization or field owner, and RLS bypass rejection")
+
+    db.query(f"""
+        SET LOCAL bind.org_id = '{org(1)}';
+        SET LOCAL bind.project_id = '1';
+        SELECT public.deletion_append_request(1, gen_random_uuid(),
+            '{{"kind":"record_ids"}}', ARRAY[123]::public.event_rec_seq[]);
+    """, "bind_worker")
+    assert read(1, PAID)["deletion_epoch"] == 1
 
     publish(db, 1, 2, [item(f"Over{i:04d}", primitive="note", config={"text": "Fixture"})
                        for i in range(1024)] + [item("Target", metric(field=PRICE))])
@@ -215,6 +225,15 @@ def verify(db, binary):
     """)
     read(2, PAID, PRICE, error="enabled alert scan exceeds 100 rules")
     print("PASS item and alert count and byte limits fail explicitly")
+
+    db.query(f"""
+        SET LOCAL bind.org_id = '{org(2)}';
+        SET LOCAL bind.project_id = '2';
+        SELECT public.deletion_append_request(2, gen_random_uuid(),
+            '{{"kind":"project"}}', ARRAY[]::public.event_rec_seq[]);
+    """, "bind_worker")
+    read(2, PAID, PRICE, error="active deletion authority")
+    print("PASS deletion epoch stamp and deleted-project rejection")
 
 
 def main():
