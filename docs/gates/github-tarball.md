@@ -10,6 +10,8 @@ The gate checks signed and unsigned downloads, byte-exact source output, and arc
 
 On Apple Silicon, downloads of 8,393,347 and 75,539,001 compressed bytes used 19,841,024 and 19,693,568 bytes of peak extractor RSS. The gate runs one download at each size and verifies every extracted file by SHA-256. `/usr/bin/time` measures extractor RSS, with a gate limit of 48 MiB per download and less than 16 MiB growth between sizes. The earlier 500 MB check covers `mesh-archive` in isolation. [Archive gate](../../native/mesh-archive/README.md)
 
+Pass `--full-size` to replace the 72 MiB case with a 500 MiB archive. On Apple Silicon, one loopback download transferred 524,576,354 compressed bytes and verified all 1,000 extracted files by SHA-256. The extractor used 20,004,864 bytes of peak RSS. The measurement covers the extractor process with the loopback fixture enabled.
+
 ## Extractor contract
 
 `lib/github_app/tarball/build.sh /absolute/path/to/extractor` builds the production executable. Its only argument at run time is the absolute path to a private, existing staging parent created for this attempt. Send six UTF-8 lines terminated by LF through a private stdin pipe, then close the pipe. The input limit is 4,608 bytes.
@@ -71,6 +73,6 @@ The cached Linux container verified socket permissions, credential file permissi
 
 `scripts/build-services` builds the production extractor. The staging release inventory includes `github-tarball-extractor` in the archive and checksum manifest. Both systemd units resolve their executables through `/opt/bind/slots/worker-sandbox`, so a slot switch or rollback selects the worker and extractor together. Outside the staging inventory, `bind_services_worker_sandbox_release_link` defaults to `bind_current_release_link`.
 
-The pinned Mesh release build on Apple Silicon excluded the loopback fixture even when the caller set `BIND_TARBALL_BUILD_FIXTURE=1`. `bind-node-apply install` verified the archive and installed the executable. The installed extractor rejected invalid input and left its staging directory empty. The deploy regression exercises a missing extractor, two successive releases, and rollback. [Deploy regression](../../infra/deploy/tests/test_deploy.py)
+The pinned Mesh release build on Apple Silicon excluded the loopback fixture even when the caller set `BIND_TARBALL_BUILD_FIXTURE=1`. `bind-node-apply install` verified the archive and installed the executable. The installed extractor rejected invalid input and left its staging directory empty. A clean `scripts/build-services` run built all five artifacts, packaged the staging manifest, and passed service health checks. The deploy regression exercises a missing extractor, two successive releases, and rollback. [Deploy regression](../../infra/deploy/tests/test_deploy.py)
 
 `bind_services_enable_tarball_handoff` defaults to `false`. Enable it after installing a release that contains the extractor. Keep such a release available for rollback while the socket is enabled. The trusted GitHub request producer, worker socket client, and sandbox checkout publisher still need production wiring.

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build and exercise the standalone Mesh extractor with synthetic HTTP."""
 
+import argparse
 from dataclasses import dataclass
 import gzip
 import hashlib
@@ -91,7 +92,7 @@ def split_rss(stderr):
     return int(found[1]) * 1024
 
 
-def verify(work, fixture, production):
+def verify(work, fixture, production, large_mib=72):
     received = []
     reply = None
 
@@ -232,7 +233,7 @@ def verify(work, fixture, production):
             run(request(), response=Reply(corrupt), path=SIGNED, error="ARCHIVE_GZIP_INVALID")
 
             sizes, peaks = [], []
-            for mib in (8, 72):
+            for mib in (8, large_mib):
                 path = work / "stream.tar.gz"
                 expected = large_archive(path, mib)
                 sizes.append(path.stat().st_size)
@@ -243,7 +244,7 @@ def verify(work, fixture, production):
                 peaks.append(rss)
                 shutil.rmtree(checkout)
                 path.unlink()
-            assert sizes[0] >= 8 * MIB and sizes[1] >= 72 * MIB, sizes
+            assert sizes[0] >= 8 * MIB and sizes[1] >= large_mib * MIB, sizes
             assert max(peaks) < 48 * MIB and peaks[1] - peaks[0] < 16 * MIB, (sizes, peaks)
             print(f"Streaming compressed bytes {sizes}, peak RSS bytes {peaks}")
             print("PASS T3.2.1 Mesh transport, archive and staging checks")
@@ -253,13 +254,16 @@ def verify(work, fixture, production):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--full-size", action="store_true", help="verify a 500 MiB archive")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="bind-tarball-gate-") as directory:
         work = Path(directory).resolve()
         production, fixture = work / "tarball", work / "tarball-fixture"
         for binary, mode in [(production, "0"), (fixture, "1")]:
             subprocess.run([PACKAGE / "build.sh", binary], check=True, timeout=240,
                            env=dict(os.environ, BIND_TARBALL_BUILD_FIXTURE=mode, TMPDIR=str(work)))
-        verify(work, fixture, production)
+        verify(work, fixture, production, large_mib=500 if args.full_size else 72)
 
 
 if __name__ == "__main__":
