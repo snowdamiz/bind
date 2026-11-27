@@ -1,6 +1,8 @@
 from ArchetypeInput import AuthorizedEvent, EntityLink
 from CandidatePayload import Candidate
-from RankingQuery import QueryIdentity, array_items, member, query_identity, query_members, read, source_events, text
+from RankingQuery import (
+  QueryIdentity, array_items, member, query_identity, query_members, ranking_value_text, read_query_value, source_events
+)
 from RecordJson import JsonValue
 
 pub type CandidateKey do
@@ -27,13 +29,13 @@ pub struct ItemIdentity do
 end
 
 pub fn primary_event(query :: List<(String, JsonValue)>) -> Option<String> do
-  case text(member(query, "kind")) do
+  case ranking_value_text(member(query, "kind")) do
     Some("funnel") ->
       case array_items(member(query, "steps")) do
-        first :: _ -> text(read(first, "event"))
+        first :: _ -> ranking_value_text(read_query_value(first, "event"))
         [] -> None
       end
-    Some("retention") -> text(read(member(query, "cohort"), "event"))
+    Some("retention") -> ranking_value_text(read_query_value(member(query, "cohort"), "event"))
     _ ->
       case source_events(member(query, "source")) do
         [event] -> Some(event)
@@ -68,7 +70,7 @@ pub fn uses_entity(archetype :: String) -> Bool do
 end
 
 fn registry_field(value :: JsonValue) -> Bool do
-  case text(value) do
+  case ranking_value_text(value) do
     Some(field) -> String.starts_with(field, "fld_")
     None -> false
   end
@@ -78,9 +80,9 @@ fn primary_field(query :: List<(String, JsonValue)>, archetype :: String,
   event :: Option<AuthorizedEvent>) -> Option<String> do
   let measures = array_items(member(query, "measures"))
   let groups = array_items(member(query, "group_by"))
-  let fields = [member(query, "field")] ++ List.map(measures, fn measure -> read(measure, "field") end) ++ groups
+  let fields = [member(query, "field")] ++ List.map(measures, fn measure -> read_query_value(measure, "field") end) ++ groups
   case List.find(fields, registry_field) do
-    Some(field) -> text(field)
+    Some(field) -> ranking_value_text(field)
     None ->
       let role_binding = Option.and_then(event, fn value -> entity_link(archetype, value) end)
       Option.map(role_binding, fn binding -> binding.field_id end)

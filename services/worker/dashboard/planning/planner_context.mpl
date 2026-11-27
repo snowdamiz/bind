@@ -5,7 +5,7 @@ from PatchTypes import (
   ItemEvidence, PatchText, PlannerCandidate, PlannerContext, PlannerInput, group_fields
 )
 from RankIdentity import candidate_key, key_string
-from RankingQuery import array_items, member, query_members, read, source_events, text
+from RankingQuery import array_items, member, query_members, ranking_value_text, read_query_value, source_events
 from RecordJson import JsonValue
 
 pub fn current_sections(pages :: List<CurrentPageSpec>) -> List<CurrentSectionSpec> do
@@ -50,8 +50,8 @@ fn numeric_copy_tokens(query :: List<(String, JsonValue)>, config :: List<(Strin
   let measures = array_items(member(query, "measures"))
   let numeric = ["limit", "buckets", "percentiles", "window", "periods"]
   let specs = List.flat_map(numeric, fn key -> copy_tokens(member(query, key)) ++ copy_tokens(member(config, key)) end)
-  specs ++ copy_tokens(read(time, "range")) ++ copy_tokens(read(time, "interval"))
-    ++ List.flat_map(measures, fn measure -> copy_tokens(read(measure, "name")) ++ copy_tokens(read(measure, "agg")) end)
+  specs ++ copy_tokens(read_query_value(time, "range")) ++ copy_tokens(read_query_value(time, "interval"))
+    ++ List.flat_map(measures, fn measure -> copy_tokens(read_query_value(measure, "name")) ++ copy_tokens(read_query_value(measure, "agg")) end)
 end
 
 fn valid_caller_option(option :: CandidateOption, kind :: String, primitive :: String,
@@ -60,7 +60,7 @@ fn valid_caller_option(option :: CandidateOption, kind :: String, primitive :: S
     BreakdownField(id) ->
       List.contains(fields, id) && List.contains(["timeseries", "bar", "table", "heatmap", "funnel"], primitive)
         && groupable(kind)
-    RangeChoice(_) -> Option.is_some(text(read(member(query, "time"), "range")))
+    RangeChoice(_) -> Option.is_some(ranking_value_text(read_query_value(member(query, "time"), "range")))
     Comparison(_) -> List.contains(["scalar", "series", "breakdown"], kind)
     StyleChoice(_) -> primitive == "timeseries"
   end
@@ -70,7 +70,7 @@ fn scalar_measure(kind :: String, query :: List<(String, JsonValue)>) -> Option<
   if kind != "scalar" do return None end
   case array_items(member(query, "measures")) do
     [measure] ->
-      case text(read(measure, "name")) do
+      case ranking_value_text(read_query_value(measure, "name")) do
         Some(name) when Regex.is_match(~r/\A[a-z][a-z0-9_]{0,63}\z/, name) -> Some(name)
         _ -> None
       end
@@ -93,7 +93,7 @@ fn assign(row :: RankedCandidate, offer :: Option<CandidateOffer>, index :: Int)
     CandidateQuery.Executable(ir) -> query_members(ir)?
     _ -> return Err("planner candidate must be executable")
   end
-  let kind = Option.ok_or(text(member(query, "kind")), "missing candidate query kind")?
+  let kind = Option.ok_or(ranking_value_text(member(query, "kind")), "missing candidate query kind")?
   let view = ranked_presentation(row)?
   let config = query_members(view.config)?
   let (fields, options) = case offer do

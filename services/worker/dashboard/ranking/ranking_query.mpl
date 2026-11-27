@@ -22,7 +22,7 @@ pub fn member(entries :: List<(String, JsonValue)>, key :: String) -> JsonValue 
   end
 end
 
-pub fn text(value :: JsonValue) -> Option<String> do
+pub fn ranking_value_text(value :: JsonValue) -> Option<String> do
   case value do
     JsonString(value) -> Some(value)
     _ -> None
@@ -36,7 +36,7 @@ pub fn array_items(value :: JsonValue) -> List<JsonValue> do
   end
 end
 
-pub fn read(value :: JsonValue, key :: String) -> JsonValue do
+pub fn read_query_value(value :: JsonValue, key :: String) -> JsonValue do
   member(members(value), key)
 end
 
@@ -74,10 +74,10 @@ fn fingerprint(entries :: List<(String, JsonValue)>) -> String!String do
 end
 
 pub fn source_events(value :: JsonValue) -> List<String> do
-  case text(read(value, "event")) do
+  case ranking_value_text(read_query_value(value, "event")) do
     Some(event) -> [event]
-    None -> List.flat_map(array_items(read(value, "events")), fn value ->
-      case text(value) do
+    None -> List.flat_map(array_items(read_query_value(value, "events")), fn value ->
+      case ranking_value_text(value) do
         Some(event) -> [event]
         None -> []
       end
@@ -96,7 +96,7 @@ end
 
 fn aliases(measures :: List<JsonValue>) -> Map<String, String> do
   let pairs = for (index, measure) in List.enumerate(measures) do
-    case text(read(measure, "name")) do
+    case ranking_value_text(read_query_value(measure, "name")) do
       Some(name) -> [(name, "m#{index}")]
       None -> []
     end
@@ -106,7 +106,7 @@ end
 
 fn measure_identity(measure :: JsonValue, names :: Map<String, String>) -> JsonValue do
   let entries = without(members(measure), ["name"])
-  case text(member(entries, "formula")) do
+  case ranking_value_text(member(entries, "formula")) do
     Some(formula) ->
       # Rewrite whole references to positional aliases before removing whitespace.
       let marked = Regex.replace(~r/[a-z][a-z0-9_]*/, formula, "\0\${0}\0")
@@ -127,7 +127,7 @@ end
 fn normalize_sort(entries :: List<(String, JsonValue)>,
   names :: Map<String, String>) -> List<(String, JsonValue)> do
   let sort = members(member(entries, "sort"))
-  case text(member(sort, "by")) do
+  case ranking_value_text(member(sort, "by")) do
     Some(name) when Map.has_key(names, name) ->
       put(entries, "sort", JsonObject(put(sort, "by", JsonString(Map.get(names, name)))))
     _ -> entries
@@ -157,7 +157,7 @@ fn normalize_kind(entries :: List<(String, JsonValue)>, kind :: String) -> List<
         return_options
       else
         let source = members(source_identity(returning))
-        JsonObject(put(source, "where", read(return_options, "where")))
+        JsonObject(put(source, "where", read_query_value(return_options, "where")))
       end
       with_defaults(put(put(entries, "cohort", cohort), "return", normalized), [("entity", JsonString("actor"))])
     "distribution" -> with_defaults(entries, [("buckets", JsonNumber("12")), ("percentiles", empty)])
@@ -177,7 +177,7 @@ pub struct QueryIdentity do
 end
 
 pub fn query_identity(raw :: List<(String, JsonValue)>) -> QueryIdentity!String do
-  let kind = Option.ok_or(text(member(raw, "kind")), "query identity requires a Query IR kind")?
+  let kind = Option.ok_or(ranking_value_text(member(raw, "kind")), "query identity requires a Query IR kind")?
   let measures = array_items(member(raw, "measures"))
   let names = aliases(measures)
   let time = without(members(member(raw, "time")), ["range", "from", "until", "from_ns", "until_ns"])
