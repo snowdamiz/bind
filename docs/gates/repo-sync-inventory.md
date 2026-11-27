@@ -81,6 +81,45 @@ the archive's 4 GiB limits on compressed and expanded bytes, the
 bytes plus 16 MiB.
 PostgreSQL rejects any page that would cross an inventory limit.
 
+## Coverage producer
+
+Call `start_inventory_tree` in `RepoSyncInventoryTree` with the admitted
+commit and authorized repository transport. For a truncated recursive
+response, persist the returned checkpoint and call `advance_inventory_tree`
+with a request budget. The returned checkpoint advances the pending
+directory cursors. A truncated direct response fails the attempt.
+
+Once `inventory_tree_complete` returns true, call `produce_inventory_page`
+in `RepoSyncCoverage` with a checkout for the same repository and commit.
+Begin at offset zero and advance by the returned entry count. A page checks
+at most 200 paths and reads at most 20 MiB of candidate file bytes. It can
+end earlier to fit the inventory store's 2 MiB JSON bound. The producer
+rejects source bytes that fail UTF-8 decoding because the line policy
+requires Unicode scalars and the inventory has no exclusion for invalid
+encoding.
+
+Persist the tree checkpoint and each producer coverage slice under the
+admitted run's authority. A page contains inventory inputs for PostgreSQL
+and a serializable coverage slice with the canonical rows and their digest.
+Fresh attempts can open the same pinned checkout and continue from their
+saved offset. Once all pages have committed, pass their slices in offset
+order to `finish_inventory_coverage` and pass its count and digest to the
+inventory seal. The producer reconstructs the expected digest from its own
+slices. The tree checkpoint and slices contain metadata only.
+
+Run the producer gate with the same pinned compiler and PostgreSQL:
+
+```sh
+MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
+  PG_BINDIR=/path/to/postgresql17/bin \
+  python3 -B services/worker/repo_sync/inventory/producer/tests/verify.py
+```
+
+The gate passed on the Mesh pin and PostgreSQL 17.11. It verified the
+database receipt after a Jobs lease recovery, exact byte identity, and
+matching digests across page sizes and both tree walks. It also verified
+that missing and same-length forged content leave the inventory unsealed.
+
 ## Digest and consumers
 
 Sort unique entries by the raw UTF-8 bytes of the path. Each line starts

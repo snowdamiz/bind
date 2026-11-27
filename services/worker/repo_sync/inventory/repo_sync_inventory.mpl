@@ -55,7 +55,7 @@ pub fn repo_sync_inventory_job(revision :: Int) -> Json do
   }
 end
 
-fn exclusion_code(exclusion :: RepoSyncInventoryExclusion) -> String do
+pub fn exclusion_code(exclusion :: RepoSyncInventoryExclusion) -> String do
   case exclusion do
     RepoSyncInventoryExclusion.IgnoredDirectory -> "ignored_directory"
     RepoSyncInventoryExclusion.UnsupportedPath -> "unsupported_path"
