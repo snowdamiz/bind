@@ -1,0 +1,36 @@
+{
+  "id": "itm_01JDA0V798",
+  "primitive": "heatmap",
+  "title": "Bad 1D heatmap",
+  "query": {
+    "kind": "breakdown",
+    "source": {
+      "event": "evt_01JD8Q2KZZ"
+    },
+    "measures": [
+      {
+        "name": "orders",
+        "agg": "count"
+      }
+    ],
+    "group_by": [
+      "service"
+    ],
+    "time": {
+      "range": "7d"
+    }
+  },
+  "config": {
+    "x": "service",
+    "y": "severity"
+  },
+  "layout": {
+    "w": 6,
+    "h": 4
+  },
+  "ownership": {
+    "origin": "agent",
+    "pinned": false,
+    "user_modified": []
+  }
+}

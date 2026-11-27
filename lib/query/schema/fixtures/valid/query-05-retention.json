@@ -1,0 +1,28 @@
+{
+  "kind": "retention",
+  "source": {
+    "events": [
+      "evt_01JD8Q2K01",
+      "evt_01JD8Q2K04"
+    ]
+  },
+  "entity": "actor",
+  "cohort": {
+    "event": "evt_01JD8Q2K01"
+  },
+  "return": {
+    "event": "evt_01JD8Q2K04"
+  },
+  "period": "week",
+  "periods": 8,
+  "filters": [
+    {
+      "field": "env",
+      "op": "eq",
+      "value": "production"
+    }
+  ],
+  "time": {
+    "range": "90d"
+  }
+}

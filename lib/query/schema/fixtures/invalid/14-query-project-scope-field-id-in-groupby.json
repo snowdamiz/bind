@@ -1,0 +1,19 @@
+{
+  "kind": "series",
+  "source": {
+    "scope": "project"
+  },
+  "measures": [
+    {
+      "name": "total",
+      "agg": "count"
+    }
+  ],
+  "group_by": [
+    "fld_01JD8Q2M9F"
+  ],
+  "time": {
+    "range": "7d",
+    "interval": "1h"
+  }
+}

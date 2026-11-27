@@ -1,0 +1,20 @@
+{
+  "kind": "scalar",
+  "source": {
+    "event": "evt_01JD8Q2KZZ"
+  },
+  "measures": [
+    {
+      "name": "p95",
+      "agg": "p95",
+      "field": "fld_01JD8Q2M9C"
+    }
+  ],
+  "filters": [
+    {
+      "field": "env",
+      "op": "eq",
+      "value": "production"
+    }
+  ]
+}

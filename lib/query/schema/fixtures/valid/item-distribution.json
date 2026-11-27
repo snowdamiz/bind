@@ -1,0 +1,48 @@
+{
+  "spec_version": 1,
+  "id": "itm_01JDA0V706",
+  "primitive": "distribution",
+  "title": "Order value distribution",
+  "query": {
+    "kind": "distribution",
+    "source": {
+      "event": "evt_01JD8Q2KZZ"
+    },
+    "field": "fld_01JD8Q2M9B",
+    "buckets": 20,
+    "percentiles": [
+      "p50",
+      "p95",
+      "p99"
+    ],
+    "filters": [
+      {
+        "field": "env",
+        "op": "eq",
+        "value": "production"
+      }
+    ],
+    "time": {
+      "range": "30d"
+    }
+  },
+  "config": {
+    "buckets": 20,
+    "percentiles": [
+      "p50",
+      "p95",
+      "p99"
+    ],
+    "scale": "linear",
+    "format": "currency_usd"
+  },
+  "layout": {
+    "w": 6,
+    "h": 4
+  },
+  "ownership": {
+    "origin": "agent",
+    "pinned": false,
+    "user_modified": []
+  }
+}

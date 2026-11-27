@@ -1,0 +1,16 @@
+{
+  "kind": "scalar",
+  "source": {
+    "scope": "project"
+  },
+  "measures": [
+    {
+      "name": "revenue",
+      "agg": "sum",
+      "field": "fld_01JD8Q2M9B"
+    }
+  ],
+  "time": {
+    "range": "7d"
+  }
+}

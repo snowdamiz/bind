@@ -1,0 +1,61 @@
+{
+  "spec_version": 1,
+  "id": "itm_01JDA0V704",
+  "primitive": "funnel",
+  "title": "Activation funnel",
+  "query": {
+    "kind": "funnel",
+    "source": {
+      "events": [
+        "evt_01JD8Q2K01",
+        "evt_01JD8Q2K02",
+        "evt_01JD8Q2K03"
+      ]
+    },
+    "entity": "actor",
+    "steps": [
+      {
+        "event": "evt_01JD8Q2K01",
+        "label": "Signed up"
+      },
+      {
+        "event": "evt_01JD8Q2K02",
+        "label": "Created project"
+      },
+      {
+        "event": "evt_01JD8Q2K03",
+        "label": "First deploy",
+        "where": [
+          {
+            "field": "fld_01JD8Q2M10",
+            "op": "eq",
+            "value": true
+          }
+        ]
+      }
+    ],
+    "window": "7d",
+    "filters": [
+      {
+        "field": "env",
+        "op": "eq",
+        "value": "production"
+      }
+    ],
+    "time": {
+      "range": "30d"
+    }
+  },
+  "config": {
+    "window": "7d"
+  },
+  "layout": {
+    "w": 6,
+    "h": 4
+  },
+  "ownership": {
+    "origin": "agent",
+    "pinned": false,
+    "user_modified": []
+  }
+}

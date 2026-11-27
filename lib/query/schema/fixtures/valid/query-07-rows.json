@@ -1,0 +1,33 @@
+{
+  "kind": "rows",
+  "source": {
+    "event": "evt_01JD8Q2KZZ"
+  },
+  "fields": [
+    "ts",
+    "service",
+    "fld_01JD8Q2M9A",
+    "fld_01JD8Q2M9B",
+    "actor"
+  ],
+  "filters": [
+    {
+      "field": "env",
+      "op": "eq",
+      "value": "production"
+    },
+    {
+      "field": "fld_01JD8Q2M9B",
+      "op": "gte",
+      "value": 100
+    }
+  ],
+  "sort": {
+    "field": "ts",
+    "direction": "desc"
+  },
+  "limit": 100,
+  "time": {
+    "range": "7d"
+  }
+}
