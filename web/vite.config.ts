@@ -1,3 +1,4 @@
+import { existsSync, readdirSync } from "node:fs";
 import solid from "@solidjs/vite-plugin";
 import { loadEnv } from "vite";
 import { defineConfig } from "vitest/config";
@@ -31,6 +32,16 @@ function contentSecurityPolicy(apiOrigin: string): string {
   ].join("; ");
 }
 
+function fixturePages(): string[] {
+  const root = "fixture/primitives";
+  const stories = readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => `${root}/${entry.name}/index.html`)
+    .filter((path) => existsSync(path))
+    .sort();
+  return ["index.html", "fixture/charts.html", ...stories];
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), ["VITE_", "BIND_"]);
   const apiOrigin = parseApiOrigin(env.VITE_BIND_API_ORIGIN);
@@ -44,7 +55,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [solid(), useFixture && fixtureApi()],
-    build: { target: "es2023", ...(useFixture ? { rollupOptions: { input: ["index.html", "fixture/charts.html"] } } : {}) },
+    build: { target: "es2023", ...(useFixture ? { rollupOptions: { input: fixturePages() } } : {}) },
     server: { proxy },
     preview: { proxy, headers },
     test: {
