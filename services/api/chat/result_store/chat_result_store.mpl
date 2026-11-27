@@ -36,6 +36,13 @@ pub struct StoredWebResult do
   web_json :: String
 end
 
+pub struct StoredResultSource do
+  query_backed :: Bool
+  query_from_ns :: Int
+  # Zero means publication retained only the storage cap as a deadline.
+  source_limited_expires_ns :: Int
+end
+
 pub struct StoredPreview do
   id :: String
   scope :: ChatToolScope
@@ -257,6 +264,28 @@ pub fn read_web_result(pool :: PoolHandle, thread :: ResultThread, result_id :: 
     Some(row) when Map.get(row, "body") != "" ->
       let kind = if Map.get(row, "preview_id") == "" do QueryResult else PreviewResult end
       Ok(Some(StoredWebResult { result_id: result_id, kind: kind, web_json: Map.get(row, "body") }))
+    _ -> Ok(None)
+  end
+end
+
+## Read source facts from a live result owned by this turn. The storage cap
+## alone leaves the source deadline unknown. For a query, retain the executed
+## lower bound so the dispatcher can check source retention again.
+pub fn read_result_source(pool :: PoolHandle, entry :: ResultCall) -> Option<StoredResultSource>!String do
+  let scope = entry.turn.scope
+  let found = read_thread_result(pool, result_thread(scope), entry.result_id, """
+    entry.turn_id, payload.expires_ns IS NOT NULL AS live,
+    CASE WHEN entry.preview_id IS NULL THEN true
+      ELSE json_array_length(payload.web_json->'results') > 0 END AS query_backed,
+    coalesce(entry.from_ns, 0) AS query_from_ns,
+    CASE WHEN payload.expires_ns - payload.published_ns < 86400000000000
+      THEN payload.expires_ns ELSE 0 END AS source_limited_expires_ns
+    """)?
+  case found do
+    Some(row) when Map.get(row, "live") == "t" && Map.get(row, "turn_id") == scope.turn_id ->
+      Ok(Some(StoredResultSource { query_backed: Map.get(row, "query_backed") == "t",
+        query_from_ns: read_integer(row, "query_from_ns")?,
+        source_limited_expires_ns: read_integer(row, "source_limited_expires_ns")? }))
     _ -> Ok(None)
   end
 end

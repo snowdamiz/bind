@@ -1,5 +1,5 @@
 from Chat.Dispatch import (
-  ChatDispatchArtifact, ChatDispatchConfig, ChatDispatchReceipt, ChatTurnBudget,
+  ChatDispatchArtifact, ChatDispatchConfig, ChatDispatchReceipt, ChatSourceLifetime, ChatTurnBudget,
   dispatch_chat_tool, reserve_chat_model_call, start_chat_turn_budget
 )
 from Chat.Turn.Answer import (
@@ -44,11 +44,13 @@ end
 pub struct ChatTurnArtifact do
   call_index :: Int
   artifact :: ChatDispatchArtifact
+  source_lifetime :: ChatSourceLifetime
 end
 
 ## Buffered output. The caller owns delivery, persistence and confirmation of drafts.
 pub struct ChatTurnOutput do
   sentences :: List<GroundedSentence>
+  prose_source_lifetimes :: List<ChatSourceLifetime>
   artifacts :: List<ChatTurnArtifact>
   unseen_tool_artifacts :: List<Int>
   budget :: ChatTurnBudget
@@ -65,6 +67,7 @@ struct TurnState do
   input :: ChatModelInput
   developer_count :: Int
   exchanges :: List<Option<QueryExchange>>
+  tool_lifetimes :: List<ChatSourceLifetime>
   artifacts :: List<ChatTurnArtifact>
   sent_tools :: Int
 end
@@ -131,7 +134,11 @@ fn finish(state :: TurnState, answer :: BufferedAnswer, outcome :: String) -> Ch
   end
   let artifacts = List.reverse(state.artifacts)
   let unseen = List.filter(artifacts, fn result -> result.call_index >= state.sent_tools end)
+  # Every successful prose request carries the whole sealed tool transcript.
+  # Explicit cell references cover substitutions, not the other facts in prose.
+  let lifetimes = if checked == [] do [] else List.take(state.tool_lifetimes, state.sent_tools) end
   ChatTurnOutput { sentences: sentences, artifacts: artifacts,
+    prose_source_lifetimes: lifetimes,
     unseen_tool_artifacts: List.map(unseen, fn result -> result.call_index end),
     budget: state.budget, outcome: outcome }
 end
@@ -148,7 +155,8 @@ fn execute_batch(config :: ChatDispatchConfig, turn :: ResultTurn, state :: Turn
       let index = List.length(state.exchanges)
       let artifacts = case receipt.artifact do
         NoDispatchArtifact -> state.artifacts
-        item -> [ChatTurnArtifact { call_index: index, artifact: item }] ++ state.artifacts
+        item -> [ChatTurnArtifact { call_index: index, artifact: item,
+          source_lifetime: receipt.source_lifetime }] ++ state.artifacts
       end
       let exchange = case receipt.artifact do
         DispatchedQuery(id) -> Some(QueryExchange { result_id: id, arguments: invocation.arguments })
@@ -160,6 +168,7 @@ fn execute_batch(config :: ChatDispatchConfig, turn :: ResultTurn, state :: Turn
       end
       let result = ChatModelToolResult { invocation: invocation, content: data }
       let updated = %{state | budget: receipt.budget, artifacts: artifacts,
+        tool_lifetimes: state.tool_lifetimes ++ [receipt.source_lifetime],
         exchanges: state.exchanges ++ [exchange]}
       execute_batch(config, turn, updated, pending, [result] ++ results)
   end
@@ -246,5 +255,6 @@ pub fn run_chat_turn(config :: ChatTurnConfig, turn :: ResultTurn,
   let input = ChatModelInput { messages: messages, tools: tools,
     session_id: turn.scope.thread_id, result_boundary: prompt.boundary }
   run(config, turn, TurnState { budget: %{budget | reads: reads}, input: input,
-    developer_count: List.length(prompt.questions), exchanges: [], artifacts: [], sent_tools: 0 }, None)
+    developer_count: List.length(prompt.questions), exchanges: [], tool_lifetimes: [],
+    artifacts: [], sent_tools: 0 }, None)
 end
