@@ -162,6 +162,47 @@ def fixture_vectors():
     def error(code):
         return {"status": "parse_error", "code": code}
 
+    def hash_text(text):
+        inner_digest = hmac.digest(keys["edge"].encode(), text.encode(), hashlib.sha256)
+        result = hmac.digest(keys["server"].encode(), inner_digest, hashlib.sha256).hex()[:16]
+        return ok("string", f"<user:{result}>")
+
+    cast_int = {"op": "cast", "to": "int"}
+    cast_string = {"op": "cast", "to": "string"}
+    cast_float = {"op": "cast", "to": "float"}
+    scale_half = {"op": "scale", "div": 2}
+    wide = "9223372036854775808"
+    yield vector("int_hole_compat_string_drop_hash_and_cast", text_match("int"), [
+        field("raw", "string", hole),
+        field("drop", "string", hole, drop),
+        field("hash", "string", hole, hash_user),
+        field("cast_string", "string", hole, cast_string),
+        field("cast_json", "json", hole, {"op": "cast", "to": "json"}),
+    ], {"kind": "text", "line": wide}, {"matched": True, "fields": {
+        "raw": ok("string", wide), "drop": dropped, "hash": hash_text(wide),
+        "cast_string": ok("string", wide), "cast_json": ok("json", int(wide)),
+    }}, context={"hmac_keys": keys})
+    yield vector("int_hole_compat_scale_and_leading_numeric_cast", text_match("int"), [
+        field("direct_int", "int", hole),
+        field("direct_float", "float", hole),
+        field("scale", "float", hole, scale_half),
+        field("scale_raw_as_string", "string", hole, lower, scale_half, cast_string),
+        field("cast_int", "float", hole, cast_int, scale_half),
+        field("cast_float", "float", hole, cast_float, scale_half),
+        field("cast_string", "float", hole, cast_string, scale_half),
+    ], {"kind": "text", "line": wide}, {"matched": True, "fields": {
+        "direct_int": error("int_overflow"), "direct_float": error("int_overflow"),
+        "scale": error("int_overflow"), "scale_raw_as_string": error("int_overflow"),
+        "cast_int": error("int_overflow"), "cast_float": ok("float", "43d0000000000000"),
+        "cast_string": ok("float", "43d0000000000000"),
+    }})
+    yield vector("int_hole_compat_noncanonical_hash_input", text_match("int"), [
+        field("raw_hash", "string", hole, hash_user),
+        field("canonical_hash", "string", hole, cast_int, hash_user),
+    ], {"kind": "text", "line": "+00042"}, {"matched": True, "fields": {
+        "raw_hash": hash_text("+00042"), "canonical_hash": hash_text("42"),
+    }}, context={"hmac_keys": keys})
+
     inner_marker = {"status": "redacted", "token": "<redacted>"}
     inner = f"<user:~{digest.hex()}>"
     escaped_inner = r"\u003cuser:\u007e" + digest.hex() + r"\u003e"
@@ -237,7 +278,6 @@ def fixture_vectors():
     }}, context={"hmac_keys": keys})
 
     cast_bool = {"op": "cast", "to": "bool"}
-    cast_float = {"op": "cast", "to": "float"}
     bool_fields = [
         field("implicit", "bool", source),
         field("explicit", "bool", source, cast_bool),
@@ -265,7 +305,6 @@ def fixture_vectors():
         return {"op": "parse_time", "format": fmt}
 
     formats = ("unix_ms", "unix_us", "unix_ns")
-    cast_int = {"op": "cast", "to": "int"}
     yield vector("unix_subsecond_boolean_requires_cast", args_match, [
         field(fmt + suffix, "timestamp", source, *ops, parse_time(fmt))
         for fmt in formats for suffix, ops in (("", []), ("_cast", [cast_int]))

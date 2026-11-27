@@ -405,7 +405,7 @@ fn unit_factor(name :: String) -> (String, Int)!String do
   end
 end
 
-fn scale_expr(value :: String,
+fn scale_expr(number :: String,
   factor :: JsonValue,
   path :: String,
   key :: String) -> String!String do
@@ -419,13 +419,21 @@ fn scale_expr(value :: String,
   else
     "false"
   end
-  Ok("bps_scale(bps_to_float(#{value},true),#{factor_sql},#{action})")
+  Ok("bps_scale(#{number},#{factor_sql},#{action})")
 end
 
-fn compile_scale(op :: JsonValue, value :: String, path :: String) -> String!String do
+fn compile_scale(op :: JsonValue,
+  value :: String,
+  path :: String,
+  check_int :: Bool) -> String!String do
+  let number = if check_int do
+    "bps_int_hole_scale_float(#{value})"
+  else
+    "bps_to_float(#{value},true)"
+  end
   case (property(op, "mul"), property(op, "div")) do
-    (Some(factor), None) -> scale_expr(value, factor, path, "mul")
-    (None, Some(factor)) -> scale_expr(value, factor, path, "div")
+    (Some(factor), None) -> scale_expr(number, factor, path, "mul")
+    (None, Some(factor)) -> scale_expr(number, factor, path, "div")
     _ -> Err("scale requires exactly one factor")
   end
 end
@@ -505,7 +513,8 @@ fn compile_transform(op :: JsonValue,
   name :: String,
   value :: String,
   field :: String,
-  index :: Int) -> String!String do
+  index :: Int,
+  check_scale_int :: Bool) -> String!String do
   let path = "#{field},'transforms',#{index}"
   case name do
     "cast" ->
@@ -515,7 +524,7 @@ fn compile_transform(op :: JsonValue,
       end
       let expression = convert(kind, value, "true", "false")?
       Ok("bps_cast_error(#{expression})")
-    "scale" -> compile_scale(op, value, path)
+    "scale" -> compile_scale(op, value, path, check_scale_int)
     "unit" -> compile_unit(op, value)
     "parse_time" -> compile_time(op, value, path)
     "lower" -> Ok("bps_lower(#{value})")
@@ -526,11 +535,11 @@ fn compile_transform(op :: JsonValue,
       let kind = spec_string(path <> ",'kind'")
       let pii = spec_string(field <> ",'pii'")
       let label = "multiIf(NOT empty(#{kind}),#{kind},NOT empty(#{pii}) AND #{pii} != 'none',#{pii},'hash')"
-      let digest = "lower(hex(HMAC('sha256',HMAC('sha256',#{value}.2,unhex({bind_parser_edge:String})),unhex({bind_parser_server:String}))))"
-      Ok("multiIf(#{value}.1 = 'hashed',#{value},"
-        <> "parser_has_hash_keys AND (bps_is_text(#{value}) OR #{value}.1 = 'int'),"
+      let digest = "lower(hex(HMAC('sha256',HMAC('sha256',hash_input.2,unhex({bind_parser_edge:String})),unhex({bind_parser_server:String}))))"
+      Ok("arrayMap(hash_input -> multiIf(hash_input.1 = 'hashed',hash_input,"
+        <> "parser_has_hash_keys AND hash_input.1 = 'string',"
         <> "bps_value('hashed',concat('<',#{label},':',left(#{digest},16),'>')),"
-        <> "bps_error('type_mismatch'))")
+        <> "bps_error('type_mismatch')), [bps_to_string(#{value},true)])[1]")
     "mask" -> compile_mask(op, value, path)
     "drop" -> Ok("bps_value('dropped','')")
     _ -> Err("unknown transform")
@@ -542,16 +551,23 @@ fn pipeline(ops :: List<JsonValue>,
   index :: Int,
   value :: String,
   steps :: List<String>,
-  uses_hash :: Bool) -> (String, List<String>, Bool)!String do
+  uses_hash :: Bool,
+  check_scale_int :: Bool) -> (String, List<String>, Bool)!String do
   if List.length(ops) == 0 do
     return Ok((value, List.reverse(steps), uses_hash))
   end
   let op = List.head(ops)
   let name = read_string(op, "op")?
-  let expr = compile_transform(op, name, value, path, index)?
+  let expr = compile_transform(op, name, value, path, index, check_scale_int)?
   let alias = "#{value}_next"
   let term = "bps_then(#{value},#{expr}) AS #{alias}"
-  pipeline(List.tail(ops), path, index + 1, alias, [term] ++ steps, uses_hash || name == "hash")
+  pipeline(List.tail(ops),
+    path,
+    index + 1,
+    alias,
+    [term] ++ steps,
+    uses_hash || name == "hash",
+    check_scale_int)
 end
 
 fn typed_value(kind :: String, field :: String) -> String do
@@ -576,11 +592,25 @@ fn compile_field(value :: JsonValue,
     None -> []
     Some(entry) -> array(entry)?
   end
+  let no_transforms = List.length(ops) == 0
+  let int_hole = hole_kind == "int"
+  # String targets keep the lexeme, and a leading cast selects its own conversion.
+  let check_int = if int_hole && kind != "string" do
+    no_transforms || read_string(List.head(ops), "op")? != "cast"
+  else
+    false
+  end
   let start = "bps_field_#{index}"
-  let (last, definitions, uses_hash) = pipeline(ops, path, 1, start, [], false)?
+  let (last, definitions, uses_hash) = pipeline(ops,
+    path,
+    1,
+    start,
+    [],
+    false,
+    int_hole && !check_int)?
   let is_hole = hole_kind != ""
   # Direct unix_s consumes the original decimal text before any Float64 conversion.
-  let direct_float_to_int = hole_kind == "float" && kind == "int" && List.length(ops) == 0
+  let direct_float_to_int = hole_kind == "float" && kind == "int" && no_transforms
   let text_source = if is_hole do
     "true"
   else
@@ -589,7 +619,7 @@ fn compile_field(value :: JsonValue,
   let conversion = convert(kind, last, "false", text_source)?
   let converted = if is_hole
     && !direct_float_to_int
-    && List.length(ops) == 0
+    && no_transforms
     && List.contains(["int", "float", "bool"], kind) do
     "bps_cast_error(#{conversion})"
   else
@@ -597,7 +627,7 @@ fn compile_field(value :: JsonValue,
   end
   let finished = "#{start}_result"
   let redacted = "bps_redact(#{raw},'#{kind}')"
-  let prepared = if hole_kind == "int" do
+  let prepared = if check_int do
     "bps_check_int_hole(#{redacted})"
   else if direct_float_to_int do
     "bps_read_float_hole(#{redacted})"
