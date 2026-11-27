@@ -231,7 +231,7 @@ fn resolved(state :: InstanceState,
   at :: Int,
   hold_ns :: Int,
   since :: Int) -> (InstanceState, List<Effect>) do
-  if at - since >= 30 * minute_ns() do
+  if at - since > 30 * minute_ns() do
     let (next, effects) = begin(%{state | phase: Phase.Healthy}, evidence, at, hold_ns)
     return (next, [Effect.Closed] ++ effects)
   end

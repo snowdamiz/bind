@@ -209,7 +209,13 @@ test("threshold advances all phases with a dead band, recovery debounce and an e
     low,
     Phase.Resolved(time(42)),
     [Effect.Recovered(MessageMode.Immediate)])
-  let _ = sample(config, next, 72, high, Phase.Pending(time(72)), [Effect.Closed])
+  let _ = sample(config,
+    next,
+    72,
+    high,
+    Phase.Firing(None, None),
+    [Effect.Reopened(MessageMode.Immediate, None)])
+  let _ = sample(config, next, 73, high, Phase.Pending(time(73)), [Effect.Closed])
 end
 
 test("threshold comparators use complementary recovery when both thresholds are equal and zero holds fire immediately") do
@@ -614,7 +620,7 @@ test("new error templates fire from a matching registry signal and clear by ackn
   let _ = event(config,
     next,
     8,
-    1473,
+    1474,
     EventObservation.AdvanceEventTime,
     Phase.Healthy,
     [Effect.Closed])
@@ -688,7 +694,7 @@ test("drift fires at the configured level and clears on newer reports, PR closur
   let _ = event(config,
     next,
     9,
-    36,
+    37,
     EventObservation.AdvanceEventTime,
     Phase.Healthy,
     [Effect.Closed])
@@ -774,14 +780,14 @@ test("the third recent reopen selects digest mode and six data-time healthy hour
     low,
     Phase.Resolved(time(1448)),
     [Effect.Recovered(MessageMode.HourlyDigest)])
-  let next = sample(config, next, 1478, low, Phase.Healthy, [Effect.Closed])
-  let next = sample(config, next, 1837, low, Phase.Healthy, [])
-  assert(next.flapping)
+  let next = sample(config, next, 1479, low, Phase.Healthy, [Effect.Closed])
   let next = sample(config, next, 1838, low, Phase.Healthy, [])
+  assert(next.flapping)
+  let next = sample(config, next, 1839, low, Phase.Healthy, [])
   assert(!next.flapping)
   let _ = sample(config,
     next,
-    1839,
+    1840,
     high,
     Phase.Firing(None, None),
     [Effect.Fired(MessageMode.Immediate, None)])
