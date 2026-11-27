@@ -1,0 +1,8 @@
+[package]
+name = "bind-dashboard-query-http-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-api = { path = "../../.." }
+bind-query = { path = "../../../../../lib/query" }
+bind-oauth = { path = "../../../../../lib/oauth" }

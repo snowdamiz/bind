@@ -2,6 +2,8 @@ from AuthEmail import register_email_auth
 from AuthGithub import register_github_auth
 from AuthSession import register_session_auth
 from BrowserHttp import browser_response, browser_error
+from DashboardQuery.Execution import DashboardQueryBackend
+from DashboardQuery.Route import register_dashboard_query_route
 from GithubProvider import GithubOAuth
 from Health import serve_health
 from InstallStatus import register_install_status, start_install_live
@@ -147,6 +149,7 @@ end
 fn serve_api(config :: MagicLinkConfig,
   github :: Option<GithubOAuth>,
   logs :: Option<ClickHouseLogReader>,
+  dashboard_query :: Option<DashboardQueryBackend>,
   port :: Int,
   public_daily_byte_cap :: Int) -> Result<Unit, String> do
   Process.install_shutdown_signals()
@@ -164,6 +167,7 @@ fn serve_api(config :: MagicLinkConfig,
     |> HTTP.on_get("/healthz", health)
     |> register_browser_auth(config, github, public_daily_byte_cap)
     |> register_logs_route(config.pool, config.app_origin, logs)
+    |> register_dashboard_query_route(config.pool, config.app_origin, dashboard_query)
     |> register_registry_routes(config.pool, config.app_origin, logs)
   register_install(router, config, port)?
     |> HTTP.route("/v1/*", fn(request :: Request) -> preflight(request, config.app_origin) end)
@@ -185,7 +189,8 @@ fn github_config(app_origin :: String,
   Ok(Some(config))
 end
 
-fn run_auth(database_url :: String, configure :: ConfigureGithub) -> Result<Unit, String> do
+fn run_auth(database_url :: String, configure :: ConfigureGithub,
+  dashboard_query :: Option<DashboardQueryBackend>) -> Result<Unit, String> do
   let port = Option.unwrap_or(String.to_int(Env.get("HTTP_PORT", "8082")), 0)
   if port < 1 || port > 65535 do
     return Err("HTTP_PORT must be an integer from 1 to 65535")
@@ -211,7 +216,7 @@ fn run_auth(database_url :: String, configure :: ConfigureGithub) -> Result<Unit
     Err(_) -> return Err("auth database connection failed")
   end
   let result = case email_config(pool, app_origin) do
-    Ok(config) -> serve_api(config, github, logs, port, public_daily_byte_cap)
+    Ok(config) -> serve_api(config, github, logs, dashboard_query, port, public_daily_byte_cap)
     Err(error)
   end
   Pool.close(pool)
@@ -230,12 +235,18 @@ fn database_url() -> Result<String, String> do
   Ok(url)
 end
 
-pub fn run(configure :: ConfigureGithub) -> Result<Unit, String> do
+pub fn run_with_dashboard_query(configure :: ConfigureGithub,
+  backend :: Option<DashboardQueryBackend>) -> Result<Unit, String> do
   let url = database_url()?
   if url == "" do
     serve_health("api", 8082)
     Ok(())
   else
-    run_auth(url, configure)
+    run_auth(url, configure, backend)
   end
+end
+
+pub fn run(configure :: ConfigureGithub) -> Result<Unit, String> do
+  # T10.7 must supply the live deletion journal before the series route can read.
+  run_with_dashboard_query(configure, None)
 end
