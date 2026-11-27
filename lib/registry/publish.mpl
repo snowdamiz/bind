@@ -1,5 +1,14 @@
+from DriftStagedSpecs import (
+  StagedIndexSite,
+  StagedLandingEvidence,
+  StagedLandingRequest,
+  StagedLandingResult,
+  StagedSpecScope,
+  read_landing,
+  read_landing_in_transaction
+)
 from ParserCheck import PublishClickHouse, check_tests
-from ParserDraft import ParserDraft, read_draft
+from ParserDraft import ParserDraft, read_draft, rebind_callsite_draft
 from ParserRuntime.Transform import ParserContext
 
 # Bind this target from the caller's authenticated project and source decision.
@@ -10,6 +19,21 @@ pub struct PublishTarget do
   origin :: String
   status :: String
   release_commit :: Option<String>
+end
+
+pub struct LandedPublishRequest do
+  org_id :: String
+  repository_id :: Int
+  service_id :: String
+  deletion_epoch :: Int
+  commit_sha :: String
+  extractor_version :: Int
+  path :: String
+  blob_sha :: String
+  site_id :: U64
+  skeleton_hash :: U64
+  stage_id :: Int
+  repo :: String
 end
 
 fn check_authority(conn :: borrow PgConn,
@@ -77,14 +101,17 @@ WHERE t.project_id = $1::bigint AND t.id = $2 AND e.name = $4
   end
 end
 
+fn lock_registry_publish(conn :: borrow PgConn, project :: Int) -> Unit!String do
+  let _ = Pg.query(conn, "SELECT pg_advisory_xact_lock(4708387100000000 + $1::bigint)", ["#{project}"])?
+  Ok(())
+end
+
 fn store_version(conn :: borrow PgConn,
   target :: PublishTarget,
   draft :: ParserDraft,
   raw :: String) -> Int!String do
   let project = "#{target.project_id}"
   let version = "#{draft.version}"
-  # Serialize bundle construction with other publishes for this project.
-  let _ = Pg.query(conn, "SELECT pg_advisory_xact_lock(4708387100000000 + $1::bigint)", [project])?
   case check_authority(conn, target, draft, raw, true)? do
     Some(receipt) -> return Ok(receipt)
     None -> ()
@@ -195,11 +222,7 @@ fn set_project(conn :: borrow PgConn, project :: Int) -> Unit!String do
   Ok(())
 end
 
-pub fn publish_draft(pool :: PoolHandle,
-  clickhouse :: PublishClickHouse,
-  target :: PublishTarget,
-  raw :: String,
-  context :: ParserContext) -> Int!String do
+fn authorized_draft(target :: PublishTarget, raw :: String) -> ParserDraft!String do
   if target.project_id < 1 || target.project_id > 4294967295 do
     return Err("invalid registry project")
   end
@@ -210,19 +233,113 @@ pub fn publish_draft(pool :: PoolHandle,
     || draft.release_commit != target.release_commit do
     return Err("parser draft differs from the authorized publish target")
   end
-  let previous = Repo.transaction(pool,
-    fn(conn :: borrow PgConn) do
-      set_project(conn, target.project_id)?
-      check_authority(conn, target, draft, raw, false)
-    end)
-  case previous? do
+  Ok(draft)
+end
+
+type RegistryPublication do
+  RegisteredDraft
+  LandedStage(StagedLandingEvidence)
+end
+
+fn check_landed_publication(conn :: borrow PgConn, publication :: RegistryPublication) -> Unit!String do
+  case publication do
+    RegisteredDraft -> Ok(())
+    LandedStage(expected) ->
+      let request = StagedLandingRequest { scope: expected.receipt.scope, landed: expected.landed }
+      let outcome = read_landing_in_transaction(conn, request)?
+      let current = selected_stage(outcome, expected.receipt.stage_id)?
+      if current != expected do
+        return Err("staged parser landing changed during validation")
+      end
+      Ok(())
+  end
+end
+
+fn register_landed_template(conn :: borrow PgConn, project :: String,
+  template :: String, raw :: String) -> Unit!String do
+  let _ = Pg.execute(conn, """
+    INSERT INTO public.registry_templates (project_id, id, source, match_pattern)
+    SELECT $1::bigint, $2, parsed->'source', parsed->'match'
+    FROM (SELECT $3::jsonb AS parsed) AS spec
+    ON CONFLICT (project_id, id) DO NOTHING
+    """, [project, template, raw])?
+  Ok(())
+end
+
+fn publish_authorized(pool :: PoolHandle,
+  clickhouse :: PublishClickHouse,
+  target :: PublishTarget,
+  raw :: String,
+  publication :: RegistryPublication,
+  context :: ParserContext) -> Int!String do
+  let draft = authorized_draft(target, raw)?
+  let project = "#{target.project_id}"
+  let previous = Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    set_project(conn, target.project_id)?
+    check_landed_publication(conn, publication)?
+    case publication do
+      LandedStage(_) ->
+        let rows = Pg.query(conn, """
+          SELECT 1 FROM public.registry_templates WHERE (project_id, id) = ($1::bigint, $2)
+          """, [project, target.template_id])?
+        if List.length(rows) == 0 do return Ok(None) end
+      RegisteredDraft -> ()
+    end
+    check_authority(conn, target, draft, raw, false)
+  end)?
+  case previous do
     Some(snapshot) -> Ok(snapshot)
     None ->
       check_tests(clickhouse, target.project_id, draft, raw, context)?
-      Repo.transaction(pool,
-        fn(conn :: borrow PgConn) do
-          set_project(conn, target.project_id)?
-          store_version(conn, target, draft, raw)
-        end)
+      Repo.transaction(pool, fn(conn :: borrow PgConn) do
+        set_project(conn, target.project_id)?
+        check_landed_publication(conn, publication)?
+        lock_registry_publish(conn, target.project_id)?
+        case publication do
+          LandedStage(_) -> register_landed_template(conn, project, target.template_id, raw)?
+          RegisteredDraft -> ()
+        end
+        store_version(conn, target, draft, raw)
+      end)
   end
+end
+
+pub fn publish_draft(pool :: PoolHandle,
+  clickhouse :: PublishClickHouse,
+  target :: PublishTarget,
+  raw :: String,
+  context :: ParserContext) -> Int!String do
+  publish_authorized(pool, clickhouse, target, raw, RegisteredDraft, context)
+end
+
+fn selected_stage(outcome :: StagedLandingResult, stage_id :: Int) -> StagedLandingEvidence!String do
+  case outcome do
+    LandingFound(evidence) when evidence.receipt.stage_id == stage_id -> Ok(evidence)
+    _ -> Err("staged parser landing is missing or ambiguous")
+  end
+end
+
+## The caller supplies the verified tracked-branch commit, repository name, and current publish target.
+pub fn publish_landed_draft(pool :: PoolHandle,
+  clickhouse :: PublishClickHouse,
+  target :: PublishTarget,
+  request :: LandedPublishRequest,
+  context :: ParserContext) -> Int!String do
+  if target.release_commit != Some(request.commit_sha) || request.stage_id <= 0 do
+    return Err("staged landing differs from the authorized publish target")
+  end
+  let scope = StagedSpecScope {
+    org_id: request.org_id, project_id: target.project_id, repo_id: request.repository_id,
+    service_id: request.service_id, deletion_epoch: request.deletion_epoch
+  }
+  let site = StagedIndexSite {
+    commit_sha: request.commit_sha, extractor_version: request.extractor_version, path: request.path,
+    blob_sha: request.blob_sha, site_id: request.site_id, skeleton_hash: request.skeleton_hash
+  }
+  let landing = StagedLandingRequest { scope: scope, landed: site }
+  let outcome = read_landing(pool, landing)?
+  let evidence = selected_stage(outcome, request.stage_id)?
+  let raw = rebind_callsite_draft(evidence.draft_json, request.repo, evidence.landed.path,
+    evidence.landed_line, evidence.landed_symbol, evidence.landed_logger, evidence.landed.commit_sha, target.status)?
+  publish_authorized(pool, clickhouse, target, raw, LandedStage(evidence), context)
 end

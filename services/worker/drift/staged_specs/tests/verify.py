@@ -443,7 +443,7 @@ def main():
         shutil.copyfile(HERE / "main.mpl", driver / "main.mpl")
         (driver / "mesh.toml").write_text(
             '[package]\nname = "bind-drift-staged-test"\nversion = "0.1.0"\n'
-            f'[dependencies]\nbind-drift-staged-specs = {{ path = {json.dumps(str(HERE.parent))} }}\n'
+            f'[dependencies]\nbind-registry = {{ path = {json.dumps(str(ROOT / "lib/registry"))} }}\n'
         )
         binary = scratch / "staged-specs-fixture"
         subprocess.run([os.environ.get("MESHC", "meshc"), "build", driver, "-o", binary], check=True, timeout=120)

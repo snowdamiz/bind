@@ -10,7 +10,7 @@ from ParserRuntime.Value import (
   string_property,
   strings
 )
-from RecordJson import JsonValue, parse_json_value
+from RecordJson import JsonValue, encode_json_value, parse_json_value
 
 pub struct DraftTest do
   sample :: JsonValue
@@ -418,4 +418,34 @@ pub fn read_draft(raw :: String) -> ParserDraft!String do
     tests: tests,
     has_json_hole: has_json_hole
   })
+end
+
+pub fn rebind_callsite_draft(raw :: String, repo :: String, path :: String, line :: Int,
+  symbol :: String, logger :: String, commit :: String, status :: String) -> String!String do
+  let spec = parse_json_value(raw)?
+  if string_property(required(spec, "source")?, "kind")? != "callsite" do
+    return Err("landed parser requires a call-site draft")
+  end
+  let entries = case spec do
+    JsonObject(fields) -> fields
+    _ -> return Err("invalid staged draft object")
+  end
+  let location = [
+    ("kind", JsonString("callsite")),
+    ("repo", JsonString(repo)),
+    ("path", JsonString(path)),
+    ("line", JsonNumber("#{line}")),
+    ("valid_from_commit", JsonString(commit))
+  ]
+  let symbols = if symbol == "" do [] else [("symbol", JsonString(symbol))] end
+  let loggers = if logger == "" do [] else [("logger", JsonString(logger))] end
+  let source = JsonObject(location ++ symbols ++ loggers)
+  let rebound = for (key, value) in entries do
+    case key do
+      "source" -> (key, source)
+      "status" -> (key, JsonString(status))
+      _ -> (key, value)
+    end
+  end
+  encode_json_value(JsonObject(rebound))
 end
