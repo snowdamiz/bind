@@ -59,6 +59,7 @@ from QueryExecution import (
   execute,
   query_bucket
 )
+from QueryInspection import query_inspection
 from QueryRelation import (
   QueryWindow, RelationSource, ResolvedReadField, ScopedRelation, compile_project_events_relation, compile_relation
 )
@@ -483,7 +484,7 @@ end
 fn grouped_response(ir :: AggregateIr,
   interval :: Option<Int>,
   rows :: Json,
-  result :: QueryResult) -> String!String do
+  result :: QueryResult, inspection :: Json) -> String!String do
   let size = if result.rows < 5 do
     result.rows
   else
@@ -503,6 +504,7 @@ fn grouped_response(ir :: AggregateIr,
     rows: rows,
     row_count: result.rows,
     sample: sample_json,
+    inspection: inspection,
     cache_hit: result.cache_hit,
     queried_at_ms: result.queried_at_ms,
     age_ms: result.age_ms,
@@ -523,7 +525,7 @@ fn scalar_values(row :: Json, names :: List<String>, prefix :: String) -> Json!S
   Json.parse("{" <> String.join(entries, ",") <> "}")
 end
 
-fn scalar_response(ir :: AggregateIr, rows :: Json, result :: QueryResult) -> String!String do
+fn scalar_response(ir :: AggregateIr, rows :: Json, result :: QueryResult, inspection :: Json) -> String!String do
   if result.rows != 1 do
     return Err("Expected one scalar result row.")
   end
@@ -539,6 +541,7 @@ fn scalar_response(ir :: AggregateIr, rows :: Json, result :: QueryResult) -> St
   Ok(Json.encode(json {
     current: current,
     previous: previous,
+    inspection: inspection,
     cache_hit: result.cache_hit,
     queried_at_ms: result.queried_at_ms,
     age_ms: result.age_ms,
@@ -549,7 +552,7 @@ end
 fn distribution_response(selection :: DistributionSelection,
   compare_previous :: Bool,
   rows :: Json,
-  result :: QueryResult) -> String!String do
+  result :: QueryResult, inspection :: Json) -> String!String do
   if result.rows > 2 do
     return Err("Expected at most two distribution periods.")
   end
@@ -581,6 +584,7 @@ fn distribution_response(selection :: DistributionSelection,
     current: current,
     previous: previous,
     percentiles: List.map(selection.options.quantile_bps, fn level -> level / 100 end),
+    inspection: inspection,
     cache_hit: result.cache_hit,
     queried_at_ms: result.queried_at_ms,
     age_ms: result.age_ms,
@@ -588,7 +592,7 @@ fn distribution_response(selection :: DistributionSelection,
   }))
 end
 
-fn rows_response(selection :: RowsSelection, rows :: Json, result :: QueryResult) -> String do
+fn rows_response(selection :: RowsSelection, rows :: Json, result :: QueryResult, inspection :: Json) -> String do
   let direction = case selection.direction do
     RowsDirection.Ascending -> "asc"
     RowsDirection.Descending -> "desc"
@@ -599,6 +603,7 @@ fn rows_response(selection :: RowsSelection, rows :: Json, result :: QueryResult
     columns: List.map(selection.columns, selection_name),
     sort: sort,
     row_count: result.rows,
+    inspection: inspection,
     cache_hit: result.cache_hit,
     queried_at_ms: result.queried_at_ms,
     age_ms: result.age_ms,
@@ -606,7 +611,7 @@ fn rows_response(selection :: RowsSelection, rows :: Json, result :: QueryResult
   })
 end
 
-fn entities_response(ir :: AggregateIr, result :: QueryResult, now_ms :: Int) -> String!String do
+fn entities_response(ir :: AggregateIr, result :: QueryResult, now_ms :: Int, inspection :: Json) -> String!String do
   let time :: QueryTime = ir.timing
   let bucket = query_bucket(now_ms, 30_000)?
   let window = align_window(time.window, bucket, ir.relative, now_ms)?
@@ -622,6 +627,7 @@ fn entities_response(ir :: AggregateIr, result :: QueryResult, now_ms :: Int) ->
     measures: measure_names(ir),
     compared: time.compare_previous,
     window: json { from_ns: "#{window.from_ns}", until_ns: "#{window.until_ns}" },
+    inspection: inspection,
     cache_hit: result.cache_hit,
     queried_at_ms: result.queried_at_ms,
     age_ms: result.age_ms,
@@ -651,21 +657,23 @@ fn partition_periods(compare_previous :: Bool, rows :: Json, size :: Int) -> (Js
   Ok((current, previous))
 end
 
-fn retention_response(compare_previous :: Bool, rows :: Json, result :: QueryResult) -> String!String do
+fn retention_response(compare_previous :: Bool, rows :: Json, result :: QueryResult, inspection :: Json) -> String!String do
   let (current, previous) = partition_periods(compare_previous, rows, result.rows)?
   Ok(Json.encode(json {
     current: current, previous: previous,
+    inspection: inspection,
     cache_hit: result.cache_hit, queried_at_ms: result.queried_at_ms,
     age_ms: result.age_ms, expires_at_ms: result.expires_at_ms
   }))
 end
 
-fn funnel_response(ir :: AggregateIr, funnel :: FunnelSelection, rows :: Json, result :: QueryResult) -> String!String do
+fn funnel_response(ir :: AggregateIr, funnel :: FunnelSelection, rows :: Json, result :: QueryResult, inspection :: Json) -> String!String do
   let time :: QueryTime = ir.timing
   let (current, previous) = partition_periods(time.compare_previous, rows, result.rows)?
   let names = List.map(funnel.steps, fn step -> step.label end)
   Ok(Json.encode(json {
     current: current, previous: previous, steps: names, group_by: ir.group_names,
+    inspection: inspection,
     cache_hit: result.cache_hit, queried_at_ms: result.queried_at_ms,
     age_ms: result.age_ms, expires_at_ms: result.expires_at_ms
   }))
@@ -699,7 +707,7 @@ fn timeline_response(pool :: PoolHandle,
   timeline :: TimelineSelection,
   rows :: Json,
   result :: QueryResult,
-  now_ms :: Int) -> String!String do
+  now_ms :: Int, inspection :: Json) -> String!String do
   let count = if result.rows < timeline.limit do result.rows else timeline.limit end
   let page = for index in 0..count do
     Json.array_get(rows, index)?
@@ -730,6 +738,7 @@ fn timeline_response(pool :: PoolHandle,
   Ok(Json.encode(json {
     events: encoded_events, next_cursor: cursor,
     window: json { from_ns: "#{window.from_ns}", until_ns: "#{window.until_ns}" },
+    inspection: inspection,
     cache_hit: result.cache_hit, queried_at_ms: result.queried_at_ms,
     age_ms: result.age_ms, expires_at_ms: result.expires_at_ms
   }))
@@ -811,20 +820,21 @@ pub fn run_dashboard_query(executor :: QueryExecutor,
   let result = unavailable(execute_dashboard_plan(executor, scope, prepared.query, ir.relative))?
   let data = unavailable(Json.parse(result.body))?
   let rows = unavailable(Json.object_get(data, "data"))?
+  let inspection = query_inspection(prepared.query.statement.sql, result.rows, result.cache_hit)
   let response = case ir.kind do
-    AggregateKind.Scalar -> unavailable(scalar_response(ir, rows, result))?
+    AggregateKind.Scalar -> unavailable(scalar_response(ir, rows, result, inspection))?
     AggregateKind.Distribution(selection) ->
       let time :: QueryTime = ir.timing
-      unavailable(distribution_response(selection, time.compare_previous, rows, result))?
-    AggregateKind.Rows(selection) -> rows_response(selection, rows, result)
+      unavailable(distribution_response(selection, time.compare_previous, rows, result, inspection))?
+    AggregateKind.Rows(selection) -> rows_response(selection, rows, result, inspection)
     AggregateKind.EntityTimeline(timeline) -> unavailable(timeline_response(pool, org_id, project_id,
-      ir, timeline, rows, result, now_ms))?
+      ir, timeline, rows, result, now_ms, inspection))?
     AggregateKind.Retention(_) ->
       let time :: QueryTime = ir.timing
-      unavailable(retention_response(time.compare_previous, rows, result))?
-    AggregateKind.Funnel(selection) -> unavailable(funnel_response(ir, selection, rows, result))?
-    AggregateKind.Entities(_) -> unavailable(entities_response(ir, result, now_ms))?
-    _ -> unavailable(grouped_response(ir, prepared.interval_seconds, rows, result))?
+      unavailable(retention_response(time.compare_previous, rows, result, inspection))?
+    AggregateKind.Funnel(selection) -> unavailable(funnel_response(ir, selection, rows, result, inspection))?
+    AggregateKind.Entities(_) -> unavailable(entities_response(ir, result, now_ms, inspection))?
+    _ -> unavailable(grouped_response(ir, prepared.interval_seconds, rows, result, inspection))?
   end
   let latest_epoch = unavailable(registry_epoch(pool, org_id, project_id))?
   let latest_deletion = unavailable(read_project_deletions(pool, org_id, project_id))?

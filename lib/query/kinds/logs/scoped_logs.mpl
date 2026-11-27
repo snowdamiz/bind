@@ -254,14 +254,11 @@ FORMAT JSON
 end
 
 fn request_for(reader :: ClickHouseLogReader,
-  project :: Int,
-  journal :: EventDeletionJournal,
-  query :: LogsQuery,
+  compiled :: CompiledLogs,
   order :: ScopedLogOrder) -> Int!String do
   if String.contains(reader.endpoint, "?") || String.contains(reader.endpoint, "#") do
     return Err("ClickHouse endpoint must have no query string or fragment")
   end
-  let compiled = compile_logs(project, journal, query, order)?
   let timeout = case order do
     ScopedLogOrder.History -> 12000
     ScopedLogOrder.Append(_) -> 3000
@@ -335,18 +332,29 @@ fn read_in_order(reader :: ClickHouseLogReader,
   project :: Int,
   journal :: EventDeletionJournal,
   query :: LogsQuery,
-  order :: ScopedLogOrder) -> Result<LogsPage, LogQueryError> do
-  let request = Result.map_err(request_for(reader, project, journal, query, order),
+  order :: ScopedLogOrder) -> Result<(LogsPage, String), LogQueryError> do
+  let compiled = Result.map_err(compile_logs(project, journal, query, order),
     fn error -> LogQueryError.InvalidLogQuery(error) end)?
-  Result.map_err(fetch_logs(request, query.limit),
-    fn error -> LogQueryError.LogReadUnavailable(error) end)
+  let request = Result.map_err(request_for(reader, compiled, order),
+    fn error -> LogQueryError.InvalidLogQuery(error) end)?
+  let page = Result.map_err(fetch_logs(request, query.limit),
+    fn error -> LogQueryError.LogReadUnavailable(error) end)?
+  Ok((page, compiled.sql))
+end
+
+pub fn read_scoped_logs_with_sql(reader :: ClickHouseLogReader,
+  project :: Int,
+  journal :: EventDeletionJournal,
+  query :: LogsQuery) -> Result<(LogsPage, String), LogQueryError> do
+  read_in_order(reader, project, journal, query, ScopedLogOrder.History)
 end
 
 pub fn read_scoped_logs(reader :: ClickHouseLogReader,
   project :: Int,
   journal :: EventDeletionJournal,
   query :: LogsQuery) -> Result<LogsPage, LogQueryError> do
-  read_in_order(reader, project, journal, query, ScopedLogOrder.History)
+  let (page, _) = read_scoped_logs_with_sql(reader, project, journal, query)?
+  Ok(page)
 end
 
 pub fn read_scoped_logs_after(reader :: ClickHouseLogReader,
@@ -354,6 +362,6 @@ pub fn read_scoped_logs_after(reader :: ClickHouseLogReader,
   journal :: EventDeletionJournal,
   query :: LogsQuery,
   after_seq :: Option<U64>) -> Result<List<LogRow>, LogQueryError> do
-  Result.map(read_in_order(reader, project, journal, query, ScopedLogOrder.Append(after_seq)),
-    fn page -> page.rows end)
+  let (page, _) = read_in_order(reader, project, journal, query, ScopedLogOrder.Append(after_seq))?
+  Ok(page.rows)
 end

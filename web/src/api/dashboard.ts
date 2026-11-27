@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { ApiFailure, readBody, readError, send, unexpectedStatus, type ApiPath } from "./client.ts";
 import { DashboardRevisionSchema } from "./dashboard-history.ts";
+import { QueryInspection } from "./query-inspection.ts";
 import { decimal, I64_MAX, U64_MAX } from "./wire.ts";
 import type { DashboardBuilderAdapter, DashboardDocument } from "../dashboard/builder/adapter.ts";
 import { parseBuilderCatalog, validateDashboardSnapshot } from "../dashboard/builder/validation.ts";
@@ -141,6 +142,7 @@ export function isLiveQuery(query: QueryIr): query is LiveQuery {
 
 const Freshness = {
   queried_at_ms: v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(8_640_000_000_000_000)),
+  inspection: v.optional(QueryInspection),
 };
 
 const ScalarValues = v.record(v.string(), v.nullable(v.string()));

@@ -86,7 +86,7 @@ export type InspectProvenance = {
 
 export type InspectFreshness = {
   /** RFC 3339 UTC timestamp when the data was last fetched. */
-  readonly fetchedAt: string;
+  readonly fetchedAt?: string | undefined;
   readonly cacheState?: FreshnessCacheState | undefined;
   readonly durationMs?: number | undefined;
   readonly rowCount?: number | undefined;

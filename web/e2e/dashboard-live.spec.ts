@@ -127,6 +127,44 @@ test("uses the saved measure and format for a note binding", async ({ page }) =>
   await expect(page.getByRole("article", { name: "Dashboard note" })).toHaveText("Average basket €24.65.");
 });
 
+test("inspects the current query, SQL, provenance and a ten-row sample", async ({ page }) => {
+  const query = { kind: "breakdown", source: event, group_by: ["env"], measures: [total] };
+  const item = { id: "itm_Inspect", title: "Orders by environment", primitive: "table", ownership,
+    layout: { w: 12, h: 5 }, config: { columns: [{ key: "env" }, { key: "orders", format: "integer" }] }, query,
+    provenance: { created_by: "chat", reason: "Compare order volume across environments." } };
+  const requests: unknown[] = [];
+  const statement = "SELECT env, count() FROM bind.events WHERE env IN {scope:Array(String)} GROUP BY env";
+  await page.route(`**${api}/query`, async (route) => {
+    requests.push(route.request().postDataJSON());
+    const rows = Array.from({ length: 12 }, (_, index) => ({ d0: `env-${index}`, m0: `${index + 1}` }));
+    await route.fulfill({ json: { ...grouped(rows, ["orders"], ["env"]),
+      inspection: { sql: statement, row_count: 12, cache_hit: true } } });
+  });
+  await openDashboard(page, [{ id: "pg_Inspection", title: "Orders",
+    filter_bar: { controls: [{ primitive: "time_range", default: "7d" }] },
+    sections: [{ id: "sec_OrderVolume", title: "Order volume", items: [item.id] }] }], [item]);
+  await expect(page.getByRole("cell", { name: "env-0", exact: true })).toBeVisible();
+  const trigger = page.getByRole("button", { name: "Inspect Orders by environment" });
+  await trigger.focus();
+  await trigger.press("Enter");
+  const drawer = page.getByRole("dialog", { name: "Inspect: Orders by environment" });
+  await expect(drawer.getByRole("region", { name: "Compiled SQL", exact: true })).toContainText(statement);
+  await expect(drawer.getByRole("region", { name: "Query", exact: true })).toContainText('"range": "7d"');
+  await expect(drawer.getByText("Compare order volume across environments.")).toBeVisible();
+  await expect(drawer.getByText("Cached", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("10 sampled of 12 rows")).toBeVisible();
+  const samples = drawer.getByRole("region", { name: "Sample rows table" });
+  await expect(samples.getByRole("row")).toHaveCount(11);
+  await expect(samples.getByRole("cell", { name: "env-10", exact: true })).toHaveCount(0);
+  await expect(drawer.getByRole("heading", { level: 2 })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(drawer.getByRole("button", { name: "Close inspect drawer" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  expect(requests).toHaveLength(1);
+});
+
 test("renders distribution counts and percentiles for both saved periods", async ({ page }) => {
   const query = {
     kind: "distribution", source: event, field: "fld_Basket",
@@ -228,13 +266,14 @@ test("pages historical log tiles with the saved nanosecond window and cursor", a
   const query = { kind: "logs", time, limit: 1, text: "checkout" };
   const item = logItem("itm_Historical", "Checkout history", query, false);
   const requests: object[] = [];
-  await page.route(`**${logApi}`, (route) => {
+  await page.route(`**${logApi}*`, (route) => {
     expect(route.request().headers()["x-csrf-token"]).toBe("fixture-dashboard-csrf");
     const body = route.request().postDataJSON();
     requests.push(body);
     return body.page_after
       ? route.fulfill({ json: { rows: [logRow("Earlier checkout", logTick, "18446744073709551614")], next_cursor: null } })
-      : route.fulfill({ json: { rows: [logRow("Latest checkout", logTick, cursor.rec_seq)], next_cursor: cursor } });
+      : route.fulfill({ json: { rows: [logRow("Latest checkout", logTick, cursor.rec_seq)], next_cursor: cursor,
+        inspection: { sql: "SELECT body FROM bind.logs LIMIT {page_size:UInt64}", row_count: 1, cache_hit: false } } });
   });
   await openDashboard(page, [{
     id: "pg_Logs", title: "Logs", sections: [{ id: "sec_Logs", title: "Log history", items: [item.id] }],
@@ -242,6 +281,11 @@ test("pages historical log tiles with the saved nanosecond window and cursor", a
   const panel = page.getByRole("region", { name: "Checkout history" });
   await expect(panel.getByText("Latest checkout")).toBeVisible();
   await expect(panel.getByRole("cell", { name: "9007199254740997" })).toBeVisible();
+  await page.getByRole("button", { name: "Inspect Checkout history" }).click();
+  const inspection = page.getByRole("dialog", { name: "Inspect: Checkout history" });
+  await expect(inspection.getByText("SELECT body FROM bind.logs LIMIT {page_size:UInt64}")).toBeVisible();
+  await expect(inspection.getByRole("cell", { name: cursor.rec_seq })).toBeVisible();
+  await inspection.getByRole("button", { name: "Close inspect drawer" }).click();
   await panel.getByRole("button", { name: "Load older lines" }).click();
   await expect(panel.getByText("Earlier checkout")).toBeVisible();
   await expect(panel.getByText("End of range")).toBeVisible();
@@ -256,7 +300,7 @@ test("multiplexes live log tiles on one socket and closes it when leaving the pa
   const history = new Map<string, bigint>();
   let releasePayments = () => {};
   const paymentsHistory = new Promise<void>((resolve) => { releasePayments = resolve; });
-  await page.route(`**${logApi}`, async (route) => {
+  await page.route(`**${logApi}*`, async (route) => {
     const body = route.request().postDataJSON();
     const service = String(body.filters[0].value);
     history.set(service, BigInt(body.until_ns));

@@ -2,6 +2,7 @@ import * as v from "valibot";
 import type { LogIrFilter } from "../dashboard/controls/query-ir.ts";
 import { apiSocketUrl, ApiFailure, readBody, readError, send, unexpectedStatus, type ApiErrorBody, type ApiPath } from "./client.ts";
 import { decimal, I64_MAX, U64_MAX } from "./wire.ts";
+import { QueryInspection } from "./query-inspection.ts";
 
 const TimestampNs = v.union([
   decimal(I64_MAX, "Int64"),
@@ -76,6 +77,7 @@ const Rows = v.pipe(
 const Page = v.object({
   rows: Rows,
   next_cursor: v.nullable(v.pipe(WireCursor, v.transform((c): LogCursor => ({ tsNs: BigInt(c.ts_ns), recSeq: BigInt(c.rec_seq) })))),
+  inspection: v.optional(QueryInspection),
 });
 
 export type LogsQueryBody = {
@@ -88,7 +90,7 @@ export type LogsQueryBody = {
   page_after?: WireCursor;
 };
 
-export type LogPage = { rows: LogLine[]; next: LogCursor | null };
+export type LogPage = { rows: LogLine[]; next: LogCursor | null; inspection?: QueryInspection | undefined };
 
 export type LogsResult =
   | { kind: "page"; page: LogPage }
@@ -97,8 +99,9 @@ export type LogsResult =
 
 const projectPath = (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/logs` as const;
 
-export async function queryLogs(projectId: string, body: LogsQueryBody, csrfToken: string, signal?: AbortSignal): Promise<LogsResult> {
-  const path: ApiPath = `${projectPath(projectId)}/query`;
+export async function queryLogs(projectId: string, body: LogsQueryBody, csrfToken: string, signal?: AbortSignal,
+  inspect = false): Promise<LogsResult> {
+  const path: ApiPath = `${projectPath(projectId)}/query${inspect ? "?inspect=1" : ""}`;
   const response = await send(path, { method: "POST", json: body, csrfToken, ...(signal ? { signal } : {}) });
   if (response.status === 401) return { kind: "signed_out" };
   if (!response.ok) {
@@ -118,7 +121,7 @@ export async function queryLogs(projectId: string, body: LogsQueryBody, csrfToke
     const detail = "the first row is not older than page_after";
     throw new ApiFailure(path, { kind: "contract", detail }, `${path} answered in an unexpected shape: ${detail}`);
   }
-  return { kind: "page", page: { rows: page.rows, next: page.next_cursor } };
+  return { kind: "page", page: { rows: page.rows, next: page.next_cursor, inspection: page.inspection } };
 }
 
 const LiveEnvelope = v.object({ type: v.string() });

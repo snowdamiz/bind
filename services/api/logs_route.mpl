@@ -1,9 +1,10 @@
 from BrowserHttp import browser_error, browser_post_rejection, browser_response
 from DeletionJournal import read_project_deletions
-from Kinds.Logs.ScopedLogs import read_scoped_logs
+from Kinds.Logs.ScopedLogs import read_scoped_logs_with_sql
 from Logs import ClickHouseLogReader, LogCursor, LogQueryError, LogRow, LogsPage
 from LogsAccess import authorize_logs, logs_project_id
 from LogsInput import decode_logs_query
+from QueryInspection import query_inspection
 from Session import read_session_cookie
 
 pub fn logs_reader_from_environment() -> Option<ClickHouseLogReader>!String do
@@ -47,13 +48,17 @@ pub fn log_row_json(row :: LogRow) -> String do
   """
 end
 
-fn page_json(page :: LogsPage) -> String do
+fn page_json(page :: LogsPage, inspection :: Option<Json>) -> String do
   let cursor = case page.next_cursor do
     Some(value) -> Json.encode(cursor_json(value))
     None -> "null"
   end
   let rows = String.join(List.map(page.rows, log_row_json), ",")
-  "{\"rows\":[#{rows}],\"next_cursor\":#{cursor}}"
+  let evidence = case inspection do
+    Some(value) -> ",\"inspection\":" <> Json.encode(value)
+    None -> ""
+  end
+  "{\"rows\":[#{rows}],\"next_cursor\":#{cursor}#{evidence}}"
 end
 
 fn unavailable(request :: Request, origin :: String) -> Response do
@@ -131,13 +136,17 @@ fn respond_to_query(request :: Request,
     Ok(value) -> value
     Err(_) -> return unavailable(request, origin)
   end
-  case read_scoped_logs(client, project.id, deletion.journal, query) do
-    Ok(page) ->
+  case read_scoped_logs_with_sql(client, project.id, deletion.journal, query) do
+    Ok((page, sql)) ->
       case read_project_deletions(pool, project.org_id, project.id) do
         Ok(current) when current.epoch == deletion.epoch -> browser_response(request,
           origin,
           200,
-          page_json(page),
+          page_json(page, if Request.query(request, "inspect") == Some("1") do
+            Some(query_inspection(sql, List.length(page.rows), false))
+          else
+            None
+          end),
           %{})
         _ -> unavailable(request, origin)
       end

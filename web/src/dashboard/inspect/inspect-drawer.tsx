@@ -42,6 +42,7 @@ export type InspectDrawerProps = {
 
 export function InspectDrawer(props: InspectDrawerProps) {
   let headingEl: HTMLHeadingElement | undefined;
+  let drawerEl: HTMLDivElement | undefined;
   let restoreFocusTo: HTMLElement | null = null;
 
   createEffect(
@@ -63,6 +64,19 @@ export function InspectDrawer(props: InspectDrawerProps) {
           if (event.key === "Escape") {
             event.preventDefault();
             props.onClose();
+          }
+          if (event.key === "Tab" && drawerEl) {
+            const stops = Array.from(drawerEl.querySelectorAll<HTMLElement>(
+              "button:not([disabled]), a[href], [tabindex='0']",
+            )).filter((element) => element.getClientRects().length > 0);
+            const first = stops[0];
+            const last = stops.at(-1);
+            const active = document.activeElement;
+            if (first && last && (!stops.some((element) => element === active)
+              || active === (event.shiftKey ? first : last))) {
+              event.preventDefault();
+              (event.shiftKey ? last : first).focus();
+            }
           }
         };
         window.addEventListener("keydown", onKeyDown);
@@ -94,8 +108,6 @@ export function InspectDrawer(props: InspectDrawerProps) {
           if (!item.link || !item.drillDownContext) return null;
           return resolveDrillDown(item.link, item.drillDownContext);
         });
-        const relativeAge = () =>
-          formatRelativeFreshness(activeItem().freshness.fetchedAt, props.now ?? new Date());
         const duration = () => formatDurationMs(activeItem().freshness.durationMs);
 
         return (
@@ -107,6 +119,7 @@ export function InspectDrawer(props: InspectDrawerProps) {
             }}
           >
             <div
+              ref={drawerEl}
               class={styles.drawer}
               role="dialog"
               aria-modal="true"
@@ -159,26 +172,29 @@ export function InspectDrawer(props: InspectDrawerProps) {
                     <div>
                       <dt>Last fetched</dt>
                       <dd>
-                        <time datetime={activeItem().freshness.fetchedAt}>
-                          {formatUtcTimestamp(activeItem().freshness.fetchedAt)}
-                        </time>
-                        <span class={styles.subvalue}>{relativeAge()}</span>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Status</dt>
-                      <dd>
-                        <span
-                          class={styles.statusChip}
-                          data-cache-state={activeItem().freshness.cacheState ?? "fresh"}
-                        >
-                          {cacheStateLabel(activeItem().freshness.cacheState)}
-                        </span>
-                        <Show when={activeItem().freshness.staleReason}>
-                          {(reason) => <span class={styles.subvalue}>{reason()}</span>}
+                        <Show when={activeItem().freshness.fetchedAt} fallback="No result yet">
+                          {(time) => <>
+                            <time datetime={time()}>{formatUtcTimestamp(time())}</time>
+                            <span class={styles.subvalue}>{formatRelativeFreshness(time(), props.now ?? new Date())}</span>
+                          </>}
                         </Show>
                       </dd>
                     </div>
+                    <Show when={activeItem().freshness.fetchedAt || activeItem().freshness.staleReason}>
+                      <div>
+                        <dt>Status</dt>
+                        <dd>
+                          <Show when={activeItem().freshness.fetchedAt}>
+                            <span class={styles.statusChip} data-cache-state={activeItem().freshness.cacheState ?? "fresh"}>
+                              {cacheStateLabel(activeItem().freshness.cacheState)}
+                            </span>
+                          </Show>
+                          <Show when={activeItem().freshness.staleReason}>
+                            {(reason) => <span class={styles.subvalue}>{reason()}</span>}
+                          </Show>
+                        </dd>
+                      </div>
+                    </Show>
                     <Show when={duration()}>
                       {(ms) => (
                         <div>
@@ -210,7 +226,9 @@ export function InspectDrawer(props: InspectDrawerProps) {
                   <h3 id="inspect-sql-heading" class={styles.sectionHeading}>
                     Compiled SQL
                   </h3>
-                  <CodeBlock label="Compiled SQL" code={activeItem().compiledSql} />
+                  <Show when={activeItem().compiledSql} fallback={<p class={styles.empty}>No statement available.</p>}>
+                    {(sql) => <CodeBlock label="Compiled SQL" code={sql()} />}
+                  </Show>
                 </section>
 
                 <section class={styles.section} aria-labelledby="inspect-samples-heading">

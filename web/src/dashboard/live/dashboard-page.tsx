@@ -10,7 +10,7 @@ import { LoadFailure } from "../../pages/failure.tsx";
 import { SessionContext, signedIn } from "../../session/session.tsx";
 import { ProjectContext } from "../../shell/project-context.ts";
 import { Notice } from "../../ui/notice.tsx";
-import { buttonClass } from "../../ui/button.tsx";
+import { Button, buttonClass } from "../../ui/button.tsx";
 import { Spinner } from "../../ui/spinner.tsx";
 import { ItemRenderer } from "../builder/item-renderer.tsx";
 import { sortPages } from "../builder/operations.ts";
@@ -18,6 +18,8 @@ import type { BuilderRegistryCatalog, DashboardSnapshot, ItemSpec, PageSpec } fr
 import grid from "../builder/builder.module.css";
 import { createPageControls, createPageQueryRunner, FilterBar, PageControlsProvider } from "../controls/index.ts";
 import type { ItemId, PageItemBinding } from "../controls/index.ts";
+import { InspectDrawer } from "../inspect/index.ts";
+import { inspectDashboardItem } from "./inspection.ts";
 import { executeItem, fetchedLabel, resolveLiveItem, type ItemEntry } from "./results.ts";
 import { createDashboardLogSocket } from "./logs.ts";
 import { DashboardTimelineTile } from "./timeline-tile.tsx";
@@ -169,6 +171,12 @@ function PageCanvas(props: { project: Project; page: PageSpec; snapshot: Dashboa
     return entry?.request.requestKey === request.requestKey && entry.status !== "loading";
   }));
   const target = { org: props.project.org.slug, slug: props.project.slug };
+  const [inspect, setInspect] = createSignal<{ id: ItemId; trigger: HTMLElement } | null>(null);
+  const inspected = createMemo(() => {
+    const active = inspect();
+    const item = active ? items().get(active.id) : undefined;
+    return item ? inspectDashboardItem(item, runner.entryFor) : null;
+  });
 
   return (
     <PageControlsProvider store={controls}>
@@ -187,6 +195,10 @@ function PageCanvas(props: { project: Project; page: PageSpec; snapshot: Dashboa
                         <div class={grid.viewCard}
                           data-col-span={item().layout.w} data-row-span={item().layout.h}
                           ref={(element) => watch(element, id)}>
+                          <div class={styles.tileActions}>
+                            <Button size="sm" variant="ghost" aria-label={`Inspect ${item().title}`}
+                              onClick={(event) => setInspect({ id, trigger: event.currentTarget })}>Inspect</Button>
+                          </div>
                           <Tile item={item()} entryFor={runner.entryFor} filter={controls.activeFilterSummary()}
                             project={target} projectId={props.project.id} token={token}
                             onExpired={sessionExpired} subscribe={subscribe} />
@@ -200,6 +212,8 @@ function PageCanvas(props: { project: Project; page: PageSpec; snapshot: Dashboa
           )}
         </For>
       </div>
+      <InspectDrawer item={inspected()} open={inspect() !== null} returnFocusTo={inspect()?.trigger}
+        onClose={() => setInspect(null)} />
     </PageControlsProvider>
   );
 }

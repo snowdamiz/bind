@@ -487,10 +487,18 @@ def verify_log_stream(port, cookie, csrf, sql, current, base):
     scoped = f"/v1/projects/{PROJECT}/logs/query"
     _, first = status(call(port, "POST", scoped, item["query"], cookie=cookie, csrf=csrf), 200)
     assert first["next_cursor"]["rec_seq"] == str(2**64 - 1) and len(first["rows"]) == 1, first
+    assert "inspection" not in first, first
     body = {"kind": "logs", "text": "restart timeout", "limit": 1,
             **item["query"]["time"], "page_after": first["next_cursor"]}
     _, older = status(call(port, "POST", scoped, body, cookie=cookie, csrf=csrf), 200)
     assert older["rows"][0]["rec_seq"] == str(2**64 - 2) and older["next_cursor"] is None, older
+    _, inspected = status(call(port, "POST", scoped + "?inspect=1", body, cookie=cookie, csrf=csrf), 200)
+    inspection = inspected.pop("inspection")
+    assert inspected == older and inspection["row_count"] == 1 and inspection["cache_hit"] is False, inspection
+    assert "FROM bind.logs" in inspection["sql"] and "restart timeout" not in inspection["sql"], inspection
+    assert "rec_seq NOT IN {excluded_records:Array(UInt64)}" in inspection["sql"], inspection
+    status(call(port, "POST", f"/v1/projects/{FOREIGN}/logs/query?inspect=1", body, cookie=cookie, csrf=csrf),
+           404, "project_not_found")
     saved = json.loads(sql("-c", f"SELECT snapshot FROM dashboard_revisions WHERE project_id = {PROJECT} AND revision = 10"))
     evidence, = saved["items"][0]["validation"]["queries"]
     expected = [{key: value.replace("\x00", "␀") if isinstance(value, str) else value
@@ -543,6 +551,10 @@ def verify_entity_timeline(port, cookie, csrf, sql, current, observed, ch, ids):
     assert len(observed) == before, observed[before:]
     _, first = status(read(query), 200)
     assert [row["event"] for row in first["events"]] == ["evt_Later"], first
+    statement = first["inspection"]["sql"]
+    assert "FROM bind.events" in statement and identity not in statement and "production" not in statement, statement
+    assert "rec_seq NOT IN {excluded_records:Array(UInt64)}" in statement, statement
+    assert "rec_seq NOT IN (" not in statement and first["inspection"]["row_count"] == 2, first
     assert first["events"][0]["name"] == "order.shipped" and first["events"][0]["service_name"] == "shipping\x00dock"
     cursor = first["next_cursor"]
     assert cursor == {"ts_ms": str(int(current.timestamp() * 1000)), "rec_seq": str(max_seq)}, cursor

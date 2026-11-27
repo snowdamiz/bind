@@ -31,8 +31,8 @@ export type LogHistoryResult = {
   queried_at_ms: number;
 };
 
-export async function readLogPage(project: string, body: LogsQueryBody, csrf: string, signal: AbortSignal) {
-  const result = await queryLogs(project, body, csrf, signal);
+export async function readLogPage(project: string, body: LogsQueryBody, csrf: string, signal: AbortSignal, inspect = false) {
+  const result = await queryLogs(project, body, csrf, signal, inspect);
   if (result.kind === "page") return result.page;
   const path: ApiPath = `/v1/projects/${encodeURIComponent(project)}/logs/query`;
   if (result.kind === "signed_out") {
@@ -54,7 +54,7 @@ export async function readLogHistory(project: string, query: LogsItemQuery, live
     ...(query.filters ? { filters: query.filters } : {}),
     ...(query.text ? { text: query.text } : {}),
   };
-  const page = await readLogPage(project, body, csrf, signal);
+  const page = await readLogPage(project, body, csrf, signal, true);
   return { kind: "logs", body, page, follow: live && "range" in query.time, queried_at_ms: Date.now() };
 }
 
