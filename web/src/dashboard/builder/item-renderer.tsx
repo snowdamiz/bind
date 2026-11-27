@@ -52,7 +52,8 @@ export type ItemDataResolver = (params: {
 
 export type ItemRendererProps = {
   readonly item: ItemSpec;
-  readonly catalog: BuilderRegistryCatalog;
+  readonly catalog?: BuilderRegistryCatalog | undefined;
+  readonly frozen?: boolean;
   readonly data: ResolvedItemRenderData;
   readonly activeFilterSummary: string;
   readonly project?: { readonly org: string; readonly slug: string } | undefined;
@@ -208,7 +209,7 @@ export function ItemRenderer(props: ItemRendererProps) {
             title={item.title}
             config={{
               columns: cols.length > 0 ? cols : ["timestamp", "severity", "service", "body"],
-              live: item.config.live ?? false,
+              live: !props.frozen && (item.config.live ?? false),
               wrap: item.config.wrap ?? false,
             }}
             state={props.data.log_stream ?? { kind: "empty", filter: emptyReason() }}
@@ -237,7 +238,7 @@ export function ItemRenderer(props: ItemRendererProps) {
         );
       }
       case "entity_timeline": {
-        const eventTypes = props.catalog.events
+        const eventTypes = (props.catalog?.events ?? [])
           .filter((ev) => !item.config.event_types || item.config.event_types.includes(ev.id))
           .map((ev) => ({ id: ev.id, name: ev.label }));
         return (

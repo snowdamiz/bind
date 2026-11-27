@@ -3,6 +3,11 @@ const FORMATS = [
   "bytes", "rate_per_sec", "rate_per_min", "timestamp", "string", "boolean",
 ] as const;
 export type NumberFormat = (typeof FORMATS)[number] | `currency_${Lowercase<string>}`;
+export type DecimalText = `${number}`;
+
+export function isDecimalText(value: unknown): value is DecimalText {
+  return typeof value === "string" && /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value) && Number.isFinite(Number(value));
+}
 
 const known: ReadonlySet<string> = new Set(FORMATS);
 export function isNumberFormat(value: unknown): value is NumberFormat {
@@ -14,7 +19,7 @@ const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 2 });
 const currencies = new Map<string, Intl.NumberFormat>();
 
-export function formatNumber(value: number | bigint, format: NumberFormat = "number"): string {
+export function formatNumber(value: number | bigint | DecimalText, format: NumberFormat = "number"): string {
   if (typeof value === "number" && !Number.isFinite(value)) return "—";
   switch (format) {
     case "number":
@@ -40,7 +45,7 @@ export function formatNumber(value: number | bigint, format: NumberFormat = "num
     case "rate_per_min": return decimal.format(value) + "/min";
     case "timestamp": return Math.abs(Number(value)) <= 8_640_000_000_000_000 ? new Date(Number(value)).toISOString() : "—";
     case "string": return String(value);
-    case "boolean": return value === 0 || value === 0n ? "False" : "True";
+    case "boolean": return Number(value) === 0 ? "False" : "True";
     default: {
       if (!isNumberFormat(format)) return decimal.format(value);
       const code = format.slice("currency_".length).toUpperCase();

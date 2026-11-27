@@ -70,7 +70,7 @@ const adapter: ChatAdapter = {
       };
       const read = (id: string) => id === fixtureItem.id ? entry : undefined;
       return {
-        item: fixtureItem, catalog, data: resolveLiveItem(fixtureItem, read, ""),
+        kind: "dashboard", item: fixtureItem, catalog, data: resolveLiveItem(fixtureItem, read, ""),
         inspection: inspectDashboardItem(fixtureItem, read),
       };
     },

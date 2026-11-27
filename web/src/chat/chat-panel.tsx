@@ -1,10 +1,10 @@
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { ItemRenderer } from "../dashboard/builder/item-renderer.tsx";
-import { InspectDrawer, InspectableItemFrame, type InspectItem } from "../dashboard/inspect/index.ts";
+import { formatCellValue, InspectDrawer, InspectableItemFrame, normalizeSampleRows, type InspectItem } from "../dashboard/inspect/index.ts";
 import { Button } from "../ui/button.tsx";
 import { Notice } from "../ui/notice.tsx";
 import { ActionCard, SaveAction } from "./action-card.tsx";
-import { type ChatAdapter, type ChatResult, type ContentFrame, questionProblem, type SaveOffer, type ThreadId } from "./protocol.ts";
+import { type ChatAdapter, type ChatResult, type ContentFrame, questionProblem, type SaveOffer } from "./protocol.ts";
 import { createChatThread } from "./thread.ts";
 import styles from "./chat-panel.module.css";
 
@@ -23,6 +23,10 @@ export function ChatPanel(props: {
   const [inputProblem, setInputProblem] = createSignal<string | null>(null);
   const [inspect, setInspect] = createSignal<{ item: InspectItem; trigger?: HTMLElement | undefined } | null>(null);
   let question: HTMLTextAreaElement | undefined;
+
+  function closeResultInspect(item: InspectItem) {
+    if (inspect()?.item === item) setInspect(null);
+  }
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -98,6 +102,7 @@ export function ChatPanel(props: {
                 <TurnAnswer
                   projectId={props.scope.projectId} thread={thread} turn={turn} adapter={props.adapter}
                   onInspect={(item, trigger) => setInspect({ item, trigger })}
+                  onResultRemoved={closeResultInspect}
                 />
               </li>
             )}
@@ -113,7 +118,14 @@ export function ChatPanel(props: {
 
 type LoadResult = NonNullable<NonNullable<ChatAdapter["content"]>["loadResult"]>;
 
-function TurnAnswer(props: { projectId: string; thread: Thread; turn: Turn; adapter: ChatAdapter; onInspect: Inspect }) {
+function TurnAnswer(props: {
+  projectId: string;
+  thread: Thread;
+  turn: Turn;
+  adapter: ChatAdapter;
+  onInspect: Inspect;
+  onResultRemoved: (item: InspectItem) => void;
+}) {
   const frames = () => props.turn.content();
   const loadResult = props.adapter.content?.loadResult;
   const loadAction = props.adapter.content?.loadAction;
@@ -139,7 +151,8 @@ function TurnAnswer(props: { projectId: string; thread: Thread; turn: Turn; adap
     }
   });
   const showActions = () => loadAction && props.thread.connection() === "ready" && props.thread.threadId();
-  const hasAnswer = () => sentences().length > 0 || (loadResult && items().length > 0)
+  const showResults = () => props.thread.connection() !== "blocked";
+  const hasAnswer = () => sentences().length > 0 || (loadResult && showResults() && items().length > 0)
     || (showActions() && actions().length > 0) || offers().length > 0 || feedback();
 
   function Save(propsForSave: { offer: SaveOffer }) {
@@ -159,15 +172,14 @@ function TurnAnswer(props: { projectId: string; thread: Thread; turn: Turn; adap
       <Show when={feedback()}>{(message) => <p role="status" class={styles.status}>{message()}</p>}</Show>
       {loadResult && <For each={items()}>
         {(item) => (
-          <Show when={props.thread.threadId()}>
-            {(threadId) => (
-              <div class={styles.card}>
-                <ResultCard item={item} threadId={threadId()} loadResult={loadResult} onInspect={props.onInspect} />
-                <For each={offers().filter((offer) => offer.itemId === item.item_id)}>
-                  {(offer) => <Save offer={offer} />}
-                </For>
-              </div>
-            )}
+          <Show when={showResults() && props.thread.threadId() === item.thread_id}>
+            <div class={styles.card}>
+              <ResultCard item={item} projectId={props.projectId} loadResult={loadResult}
+                onInspect={props.onInspect} onRemoved={props.onResultRemoved} />
+              <For each={offers().filter((offer) => offer.itemId === item.item_id)}>
+                {(offer) => <Save offer={offer} />}
+              </For>
+            </div>
           </Show>
         )}
       </For>}
@@ -184,37 +196,75 @@ function TurnAnswer(props: { projectId: string; thread: Thread; turn: Turn; adap
   );
 }
 
-function ResultCard(props: { item: ItemFrame; threadId: ThreadId; loadResult: LoadResult; onInspect: Inspect }) {
-  const [state, setState] = createSignal<"loading" | "error" | ChatResult>("loading");
+function ResultCard(props: {
+  item: ItemFrame;
+  projectId: string;
+  loadResult: LoadResult;
+  onInspect: Inspect;
+  onRemoved: (item: InspectItem) => void;
+}) {
+  const [state, setState] = createSignal<"loading" | "error" | "unavailable" | ChatResult>("loading");
   const controller = new AbortController();
   void props.loadResult({
-    threadId: props.threadId, itemId: props.item.item_id, resultId: props.item.result_id, signal: controller.signal,
+    projectId: props.projectId, threadId: props.item.thread_id, itemId: props.item.item_id,
+    resultId: props.item.result_id, signal: controller.signal,
   }).then(
     (result) => {
-      if (!controller.signal.aborted) setState(result);
+      if (!controller.signal.aborted) setState(result ?? "unavailable");
     },
     () => {
       if (!controller.signal.aborted) setState("error");
     },
   );
-  onCleanup(() => controller.abort());
-
   const loaded = () => {
     const result = state();
     return typeof result === "object" ? result : null;
   };
+  onCleanup(() => {
+    controller.abort();
+    const result = loaded();
+    if (result) props.onRemoved(result.inspection);
+  });
 
   return (
     <Show when={loaded()} fallback={
-      <Show when={state() === "error"} fallback={<p class={styles.resultStatus} role="status">Loading result…</p>}>
-        <Notice tone="danger" title="Could not load result" />
-      </Show>
+      state() === "error" ? <Notice tone="danger" title="Could not load result" />
+        : <p class={styles.resultStatus} role="status">{state() === "unavailable" ? "This result is unavailable." : "Loading result…"}</p>
     }>
       {(result) => (
         <InspectableItemFrame item={result().inspection} onInspect={props.onInspect}>
-          <ItemRenderer item={result().item} catalog={result().catalog} data={result().data} activeFilterSummary="" />
+          {(() => {
+            const current = result();
+            return current.kind === "dashboard"
+              ? <ItemRenderer item={current.item} catalog={current.catalog} data={current.data} activeFilterSummary="" frozen />
+              : <PreviewRows inspection={current.inspection} />;
+          })()}
         </InspectableItemFrame>
       )}
     </Show>
+  );
+}
+
+function PreviewRows(props: { inspection: InspectItem }) {
+  const table = createMemo(() => normalizeSampleRows(props.inspection.sampleRows));
+  const columns = () => table().columns.slice(0, 12);
+  return (
+    <section aria-label={props.inspection.title}>
+      <h4 class={styles.previewTitle}>{props.inspection.title}</h4>
+      <Show when={table().rows.length > 0} fallback={<p>This preview has no result rows.</p>}>
+        <p>Showing {table().rows.length} of {props.inspection.freshness.rowCount} result rows.</p>
+        <div class={styles.previewRows} role="region" aria-label="Preview result rows" tabindex="0">
+          <table aria-label="Result rows">
+            <thead><tr><For each={columns()}>{(column) => <th scope="col">{column.label}</th>}</For></tr></thead>
+            <tbody><For each={table().rows}>{(row) => (
+              <tr><For each={columns()}>{(column) => {
+                const cell = formatCellValue(row[column.key]);
+                return <td>{cell.length <= 240 ? cell : cell.slice(0, 239) + "…"}</td>;
+              }}</For></tr>
+            )}</For></tbody>
+          </table>
+        </div>
+      </Show>
+    </section>
   );
 }

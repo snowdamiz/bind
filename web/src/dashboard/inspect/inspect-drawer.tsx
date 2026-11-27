@@ -172,7 +172,8 @@ export function InspectDrawer(props: InspectDrawerProps) {
                     <div>
                       <dt>Last fetched</dt>
                       <dd>
-                        <Show when={activeItem().freshness.fetchedAt} fallback="No result yet">
+                        <Show when={activeItem().freshness.fetchedAt}
+                          fallback={activeItem().freshness.rowCount === undefined ? "No result yet" : "Unavailable"}>
                           {(time) => <>
                             <time datetime={time()}>{formatUtcTimestamp(time())}</time>
                             <span class={styles.subvalue}>{formatRelativeFreshness(time(), props.now ?? new Date())}</span>

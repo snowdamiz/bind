@@ -5,6 +5,7 @@ import {
 import { dateTime } from "../../lib/when.ts";
 import type { ResolvedItemRenderData } from "../builder/item-renderer.tsx";
 import type { ItemSpec } from "../builder/spec.ts";
+import { isDecimalText } from "../charts/format.ts";
 import type { EffectiveItemRequest, QueryExecutionEntry } from "../controls/index.ts";
 import type { DrillDownProject } from "../inspect/drill-down.ts";
 import type { DistributionData, DistributionState } from "../primitives/distribution/index.tsx";
@@ -30,6 +31,16 @@ export type ItemResult =
   | { kind: "sparkline"; value: ScalarResult; buckets: GroupedResult };
 
 export type ItemEntry = QueryExecutionEntry<ItemResult>;
+
+type ScalarRows = Pick<ScalarResult, "kind" | "current" | "previous">;
+type GroupedRows = Pick<GroupedResult, "kind" | "rows" | "measures" | "group_by" | "window" | "interval_seconds">;
+type TableRows = Pick<EventRowsResult, "kind" | "rows" | "sort" | "window">;
+type DistributionRows = Pick<DistributionResult, "kind" | "current" | "previous" | "percentiles">;
+type RetentionRows = Pick<RetentionResult, "kind" | "current" | "previous">;
+type FunnelRows = Pick<FunnelResult, "kind" | "current" | "previous" | "steps" | "group_by">;
+type EntityRows = Pick<EntitiesResult, "kind" | "rows" | "measures" | "compared">;
+export type ItemRenderResult = ScalarRows | GroupedRows | TableRows | DistributionRows | RetentionRows | FunnelRows | EntityRows
+  | { kind: "sparkline"; value: ScalarRows; buckets: GroupedRows };
 
 export async function executeItem(options: {
   project: string;
@@ -65,7 +76,7 @@ export function fetchedLabel(data: ItemResult): string {
 }
 
 function number(value: QueryCell | undefined): number | null {
-  if (typeof value !== "number" && (typeof value !== "string" || !/^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value))) {
+  if (typeof value !== "number" && !isDecimalText(value)) {
     return null;
   }
   const numeric = Number(value);
@@ -85,7 +96,7 @@ function bucketTime(cell: QueryCell | undefined): number | null {
   return Number.isFinite(time) ? time : null;
 }
 
-function lineSeries(grouped: GroupedResult, drillDown?: ChartDrillDown): TimeSeriesSeries[] {
+function lineSeries(grouped: GroupedRows, drillDown?: ChartDrillDown): TimeSeriesSeries[] {
   const lines = new Map<string, { id: string; name: string; points: TimeSeriesPoint[] }>();
   for (const row of grouped.rows) {
     const bucket = seriesBucketStart(row.bucket);
@@ -111,17 +122,21 @@ function lineSeries(grouped: GroupedResult, drillDown?: ChartDrillDown): TimeSer
   return [...lines.values()];
 }
 
+function metricValue(cell: string | null | undefined) {
+  return exactInteger(cell) ?? (isDecimalText(cell) ? cell : null);
+}
+
 function metric(
   item: Extract<ItemSpec, { primitive: "metric_tile" }>,
-  data: ItemResult,
+  data: ItemRenderResult,
   filter: string,
 ): ResolvedItemRenderData {
   if (data.kind !== "scalar" && data.kind !== "sparkline") return { metric_tile: { kind: "error", message: "Missing period aggregate." } };
   const read = data.kind === "sparkline" ? data.value : data;
   const name = item.query.measures[0]?.name ?? "";
-  const value = number(read.current[name]);
+  const value = metricValue(read.current[name]);
   if (value === null) return { metric_tile: { kind: "empty", filter } };
-  const previousValue = number(read.previous?.[name]);
+  const previousValue = metricValue(read.previous?.[name]);
   const previous = previousValue === null ? { kind: "unavailable" as const } : { kind: "available" as const, value: previousValue };
   if (data.kind === "scalar") return { metric_tile: { kind: "ready", result: { kind: "scalar", value, previous } } };
   const points = data.buckets.rows.flatMap((row) => {
@@ -133,7 +148,7 @@ function metric(
 
 function breakdown(
   item: Extract<ItemSpec, { primitive: "heatmap" | "table" }>,
-  data: GroupedResult,
+  data: GroupedRows,
   filter: string,
   rowHref?: (row: QueryRow) => DrillDestination | null,
 ): ResolvedItemRenderData {
@@ -171,7 +186,7 @@ function breakdown(
   }
 }
 
-function barResult(data: GroupedResult, filter: string, drillDown?: ChartDrillDown): ResolvedItemRenderData {
+function barResult(data: GroupedRows, filter: string, drillDown?: ChartDrillDown): ResolvedItemRenderData {
   const current = data.rows.filter((row) => row.period !== 1);
   const items = current.flatMap((row) => {
     const value = number(row.m0);
@@ -188,14 +203,14 @@ function barResult(data: GroupedResult, filter: string, drillDown?: ChartDrillDo
 
 function exactInteger(value: unknown): bigint | null {
   if (typeof value === "number") return Number.isSafeInteger(value) ? BigInt(value) : null;
-  return typeof value === "string" && /^-?(0|[1-9]\d{0,18})$/.test(value) ? BigInt(value) : null;
+  return typeof value === "string" && /^-?(0|[1-9]\d{0,38})$/.test(value) ? BigInt(value) : null;
 }
 
 function tableResult(
   item: Extract<ItemSpec, { primitive: "table" }>,
   rows: readonly Record<string, unknown>[],
   filter: string,
-  wire?: EventRowsResult,
+  wire?: TableRows,
   rowHref?: TableProps<Record<string, unknown>>["rowHref"],
 ): ResolvedItemRenderData {
   if (!rows.length) return { table: { state: { kind: "empty", reason: filter } } };
@@ -207,7 +222,8 @@ function tableResult(
         id: key, label: name, kind: "text",
         value(row) {
           const ns = exactInteger(row[key]);
-          return ns === null ? null : new Date(Number(ns / 1_000_000n)).toISOString();
+          const timestamp = ns === null ? null : new Date(Number(ns / 1_000_000n));
+          return timestamp && !Number.isNaN(timestamp.getTime()) ? timestamp.toISOString() : null;
         },
         sortValue: (row) => exactInteger(row[key]),
       };
@@ -238,17 +254,20 @@ function tableResult(
   } };
 }
 
-function note(item: Extract<ItemSpec, { primitive: "note" }>, entry: (id: string) => ItemEntry | undefined): ResolvedItemRenderData {
+export function resolveNote(
+  item: Extract<ItemSpec, { primitive: "note" }>,
+  read: (binding: string) => ScalarRows | "loading" | "failed",
+): ResolvedItemRenderData {
   const values: Record<string, number | null> = {};
   let failed = false;
   for (const [name, binding] of Object.entries(item.config.bindings ?? {})) {
-    const result = entry(`${item.id}:${name}`);
-    if (!result || result.status === "loading") return { note: { kind: "loading" } };
-    if (result.status === "error" || result.data.kind !== "scalar") {
+    const result = read(name);
+    if (result === "loading") return { note: { kind: "loading" } };
+    if (result === "failed") {
       failed = true;
       values[name] = null;
     } else {
-      values[name] = number(result.data.current[binding.measure ?? binding.query.measures[0]?.name ?? ""]);
+      values[name] = number(result.current[binding.measure ?? binding.query.measures[0]?.name ?? ""]);
     }
   }
   return { note: failed
@@ -262,7 +281,11 @@ export function resolveLiveItem(
   filter: string,
   project?: DrillDownProject,
 ): ResolvedItemRenderData {
-  if (item.primitive === "note") return note(item, entry);
+  if (item.primitive === "note") return resolveNote(item, (name) => {
+    const result = entry(`${item.id}:${name}`);
+    if (!result || result.status === "loading") return "loading";
+    return result.status === "ready" && result.data.kind === "scalar" ? result.data : "failed";
+  });
   const result = entry(item.id);
   const state = !result || result.status === "loading"
     ? { kind: "loading" as const }
@@ -284,7 +307,17 @@ export function resolveLiveItem(
     }
   }
   if (result?.status !== "ready") return {};
-  const data = result.data;
+  const { data, request } = result;
+  if (data.kind === "logs" || data.kind === "entity_timeline") return {};
+  return resolveItemResult(item, data, filter, project ? { project, query: request.query } : undefined);
+}
+
+export function resolveItemResult(
+  item: ItemSpec,
+  data: ItemRenderResult,
+  filter: string,
+  live?: { project: DrillDownProject; query: EffectiveItemRequest["query"] },
+): ResolvedItemRenderData {
   if (item.primitive === "metric_tile") return metric(item, data, filter);
   if (item.primitive === "distribution" && data.kind === "distribution") {
     return { distribution: distribution(data, filter) };
@@ -300,30 +333,30 @@ export function resolveLiveItem(
   }
   if (item.primitive === "table" && data.kind === "rows") {
     const link = item.config.row_link ?? item.link;
-    const source = link && project ? new Map<Record<string, unknown>, QueryRow>(data.rows.map((row) => [row, row])) : undefined;
-    return tableResult(item, data.rows, filter, data, source && link && project ? (row) => {
+    const source = link && live ? new Map<Record<string, unknown>, QueryRow>(data.rows.map((row) => [row, row])) : undefined;
+    return tableResult(item, data.rows, filter, data, source && link && live ? (row) => {
       const raw = source.get(row);
-      return raw ? liveDrillDown(project, link, result.request.query, raw, [], data.window) : null;
+      return raw ? liveDrillDown(live.project, link, live.query, raw, [], data.window) : null;
     } : undefined);
   }
   if (item.primitive === "timeseries" && data.kind === "series") {
-    const drillDown = item.link && project ? { project, link: item.link, query: result.request.query, result: data } : undefined;
+    const drillDown = item.link && live ? { ...live, link: item.link, result: data } : undefined;
     const series = lineSeries(data, drillDown);
     return { timeseries: series.length === 0 ? { kind: "empty", filter } : { kind: "ready", data: { series } } };
   }
   if (item.primitive === "bar" && data.kind === "breakdown") {
-    const drillDown = item.link && project ? { project, link: item.link, query: result.request.query, result: data } : undefined;
+    const drillDown = item.link && live ? { ...live, link: item.link, result: data } : undefined;
     return barResult(data, filter, drillDown);
   }
   if ((item.primitive === "heatmap" || item.primitive === "table") && data.kind === "breakdown") {
     const link = item.primitive === "table" ? item.config.row_link ?? item.link : undefined;
-    return breakdown(item, data, filter, link && project ? (row) =>
-      liveDrillDown(project, link, result.request.query, row, data.group_by, data.window) : undefined);
+    return breakdown(item, data, filter, link && live ? (row) =>
+      liveDrillDown(live.project, link, live.query, row, data.group_by, data.window) : undefined);
   }
   return {};
 }
 
-function distribution(result: DistributionResult, filter: string): DistributionState {
+function distribution(result: DistributionRows, filter: string): DistributionState {
   const { current, previous, percentiles } = result;
   if (current.sample_count === 0 && !previous?.sample_count) {
     return {
@@ -347,8 +380,8 @@ function distribution(result: DistributionResult, filter: string): DistributionS
   };
 }
 
-function retention(result: RetentionResult, periods: number, filter: string): RetentionState {
-  function cohorts(cells: RetentionResult["current"]): RetentionCohort[] {
+function retention(result: RetentionRows, periods: number, filter: string): RetentionState {
+  function cohorts(cells: RetentionRows["current"]): RetentionCohort[] {
     const byStart = new Map<string, (number | null)[]>();
     for (const cell of cells) {
       let values = byStart.get(cell.cohort_start);
@@ -372,8 +405,8 @@ function retention(result: RetentionResult, periods: number, filter: string): Re
     : { kind: "empty", filter };
 }
 
-function funnel(result: FunnelResult, filter: string): FunnelState {
-  function period(rows: FunnelResult["current"]): FunnelData | null {
+function funnel(result: FunnelRows, filter: string): FunnelState {
+  function period(rows: FunnelRows["current"]): FunnelData | null {
     const groups = new Map<QueryCell, FunnelStep[]>();
     for (const row of rows) {
       const name = result.steps[row.step - 1];
@@ -399,9 +432,9 @@ function funnel(result: FunnelResult, filter: string): FunnelState {
   return { kind: "empty", filter };
 }
 
-function entities(result: EntitiesResult, filter: string): EntityListState {
+function entities(result: EntityRows, filter: string): EntityListState {
   function measure(value: QueryCell | undefined): EntityValue {
-    return typeof value === "string" && /^-?(0|[1-9]\d{0,38})$/.test(value) ? BigInt(value) : number(value);
+    return typeof value === "string" ? exactInteger(value) ?? number(value) : number(value);
   }
   function seenAt(value: QueryCell | undefined): EntityValue {
     const timestamp = bucketTime(value);

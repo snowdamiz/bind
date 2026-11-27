@@ -3,6 +3,7 @@ import { apiSocketUrl, readBody, readError, send, unexpectedStatus, type ApiPath
 import type { ResolvedItemRenderData } from "../dashboard/builder/item-renderer.tsx";
 import type { BuilderRegistryCatalog, ItemSpec } from "../dashboard/builder/spec.ts";
 import type { InspectItem } from "../dashboard/inspect/index.ts";
+import { loadPreview } from "./preview.ts";
 
 const Uuid = v.pipe(v.string(), v.regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/));
 export const ThreadId = v.pipe(Uuid, v.brand("ChatThreadId"));
@@ -74,7 +75,7 @@ const AppliedReply = v.object({
 const Answer = v.variant("kind", [
   v.object({ ...Sequenced, kind: v.literal("text"), text: v.string() }),
   v.object({ ...Sequenced, kind: v.literal("result"), result_id: ResultId }),
-  v.object({ ...Sequenced, kind: v.literal("item"), result_id: ResultId, item_id: PreviewId }),
+  v.strictObject({ ...Sequenced, kind: v.literal("item"), result_id: ResultId, item_id: PreviewId }),
   v.object({ ...Sequenced, kind: v.literal("action"), action_id: ActionId, status: v.optional(v.never()) }),
   v.object({ ...Sequenced, kind: v.literal("status"), status: v.literal("expired") }),
   v.object({
@@ -103,9 +104,14 @@ export type ContentFrame = v.InferOutput<typeof Answer> | SavedAction;
 
 export type ChatResult = {
   item: ItemSpec;
-  catalog: BuilderRegistryCatalog;
-  data: ResolvedItemRenderData;
   inspection: InspectItem;
+} & (
+  | { kind: "dashboard"; data: ResolvedItemRenderData; catalog?: BuilderRegistryCatalog }
+  | { kind: "rows" }
+);
+
+export type PreviewRequest = {
+  projectId: string; threadId: ThreadId; resultId: ResultId; itemId: PreviewId; signal: AbortSignal;
 };
 
 export type ChatAdapter = {
@@ -116,15 +122,14 @@ export type ChatAdapter = {
     loadAction?: (request: {
       projectId: string; threadId: ThreadId; actionId: ActionId; signal: AbortSignal;
     }) => Promise<ActionDetails | null>;
-    loadResult?: (request: {
-      threadId: ThreadId; resultId: ResultId; itemId: PreviewId; signal: AbortSignal;
-    }) => Promise<ChatResult>;
+    loadResult?: (request: PreviewRequest) => Promise<ChatResult | null>;
   };
 };
 
 export const chatAdapter: ChatAdapter = {
   connect: (projectId) => new WebSocket(apiSocketUrl(`/v1/ws/chat/${encodeURIComponent(projectId)}`)),
   content: {
+    loadResult: loadPreview,
     async loadAction({ projectId, threadId, actionId, signal }) {
       const path: ApiPath = `/v1/projects/${encodeURIComponent(projectId)}/chat/threads/${threadId}/actions/${actionId}`;
       const response = await send(path, { method: "GET", signal });
