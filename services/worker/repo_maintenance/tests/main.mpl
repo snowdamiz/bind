@@ -6,7 +6,12 @@ from GithubBudgetPolicy import (
   next_eligibility,
   retry_eligibility
 )
-from RepoCheckout import expire_checkouts, with_checkout
+from RepoCheckout import (
+  CheckoutEviction,
+  evict_repository_checkouts,
+  expire_checkouts,
+  with_checkout
+)
 
 fn number(value :: String) -> Int do
   case String.to_int(value) do
@@ -126,8 +131,17 @@ fn check_policy(now :: Int) -> String!String do
   end
 end
 
+fn eviction(root :: String, repo :: String) -> String!String do
+  case evict_repository_checkouts(root, repo)? do
+    CheckoutEvictionComplete -> Ok("EVICTED")
+    CheckoutEvictionRetry -> Ok("RETRY")
+  end
+end
+
 fn run(args :: List<String>) -> String!String do
   case args do
+    ["evict", root, repo] -> eviction(root, repo)
+    ["evict-nul", root, repo] -> eviction(root, repo <> "\0suffix")
     ["sweep", root, now] ->
       let removed = expire_checkouts(root, number(now))?
       Ok("REMOVED #{removed}")

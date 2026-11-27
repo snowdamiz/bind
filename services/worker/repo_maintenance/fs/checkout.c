@@ -20,6 +20,7 @@ typedef struct {
 } MeshBytes;
 
 enum { SHA_LEN = 40, MAX_CHECKOUT_PATH = 4096, MAX_TREE_DEPTH = MAX_CHECKOUT_PATH / 2 };
+enum { CLEANUP_FAILED = -1, CLEANUP_BUSY = -2, EVICT_INVALID_ID = -3 };
 static const char retired_prefix[] = ".expired-";
 static const int dir_flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
 
@@ -110,6 +111,19 @@ static bool positioned_at(int parent, const char *name, const struct stat *opene
     struct stat current;
     return fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) == 0 &&
         current.st_dev == opened->st_dev && current.st_ino == opened->st_ino;
+}
+
+static bool absent_at(int parent, const char *name)
+{
+    struct stat info;
+    return fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT;
+}
+
+static int lock_exclusive(int fd)
+{
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0)
+        return 0;
+    return errno == EWOULDBLOCK ? CLEANUP_BUSY : CLEANUP_FAILED;
 }
 
 int64_t bind_checkout_lease(const MeshBytes *root, const MeshBytes *repository,
@@ -247,69 +261,81 @@ static int empty_tree(int checkout, struct stat info)
     return result;
 }
 
-static int sweep_checkout(int repo, const char *name, dev_t device, int64_t cutoff)
+static int clean_checkout(int repo, const char *name, dev_t device, const int64_t *cutoff)
 {
+    bool evict = cutoff == NULL;
     bool retired = !strncmp(name, retired_prefix, sizeof(retired_prefix) - 1);
     const char *sha = retired ? name + sizeof(retired_prefix) - 1 : name;
-    if (!sha_name(sha))
+    if (!sha_name(sha)) {
+        // A noncanonical hex name can alias a valid SHA on a case-insensitive volume.
+        if (evict && strspn(sha, "0123456789abcdefABCDEF") == SHA_LEN && sha[SHA_LEN] == 0)
+            return CLEANUP_FAILED;
         return 0;
+    }
 
     struct stat info;
     int checkout = open_owned(repo, name, device, &info);
     if (checkout < 0)
-        return checkout == -2 ? 0 : -1;
-    int result = 0;
-    if (flock(checkout, LOCK_EX | LOCK_NB) < 0) {
-        result = errno == EWOULDBLOCK ? 0 : -1;
+        return checkout == -2 && (!evict || absent_at(repo, name)) ? 0 : CLEANUP_FAILED;
+    int result = lock_exclusive(checkout);
+    if (result < 0) {
+        if (result == CLEANUP_BUSY && !evict)
+            result = 0;
         goto done;
     }
-    if (!positioned_at(repo, name, &info))
-        goto done;
-    if (fstat(checkout, &info) < 0) {
-        result = -1;
+    if (!positioned_at(repo, name, &info)) {
+        if (evict)
+            result = CLEANUP_BUSY;
         goto done;
     }
+    if (cutoff && !retired) {
+        if (fstat(checkout, &info) < 0) {
+            result = CLEANUP_FAILED;
+            goto done;
+        }
 #ifdef __APPLE__
-    struct timespec modified = info.st_mtimespec;
+        struct timespec modified = info.st_mtimespec;
 #else
-    struct timespec modified = info.st_mtim;
+        struct timespec modified = info.st_mtim;
 #endif
-    if (!retired && (modified.tv_sec > cutoff / 1000 ||
-        (modified.tv_sec == cutoff / 1000 && modified.tv_nsec >= (cutoff % 1000) * 1000000)))
-        goto done;
+        if (modified.tv_sec > *cutoff / 1000 ||
+            (modified.tv_sec == *cutoff / 1000 && modified.tv_nsec >= (*cutoff % 1000) * 1000000))
+            goto done;
+    }
 
     char tombstone[sizeof(retired_prefix) + SHA_LEN];
     if (!retired) {
         snprintf(tombstone, sizeof(tombstone), "%s%s", retired_prefix, sha);
         // Retire the directory before unlinking any children, so a crash never
         // turns a partially erased checkout into a cache hit.
-        if (sweep_checkout(repo, tombstone, device, cutoff) < 0) {
-            result = -1;
+        int prior = clean_checkout(repo, tombstone, device, cutoff);
+        if (prior < 0) {
+            result = prior;
             goto done;
         }
-        struct stat occupied;
-        if (fstatat(repo, tombstone, &occupied, AT_SYMLINK_NOFOLLOW) == 0 ||
-            errno != ENOENT || !positioned_at(repo, name, &info) ||
+        if (!absent_at(repo, tombstone) || !positioned_at(repo, name, &info) ||
             renameat(repo, name, repo, tombstone) < 0) {
-            result = -1;
+            result = CLEANUP_FAILED;
             goto done;
         }
         name = tombstone;
     }
     result = positioned_at(repo, name, &info) && empty_tree(checkout, info) == 0 &&
-             positioned_at(repo, name, &info) && unlinkat(repo, name, AT_REMOVEDIR) == 0 ? 1 : -1;
+             positioned_at(repo, name, &info) && unlinkat(repo, name, AT_REMOVEDIR) == 0
+             ? 1 : CLEANUP_FAILED;
 done:
     close(checkout);
     return result;
 }
 
-static int64_t sweep_repository(int repo, dev_t device, int64_t cutoff)
+static int64_t clean_repository(int repo, dev_t device, const int64_t *cutoff)
 {
     DIR *stream = directory_stream(repo);
     if (!stream)
-        return -1;
+        return CLEANUP_FAILED;
     int64_t removed = 0;
     bool failed = false;
+    bool busy = false;
     while (true) {
         errno = 0;
         struct dirent *entry = readdir(stream);
@@ -317,27 +343,72 @@ static int64_t sweep_repository(int repo, dev_t device, int64_t cutoff)
             failed = failed || errno != 0;
             break;
         }
-        int result = sweep_checkout(repo, entry->d_name, device, cutoff);
-        if (result < 0)
+        int result = clean_checkout(repo, entry->d_name, device, cutoff);
+        if (result == CLEANUP_BUSY)
+            busy = true;
+        else if (result < 0)
             failed = true;
         else
             removed += result;
     }
     closedir(stream);
-    return failed ? -1 : removed;
+    if (busy)
+        return CLEANUP_BUSY;
+    return failed ? CLEANUP_FAILED : removed;
+}
+
+static int lock_root(const MeshBytes *root, struct stat *info)
+{
+    int fd = open_root(root, info);
+    if (fd < 0)
+        return CLEANUP_FAILED;
+    int result = lock_exclusive(fd);
+    if (result < 0) {
+        close(fd);
+        return result;
+    }
+    return fd;
+}
+
+int64_t bind_checkout_evict(const MeshBytes *root, const MeshBytes *repository)
+{
+    char name[20];
+    if (!copy_path(repository, name, sizeof(name)) || !repo_name(name))
+        return EVICT_INVALID_ID;
+
+    struct stat root_info, repo_info;
+    int root_fd = lock_root(root, &root_info);
+    if (root_fd < 0)
+        return root_fd;
+
+    int repo = open_owned(root_fd, name, root_info.st_dev, &repo_info);
+    int64_t result = CLEANUP_FAILED;
+    if (repo >= 0) {
+        // readdir on a changing directory may skip entries. Confirm completion
+        // with a pass that made no removals, under the caller's publication fence.
+        do {
+            if (!positioned_at(root_fd, name, &repo_info)) {
+                result = CLEANUP_BUSY;
+                break;
+            }
+            result = clean_repository(repo, root_info.st_dev, NULL);
+        } while (result > 0);
+        if (result == 0 && !positioned_at(root_fd, name, &repo_info))
+            result = CLEANUP_BUSY;
+        close(repo);
+    } else if (repo == -2 && absent_at(root_fd, name)) {
+        result = 0;
+    }
+    close(root_fd);
+    return result;
 }
 
 int64_t bind_checkout_sweep(const MeshBytes *root, int64_t cutoff)
 {
     struct stat root_info;
-    int fd = open_root(root, &root_info);
+    int fd = lock_root(root, &root_info);
     if (fd < 0)
-        return -1;
-    if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
-        int result = errno == EWOULDBLOCK ? -2 : -1;
-        close(fd);
-        return result;
-    }
+        return fd;
     DIR *stream = directory_stream(fd);
     if (!stream) {
         close(fd);
@@ -363,7 +434,7 @@ int64_t bind_checkout_sweep(const MeshBytes *root, int64_t cutoff)
             failed = true;
             continue;
         }
-        int64_t result = sweep_repository(repo, root_info.st_dev, cutoff);
+        int64_t result = clean_repository(repo, root_info.st_dev, &cutoff);
         close(repo);
         if (result < 0)
             failed = true;
