@@ -1,0 +1,10 @@
+DROP FUNCTION public.notification_outbox_finish(bigint, text, uuid, text, integer);
+DROP FUNCTION public.notification_outbox_authorize(bigint, text, uuid);
+DROP FUNCTION public.notification_outbox_claim(bigint);
+DROP FUNCTION public.notification_outbox_read(bigint, text);
+DROP FUNCTION public.notification_outbox_enqueue(bigint, uuid, text, text, text, bigint, jsonb);
+DROP FUNCTION public.notification_outbox_retry_delay(integer);
+DROP FUNCTION public.notification_outbox_project_denial(bigint);
+DROP TABLE public.notification_outbox_receipts;
+DROP TABLE public.notification_outbox;
+DROP TABLE public.notification_outbox_channels;

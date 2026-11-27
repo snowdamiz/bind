@@ -1,0 +1,6 @@
+[package]
+name = "bind-notification-outbox-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-notification-outbox = { path = "../.." }
