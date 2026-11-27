@@ -8,6 +8,7 @@ import { Button } from "../ui/button.tsx";
 import { Notice } from "../ui/notice.tsx";
 import { Spinner } from "../ui/spinner.tsx";
 import { fetchDashboardAutonomy, saveDashboardAutonomy, type DashboardAutonomy, type DashboardAutonomyMode } from "./dashboard-autonomy.ts";
+import { ModelProcessingPanel } from "./model-processing-panel.tsx";
 import styles from "./project-settings-page.module.css";
 
 const MODES = {
@@ -40,6 +41,9 @@ export function ProjectSettingsPage() {
             </Loading>
           </Errored>
         )}
+      </Show>
+      <Show when={project().id} keyed>
+        {(projectId) => <ModelProcessingPanel projectId={projectId} />}
       </Show>
     </section>
   );
