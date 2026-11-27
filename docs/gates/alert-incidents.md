@@ -32,3 +32,14 @@ MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
 ```
 
 The gate passed on PostgreSQL 17.11 with Mesh pin `61f423a8a32eff8ab929df84c10411b17e5ff088`. It builds the assembled API and exercises its registered incident and window routes. It covers two tenants, concurrent grouping and replay, rule version fences, exact numeric event history, rollback, acknowledgement, flap recovery, weekly boundaries, retention, and project deletion. Active silence and maintenance cases leave incident events and produce zero fixture queue entries. [Executable gate](../../services/api/alerts/incidents/tests/verify.py) · [Worker SQL contract](../../services/worker/alerts/incidents/README.md)
+
+## Built web app
+
+Chromium and WebKit passed the create-rule, test-fire, and history flow against the native API, PostgreSQL 17.11, and ClickHouse 26.3.72.6. The browser opens the test incident, reads its timeline, filters history by state and rule, and returns to the filtered list from detail. PostgreSQL recorded two test incidents and two eligible email outbox messages across the two browser runs, with zero live incidents. Provider delivery was outside this fixture. [Browser gate](../../web/fixture/alert-test-fire.live.spec.ts)
+
+Run with the web dependencies and both Playwright browsers installed.
+
+```sh
+MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
+  PG_BINDIR=/path/to/postgresql/bin python3 -B services/api/alerts/tests/verify.py --browser
+```

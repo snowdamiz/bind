@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run T8.1 against the assembled Mesh API and isolated PostgreSQL and ClickHouse."""
 
+import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
@@ -19,7 +20,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(API / directory) for directory in ("tests", "dashboard_query/tests", "dashboard/tests")]
 from verify_saves import apply_dashboard_migrations, reader_witness
 from verify import EVENT, PLAN, PRICE, prepare_registry, seed_events
-from verify_auth import HIDDEN_ORG
+from verify_auth import HIDDEN_ORG, SESSION, digest
 from verify_logs import (
     CLIENT_HEADER, EMPTY, FOREIGN, ORIGIN, PROJECT, RESTRICTED, ROOT, TEMPLATE,
     USER_ID, VISIBLE_ORG, api_process, append_deletion, call, clickhouse, cors, database,
@@ -375,7 +376,43 @@ def interrupt_cleanup():
         signal.signal(signal.SIGTERM, previous)
 
 
+def provision_browser(sql):
+    migrations = ROOT / "db/migrations/postgres"
+    sql("-c", "CREATE ROLE bind_gateway LOGIN NOBYPASSRLS")
+    names = ("project_deletion_requests", "alert_incidents", "notification_outbox",
+             "notification_channel_authority", "alert_test_incidents")
+    for name in names:
+        migration, = migrations.glob(f"*_{name}.up.sql")
+        sql("-1", "-f", migration)
+    token = secrets.token_hex(32)
+    sql("-c", f"""
+      UPDATE memberships SET role = 'owner' WHERE (org_id, user_id) = ('{VISIBLE_ORG}', '{USER_ID}');
+      INSERT INTO sessions (token_hash, user_id, authenticated_at, created_at, last_seen_at)
+      VALUES (decode('{digest(token)}', 'hex'), '{USER_ID}', now(), now(), now());
+    """)
+    return "__Host-bind_session=" + token
+
+
+def run_browser(work, origin, port, cookie):
+    subprocess.run([
+        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1",
+        "-keyout", work / "browser.key", "-out", work / "browser.crt",
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+    web = ROOT / "web"
+    subprocess.run([
+        web / "node_modules/.bin/playwright", "test", "--config", "fixture/alert-test-fire.playwright.config.ts",
+        "--output", work / "browser-results",
+    ], cwd=web, env={
+        **os.environ, "BIND_API_PROXY": f"http://127.0.0.1:{port}", "VITE_BIND_API_ORIGIN": "",
+        "BIND_ALERT_FLOW_ORIGIN": origin, "BIND_ALERT_FLOW_COOKIE": cookie, "BIND_ALERT_FLOW_WORK": str(work),
+        "BIND_ALERT_FLOW_PATH": "/acme/rollups/alerts", "BIND_ALERT_FLOW_PROJECT": EMPTY,
+    }, check=True, timeout=120)
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser", action="store_true", help="exercise create and test fire through the built app")
+    args = parser.parse_args()
     password = secrets.token_hex(24)
     with interrupt_cleanup(), TemporaryDirectory(prefix="bind-t81-fixture-") as tmp:
         work = Path(tmp)
@@ -393,6 +430,7 @@ def main():
             rollback = migration.with_name(migration.name.replace(".up.", ".down."))
             sql("-1", "-f", migration, "-f", rollback, "-f", migration)
             assert sql("-c", "SELECT count(*) FROM alert_rules") == "0"
+            origin = f"https://127.0.0.1:{open_port()}" if args.browser else ORIGIN
             (work / "email_api_key").write_text("fixture-server-token\n")
             mail.release.set()
             env = {name: value for name, value in os.environ.items() if not name.startswith("BIND_")}
@@ -400,13 +438,26 @@ def main():
                 "CREDENTIALS_DIRECTORY": str(work), "BIND_AUTH_DATABASE_URL": url.replace("//postgres@", "//bind_api@"),
                 "BIND_AUTH_EMAIL_TEMPLATE": str(TEMPLATE), "BIND_AUTH_EMAIL_SENDER": "login@bind.example",
                 "BIND_AUTH_SUPPORT_EMAIL": "support@bind.example", "BIND_AUTH_CLIENT_IP_HEADER": CLIENT_HEADER,
-                "BIND_AUTH_POSTMARK_ENDPOINT": f"http://127.0.0.1:{mail.server_port}/email", "BIND_APP_ORIGIN": ORIGIN,
+                "BIND_AUTH_POSTMARK_ENDPOINT": f"http://127.0.0.1:{mail.server_port}/email", "BIND_APP_ORIGIN": origin,
                 "BIND_PUBLIC_DAILY_BYTE_CAP": "1048576",
             })
             samples = QuerySamples(ch)
             with reader_witness(samples) as (endpoint, observed, ready, release):
                 env["BIND_CLICKHOUSE_URL"] = endpoint
                 port = open_port()
+                if args.browser:
+                    cookie = provision_browser(sql)
+                    (work / "clickhouse_password").write_text(password + "\n")
+                    with api_process(api, env, port):
+                        status(call(port, "GET", SESSION, cookie=cookie, origin=origin), 200)
+                        run_browser(work, origin, port, cookie)
+                        assert observed and all(call[1]["SQL_bind_project"] == EMPTY for call in observed), observed
+                        assert sql("-c", f"SELECT count(*) FROM alert_test_incidents WHERE project_id = {EMPTY}") == "2"
+                        assert sql("-c", f"SELECT count(*) FROM notification_outbox WHERE project_id = {EMPTY} "
+                                         "AND kind = 'test' AND payload->'test' = 'true'::jsonb") == "2"
+                        assert sql("-c", "SELECT count(*) FROM incidents") == "0"
+                    print("PASS built app creates and test-fires real rules with isolated test outbox notices")
+                    return
                 with api_process(api, env, port):
                     cookie, csrf = login(port, mail)
                     status(call(port, "POST", path(), {"expected_version": None, "spec": THRESHOLD},

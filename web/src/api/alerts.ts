@@ -102,6 +102,7 @@ const IncidentSummary = v.object({
   id: IncidentId,
   rule_id: RuleId,
   rule_version: Version,
+  rule_name: v.optional(v.string()),
   severity: Severity,
   opened_at: Instant,
   resolved_at: NullableInstant,
@@ -262,9 +263,31 @@ export async function fireAlertTest(options: {
   });
 }
 
-export async function fetchAlertIncidents(projectId: string, before: AlertIncidentId | null) {
+const INCIDENT_FILTERS = ["rule_id", "state", "severity", "service", "from", "until"] as const;
+export type IncidentFilters = Partial<Record<(typeof INCIDENT_FILTERS)[number], string>>;
+
+export function readIncidentFilters(input: Readonly<Record<string, unknown>>): IncidentFilters {
+  const filters: IncidentFilters = {};
+  for (const key of INCIDENT_FILTERS) {
+    const value = input[key];
+    if (typeof value === "string" && value) filters[key] = value;
+  }
+  return filters;
+}
+
+export function incidentHistorySearch(filters: IncidentFilters, before: AlertIncidentId | null) {
+  const parameters = new URLSearchParams();
+  for (const key of INCIDENT_FILTERS) {
+    const value = filters[key];
+    if (value) parameters.set(key, value);
+  }
+  if (before) parameters.set("before", before);
+  return parameters.size ? `?${parameters}` : "";
+}
+
+export async function fetchAlertIncidents(projectId: string, before: AlertIncidentId | null, filters: IncidentFilters = {}) {
   const path = incidentsPath(projectId);
-  return request(before ? `${path}?before=${before}` : path,
+  return request(`${path}${incidentHistorySearch(filters, before)}`,
     v.object({ incidents: v.array(IncidentSummary), next_before: v.nullable(IncidentId) }));
 }
 

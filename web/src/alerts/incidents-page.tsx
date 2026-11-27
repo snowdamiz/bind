@@ -1,8 +1,9 @@
-import { useParams, useSearchParams } from "@solidjs/router";
-import { createMemo, For, Show, useContext } from "solid-js";
+import { useNavigate, useParams, useSearchParams } from "@solidjs/router";
+import { createMemo, For, Loading, Show, useContext } from "solid-js";
 import {
-  acknowledgeAlert, fetchAlertEvents, fetchAlertIncident, fetchAlertIncidents, fetchAlertRules, readEventCursor, readIncidentId,
-  type AlertEventSequence, type AlertIncidentDetail, type AlertIncidentEvent, type AlertIncidentId,
+  acknowledgeAlert, fetchAlertEvents, fetchAlertIncident, fetchAlertIncidents, fetchAlertRules,
+  incidentHistorySearch, readEventCursor, readIncidentFilters, readIncidentId,
+  type AlertEventSequence, type AlertIncidentDetail, type AlertIncidentEvent, type AlertIncidentId, type IncidentFilters,
 } from "../api/alerts.ts";
 import type { Project } from "../api/session.ts";
 import { useDocumentTitle } from "../lib/title.ts";
@@ -42,20 +43,29 @@ export function AlertHistoryPage() {
   const project = useContext(ProjectContext);
   const [search] = useSearchParams();
   const before = createMemo(() => readIncidentId(search.before));
+  const filters = createMemo(() => readIncidentFilters(search));
+  const query = () => incidentHistorySearch(filters(), before());
   const base = () => `${alertsPath(project())}/incidents`;
+  const rules = createMemo(async () => {
+    const stored = await fetchAlertRules(project().id).catch(() => null);
+    return stored?.rules.map(({ spec }) => spec.summary) ?? [];
+  });
   useDocumentTitle(() => `Incident history · ${project().name}`);
 
   return (
     <section class={styles.page} aria-label="Incident history">
       <AlertsNav project={project()} active="history" />
       <div class={styles.sectionHead}><h2>Incident history</h2><p class={styles.muted}>Newest first</p></div>
+      <Show when={incidentHistorySearch(filters(), null) || "all"} keyed>
+        {(_key) => <HistoryFilters path={base()} filters={filters()} rules={rules} />}
+      </Show>
       <Show when={search.before === undefined || before() !== null} fallback={
         <Notice tone="info" title="Invalid history link"><a href={base()}>Open latest incidents</a></Notice>
       }>
-        <Show when={`${project().id}:${before() ?? ""}`} keyed>
+        <Show when={`${project().id}:${query()}`} keyed>
           {(_key) => (
             <AlertLoad label="Loading incident history" notFound="Incident history page not found">
-              {() => <History project={project()} before={before()} />}
+              {() => <History project={project()} before={before()} filters={filters()} rules={rules} />}
             </AlertLoad>
           )}
         </Show>
@@ -64,18 +74,74 @@ export function AlertHistoryPage() {
   );
 }
 
-function History(props: { project: Project; before: AlertIncidentId | null }) {
-  const page = createMemo(() => fetchAlertIncidents(props.project.id, props.before));
-  const names = createMemo(async () => {
-    const rules = await fetchAlertRules(props.project.id).catch(() => null);
-    return new Map(rules?.rules.map(({ spec }) => [spec.summary.id, spec.summary.name]));
-  });
+type RuleOptions = () => readonly { id: string; name: string }[];
+
+function HistoryFilters(props: { path: string; filters: IncidentFilters; rules: RuleOptions }) {
+  const navigate = useNavigate();
+  return (
+    <form class={styles.editor} role="search" aria-label="Filter incidents" onSubmit={(event) => {
+      event.preventDefault();
+      const filters = readIncidentFilters(Object.fromEntries(new FormData(event.currentTarget)));
+      navigate(props.path + incidentHistorySearch(filters, null));
+    }}>
+      <fieldset>
+        <legend>Filters</legend>
+        <div class={styles.formGrid}>
+          <Loading fallback={<span>Loading rules…</span>}>
+            <label>Rule
+              <select name="rule_id" value={props.filters.rule_id ?? ""}>
+                <option value="">All rules</option>
+                <Show when={props.filters.rule_id && !props.rules().some(({ id }) => id === props.filters.rule_id)}>
+                  <option value={props.filters.rule_id}>{props.filters.rule_id}</option>
+                </Show>
+                <For each={props.rules()}>{(rule) => <option value={rule.id}>{rule.name}</option>}</For>
+              </select>
+            </label>
+          </Loading>
+          <label>State
+            <select name="state" value={props.filters.state ?? ""}>
+              <option value="">Any state</option>
+              <option value="open">Open</option>
+              <option value="resolved">Resolved</option>
+            </select>
+          </label>
+          <label>Severity
+            <select name="severity" value={props.filters.severity ?? ""}>
+              <option value="">Any severity</option>
+              <option value="info">Info</option>
+              <option value="warning">Warning</option>
+              <option value="critical">Critical</option>
+            </select>
+          </label>
+          <label>Service <input name="service" value={props.filters.service ?? ""} maxlength={512} /></label>
+          <label>Opened from
+            <input name="from" value={props.filters.from ?? ""} placeholder="2026-11-26T12:00:00Z" />
+          </label>
+          <label>Opened before
+            <input name="until" value={props.filters.until ?? ""} placeholder="2026-11-27T12:00:00Z" />
+          </label>
+        </div>
+      </fieldset>
+      <div class={styles.actions}>
+        <Button type="submit">Apply filters</Button>
+        <Show when={incidentHistorySearch(props.filters, null)}>
+          <a class={buttonClass({ variant: "ghost" })} href={props.path}>Clear filters</a>
+        </Show>
+      </div>
+    </form>
+  );
+}
+
+function History(props: { project: Project; before: AlertIncidentId | null; filters: IncidentFilters; rules: RuleOptions }) {
+  const page = createMemo(() => fetchAlertIncidents(props.project.id, props.before, props.filters));
+  const names = createMemo(() => new Map(props.rules().map(({ id, name }) => [id, name])));
   const base = () => `${alertsPath(props.project)}/incidents`;
+  const filtered = () => incidentHistorySearch(props.filters, null);
   return (
     <>
       <Show when={page().incidents.length > 0} fallback={
-        <EmptyState title={props.before ? "No older incidents" : "No incidents yet"}>
-          {props.before ? undefined : "Alert firings and test incidents appear here."}
+        <EmptyState title={props.before ? "No older incidents" : filtered() ? "No incidents match" : "No incidents yet"}>
+          {props.before || filtered() ? undefined : "Alert firings and test incidents appear here."}
         </EmptyState>
       }>
         <ol class={styles.list} aria-label="Incidents, newest first">
@@ -83,8 +149,8 @@ function History(props: { project: Project; before: AlertIncidentId | null }) {
             {(incident) => (
               <li class={styles.row}>
                 <div class={styles.identity}>
-                  <h3><a href={withCursor(`${base()}/${incident.id}`, "before", props.before)}>
-                    {names().get(incident.rule_id) ?? incident.rule_id}
+                  <h3><a href={`${base()}/${incident.id}${incidentHistorySearch(props.filters, props.before)}`}>
+                    {incident.rule_name ?? names().get(incident.rule_id) ?? incident.rule_id}
                   </a></h3>
                   <div class={styles.meta}><Timestamp at={incident.opened_at} /><span>Version {incident.rule_version}</span></div>
                 </div>
@@ -96,9 +162,9 @@ function History(props: { project: Project; before: AlertIncidentId | null }) {
       </Show>
       <Show when={props.before || page().next_before}>
         <nav class={styles.actions} aria-label="Incident history pages">
-          <Show when={props.before}><a class={buttonClass({ size: "sm" })} href={base()}>Latest incidents</a></Show>
+          <Show when={props.before}><a class={buttonClass({ size: "sm" })} href={base() + filtered()}>Latest incidents</a></Show>
           <Show when={page().next_before}>
-            {(cursor) => <a class={buttonClass({ size: "sm" })} href={withCursor(base(), "before", cursor())}>Older incidents</a>}
+            {(cursor) => <a class={buttonClass({ size: "sm" })} href={base() + incidentHistorySearch(props.filters, cursor())}>Older incidents</a>}
           </Show>
         </nav>
       </Show>
@@ -111,7 +177,8 @@ export function AlertIncidentPage() {
   const params = useParams();
   const [search] = useSearchParams();
   const id = createMemo(() => readIncidentId(params.incident));
-  const historyPath = () => withCursor(`${alertsPath(project())}/incidents`, "before", readIncidentId(search.before));
+  const historyPath = () => alertsPath(project()) + "/incidents"
+    + incidentHistorySearch(readIncidentFilters(search), readIncidentId(search.before));
   useDocumentTitle(() => `Alert incident · ${project().name}`);
 
   return (
@@ -139,7 +206,8 @@ function Incident(props: { project: Project; id: AlertIncidentId; reload: () => 
   const incident = createMemo(() => fetchAlertIncident(props.project.id, props.id));
   const after = createMemo(() => readEventCursor(search.after));
   const base = () => alertsPath(props.project);
-  const self = () => withCursor(`${base()}/incidents/${props.id}`, "before", readIncidentId(search.before));
+  const self = () => `${base()}/incidents/${props.id}`
+    + incidentHistorySearch(readIncidentFilters(search), readIncidentId(search.before));
   const { state } = useContext(SessionContext);
   const viewer = () => signedIn(state())?.user.id;
 
