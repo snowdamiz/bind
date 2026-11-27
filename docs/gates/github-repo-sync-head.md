@@ -59,7 +59,13 @@ a null-pointer panic after the two sync reads, before the drift request. Qualify
 the final executable's governor calls together before enabling the handlers.
 [DriftGithub gate](drift-github-read.md)
 
-SQL target selection, protected Secret HTTP, live worker registration, and
-publication fencing are separate work. The numeric REST route pair was tested
-against loopback. Its live GitHub behavior with a repository-scoped installation
-token remains to be verified with the protected transport.
+On November 27, 2026, three unauthenticated requests to GitHub with API
+version `2026-03-10` returned 200 without following redirects. The numeric
+metadata endpoint `/repositories/1296269` returned `octocat/Hello-World`.
+The numeric and documented owner/name ref paths both returned the same
+`refs/heads/master` and commit SHA. This checks the public route aliases.
+[Documented ref endpoint](https://docs.github.com/en/rest/git/refs?apiVersion=2026-03-10#get-a-reference)
+
+The worker still needs to wire target selection, protected Secret HTTP, and
+publication fencing. Private-repository access with a scoped installation
+token requires a live gate.
