@@ -1,0 +1,2 @@
+.stories { max-width: 740px; margin: auto; padding: var(--space-6); display: grid; gap: var(--space-6); }
+.story-label { color: var(--color-text-muted); font-size: var(--text-sm); margin-bottom: var(--space-2); text-transform: capitalize; }
