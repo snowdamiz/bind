@@ -39,7 +39,7 @@ function fixturePages(): string[] {
     .map((entry) => `${root}/${entry.name}/index.html`)
     .filter((path) => existsSync(path))
     .sort();
-  return ["index.html", "fixture/charts.html", ...stories];
+  return ["index.html", "fixture/charts.html", "fixture/chat/index.html", ...stories];
 }
 
 export default defineConfig(({ mode }) => {

@@ -1,0 +1,151 @@
+.panel {
+  display: grid;
+  gap: var(--space-6);
+  max-width: 54rem;
+  min-width: 0;
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: var(--space-3);
+}
+
+.header h1 {
+  font-size: var(--text-2xl);
+}
+
+.project,
+.status,
+.resultStatus {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.composer,
+.turn {
+  min-width: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.composer {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.composer label {
+  font-weight: var(--weight-semibold);
+}
+
+.composer textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  background: var(--color-bg);
+  color: inherit;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  font: inherit;
+}
+
+.composerFooter,
+.confirmActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.composerFooter .status {
+  flex: 1;
+}
+
+.error {
+  color: var(--color-danger);
+  font-size: var(--text-sm);
+}
+
+.transcript {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.question,
+.answer {
+  padding: var(--space-4);
+}
+
+.question h2,
+.answer h3 {
+  margin-bottom: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.question p,
+.sentences {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.answer {
+  border-top: 1px solid var(--color-border);
+}
+
+.card {
+  margin-top: var(--space-4);
+  min-width: 0;
+}
+
+.resultStatus {
+  padding: var(--space-3);
+}
+
+.save {
+  margin-top: var(--space-3);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.save button[aria-disabled="true"] {
+  cursor: default;
+  color: var(--color-text-muted);
+}
+
+.confirm {
+  max-width: min(24rem, calc(100% - 2rem));
+  padding: var(--space-5);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover);
+}
+
+.confirm::backdrop {
+  background: var(--color-backdrop);
+}
+
+.confirm h4 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.confirm p {
+  margin-block: var(--space-2) var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.confirmActions {
+  justify-content: flex-end;
+}
