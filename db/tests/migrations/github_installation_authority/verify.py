@@ -207,7 +207,7 @@ def schema(db):
     return [line for line in dump.splitlines() if not line.startswith(("\\restrict ", "\\unrestrict "))]
 
 
-def verify(db):
+def bootstrap(db):
     for role in ("bind_migrator", "bind_api", "bind_gateway", "bind_loader", "bind_load_dispatcher",
                  "bind_worker", "bind_worker_sandbox", "ops_agent"):
         db.query(f"CREATE ROLE {role} LOGIN NOBYPASSRLS", database="postgres")
@@ -220,10 +220,16 @@ def verify(db):
     url = db.url("bind_migrator", "bind_test")
     runner["migrate_postgres"](url, prior)
     db.query((HERE / "seed.sql").read_text())
+    return runner, prior + current
+
+
+def verify(db):
+    runner, migrations = bootstrap(db)
+    url = db.url("bind_migrator", "bind_test")
     baseline = schema(db)
-    runner["migrate_postgres"](url, prior + current)
+    runner["migrate_postgres"](url, migrations)
     before = db.query(f"SELECT applied_at FROM bind_schema_migrations WHERE filename = '{MIGRATION}.up.sql'")
-    runner["migrate_postgres"](url, prior + current)
+    runner["migrate_postgres"](url, migrations)
     assert db.query(f"SELECT applied_at FROM bind_schema_migrations WHERE filename = '{MIGRATION}.up.sql'") == before
     exercise(db)
 
@@ -233,7 +239,7 @@ def verify(db):
                    check=True, timeout=20)
     assert schema(db) == baseline
     assert db.query(f"SELECT count(*) FROM project_repositories WHERE (project_id, repo_id) = (1, {LEGACY})") == "1"
-    runner["migrate_postgres"](url, prior + current)
+    runner["migrate_postgres"](url, migrations)
     assert db.query(f"SELECT public.github_webhook_tracks_branch({INSTALL_A}, {OVERLAP}, 'refs/heads/main')", "bind_api") == "f"
     print("PASS checksum replay, down schema equivalence, legacy anchor preservation and reapply", flush=True)
 

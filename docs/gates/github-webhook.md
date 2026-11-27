@@ -20,9 +20,9 @@ Eight concurrent requests with the same delivery ID created one job. A replay af
 
 ## Deployment dependencies
 
-The normal API mounts `POST /v1/webhooks/github` with `BIND_GITHUB_WEBHOOK=1`. Deliver the exact HMAC key bytes in `$CREDENTIALS_DIRECTORY/github_webhook_secret` through systemd. Each handler adopts the key in its request actor and emits a fixed log event for each rejected signature. Startup requires the delivery schema and the Mesh Jobs producer grants on the API database, plus execution access to `public.github_webhook_tracks_branch(bigint,bigint,text)`. Activation also requires an ingress deadline and job consumers that reauthorize current repository grants.
+The normal API mounts `POST /v1/webhooks/github` with `BIND_GITHUB_WEBHOOK=1`. Deliver the exact HMAC key bytes in `$CREDENTIALS_DIRECTORY/github_webhook_secret` through systemd. Each handler adopts the key in its request actor and emits a fixed log event for each rejected signature. Startup requires the delivery schema and the Mesh Jobs producer grants on the API database, plus execution access to `public.github_webhook_tracks_branch(bigint,bigint,text)`. Envoy sets an eight-second deadline. Activation still requires job consumers that reauthorize current repository grants. [Installation authority](github-installation-authority.md) · [Ingress gate](github-webhook-ingress.md)
 
-The assembled listener gate ran 47 requests on pinned Mesh and PostgreSQL 17.11. It used the real delivery and Jobs tables with a fixture branch lookup. The gate covered the disabled endpoint, startup refusal, exact credential bytes, HMAC before scope lookup, retry on a lookup failure, and atomic rollback and deduplication. [Assembled listener fixture](../../services/api/tests/verify_github_webhook.py)
+The assembled listener gate ran 48 requests on pinned Mesh and PostgreSQL 17.11. It used the real delivery, Jobs and installation authority migrations. The fixture populated the repository link at the verified callback boundary. The gate covered the disabled endpoint, startup refusal, exact credential bytes, HMAC before scope lookup, retry on a lookup failure, prevention of new work after repository revocation, and atomic rollback and deduplication. [Assembled listener fixture](../../services/api/tests/verify_github_webhook.py)
 
 ```sh
 python3 -B services/api/tests/verify_github_webhook.py

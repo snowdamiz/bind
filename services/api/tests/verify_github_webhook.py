@@ -12,6 +12,7 @@ from verify_auth import ORIGIN, TEMPLATE, open_port, wait_for_fixture
 
 ROOT = Path(__file__).resolve().parents[3]
 WEBHOOK = runpy.run_path(str(ROOT / "lib/github_app/webhook/tests/verify.py"))
+AUTHORITY = runpy.run_path(str(ROOT / "db/tests/migrations/github_installation_authority/verify.py"))
 
 
 def build(work):
@@ -22,15 +23,11 @@ def build(work):
     return api, jobs_driver
 
 
-def provision_tracking_fixture(db):
-    db.query("""
-        CREATE FUNCTION public.github_webhook_tracks_branch(bigint, bigint, text)
-        RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
-            SELECT coalesce($1 = 71 AND $2 = 901 AND $3 IN ('refs/heads/main', 'refs/heads/release/1'), false)
-        $$;
-        REVOKE ALL ON FUNCTION public.github_webhook_tracks_branch(bigint,bigint,text) FROM PUBLIC;
-        GRANT EXECUTE ON FUNCTION public.github_webhook_tracks_branch(bigint,bigint,text) TO bind_api;
-    """, "bind_migrator")
+def record_link(db):
+    record = AUTHORITY["record"](1, 71, (901, "refs/heads/main"))
+    link = AUTHORITY["link"](1, 71, 901, "ARRAY['refs/heads/release/1']")
+    assert db.query(AUTHORITY["scope"](record), "bind_api") == "t"
+    assert db.query(AUTHORITY["scope"](link), "bind_api") == "t"
 
 
 def environment(db, credentials):
@@ -73,7 +70,7 @@ def rejects_startup(api, env, expected):
     assert result.returncode == 1 and expected in result.stderr, result
 
 
-def verify(api, db, work):
+def verify(api, db, work, runner, migrations):
     credentials = work / "credentials"
     credentials.mkdir(mode=0o700)
     (credentials / "email_api_key").write_text("disposable-postmark-key")
@@ -87,7 +84,8 @@ def verify(api, db, work):
     rejects_startup(api, env, "GitHub webhook credential unavailable")
     key_file.write_bytes(WEBHOOK["SECRET"])
     rejects_startup(api, env, "GitHub webhook database setup is unavailable")
-    provision_tracking_fixture(db)
+    runner["migrate_postgres"](db.url("bind_migrator", "bind_test"), migrations)
+    record_link(db)
 
     with listener(api, env, work / "webhook.log", timings) as github:
         WEBHOOK["verify_signature_and_duplicates"](db, github)
@@ -118,7 +116,12 @@ def verify(api, db, work):
     with listener(api, env, work / "restarted.log", timings) as github:
         github.deliver("first-push", "push", body, key=WEBHOOK["SECRET"] + b"\n")
         assert WEBHOOK["counts"](db) == current
+        assert db.query("SELECT public.github_observe_repository(71, 901, false)", "bind_worker") == "t"
+        github.deliver("revoked-repo", "push", body, key=WEBHOOK["SECRET"] + b"\n")
+        deliveries, jobs, receipts = map(int, current.split("|"))
+        assert WEBHOOK["counts"](db) == f"{deliveries + 1}|{jobs}|{receipts}"
     print("PASS assembled webhook startup, exact key bytes and verifier order, scope failure, jobs and replay")
+    print("PASS the installed branch authority queues only eligible pushes and refuses new work after revocation")
     print(f"PASS {len(timings)} HTTP calls below {WEBHOOK['DEADLINE']} seconds with no external provider")
 
 
@@ -127,9 +130,10 @@ def main():
         work = Path(scratch)
         api, jobs_driver = build(work)
         with WEBHOOK["POSTGRES"](work) as db:
-            WEBHOOK["setup"](db, jobs_driver)
+            runner, migrations = AUTHORITY["bootstrap"](db)
+            WEBHOOK["setup_jobs"](db, jobs_driver)
             print(db.run("postgres", "--version").strip(), flush=True)
-            verify(api, db, work)
+            verify(api, db, work, runner, migrations)
 
 
 if __name__ == "__main__":

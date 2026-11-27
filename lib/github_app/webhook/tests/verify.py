@@ -124,11 +124,7 @@ def migration(db, direction):
                     MIGRATIONS / f"{MIGRATION}.{direction}.sql"], check=True, timeout=20)
 
 
-def setup(db, binary):
-    for role in ("bind_migrator", "bind_api", "bind_worker"):
-        db.query(f"CREATE ROLE {role} LOGIN NOBYPASSRLS", database="postgres")
-    db.query("CREATE DATABASE bind_test OWNER bind_migrator", database="postgres")
-    migration(db, "up")
+def setup_jobs(db, binary):
     subprocess.run([binary], env=driver_env(db, "bind_migrator", ACTION="migrate-jobs"),
                    check=True, timeout=20)
     subprocess.run([
@@ -137,6 +133,14 @@ def setup(db, binary):
         "-v", "operator=bind_migrator", "-v", "inspector=bind_migrator",
         "-f", MESH_SOURCE / "scripts/fixtures/jobs-role-grants.sql",
     ], check=True, timeout=20)
+
+
+def setup(db, binary):
+    for role in ("bind_migrator", "bind_api", "bind_worker"):
+        db.query(f"CREATE ROLE {role} LOGIN NOBYPASSRLS", database="postgres")
+    db.query("CREATE DATABASE bind_test OWNER bind_migrator", database="postgres")
+    migration(db, "up")
+    setup_jobs(db, binary)
 
 
 def counts(db):
