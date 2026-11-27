@@ -4,6 +4,7 @@ from AuthEmail import register_email_auth
 from AuthGithub import register_github_auth
 from AuthSession import register_session_auth
 from BrowserHttp import browser_response, browser_error
+from Chat.ResultRoute import register_chat_result_route
 from Chat.Route import start_chat_live
 from Dashboard.ReadRoute import register_dashboard_read_routes
 from Dashboard.SaveRoute import register_dashboard_write_routes
@@ -233,6 +234,7 @@ fn serve_api(config :: MagicLinkConfig,
   let router = HTTP.router()
     |> HTTP.on_get("/healthz", health)
     |> register_browser_auth(config, github, public_daily_byte_cap)
+    |> register_chat_result_route(config.pool, config.app_origin)
     |> register_logs_route(config.pool, config.app_origin, logs)
     |> register_dashboard_read_routes(config.pool, config.app_origin)
     |> register_dashboard_write_routes(config.pool, config.app_origin, dashboard_query)

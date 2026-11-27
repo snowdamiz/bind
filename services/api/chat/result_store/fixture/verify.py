@@ -342,19 +342,24 @@ def verify(binary, url, sql):
     print("PASS migration down/up preserves stored asks", flush=True)
 
 
+def build_fixture(directory):
+    fixture = directory / "fixture"
+    fixture.mkdir()
+    (fixture / "main.mpl").write_bytes((HERE / "main.mpl.in").read_bytes())
+    manifest = (HERE / "mesh.toml").read_text()
+    for relative in ("..", "../../tools", "../../grounding", "../../../../../lib/record"):
+        manifest = manifest.replace(compact(relative), compact(str((HERE / relative).resolve())))
+    (fixture / "mesh.toml").write_text(manifest)
+    binary = directory / "chat-result-store"
+    subprocess.run([os.environ.get("MESHC", "meshc"), "build", fixture, "-o", binary],
+                   check=True, timeout=120)
+    return binary
+
+
 def main():
     with TemporaryDirectory(prefix="bind-chat-result-store-") as scratch:
         directory = Path(scratch)
-        fixture = directory / "fixture"
-        fixture.mkdir()
-        (fixture / "main.mpl").write_bytes((HERE / "main.mpl.in").read_bytes())
-        manifest = (HERE / "mesh.toml").read_text()
-        for relative in ("..", "../../tools", "../../grounding", "../../../../../lib/record"):
-            manifest = manifest.replace(compact(relative), compact(str((HERE / relative).resolve())))
-        (fixture / "mesh.toml").write_text(manifest)
-        binary = directory / "chat-result-store"
-        subprocess.run([os.environ.get("MESHC", "meshc"), "build", fixture, "-o", binary],
-                       check=True, timeout=120)
+        binary = build_fixture(directory)
         with database(directory) as (url, sql):
             try:
                 verify(binary, url, sql)
