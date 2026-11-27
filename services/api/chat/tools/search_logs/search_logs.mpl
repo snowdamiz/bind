@@ -3,18 +3,24 @@ from ChatToolContract import ChatToolCall, ChatToolKind, chat_argument_json
 from ChatToolScope import ChatToolScope, authorize_chat_tool_read
 from DeletionJournal import DeletionDecision, decode_deletion_snapshot
 from EventVisibility import EventDeletionJournal
-from Kinds.Logs.ScopedLogs import ScopedLogOrder, compile_logs, decode_scoped_logs_page
+from Kinds.Logs.ScopedLogs import compile_chat_logs, decode_chat_log_expiry, decode_chat_logs_page
 from Kinds.Logs.Wire import log_row_json
 from Logs import ClickHouseLogReader, LogRow, LogsPage, LogsQuery, scoped_log_request
 from LogsInput import decode_logs_subscription
 from QueryExecution import chat_query_rows_per_read
-from QueryRelation import QueryParameter, QueryWindow, RelationSource, compile_relation
+from QueryRelation import QueryParameter, QueryWindow, compile_chat_log_relation
 from QueryTime import decode_query_time
 from RecordJson import JsonValue
+
+pub type SearchLogsLease do
+  NoLogContributions
+  LogSourceExpiry(Int)
+end
 
 pub struct SearchLogsResult do
   model_json :: String
   web_json :: String
+  lease :: SearchLogsLease
 end
 
 pub struct SearchLogsConfig do
@@ -148,10 +154,17 @@ fn read_candidate_count(reader :: ClickHouseLogReader,
   project :: Int,
   journal :: EventDeletionJournal,
   query :: LogsQuery,
-  deadline_ns :: Int) -> (Int, Int)!String do
+  retention_days :: Int,
+  deadline_ns :: Int) -> (Int, Option<Int>, Int)!String do
   let window = QueryWindow { from_ns: query.from_ns, until_ns: query.until_ns }
-  let relation = compile_relation(project, window, RelationSource.LogRows, journal, [])?
-  let sql = "SELECT toString(count()) AS visible_count FROM (\n#{relation.sql}\n) FORMAT JSON"
+  let relation = compile_chat_log_relation(project, window, journal, retention_days)?
+  let sql = """
+SELECT toString(count()) AS visible_count, toString(minOrNull(source_expires_s)) AS expires_s
+FROM (
+#{relation.sql}
+)
+FORMAT JSON
+"""
   let (body, scanned) = read_log_statement(reader,
     project,
     sql,
@@ -162,13 +175,19 @@ fn read_candidate_count(reader :: ClickHouseLogReader,
   if Json.array_length(data)? != 1 do
     return Err("search_logs_unavailable")
   end
-  let count = Json.object_get(Json.array_get(data, 0)?, "visible_count")?
+  let row = Json.array_get(data, 0)?
+  let count = Json.object_get(row, "visible_count")?
   let text = Json.as_string(count)?
   let visible = Option.ok_or(String.to_int(text), "search_logs_unavailable")?
   if visible < 0 do
     return Err("search_logs_unavailable")
   end
-  Ok((visible, scanned))
+  let expiry = Json.object_get(row, "expires_s")?
+  if visible == 0 && Json.is_null(expiry) do
+    return Ok((0, None, scanned))
+  end
+  if visible == 0 do return Err("search_logs_unavailable") end
+  Ok((visible, Some(decode_chat_log_expiry(expiry)?), scanned))
 end
 
 fn clean_text(text :: String) -> String do
@@ -213,7 +232,7 @@ fn result_json(rows :: List<String>, truncated :: Bool, count :: Option<Int>) ->
     ",")}],\"row_count\":#{total},\"truncated\":#{Json.encode_bool(truncated)}#{scanned}}"
 end
 
-fn format_result(page :: LogsPage, count :: Option<Int>) -> SearchLogsResult do
+fn format_result(page :: LogsPage, count :: Option<Int>, lease :: SearchLogsLease) -> SearchLogsResult do
   let rows = for row in page.rows do
     %{row |
       env: clean_text(row.env),
@@ -226,7 +245,8 @@ fn format_result(page :: LogsPage, count :: Option<Int>) -> SearchLogsResult do
     model_json: result_json(List.map(List.take(rows, 20), model_row),
       more || List.length(rows) > 20,
       count),
-    web_json: result_json(List.map(rows, log_row_json), more, count)
+    web_json: result_json(List.map(rows, log_row_json), more, count),
+    lease: lease
   }
 end
 
@@ -276,7 +296,7 @@ pub fn search_logs_before(pool :: PoolHandle,
     Err(code) -> return rejected(budget, code)
   end
   let journal = basis.deletion.journal
-  let compiled = case compile_logs(scope.project_id, journal, query, ScopedLogOrder.History) do
+  let compiled = case compile_chat_logs(scope.project_id, journal, query, basis.retention_days) do
     Ok(compiled) -> compiled
     Err(_) -> return rejected(budget, "invalid_search_logs")
   end
@@ -290,22 +310,22 @@ pub fn search_logs_before(pool :: PoolHandle,
     Err(_) -> return rejected(charged, "search_logs_unavailable")
   end
   let remaining = %{charged | rows_left: charged.rows_left + max_rows - scanned}
-  let page = case decode_scoped_logs_page(body, query.limit) do
-    Ok(page) -> page
+  let (page, page_expiry) = case decode_chat_logs_page(body, query.limit) do
+    Ok(decoded) -> decoded
     Err(_) -> return rejected(remaining, "search_logs_unavailable")
   end
-  let (count, available) = if List.length(page.rows) == 0 do
+  let (count, expiry, available) = if List.length(page.rows) == 0 do
     let counted = case charge_chat_reads(remaining, 1, max_rows) do
       Ok(counted) -> counted
       Err(code) -> return rejected(remaining, code)
     end
-    case read_candidate_count(config.reader, scope.project_id, journal, query, deadline) do
-      Ok((visible, scanned)) -> (Some(visible),
+    case read_candidate_count(config.reader, scope.project_id, journal, query, basis.retention_days, deadline) do
+      Ok((visible, earliest, scanned)) -> (Some(visible), earliest,
         %{counted | rows_left: counted.rows_left + max_rows - scanned})
       Err(_) -> return rejected(counted, "search_logs_unavailable")
     end
   else
-    (None, remaining)
+    (None, page_expiry, remaining)
   end
   let current = case read_basis(pool, scope, config.retention_sql) do
     Ok(current) -> current
@@ -318,7 +338,13 @@ pub fn search_logs_before(pool :: PoolHandle,
   if Monotonic.now_nanos() >= deadline do
     return rejected(available, "chat_turn_deadline")
   end
-  SearchLogsAttempt { outcome: Ok(format_result(page, count)), budget: available }
+  let now_ns = DateTime.to_unix_secs(DateTime.utc_now()) * 1_000_000_000
+  let lease = case expiry do
+    None -> SearchLogsLease.NoLogContributions
+    Some(ns) when ns > now_ns -> SearchLogsLease.LogSourceExpiry(ns)
+    Some(_) -> return rejected(available, "search_logs_unavailable")
+  end
+  SearchLogsAttempt { outcome: Ok(format_result(page, count, lease)), budget: available }
 end
 
 ## Server configuration supplies the bind_chat reader and fixed retention SQL.

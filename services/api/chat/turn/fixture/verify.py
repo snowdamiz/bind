@@ -143,7 +143,7 @@ def add_ask(sql, question, upgraded=False):
 
 def prepare(sql, ch):
     DISPATCH["prepare"](sql, ch)
-    for name in ("llm_metering", "chat_pending_actions"):
+    for name in ("llm_metering", "chat_pending_actions", "chat_log_retention"):
         migration, = (ROOT / "db/migrations/postgres").glob(f"*_{name}.up.sql")
         sql("-1", "-f", migration)
     token_hash = sha256(bytes.fromhex(SESSION_TOKEN)).hexdigest()
@@ -152,6 +152,8 @@ def prepare(sql, ch):
       UPDATE llm_controls SET daily_limit_nusd = 100000, default_project_daily_nusd = 10000;
       INSERT INTO llm_purpose_limits VALUES ('chat.answer', 10000);
     """)
+    policy = {PROJECT: {"registry_empty": False, "logs_retention_days": 30}}
+    sql("-c", f"INSERT INTO loader_raw_snapshots(version, projects) VALUES (1, '{json.dumps(policy)}')")
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     row = dict(project_id=int(PROJECT), rec_seq=99000, retention_days=30, service="turn_canary", body=CANARY, ts=ts)
     ch.execute("INSERT INTO bind.logs FORMAT JSONEachRow\n" + json.dumps(row), user="logs_seed")
@@ -334,10 +336,56 @@ def verify(work, executable, server, sql, url, ch, cutoff):
         assert metered["status"]["outcome"] == "chat_metering_denied", metered
         print("PASS live provider deadline and zero provider calls on scope, consent and metering denials", flush=True)
 
-        verify_projection(run, sql, query, ir, cutoff)
+        verify_projection(run, sql, ch, query, ir, cutoff)
 
 
-def verify_projection(run, sql, query, ir, cutoff):
+def verify_log_projection(project, run, sql, ch):
+    expiry_s = int(ch.execute("SELECT toUnixTimestamp(now('UTC')) + 8"))
+    second = datetime.fromtimestamp(expiry_s - 86_400, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    row_ns = (expiry_s - 86_400) * 10**9 + 987_654_321
+    row = dict(project_id=int(PROJECT), rec_seq=99001, retention_days=1, service="lease_fixture",
+               body="Lease witness", ts=second + ".987654321")
+    ch.execute("INSERT INTO bind.logs FORMAT JSONEachRow\n" + json.dumps(row), user="logs_seed")
+
+    def search(start, until, text):
+        return tool("search_logs", {"time": {"from_ns": str(start), "until_ns": str(until)}, "text": text})
+
+    def explain(expected_rows, expected_count=None):
+        def answer(request):
+            exchange, = messages(request, "tool")
+            data = json.loads(exchange["content"])["data"]
+            assert data["rows"] == expected_rows, data
+            assert set(data) == {"rows", "row_count", "truncated"} | (
+                {"count_scanned"} if expected_count is not None else set()), data
+            assert data.get("count_scanned") == expected_count, data
+            return "The log search is complete."
+        return answer
+
+    hit = search(row_ns, row_ns + 1, "lease witness")
+    expected_row = dict(ts_ns="<long_digits>", severity=0, service="lease_fixture",
+                        template_id="0", event_id="0", body="Lease witness")
+    answer, ask = project([[hit], explain([expected_row])], selects=1)
+    expiry = str(expiry_s * 10**9)
+    receipt = answer["receipt"]
+    assert receipt["expires_ns"] == expiry, answer
+    assert [frame["kind"] for frame in answer["frames"]] == ["text", "done"], answer
+    assert answer["frames"][-1]["outcome"] == "complete", answer
+    assert sql("-c", f"SELECT expires_ns FROM chat_frame_turns WHERE request_id='{ask}'") == expiry
+
+    miss = search(row_ns, row_ns + 1, "unmatched")
+    counted, _ = project([[miss], explain([], 1)], selects=2)
+    assert counted["receipt"]["expires_ns"] == expiry and counted["frames"][-1]["outcome"] == "complete", counted
+
+    time.sleep(max(0, expiry_s - time.time()) + 0.05)
+    replayed, _ = run([], ask=ask, FIXTURE_REPLAY_AFTER=str(receipt["first"] - 1))
+    assert replayed[0]["kind"] == "status" and replayed[0]["status"] == "expired", replayed
+    assert replayed[0]["seq"] == receipt["first"] and replayed[1] == answer["frames"][-1], replayed
+    empty, _ = project([[hit], explain([], 0)], selects=2)
+    assert empty["receipt"]["expires_ns"] == "0" and empty["frames"][-1]["outcome"] == "complete", empty
+    print("PASS log prose and nonzero count inherit the stored UTC TTL, replay expires, and empty evidence completes", flush=True)
+
+
+def verify_projection(run, sql, ch, query, ir, cutoff):
     for name in ("field_stats", "chat_schema_stats", "chat_frames"):
         migration, = (ROOT / "db/migrations/postgres").glob(f"*_{name}.up.sql")
         sql("-1", "-f", migration)
@@ -463,6 +511,8 @@ def verify_projection(run, sql, query, ir, cutoff):
                            FIXTURE_PRELOAD_QUERY=raw, FIXTURE_PRELOAD_EXPIRY_NS=earlier)
     assert retained["receipt"]["expires_ns"] == earlier and retained["frames"][0]["kind"] == "result", retained
     print("PASS unknown and expired source facts remain distinct from live payload TTL; replay respects checked coverage", flush=True)
+
+    verify_log_projection(project, run, sql, ch)
 
     stable, _ = project(["I can check that."])
     assert [f["kind"] for f in stable["frames"]] == ["text", "done"] and stable["receipt"]["expires_ns"] == "0", stable

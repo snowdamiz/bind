@@ -38,7 +38,7 @@ from RecordJson import JsonValue, encode_json_value
 from ResultAuthority import ResultTurn, lock_turn, result_error
 from RunQuery import run_query
 from SaveItem import SaveItemDependencies, SaveItemDraft, SaveItemPreview, prepare_save_item
-from SearchLogs import SearchLogsConfig, search_logs_before
+from SearchLogs import SearchLogsConfig, SearchLogsLease, search_logs_before
 
 pub struct ChatTurnBudget do
   reads :: ChatReadBudget
@@ -532,7 +532,11 @@ fn route_tool(config :: ChatDispatchConfig,
           let remaining = %{budget | reads: attempt.budget}
           case attempt.outcome do
             Ok(result) ->
-              with_source(reply(remaining, result.model_json, DispatchedLogs(result.web_json)), UnknownSourceExpiry)
+              let lifetime = case result.lease do
+                SearchLogsLease.NoLogContributions -> NoTransientSource
+                SearchLogsLease.LogSourceExpiry(ns) -> CheckedSourceExpiry(ns)
+              end
+              with_source(reply(remaining, result.model_json, DispatchedLogs(result.web_json)), lifetime)
             Err(code) -> failed(remaining, code)
           end
       end

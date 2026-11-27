@@ -41,7 +41,10 @@ cap has unknown source coverage on replay.
 
 The native turn fixture uses PostgreSQL 17.11, ClickHouse 26.3.72.6, the Bind
 Mesh pin, and a loopback provider. It verifies the scoped result, preview, and
-action through publication and replay. It also checks source coverage without
+action through publication and replay. Prose based on `search_logs` rows or
+a nonzero candidate count inherits the earliest contributing TTL. Replay
+masks the text once the deadline passes. A zero-candidate result completes
+without a source deadline. The fixture also checks source coverage without
 an explicit citation, a live payload with an expired source, an expired
 payload with retained query evidence, the text limits, credential rejection,
 and epoch invalidation at the original cursors.

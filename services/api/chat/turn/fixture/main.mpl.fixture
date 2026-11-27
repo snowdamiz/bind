@@ -19,7 +19,7 @@ from Logs import ClickHouseLogReader
 from QueryExecution import start_query_executor
 from ResultAuthority import ResultBasis, ResultThread, ResultTurn, lock_member
 from SaveItem import SaveItemDraft
-from SearchLogs import SearchLogsConfig
+from SearchLogs import live_search_logs_config
 from Session import authenticate_session
 
 fn render(output :: ChatTurnOutput, staged :: List<StagedAction>) -> String do
@@ -106,7 +106,7 @@ fn fixture_config(pool :: PoolHandle, meter :: PoolHandle) -> ChatTurnConfig!Str
     password: Env.get("FIXTURE_PASSWORD", "") }
   let executor = start_query_executor(reader, None)?
   let dispatch = ChatDispatchConfig { pool: pool, chat_executor: Some(executor), dashboard_executor: None,
-    search_logs: Some(SearchLogsConfig { reader: reader, retention_sql: "SELECT '30' AS days WHERE $1::bigint > 0" }),
+    search_logs: Some(live_search_logs_config(reader)),
     alert_preview: None, expected_dashboard_head: Some(1),
     source_expiry: fixture_expiry }
   let guard = GuardPolicy { model_processing: Env.get("FIXTURE_CONSENT", "1") == "1",

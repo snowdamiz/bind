@@ -11,7 +11,9 @@ from Logs import (
   LogsQuery,
   scoped_log_request
 )
-from QueryRelation import QueryParameter, QueryWindow, RelationSource, compile_relation
+from QueryRelation import (
+  QueryParameter, QueryWindow, RelationSource, ScopedRelation, compile_chat_log_relation, compile_relation
+)
 
 pub type ScopedLogOrder do
   History
@@ -208,6 +210,22 @@ pub fn compile_logs(project :: Int,
   order :: ScopedLogOrder) -> CompiledLogs!String do
   let window = QueryWindow { from_ns: query.from_ns, until_ns: query.until_ns }
   let relation = compile_relation(project, window, RelationSource.LogRows, journal, [])?
+  render_logs(relation, query, order, "")
+end
+
+pub fn compile_chat_logs(project :: Int,
+  journal :: EventDeletionJournal,
+  query :: LogsQuery,
+  retention_days :: Int) -> CompiledLogs!String do
+  let window = QueryWindow { from_ns: query.from_ns, until_ns: query.until_ns }
+  let relation = compile_chat_log_relation(project, window, journal, retention_days)?
+  render_logs(relation, query, ScopedLogOrder.History, ", toString(source_expires_s) AS expires_s")
+end
+
+fn render_logs(relation :: ScopedRelation,
+  query :: LogsQuery,
+  order :: ScopedLogOrder,
+  private_columns :: String) -> CompiledLogs!String do
   if query.limit < 1 || query.limit > 200 do
     return Err("log page limit must be between 1 and 200")
   end
@@ -242,7 +260,7 @@ pub fn compile_logs(project :: Int,
   let sql = """
 SELECT toString(toUnixTimestamp64Nano(ts)) AS ts_ns, toString(rec_seq) AS seq,
        env, service, release, severity, toString(template_id) AS template,
-       toString(event_id) AS event, body
+       toString(event_id) AS event, body#{private_columns}
 FROM (
 #{relation.sql}
 ) AS scoped_logs
@@ -289,7 +307,7 @@ fn decode_row(row :: Json) -> LogRow!String do
   })
 end
 
-pub fn decode_scoped_logs_page(body :: String, limit :: Int) -> LogsPage!String do
+fn decode_log_page(body :: String, limit :: Int) -> (LogsPage, Json)!String do
   let result = Json.parse(body)?
   let data = Json.object_get(result, "data")?
   let count = Json.as_int(Json.object_get(result, "rows")?)?
@@ -310,7 +328,32 @@ pub fn decode_scoped_logs_page(body :: String, limit :: Int) -> LogsPage!String 
   else
     None
   end
-  Ok(LogsPage { rows: rows, next_cursor: next_cursor })
+  Ok((LogsPage { rows: rows, next_cursor: next_cursor }, data))
+end
+
+pub fn decode_scoped_logs_page(body :: String, limit :: Int) -> LogsPage!String do
+  let (page, _) = decode_log_page(body, limit)?
+  Ok(page)
+end
+
+pub fn decode_chat_log_expiry(value :: Json) -> Int!String do
+  let seconds = Option.ok_or(String.to_int(Json.as_string(value)?), "invalid log source expiry")?
+  if seconds < 1 || seconds > 4_294_967_295 do
+    return Err("invalid log source expiry")
+  end
+  Ok(seconds * 1_000_000_000)
+end
+
+pub fn decode_chat_logs_page(body :: String, limit :: Int) -> (LogsPage, Option<Int>)!String do
+  let (page, data) = decode_log_page(body, limit)?
+  # The extra row detects truncation. Only the returned page carries log data.
+  let expiries = for index in 0..List.length(page.rows) do
+    decode_chat_log_expiry(Json.object_get(Json.array_get(data, index)?, "expires_s")?)?
+  end
+  let earliest = List.reduce(expiries, None, fn(current, expiry) ->
+    Some(Math.min(Option.unwrap_or(current, expiry), expiry))
+  end)
+  Ok((page, earliest))
 end
 
 fn fetch_logs(request :: Int, limit :: Int) -> LogsPage!String do

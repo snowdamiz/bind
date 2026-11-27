@@ -201,6 +201,39 @@ pub fn compile_log_deletion_filter(project_id :: Int,
   end
 end
 
+fn compile_log_relation(project_id :: Int,
+  window :: QueryWindow,
+  journal :: EventDeletionJournal,
+  extra_columns :: String,
+  visibility :: String) -> ScopedRelation!String do
+  if window.from_ns >= window.until_ns do
+    return Err("query requires a nonempty half-open time window")
+  end
+  let deletions = compile_log_deletion_filter(project_id, journal)?
+  emit_relation(project_id, "bind.logs", ", body" <> extra_columns,
+    "project_id = #{project_id} AND #{deletions}#{visibility}", "fromUnixTimestamp64Nano",
+    window.from_ns, window.until_ns)
+end
+
+## The private chat relation carries the storage TTL capped by current policy.
+pub fn compile_chat_log_relation(project_id :: Int,
+  window :: QueryWindow,
+  journal :: EventDeletionJournal,
+  retention_days :: Int) -> ScopedRelation!String do
+  if retention_days < 1 || retention_days > 65_535 do
+    return Err("invalid chat log retention")
+  end
+  # Match the logs table TTL's DateTime conversion and UTC day arithmetic.
+  let stored = "toUnixTimestamp(toDateTime(ts, 'UTC') + toIntervalDay(retention_days))"
+  let policy = "toInt64(toUnixTimestamp(toDateTime(ts, 'UTC'))) + toInt64(86400) * {chat_retention_days:UInt16}"
+  let relation = compile_log_relation(project_id, window, journal,
+    ", least(#{stored}, #{policy}) AS source_expires_s",
+    "\n  AND source_expires_s > toUnixTimestamp(now('UTC'))")?
+  Ok(%{relation | parameters: relation.parameters ++ [
+    QueryParameter { name: "param_chat_retention_days", value: "#{retention_days}" }
+  ]})
+end
+
 fn ceil_millisecond(ns :: Int) -> Int do
   let base = ns / 1000000
   if ns > 0 && ns % 1000000 != 0 do
@@ -246,18 +279,12 @@ fn compile_scoped_relation(project_id :: Int,
   if window.from_ns >= window.until_ns do
     return Err("query requires a nonempty half-open time window")
   end
-  let (table, extra_columns, predicate, time_fn, start, stop) = case source do
+  case source do
     LogRows ->
       if List.length(fields) != 0 do
         return Err("log relations cannot select registry fields")
       end
-      let deletions = compile_log_deletion_filter(project_id, journal)?
-      ("bind.logs",
-        ", body",
-        "project_id = #{project_id} AND #{deletions}",
-        "fromUnixTimestamp64Nano",
-        window.from_ns,
-        window.until_ns)
+      compile_log_relation(project_id, window, journal, "", "")
     EventRows(snapshot, event_ids) ->
       if snapshot.project_id != project_id
         || List.length(event_ids) == 0
@@ -273,14 +300,14 @@ fn compile_scoped_relation(project_id :: Int,
         field_projection(field, index, allow_unbound)?
       end
       let extra = ", " <> String.join(["actor", "account"] ++ selected, ", ")
-      ("bind.events",
+      emit_relation(project_id,
+        "bind.events",
         extra,
         "#{visible.sql} AND event_id IN (#{ids})",
         "fromUnixTimestamp64Milli",
         ceil_millisecond(window.from_ns),
         ceil_millisecond(window.until_ns))
   end
-  emit_relation(project_id, table, extra_columns, predicate, time_fn, start, stop)
 end
 
 ## Read visible events across all event types under the authorized project.

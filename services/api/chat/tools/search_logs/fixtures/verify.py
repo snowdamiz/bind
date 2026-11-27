@@ -29,6 +29,7 @@ PEER = "80000000-0000-4000-8000-000000000001"
 THREAD = "80000000-0000-4000-8000-000000000002"
 PEER_THREAD = "80000000-0000-4000-8000-000000000003"
 DAY = 86_400_000_000_000
+SECOND = 1_000_000_000
 CAP_BODY = "cap " + "a" * 495 + "😀" + "z" * 300
 INVALID = {"error": "invalid_search_logs"}
 DENIED = {"error": "chat_scope_denied"}
@@ -98,13 +99,15 @@ def stamp(ns):
 def seed(ch, password):
     ch.execute(f"CREATE USER bind_chat IDENTIFIED WITH sha256_password BY '{password}' DEFAULT ROLE bind_chat_role")
     ch.execute("CREATE USER fixture_storage_admin IDENTIFIED WITH no_password DEFAULT ROLE bind_admin_role")
+    ch.execute("SYSTEM STOP TTL MERGES bind.logs")
     cutoff = int(ch.execute("SELECT toUnixTimestamp(now()) - 60")) * 10**9 + 123
 
     def row(seq, at, body, project=PROJECT, **overrides):
         return dict(project_id=int(project), ts=stamp(at), rec_seq=str(seq), body=body, severity=17,
-                    retention_days=90, template_id=U64_MAX, event_id=U64_BEFORE_MAX,
-                    **({"env": "prod", "service": "api", "release": "v1"} | overrides))
+                    template_id=U64_MAX, event_id=U64_BEFORE_MAX,
+                    **({"env": "prod", "service": "api", "release": "v1", "retention_days": 90} | overrides))
 
+    mixed = cutoff - 2 * DAY
     rows = [
         row(U64_MAX, cutoff - 1, "first\r\nline", service="api\u202ein", env="p\x00rod", release="v\t1"),
         row(1, cutoff, "at cutoff"),
@@ -114,7 +117,12 @@ def seed(ch, password):
         row(5, cutoff - 45 * DAY - 1, "expired by policy"),
         row(6, cutoff - 1, "second tenant canary", FOREIGN),
         row(7, cutoff - DAY - 1, "outside second tenant retention", FOREIGN),
-    ] + [row(1000 + n, cutoff - 2, CAP_BODY) for n in range(201)]
+        row(8, cutoff - 44 * DAY, "inside retention"),
+        row(30, mixed + 3 * SECOND, "lease scope newest"),
+        row(31, mixed + 2 * SECOND, "lease scope legacy", retention_days=3),
+        row(32, mixed + SECOND, "lease scope lookahead", retention_days=3),
+        row(33, mixed, "lease scope still on disk", retention_days=2),
+    ] + [row(1000 + n, cutoff - 2, CAP_BODY, retention_days=2 if n == 1 else 90) for n in range(201)]
     ch.execute("INSERT INTO bind.logs FORMAT JSONEachRow\n" + "\n".join(map(json.dumps, rows)),
                user="fixture_storage_admin")
     ch.execute(f"""
@@ -123,6 +131,10 @@ def seed(ch, password):
                2000 + number, concat('oversized ', repeat('x', 45000)), 90
         FROM numbers(201)
     """, user="fixture_storage_admin")
+    assert ch.execute(f"""
+        SELECT count() FROM bind.logs
+        WHERE project_id = {PROJECT} AND rec_seq = 33 AND toDateTime(ts) + toIntervalDay(retention_days) <= now()
+    """, user="fixture_storage_admin") == "1"
     return cutoff
 
 
@@ -167,10 +179,11 @@ def verify(run, hold, cutoff, sql):
     assert first["model"] == dict(rows=[expected], row_count=1, truncated=False), first
     web = expected | dict(body="first\r\nline", env="p rod", release="v 1", rec_seq=U64_MAX)
     assert first["web"] == dict(rows=[web], row_count=1, truncated=False)
+    assert first["deadline"] == str(cutoff - 123 + 45 * DAY)
     assert run({"text": "start boundary"}, reads=1)["model"]["rows"][0]["ts_ns"] == str(cutoff - DAY)
     empty = dict(rows=[], row_count=0, truncated=False, count_scanned=203)
     no_match = run({"text": "second tenant canary"}, reads=2)
-    assert no_match == dict(model=empty, web=empty), no_match
+    assert no_match == dict(model=empty, web=empty, deadline=str(cutoff - 123 + 2 * DAY)), no_match
     assert run({"text": "at cutoff"}, reads=2)["model"] == empty
     assert run({"text": "too old for default"}, reads=2)["model"] == empty
 
@@ -184,11 +197,15 @@ def verify(run, hold, cutoff, sql):
 
     lower = str(cutoff - 45 * DAY)
     at_retention = {"time": {"from_ns": lower, "until_ns": str(int(lower) + 1)}}
-    assert run(at_retention, reads=1)["model"]["rows"][0]["body"] == "retention boundary"
+    zero = dict(rows=[], row_count=0, truncated=False, count_scanned=0)
+    assert run(at_retention, reads=2) == dict(model=zero, web=zero, deadline=None)
+    inside_retention = {"time": {"range": "45d"}, "text": "inside retention"}
     exact = {"time": {"from": stamp(cutoff - 1).replace(" ", "T") + "Z",
                       "until": stamp(cutoff).replace(" ", "T") + "Z"}}
     assert run(exact, reads=1)["model"]["rows"] == [expected]
-    assert run({"time": {"range": "45d"}, "text": "retention boundary"}, reads=1)["model"]["row_count"] == 1
+    inside = run(inside_retention, reads=1)
+    assert inside["model"]["rows"][0]["body"] == "inside retention"
+    assert inside["deadline"] == str(cutoff - 123 + DAY)
     assert run({"time": {"range": "2d"}}, **peer) == INVALID
     assert run({"time": {"from_ns": str(int(lower) - 1), "until_ns": str(cutoff)}}) == INVALID
     assert run({"time": {"from_ns": str(cutoff - 1), "until_ns": str(cutoff + 1)}}) == INVALID
@@ -203,6 +220,7 @@ def verify(run, hold, cutoff, sql):
     assert {row["body"] for row in maximum["web"]["rows"]} == {CAP_BODY}
     assert [row["rec_seq"] for row in maximum["web"]["rows"]] == [str(n) for n in range(1200, 1000, -1)]
     assert maximum["model"]["truncated"] and maximum["web"]["truncated"]
+    assert maximum["deadline"] == str(cutoff - 123 + 2 * DAY)
     assert run({"limit": 201}) == {"error": "invalid_argument"}
     assert run({"filters": [filt] * 17}) == {"error": "invalid_argument"}
     assert run({"text": "é" * 129}) == INVALID
@@ -212,13 +230,32 @@ def verify(run, hold, cutoff, sql):
     assert run({}, reads=1, password="wrong-fixture-password", status=403) == UNAVAILABLE
     print("PASS exact timestamps and metadata, zero-match scoped count, two tenants, retention and query/response bounds")
 
+    mixed = cutoff - 2 * DAY
+
+    def window(start, until):
+        return {"from_ns": str(start), "until_ns": str(until)}
+
+    scoped = {"time": window(mixed, mixed + 4 * SECOND)}
+    first_page = run(scoped | {"text": "lease scope", "limit": 2}, reads=1)
+    assert first_page["web"]["truncated"], first_page
+    assert [row["rec_seq"] for row in first_page["web"]["rows"]] == ["30", "31"], first_page
+    assert first_page["deadline"] == str(mixed - 123 + 2 * SECOND + 3 * DAY), first_page
+    unmatched = run(scoped | {"text": "missing"}, reads=2)
+    count = zero | {"count_scanned": 3}
+    assert unmatched == dict(model=count, web=count, deadline=str(mixed - 123 + SECOND + 3 * DAY)), unmatched
+    for bounds in ((mixed, mixed + 1), (mixed + 1, mixed + 2)):
+        assert run({"time": window(*bounds)}, reads=2) == dict(model=zero, web=zero, deadline=None)
+    print("PASS mixed storage TTLs, UTC second floor, stale parts, surfaced rows, and zero-candidate evidence")
+
     def delete_held_row(body):
         assert json.loads(body)["data"][0]["seq"] == U64_MAX
-        assert append_deletion(sql, 981, "record_ids", [U64_MAX]) == "1"
+        assert append_deletion(sql, 981, "record_ids", [U64_MAX, 32]) == "1"
 
     hold.append(delete_held_row)
     assert run({"text": "first line"}, reads=1) == CHANGED
     assert run({"text": "first line"}, reads=2)["model"]["count_scanned"] == 202
+    reduced = run(scoped | {"text": "missing"}, reads=2)
+    assert reduced["model"]["count_scanned"] == 2 and reduced["deadline"] == first_page["deadline"], reduced
 
     def shorten_retention(body):
         assert json.loads(body)["rows"] == 1
@@ -229,7 +266,7 @@ def verify(run, hold, cutoff, sql):
         """)
 
     hold.append(shorten_retention)
-    assert run(at_retention, reads=1) == CHANGED
+    assert run(inside_retention, reads=1) == CHANGED
     assert run(at_retention) == INVALID
     sql("-c", f"""
         INSERT INTO loader_raw_snapshots(version, projects)
