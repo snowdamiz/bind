@@ -2,6 +2,7 @@
 """Exercise browser action review and confirmation over the assembled native API."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from copy import deepcopy
 import json
 import os
@@ -27,14 +28,14 @@ PEER, PEER_TOKEN, SECOND_TOKEN, OTHER_THREAD = (
 )
 
 
-def stage_driver(binary, url, port):
+def stage_driver(binary, url, port, *, origin=ORIGIN, question="Prepare a dashboard change."):
     env = os.environ | dict(CONFIRM_DATABASE=url.replace("//postgres@", "//bind_api@"),
                             CONFIRM_PROJECT=PROJECT, CONFIRM_ORG=ORG, CONFIRM_USER=USER,
                             CONFIRM_TOKEN=TOKEN)
 
     def open_turn():
-        command = ask(str(uuid4()), text="Prepare a dashboard change.")
-        with socket(port, TOKEN, PROJECT) as ws:
+        command = ask(str(uuid4()), text=question)
+        with socket(port, TOKEN, PROJECT, origin=origin) as ws:
             thread = append(ws, command)["thread_id"]
         turn_env = env | dict(CONFIRM_THREAD=thread, CONFIRM_ASK=command["request_id"])
 
@@ -53,7 +54,7 @@ def stage_driver(binary, url, port):
             assert set(result) == {"id"}, result
             return result["id"]
 
-        return thread, stage
+        return thread, command["request_id"], stage
 
     return open_turn
 
@@ -62,9 +63,20 @@ def confirm(ws, thread, action, seq):
     send(ws, dict(kind="confirm", seq=seq, thread_id=thread, action_id=action))
 
 
+def save_proposal():
+    item = json.loads((ROOT / "lib/query/schema/fixtures/valid/item-log-stream.json").read_text())
+    item.update(id=LOG, query={"kind": "logs", "source": {"scope": "project"}, "time": {"range": "1h"}, "limit": 10},
+                ownership={"origin": "user", "pinned": False, "user_modified": []},
+                provenance={"created_by": "chat"}, validation={"sample_rows": ["SAMPLE_CANARY"]})
+    placed = deepcopy(CONFIRM["BASE"])
+    placed["pages"][0]["sections"][0]["items"].append(LOG)
+    placed["items"].append(item)
+    return placed, item
+
+
 def verify(port, http, driver, url, sql, reads):
     open_turn = stage_driver(driver, url, port)
-    thread, stage = open_turn()
+    thread, _, stage = open_turn()
     absent = str(uuid4())
 
     def review(action, *, token=TOKEN, project=PROJECT, selected=thread, origin=ORIGIN, status=200):
@@ -99,15 +111,8 @@ def verify(port, http, driver, url, sql, reads):
         error(ws, code, seq)
         assert census() == before
 
-    base = CONFIRM["BASE"]
-    assert CONFIRM["dashboard"](sql, PROJECT, "NULL", base) == "1"
-    item = json.loads((ROOT / "lib/query/schema/fixtures/valid/item-log-stream.json").read_text())
-    item.update(id=LOG, query={"kind": "logs", "source": {"scope": "project"}, "time": {"range": "1h"}, "limit": 10},
-                ownership={"origin": "user", "pinned": False, "user_modified": []},
-                provenance={"created_by": "chat"}, validation={"sample_rows": ["SAMPLE_CANARY"]})
-    placed = deepcopy(base)
-    placed["pages"][0]["sections"][0]["items"].append(LOG)
-    placed["items"].append(item)
+    assert CONFIRM["dashboard"](sql, PROJECT, "NULL", CONFIRM["BASE"]) == "1"
+    placed, item = save_proposal()
     save = stage(0, "save", placed, LOG, 1)
     old_head = stage(1, "save", placed, LOG, 1)
     sql("-c", f"""
@@ -225,7 +230,7 @@ def verify(port, http, driver, url, sql, reads):
         denied(ws, stale, "action_authority_changed")
     assert review(stale, status=404) == review(save, status=404) == missing
 
-    new_thread, new_stage = open_turn()
+    new_thread, _, new_stage = open_turn()
     deletion = new_stage(0, "alert_tool", alert_rule)
     assert review(deletion, selected=new_thread)["status"] == "pending"
     assert STORE["append_deletion"](sql, 8127, "record_ids", [2]) == "1"
@@ -241,26 +246,37 @@ def verify(port, http, driver, url, sql, reads):
     print("PASS stale session, registry, deletion and tombstone fencing", flush=True)
 
 
+def build_fixtures(work):
+    binary = work / "api"
+    subprocess.run([os.environ.get("MESHC", "meshc"), "build", ROOT / "services/api", "-o", binary],
+                   check=True, timeout=150)
+    return binary, CONFIRM["build"](work)
+
+
+@contextmanager
+def confirmation_fixture(work, binary, ch, *, origin=ORIGIN):
+    with STORE["database"](work) as (url, sql), QUERY["traced_clickhouse"](ch) as (endpoint, reads, _):
+        CONFIRM["setup"](sql)
+        migrate_admission(sql)
+        sql("-1", "-f", FRAMES)
+        password_file = work / "clickhouse-credential"
+        password_file.write_text(PASSWORD)
+        env = dict(BIND_APP_ORIGIN=origin, BIND_LOGS_CLICKHOUSE_URL=endpoint,
+                   BIND_LOGS_CLICKHOUSE_PASSWORD_FILE=str(password_file))
+        with chat_api(work, binary, url, assembled=True, environment=env) as (port, http):
+            yield port, http, url, sql, reads
+
+
 def main():
     with TemporaryDirectory(prefix="bind-chat-action-wire-") as scratch:
         work = Path(scratch)
-        binary = work / "api"
-        subprocess.run([os.environ.get("MESHC", "meshc"), "build", ROOT / "services/api", "-o", binary],
-                       check=True, timeout=150)
-        driver = CONFIRM["build"](work)
-        with STORE["database"](work) as (url, sql), QUERY["clickhouse"]() as ch:
-            CONFIRM["setup"](sql)
-            migrate_admission(sql)
-            sql("-1", "-f", FRAMES)
+        binary, driver = build_fixtures(work)
+        with QUERY["clickhouse"]() as ch:
             CONFIRM["seed"](ch)
-            password_file = work / "clickhouse-credential"
-            password_file.write_text(PASSWORD)
-            with QUERY["traced_clickhouse"](ch) as (endpoint, reads, _):
-                env = dict(BIND_LOGS_CLICKHOUSE_URL=endpoint, BIND_LOGS_CLICKHOUSE_PASSWORD_FILE=str(password_file))
-                with chat_api(work, binary, url, assembled=True, environment=env) as (port, http):
-                    print("PostgreSQL", sql("-c", "SHOW server_version"), "ClickHouse", ch.execute("SELECT version()"),
-                          flush=True)
-                    verify(port, http, driver, url, sql, reads)
+            with confirmation_fixture(work, binary, ch) as (port, http, url, sql, reads):
+                print("PostgreSQL", sql("-c", "SHOW server_version"), "ClickHouse", ch.execute("SELECT version()"),
+                      flush=True)
+                verify(port, http, driver, url, sql, reads)
     print("PASS stopped fixture processes and removed disposable build and database resources", flush=True)
 
 

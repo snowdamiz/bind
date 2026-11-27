@@ -76,8 +76,8 @@ It starts the assembled API and stages actions through the native store.
   session revocation, changed registry and deletion epochs, and a project
   tombstone.
 
-The fixture stages offers directly. Browser interaction, model-driven offer
-projection, and deployed ingress are outside this gate.
+The native wire fixture stages offers directly. The assembled browser gate
+below also publishes an offer through the durable frame store.
 [Native fixture](../../services/api/chat/tests/verify_confirmation_wire.py) ·
 [Strict runtime setup](../../services/api/tests/logs-live.md#run-the-gate)
 
@@ -95,4 +95,51 @@ python3 -B services/api/chat/tests/verify.py
 python3 -B services/api/chat/tests/verify_admission.py
 python3 -B services/api/chat/actions/fixture/verify.py
 python3 -B services/api/chat/confirmation/fixture/verify.py
+```
+
+## Assembled browser verification
+
+All four runs passed on macOS arm64 with Playwright 1.65.1, the strict Mesh
+runtime at pin `61f423a8a32eff8ab929df84c10411b17e5ff088`, PostgreSQL 17.11,
+and ClickHouse 26.3.72.6. Chromium and WebKit each passed with the receipt
+delivered and with the receipt dropped. The native wire regression also passed.
+
+The T7.4 confirmation gate runs the production Vite build over loopback HTTPS.
+The preview proxy sends chat upgrades to the strict native Mesh listener and
+HTTP requests to the assembled API. Both use the same browser origin and a
+secure app session cookie backed by a disposable PostgreSQL session.
+
+The fixture stores a question through native chat, stages a save through the
+native action store, and claims and publishes an answer through the durable
+frame store. The browser starts with the saved thread ID in session storage.
+The gate covers confirmation of a replayed action. Model execution, chart
+generation, and deployed ingress are outside its scope.
+[Browser runner](../../services/api/chat/tests/verify_confirmation_browser.py) ·
+[Playwright test](../../web/fixture/chat-confirmation.live.spec.ts)
+
+- The browser receives the durable action frame before making the scoped GET.
+  The keyboard opens the review dialog, focuses Cancel, and restores focus to
+  the review button after cancellation. PostgreSQL stays at revision 1 through
+  review and cancellation, with one baseline changelog entry and a pending
+  action. The browser sends its first confirm command on explicit approval.
+- The strict listener returns a correlated receipt. The save runs a
+  project-scoped query as `bind_dash` in ClickHouse. PostgreSQL preserves the
+  original snapshot and adds one revision and one changelog entry attributed
+  to the action UUID. The applied card returns through replay and GET on reload.
+- A second run in each engine cuts the socket after the native receipt reaches
+  the proxy, before it reaches the browser. The browser reconnects, resumes
+  from the last durable sequence, and recovers the applied card through GET.
+  Reload shows the same version. Only one confirm command and one new revision
+  and changelog entry are recorded.
+
+Use the [strict runtime setup](../../services/api/tests/logs-live.md#run-the-gate)
+and the pinned Mesh compiler. Set `PG_BINDIR` to PostgreSQL 17 and use the Rust
+1.99.0 toolchain on `PATH`. Run these commands from the repository root with
+Docker, OpenSSL, and the Python WebSocket requirements available.
+
+```sh
+(cd web && npm ci && npx playwright install chromium webkit)
+MESHC=/path/to/pinned/meshc MESH_RT_LIB_PATH=/path/to/strict/libmesh_rt.a \
+  PG_BINDIR=/path/to/postgresql-17/bin \
+  python3 -B services/api/chat/tests/verify_confirmation_browser.py
 ```
