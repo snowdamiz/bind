@@ -1,0 +1,8 @@
+[package]
+name = "bind-repo-sync-github"
+version = "0.1.0"
+
+[dependencies]
+bind-github-incremental = { path = "../../../../lib/github_app/incremental" }
+bind-record = { path = "../../../../lib/record" }
+bind-repo-maintenance = { path = "../../repo_maintenance" }

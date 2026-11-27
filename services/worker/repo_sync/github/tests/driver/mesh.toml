@@ -1,0 +1,8 @@
+[package]
+name = "bind-repo-sync-github-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-repo-sync-github = { path = "../.." }
+bind-github-incremental = { path = "../../../../../../lib/github_app/incremental" }
+bind-repo-maintenance = { path = "../../../../repo_maintenance" }
