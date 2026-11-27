@@ -1,0 +1,7 @@
+#fixture {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 720px;
+  padding: var(--space-6);
+  margin-inline: auto;
+}
