@@ -1,24 +1,10 @@
 use super::{decode, encode, MeshResult, MAX_DECODED_BYTES};
-use crate::MeshBytes;
-use core::{ffi::c_void, slice};
 
 // Independent fixtures generated with Python's gzip.compress(data, mtime=0).
 const HELLO: &[u8] =
     b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xcb\x48\xcd\xc9\xc9\x07\x00\x86\xa6\x10\x36\x05\x00\x00\x00";
 const ZEROES: &[u8] =
     b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xed\xc1\x01\x0d\x00\x00\x00\xc2\xa0\xf7\x4f\x6d\x0f\x07\x14\x00\x00\x00\xf0\x6e\x11\x00\x1c\xc7\x00\x10\x00\x00";
-
-// Provide the runtime's copy operations for Cargo's standalone test harness.
-#[no_mangle]
-unsafe extern "C" fn mesh_bytes_copy_from(data: *const u8, len: u64) -> *mut MeshBytes {
-    unsafe { mesh_string_new(data, len) }.cast()
-}
-
-#[no_mangle]
-unsafe extern "C" fn mesh_string_new(data: *const u8, len: u64) -> *mut c_void {
-    let value = unsafe { slice::from_raw_parts(data, len as usize) }.to_vec();
-    Box::into_raw(Box::new(value)).cast()
-}
 
 fn result(result: MeshResult) -> Result<Vec<u8>, String> {
     let value = *unsafe { Box::from_raw(result.value.cast::<Vec<u8>>()) };

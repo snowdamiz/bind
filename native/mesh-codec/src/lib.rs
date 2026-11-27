@@ -181,3 +181,6 @@ pub unsafe extern "C" fn bind_mesh_codec_gzip_decode(
         })
     }
 }
+
+#[cfg(test)]
+mod tests;
