@@ -27,7 +27,7 @@ close can leave an attempt directory for the caller's scratch cleanup.
 ## Limits
 
 - Keeps `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs` and
-  `.swift`, plus `package.json`, `pnpm-workspace.yaml`, `Package.swift`,
+  `.swift`, plus `package.json`, `tsconfig.json`, `pnpm-workspace.yaml`, `Package.swift`,
   `bind.yaml` and README files. The README basename is case-insensitive.
 - Skips directory components named `node_modules`, `dist`, `build`, `.build`,
   `Pods`, `Carthage`, `DerivedData` or `vendor`, regardless of case.

@@ -368,7 +368,11 @@ fn kept_path(path: &[u8]) -> Option<PathBuf> {
     }
     let kept_name = matches!(
         last,
-        b"package.json" | b"pnpm-workspace.yaml" | b"Package.swift" | b"bind.yaml"
+        b"package.json"
+            | b"tsconfig.json"
+            | b"pnpm-workspace.yaml"
+            | b"Package.swift"
+            | b"bind.yaml"
     ) || last
         .split(|&byte| byte == b'.')
         .next()

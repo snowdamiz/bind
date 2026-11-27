@@ -35,6 +35,7 @@ fn retained_parts(parts :: List<String>) -> Bool do
   case parts do
     [name] ->
       name == "package.json"
+        || name == "tsconfig.json"
         || name == "pnpm-workspace.yaml"
         || name == "Package.swift"
         || name == "bind.yaml"

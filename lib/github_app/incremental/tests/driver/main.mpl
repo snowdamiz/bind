@@ -144,6 +144,14 @@ fn verify() -> String!String do
     Ok(Updated(checkout, paths)) ->
       case mode do
         "cap-boundary" -> Ok("updated #{List.length(paths)}")
+        "tsconfig" ->
+          assert_file(parent, "tsconfig.json", Bytes.from_utf8("{}\n"))?
+          assert_file(checkout, "tsconfig.json",
+            Bytes.from_utf8("""{"compilerOptions":{"paths":{"@log/*":["./src/*"]}}}"""))?
+          if paths != ["tsconfig.json"] do
+            return Err("expected one changed TypeScript config")
+          end
+          Ok("tsconfig")
         "file-limit" ->
           let bytes = Result.map_err(Bytes.repeat(255, 1048576), fn _ -> "test bytes" end)?
           assert_file(checkout, "src/edit.ts", bytes)?

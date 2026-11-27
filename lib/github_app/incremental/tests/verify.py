@@ -75,6 +75,7 @@ def set_up_parent(cache):
         "empty.ts": b"",
     }.items():
         (source / name).write_bytes(data)
+    (source.parent / "tsconfig.json").write_bytes(b"{}\n")
     return source
 
 
@@ -135,6 +136,13 @@ def run_gate(binary, cache):
             }
             run("three-fetch", "three-fetch", primary)
             print("PASS one compare and exactly three pinned contents GETs; excluded entries fetched zero times")
+            config = b'{"compilerOptions":{"paths":{"@log/*":["./src/*"]}}}'
+            run("tsconfig", "tsconfig", {
+                COMPARE: (200, compare([dict(change("tsconfig.json"), sha=blob_sha(config)),
+                                        change("node_modules/dependency/tsconfig.json"), change("other.json")])),
+                contents_target("tsconfig.json"): (200, contents("tsconfig.json", config)),
+            })
+            print("PASS changed tsconfig.json is fetched at the pinned head and unrelated JSON stays excluded")
             run("chain", "chain", {**primary, NEXT_COMPARE: (200, compare([], base=HEAD, head=NEXT))})
             cold_path = "src/cold.ts"
             run("cold", "at the pinned head", {

@@ -29,6 +29,7 @@ TARGET = f"/{OWNER}/{REPO}/legacy.tar.gz/{SHA}"
 TOKEN = "disposable_private%2Fsignature=="
 SIGNED = f"{TARGET}?token={TOKEN}"
 SOURCE = b"export const valid = 1;\n"
+TSCONFIG = b'{"compilerOptions":{"paths":{"@log/*":["./src/*"]}}}'
 MIB = 1024 * 1024
 
 
@@ -50,6 +51,9 @@ def small_archive(outside):
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w", format=tarfile.USTAR_FORMAT) as tar:
         add_file(tar, "wrapper/src/app.ts", SOURCE)
+        add_file(tar, "wrapper/tsconfig.json", TSCONFIG)
+        add_file(tar, "wrapper/node_modules/dependency/tsconfig.json", b"{}")
+        add_file(tar, "wrapper/other.json", b"{}")
         add_file(tar, "wrapper/node_modules/skipped.js", b"dependency")
         add_file(tar, "../outside.ts", b"outside")
         add_file(tar, str(outside), b"absolute")
@@ -184,9 +188,10 @@ def verify(work, fixture, production):
             for target, framing in [(SIGNED, "length"), (uppercase_names, "chunked")]:
                 checkout, _ = run(request(ORIGIN + target), response=Reply(archive, framing=framing), path=target)
                 assert sorted(p.relative_to(checkout).as_posix() for p in checkout.rglob("*")) == [
-                    "wrapper", "wrapper/src", "wrapper/src/app.ts"
+                    "wrapper", "wrapper/src", "wrapper/src/app.ts", "wrapper/tsconfig.json"
                 ]
                 assert (checkout / "wrapper/src/app.ts").read_bytes() == SOURCE
+                assert (checkout / "wrapper/tsconfig.json").read_bytes() == TSCONFIG
                 shutil.rmtree(checkout)
 
             bad_locations = [

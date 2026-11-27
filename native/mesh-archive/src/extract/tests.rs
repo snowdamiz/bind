@@ -94,6 +94,8 @@ fn keeps_repository_files_and_skips_unsafe_or_unsupported_entries() {
         "src/h.cjs",
         "src/i.swift",
         "package.json",
+        "tsconfig.json",
+        "src/tsconfig.json",
         "pnpm-workspace.yaml",
         "Package.swift",
         "bind.yaml",
@@ -109,6 +111,8 @@ fn keeps_repository_files_and_skips_unsafe_or_unsupported_entries() {
         b"C:/absolute.ts",
         b"checkout/bad\\escape.ts",
         b"checkout/asset.png",
+        b"checkout/other.json",
+        b"checkout/node_modules/dependency/tsconfig.json",
         b"checkout/vendor/no.ts",
         b"checkout/Pods/no.swift",
         b"checkout/dist/no.js",
@@ -170,8 +174,16 @@ fn keeps_repository_files_and_skips_unsafe_or_unsupported_entries() {
         fs::read(checkout.join("boundary.ts")).unwrap(),
         vec![b'b'; 1 << 20]
     );
-    assert_eq!(fs::read_dir(&checkout).unwrap().count(), 7);
-    assert_eq!(fs::read_dir(checkout.join("src")).unwrap().count(), 10);
+    assert_eq!(
+        fs::read(checkout.join("tsconfig.json")).unwrap(),
+        b"tsconfig.json"
+    );
+    assert_eq!(
+        fs::read(checkout.join("src/tsconfig.json")).unwrap(),
+        b"src/tsconfig.json"
+    );
+    assert_eq!(fs::read_dir(&checkout).unwrap().count(), 8);
+    assert_eq!(fs::read_dir(checkout.join("src")).unwrap().count(), 11);
     assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
 }
 
