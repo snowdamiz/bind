@@ -15,11 +15,15 @@ poller can wake a project when a candidate's ten-minute deadline passes without
 another loader write. The automatic source uses a fixed run UUID per project.
 [First structured events](dashboard-first-events.md)
 
-For other signals, the trusted producer calls
+For other trusted signal sources, the producer calls
 `enqueue_admitted_dashboard_job` in the admission transaction after Postgres
 returns `admitted` or `replay`. Propagate an enqueue error to roll back the
 transaction. Retry an ambiguous admission with the original run UUID and
 signal data. [Run admission](dashboard-runs.md) · [Coordinator](dashboard-coordinator.md)
+
+Browser `user_request` admission commits independently. The same trusted
+poller resumes its Arrange handoff from the authorized run row and records
+the Jobs UUID in the enqueue transaction. [Browser wire and gate](dashboard-user-request.md)
 
 Each intermediate job enqueues its successor after the coordinator commits the
 boundary and releases the run lease. The runner settles the predecessor after
@@ -34,7 +38,7 @@ database expires runs after 24 hours.
 ## Production prerequisites
 
 1. Apply the Bind PostgreSQL and ClickHouse migrations, including first-events
-   wake, planner policy, and field-statistics authority. Install the pinned
+   wake, browser run requests, planner policy, and field-statistics authority. Install the pinned
    Mesh Jobs schema in the same PostgreSQL application database. Grant Jobs
    producer and worker access to the scoped `bind_worker` login.
 2. Deliver the following files in the trusted worker's `CREDENTIALS_DIRECTORY`.
@@ -79,7 +83,7 @@ sandbox worker serves health without starting Jobs.
 First-events wake is wired to the loader and registry. Schema-change producers
 still need to send publication changes and event counts. Registry-break producers
 need the affected dashboard item IDs. A weekly review scheduler needs dashboard
-view recency. User and chat actions need to submit the authorized requesting
+view recency. Chat actions still need to submit the authorized requesting
 actor. Each source must retain the same run UUID for retries. The observation
 reader still needs actor history and first-event reach, the 14-day release
 population, dashboard usage aggregates, and per-item retirement evidence.

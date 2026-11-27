@@ -101,12 +101,38 @@ fn run_status(receipt :: Json) -> String!String do
 end
 
 fn enqueue_arrange(conn :: borrow PgConn, run :: DashboardRunRef) -> String!String do
-  let status = run_status(read_run(conn, run)?)?
+  let run_receipt = read_run(conn, run)?
+  let status = run_status(run_receipt)?
   if status == "active" do
-    let _ = Jobs.enqueue_in(conn, namespace(), spec(run, ThroughArrange))?
+    let job_receipt = Jobs.enqueue_in(conn, namespace(), spec(run, ThroughArrange))?
+    if Json.as_string(Json.object_get(run_receipt, "trigger")?)? == "user_request" do
+      let job_id = Json.as_string(Json.object_get(Json.parse(job_receipt)?, "id")?)?
+      let rows = Pg.query(conn, """
+        SELECT public.dashboard_mark_user_request_enqueued($1::bigint, $2::uuid, $3::uuid) AS marked
+        """, ["#{run.project_id}", run.run_id, job_id])?
+      if Map.get(List.head(rows), "marked") != "t" do return Err("dashboard Arrange handoff could not be recorded") end
+    end
     return Ok("queued")
   end
   Ok(status)
+end
+
+pub fn poll_user_request_dashboard_job(pool :: PoolHandle, placements :: Map<Int, String>,
+  project_id :: Int, org_id :: String) -> Unit!String do
+  if !trusted() || !placed_project(placements, project_id, org_id) do
+    return Err("project is outside trusted dashboard Jobs placement")
+  end
+  Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    scoped(conn, project_id, org_id, 1_000)?
+    let rows = Pg.query(conn, "SELECT public.dashboard_pending_user_request($1::bigint)::text AS run_id",
+      ["#{project_id}"])?
+    let id = Map.get(List.head(rows), "run_id")
+    if id != "" do
+      let run = DashboardRunRef { project_id: project_id, org_id: org_id, run_id: id }
+      let _ = enqueue_arrange(conn, run)?
+    end
+    Ok(())
+  end)
 end
 
 ## Observed signal sources call this in the same transaction as their authoritative admission,
