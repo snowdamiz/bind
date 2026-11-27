@@ -1,7 +1,7 @@
 from AlertEmailTemplate import render_alert_email
 from MagicLink import single_address
 from NotificationOutbox import (
-  NotificationLease, NotificationOutcome, NotificationProject, claim_notification, finish_notification
+  NotificationLease, NotificationOutcome, NotificationProject, claim_email_notification, finish_notification
 )
 from Postmark import AlertEmailDelivery, Postmark, send_alert_email
 
@@ -50,7 +50,7 @@ fn send_claimed(pool :: PoolHandle, project :: NotificationProject, config :: Al
     message_key: string_field(claim, "message_key")?, token: string_field(claim, "lease_token")?
   }
   if string_field(claim, "transport")? != "email" do
-    return finish(pool, project, lease, NotificationOutcome.Dead, "unsupported_transport")
+    return Err("invalid alert email claim")
   end
   let prepared = query_lease(pool, project, lease,
     "SELECT public.notification_alert_email_prepare($1::bigint, $2, $3::uuid)::text AS receipt")?
@@ -90,7 +90,7 @@ fn send_claimed(pool :: PoolHandle, project :: NotificationProject, config :: Al
 end
 
 fn drain_one(pool :: PoolHandle, project :: NotificationProject, config :: AlertEmailConfig) -> Json!String do
-  let claim = claim_notification(pool, project)?
+  let claim = claim_email_notification(pool, project)?
   let status = string_field(claim, "status")?
   if status != "claimed" do
     return Ok(json { status: status })
@@ -98,8 +98,7 @@ fn drain_one(pool :: PoolHandle, project :: NotificationProject, config :: Alert
   send_claimed(pool, project, config, claim)
 end
 
-## Claim and process at most one notification. Use deployment-owned provider and app configuration.
-pub fn drain_alert_email(pool :: PoolHandle, project :: NotificationProject, config :: AlertEmailConfig) -> Json!String do
+pub fn validate_alert_email_config(config :: AlertEmailConfig) -> Unit!String do
   if Bytes.length(Bytes.from_utf8(config.app_origin)) > 256
     || !Regex.is_match(~r/\Ahttps:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?\z/, config.app_origin) do
     return Err("invalid alert app origin")
@@ -110,6 +109,12 @@ pub fn drain_alert_email(pool :: PoolHandle, project :: NotificationProject, con
     || config.provider.server_token == "" || config.provider.sender == "" do
     return Err("invalid alert email provider configuration")
   end
+  Ok(())
+end
+
+## Claim and process at most one email. Use deployment-owned provider and app configuration.
+pub fn drain_alert_email(pool :: PoolHandle, project :: NotificationProject, config :: AlertEmailConfig) -> Json!String do
+  validate_alert_email_config(config)?
   case drain_one(pool, project, config) do
     Ok(receipt) -> Ok(receipt)
     Err(_) -> Err("alert email drain failed")

@@ -66,7 +66,9 @@ def provision(admin_url, boot_sql):
     )
     files = [next(migrations.glob(f"*_{name}.up.sql")) for name in names]
     rollback = files[-1].with_name(files[-1].name.replace(".up.", ".down."))
-    sql("-1", *(arg for file in (*files, rollback, files[-1]) for arg in ("-f", file)), role="bind_migrator")
+    activation = next(migrations.glob("*_notification_email_activation.up.sql"))
+    sql("-1", *(arg for file in (*files, rollback, files[-1], activation) for arg in ("-f", file)),
+        role="bind_migrator")
 
     sql("-c", f"""
       INSERT INTO public.organizations (id, slug, name)
