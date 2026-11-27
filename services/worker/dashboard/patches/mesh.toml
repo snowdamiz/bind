@@ -1,0 +1,11 @@
+[package]
+name = "bind-dashboard-patches"
+version = "0.1.0"
+
+[dependencies]
+bind-dashboard-planning = { path = "../planning" }
+bind-dashboard-ranking = { path = "../ranking" }
+bind-dashboard-archetypes = { path = "../archetypes" }
+bind-dashboard-runs = { path = "../runs" }
+bind-native-dashboard-shape = { path = "../../../../lib/query/schema/native" }
+bind-record = { path = "../../../../lib/record" }
