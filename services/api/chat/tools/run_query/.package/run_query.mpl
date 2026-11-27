@@ -160,7 +160,7 @@ pub fn run_query(pool :: PoolHandle,
     return Err(query_limited())
   end
   let duration = (Monotonic.now_nanos() - start) / 1_000_000
-  let (web, model) = Result.map_err(project_run_query(body,
+  let (web, model) = Result.map_err(project_run_query(result.body,
       result.rows,
       duration,
       result_id,
