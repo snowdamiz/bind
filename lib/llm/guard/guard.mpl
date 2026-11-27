@@ -28,6 +28,7 @@ pub type GuardValue do
   CodeSnippet(path :: String, source :: String)
   Classified(PiiClass, GuardValue)
   JsonText(GuardValue)
+  NumberValue(String)
   IntValue(Int)
   FloatValue(Float)
   BoolValue(Bool)
@@ -158,6 +159,14 @@ fn clean_number(number :: String, detectors :: Policy, deadline :: Int) -> JsonV
   end
 end
 
+fn clean_session_id(value :: GuardValue) -> JsonValue!GuardBlock do
+  let uuid = ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/
+  case value do
+    TextValue(id) when Regex.is_match(uuid, id) -> Ok(JsonString(id))
+    _ -> Err(InvalidRequest)
+  end
+end
+
 fn clean_members(entries :: List<(String, GuardValue)>,
   detectors :: Policy,
   deadline :: Int,
@@ -168,10 +177,15 @@ fn clean_members(entries :: List<(String, GuardValue)>,
     if clean_key != key do
       return Err(InvalidRequest)
     end
-    let clean = case key_detector(key) do
-      "auth_header" -> JsonString("<secret:auth_header>")
-      "kv_secret" -> JsonString("<secret:kv_secret>")
-      _ -> clean_value(value, detectors, deadline, depth)?
+    let clean = if depth == 1 && key == "session_id" do
+      # The server-generated routing UUID is public metadata. The final scan still covers it.
+      clean_session_id(value)?
+    else
+      case key_detector(key) do
+        "auth_header" -> JsonString("<secret:auth_header>")
+        "kv_secret" -> JsonString("<secret:kv_secret>")
+        _ -> clean_value(value, detectors, deadline, depth)?
+      end
     end
     (key, clean)
   end
@@ -204,6 +218,7 @@ fn clean_value(value :: GuardValue,
       let clean = clean_value(inner, detectors, deadline, depth + 1)?
       let rendered = Result.map_err(encode_json_value(clean), fn _ -> InvalidRequest end)?
       Ok(JsonString(rendered))
+    NumberValue(number) -> clean_number(number, detectors, deadline)
     IntValue(number) -> clean_number("#{number}", detectors, deadline)
     FloatValue(number) -> clean_number("#{number}", detectors, deadline)
     BoolValue(flag) -> Ok(JsonBool(flag))
