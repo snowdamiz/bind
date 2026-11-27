@@ -36,8 +36,12 @@ end
 
 fn run() -> Unit!String do
   let scope = RepositoryScope { installation_id: 9007199254740993, repository_id: 9007199254740995 }
+  let expected_head = case Env.get("FIXTURE_EXPECTED_HEAD", "") do
+    "" -> None
+    sha -> Some(sha)
+  end
   let pull = DriftPull {
-    repository: scope, number: 42, expected_head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    repository: scope, number: 42, expected_head: expected_head
   }
   let system = system_github_clock()
   let attempt = GithubAttempt {

@@ -104,12 +104,12 @@ def reply(path, body, status=200, **headers):
     return path, status, body, headers
 
 
-def checked_case(binary, db, server, replies, *, output=None, error=None, recheck=False):
+def checked_case(binary, db, server, replies, *, output=None, error=None, recheck=False, expected_head=HEAD):
     server.calls = []
     server.replies = replies
     env = {**os.environ, "FIXTURE_ORIGIN": f"http://127.0.0.1:{server.server_port}",
            "FIXTURE_DB": db.url("bind_worker", "bind_test"), "FIXTURE_RECHECK": str(int(recheck)),
-           "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+           "FIXTURE_EXPECTED_HEAD": expected_head or "", "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
     result = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=30)
     expected_calls = [item[0] for item in replies]
     assert server.calls == expected_calls, (result.returncode, result.stderr, server.calls, expected_calls)
@@ -151,6 +151,16 @@ def verify_files(binary, db, server):
     equal = metadata(0, base=HEAD)
     checked_case(binary, db, server, [reply(PULL, equal), reply(files(1), []), reply(PULL, equal)],
                  output=[header(0, HEAD, base=HEAD)])
+    jobs_head = metadata(0, head=NEW_HEAD, base=NEW_HEAD)
+    jobs_pages = [reply(PULL, jobs_head), reply(files(1), [])]
+    pinned = f"CURRENT {NEW_HEAD} {NEW_HEAD} {NEW_HEAD} {FORK} 0"
+    checked_case(binary, db, server, [*jobs_pages, reply(PULL, jobs_head), reply(PULL, jobs_head)],
+                 output=[pinned, "RECHECK CURRENT"], recheck=True, expected_head=None)
+    checked_case(binary, db, server, [*jobs_pages, reply(PULL, equal)],
+                 output=["SUPERSEDED"], expected_head=None)
+    checked_case(binary, db, server, [*jobs_pages, reply(PULL, jobs_head), reply(PULL, equal)],
+                 output=[pinned, "RECHECK SUPERSEDED"], recheck=True, expected_head=None)
+    checked_case(binary, db, server, [], error="invalid GitHub drift pull identity", expected_head="x" * 40)
 
     largest = metadata(3000)
     checked_case(binary, db, server, [reply(PULL, largest), reply(COMPARE, compare(BASE, BASE, "ahead")),

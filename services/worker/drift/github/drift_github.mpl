@@ -7,7 +7,7 @@ from RecordJson import JsonValue, parse_json_value
 pub struct DriftPull do
   repository :: RepositoryScope
   number :: Int
-  expected_head :: String
+  expected_head :: Option<String>
 end
 
 pub struct DriftRevision do
@@ -80,8 +80,11 @@ fn valid_sha(sha :: String) -> Bool do
 end
 
 fn valid_pull(pull :: DriftPull) -> Bool do
-  pull.repository.installation_id > 0 && pull.repository.repository_id > 0
-    && pull.number > 0 && valid_sha(pull.expected_head)
+  let valid_head = case pull.expected_head do
+    Some(sha) -> valid_sha(sha)
+    None -> true
+  end
+  pull.repository.installation_id > 0 && pull.repository.repository_id > 0 && pull.number > 0 && valid_head
 end
 
 fn pull_path(pull :: DriftPull) -> String do
@@ -191,15 +194,16 @@ fn pull_metadata(response :: HttpResponse, pull :: DriftPull) -> DriftPullResult
     "open" -> ()
     _ -> return Err("invalid GitHub drift pull state")
   end
-  if head_revision.sha != pull.expected_head do
-    return Ok(DriftSuperseded)
+  case pull.expected_head do
+    Some(expected) when expected != head_revision.sha -> return Ok(DriftSuperseded)
+    _ -> ()
   end
   let changed_files = int_field(value, "changed_files")?
   if changed_files < 0 do
     return Err("invalid GitHub drift changed-file count")
   end
   Ok(DriftCurrent(DriftPullFence {
-    pull: pull,
+    pull: %{pull | expected_head: Some(head_revision.sha)},
     head: head_revision,
     base: base_revision,
     base_full_name: base_full_name,
