@@ -1,0 +1,83 @@
+from Chat.Storage import ChatScope, append_chat_message
+from LogsAccess import visible_project_scope
+from Session import authenticate_session
+from GroundedAnswer import AnswerEvidence, answer_grounding, check_answer_sentence
+from ChatFrames import (
+  ChatFrameAsk, ChatFrameScope, ChatFrameAnswer,
+  ChatFrameClaim, ChatPublicEvent, ChatAnswerOutcome, ChatFramePublication,
+  prepare_chat_frame_ask, chat_frame_ask_receipt, claim_chat_frame_turn,
+  commit_chat_frame_answer, replay_chat_frame_page, chat_frame_replay_control
+)
+
+fn setting(name :: String) -> String do
+  Env.get(name, "")
+end
+
+fn run(conn :: borrow PgConn) -> String!String do
+  let operation = setting("OP")
+  let session = Option.ok_or(authenticate_session(conn, setting("TOKEN"))?, "unauthenticated")?
+  let project = Result.map_err(visible_project_scope(conn, session, setting("PROJECT")), fn _ -> "access_revoked" end)?
+  let _ = Pg.query(conn, "SELECT set_config('bind.project_id', $1, true)", ["#{project.id}"])?
+  let scope = ChatFrameScope { project_id: project.id, user_id: session.user_id }
+  let thread = setting("THREAD")
+  let request = setting("REQUEST")
+  let attempt = setting("ATTEMPT")
+  let reply = Env.get_int("REPLY", 9)
+  let ask = ChatFrameAsk { scope: scope, thread_id: thread, request_id: request }
+  case operation do
+    "ask" | "legacy" ->
+      if operation == "ask" do prepare_chat_frame_ask(conn, scope)? end
+      let prior = if thread == "" do None else Some(thread) end
+      let (id, message) = Result.map_err(
+        append_chat_message(conn, ChatScope { project: project.id, user: session.user_id },
+          prior, request, setting("QUESTION")), fn _ -> "append_failed" end)?
+      if operation == "legacy" do
+        return Ok(Json.encode(json { thread_id: id, ordinal: message.ordinal, seq: message.ordinal * 2 }))
+      end
+      let frames = chat_frame_ask_receipt(conn, %{ask | thread_id: id}, reply)?
+      Ok("[" <> String.join(frames, ",") <> "]")
+    "claim" ->
+      case claim_chat_frame_turn(conn, ask, attempt)? do
+        FrameClaimed(epoch) -> Ok(Json.encode(json { status: "claimed", epoch: epoch }))
+        FrameInFlight -> Ok(Json.encode(json { status: "in_flight" }))
+        FrameClosed -> Ok(Json.encode(json { status: "closed" }))
+      end
+    "publish" ->
+      let evidence = AnswerEvidence { developer_messages: [], query_literals: [], identifiers: [] }
+      let grounding = answer_grounding(thread, [], evidence)
+      let sentence = Result.map_err(check_answer_sentence(grounding, setting("FIRST"), true),
+        fn issue -> issue.code end)?
+      let other = Result.map_err(check_answer_sentence(grounding, "Details follow.", false),
+        fn issue -> issue.code end)?
+      let result_id = if setting("BAD_EVENT") == "yes" do "{provider_args: hidden}" else "r7" end
+      let events = [FrameResult(result_id), FrameItem("r7", setting("ITEM_ID")), FrameAction(setting("ACTION_ID"))]
+      let expiry = String.to_int(setting("EXPIRES_NS"))
+      let answer = ChatFrameAnswer {
+        events: events, sentences: [sentence, other], outcome: FrameComplete, source_expires_ns: expiry
+      }
+      case commit_chat_frame_answer(conn, ask, attempt, Env.get_int("EPOCH", 0), answer)? do
+        FrameCommitted(receipt) -> Ok(Json.encode(json {
+          status: "committed", first_seq: receipt.first_seq, last_seq: receipt.last_seq
+        }))
+        FramePublicationClosed -> Ok(Json.encode(json { status: "closed" }))
+        FramePublicationConflict -> Ok(Json.encode(json { status: "frame_conflict" }))
+      end
+    "replay" ->
+      let page = replay_chat_frame_page(conn, scope, thread, Env.get_int("AFTER", 0), reply)?
+      Ok("[" <> String.join(page.frames ++ [chat_frame_replay_control(page, thread, reply)], ",") <> "]")
+    _ -> Err("fixture_unknown_operation")
+  end
+end
+
+fn main() do
+  let pool = case Pool.open(setting("DATABASE"), 1, 1, 5000) do
+    Ok(pool) -> pool
+    Err(_) -> panic("could not open fixture database")
+  end
+  let result = Repo.transaction(pool, run)
+  Pool.close(pool)
+  case result do
+    Ok(body) -> println(body)
+    Err(reason) -> println(Json.encode(json { error: reason }))
+  end
+end

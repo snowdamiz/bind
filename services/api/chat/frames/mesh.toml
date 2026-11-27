@@ -1,0 +1,7 @@
+[package]
+name = "bind-chat-frames"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-grounding = { path = "../grounding" }
+bind-redact = { path = "../../../../lib/redact" }
