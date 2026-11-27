@@ -52,6 +52,15 @@ applied actions retain the slot and UUID until the parent turn is removed.
 An applied receipt can be replayed by a current editor even after the head or
 epochs advance while the project remains active.
 
+`confirm_thread_action` supports the WebSocket command, which supplies an
+action UUID without a turn ID. Pass the authenticated `ResultThread` and a
+trusted `PendingAction -> ActionPublication` validator. The store resolves
+the action to its original ask within that thread, reads the authorized
+draft, and releases the database connection before calling the validator.
+It then rechecks authority and the revision head when it commits the effect.
+The receipt includes the original turn ID for the reply. An applied action
+returns its existing receipt without calling the validator again.
+
 ## Verification
 
 The native fixture passed on PostgreSQL 17.11 with Mesh
@@ -61,6 +70,9 @@ non-superuser without `BYPASSRLS` and ran the repository as `bind_api`.
 
 - Exact staging retries, scoped call slots, and denied access across project,
   user, thread, and ask boundaries.
+- Confirmation by action UUID resolved the original ask, reused a connection
+  during validation, and returned the same receipt on retry. A validator
+  denial left the action pending and the dashboard unchanged.
 - Real dashboard revision and alert rule writes. A deferred receipt failure
   rolled back both the revision and the changelog. Concurrent confirmations
   and a retry after a discarded acknowledgement returned the same receipt.
@@ -75,7 +87,8 @@ in repository order as `bind_migrator`. An API build in a disposable checkout
 compiled adapters for all three existing tool draft types with this package.
 
 The fixture supplies approved dashboard snapshots and an alert validation
-document. WebSocket integration and live query validation are caller work.
+document. The API must register the command handler and supply its live
+dashboard and alert validator.
 
 ```sh
 MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \

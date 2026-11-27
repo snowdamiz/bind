@@ -1,7 +1,7 @@
 from ActionDraft import ActionDraft
 from ChatActions import (
   ActionKey, ActionOutcome, ActionPublication, ActionReceipt, ActionStamp, ActionState,
-  ChatDashboardPublication, PreparedAction, confirm_action, prepare_action, purge_expired_actions,
+  ChatDashboardPublication, PreparedAction, confirm_action, confirm_thread_action, prepare_action, purge_expired_actions,
   read_action, reject_action, stage_action
 )
 from ChatResultStore import open_result_turn
@@ -56,13 +56,17 @@ fn action_publication() -> ActionPublication do
   end
 end
 
-fn encode_receipt(receipt :: ActionReceipt) -> String do
+fn receipt_json(receipt :: ActionReceipt) -> Json do
   let (kind, target, version) = case receipt.outcome do
     ItemSaved(target, version) -> ("saved", target, version)
     ItemUpdated(target, version) -> ("updated", target, version)
     AlertCreated(target, version) -> ("alert_created", target, version)
   end
-  Json.encode(json { status: "applied", id: receipt.action_id, kind: kind, target: target, version: version })
+  json { status: "applied", id: receipt.action_id, kind: kind, target: target, version: version }
+end
+
+fn encode_receipt(receipt :: ActionReceipt) -> String do
+  Json.encode(receipt_json(receipt))
 end
 
 fn encode_state(state :: ActionState) -> String do
@@ -104,6 +108,14 @@ fn run(pool :: PoolHandle, operation :: String) -> String!String do
         publication: action_publication()
       }
       Ok(encode_receipt(confirm_action(pool, session, key, prep)?))
+    "confirm_thread" ->
+      let confirmed = confirm_thread_action(pool, session, thread, setting("ID"), fn pending do
+        if pending.turn.scope.turn_id != setting("EXPECT_TURN") do return Err("fixture_wrong_ask") end
+        if setting("FAIL_VALIDATOR") == "yes" do return Err("fixture_validation_denied") end
+        let _ = Pool.query(pool, "SELECT 1", [])?
+        Ok(action_publication())
+      end)?
+      Ok(Json.encode(json { turn_id: confirmed.turn_id, receipt: receipt_json(confirmed.receipt) }))
     "purge" -> Ok("#{purge_expired_actions(pool, Env.get_int("ACTION_LIMIT", 100))?}")
     _ -> Err("fixture_unknown_operation")
   end

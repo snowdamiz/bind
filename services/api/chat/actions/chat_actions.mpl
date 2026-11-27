@@ -34,6 +34,11 @@ pub struct ActionReceipt do
   outcome :: ActionOutcome
 end
 
+pub struct ThreadActionReceipt do
+  turn_id :: String
+  receipt :: ActionReceipt
+end
+
 pub type ActionState do
   Pending(PendingAction)
   Applied(ActionReceipt)
@@ -84,9 +89,10 @@ fn authorize(conn :: borrow PgConn, session_token :: String, thread :: ResultThr
     [row] when Map.get(row, "allowed") == "t" -> ()
     _ -> return Err("action_scope_denied")
   end
-  case current_basis(conn, thread.project_id) do
+  let basis = current_basis(conn, thread.project_id)
+  case basis do
     Err("result_scope_denied") | Err("result_authority_changed") -> Err("action_authority_changed")
-    result -> result
+    _ -> basis
   end
 end
 
@@ -214,26 +220,42 @@ fn pending_action(key :: ActionKey, turn :: ResultTurn, row :: Map<String, Strin
   Ok(PendingAction { stamp: stamp, turn: turn, draft: decode_draft(row)? })
 end
 
+fn read_action_in(conn :: borrow PgConn,
+  key :: ActionKey,
+  current :: ResultBasis) -> ActionState!String do
+  let turn = authorize_turn(conn, key.thread, key.turn_id)?
+  let matches = matching_basis(current, turn.basis)
+  let row = read_row(conn, key, matches)?
+  case Map.get(row, "status") do
+    "pending" ->
+      if !matches do
+        return Err("action_authority_changed")
+      end
+      require_base(conn,
+        key.thread.project_id,
+        Map.get(row, "kind"),
+        Map.get(row, "base_revision"))?
+      Ok(Pending(pending_action(key, turn, row)?))
+    "applied" -> Ok(Applied(stored_receipt(key.action_id, row)?))
+    "rejected" -> Ok(Rejected)
+    "expired" -> Ok(Expired)
+    _ -> Err("action_store_unavailable")
+  end
+end
+
 ## Read the private draft for display or validation. Applied actions yield only
 ## their receipt, even if another write has advanced the original base.
-pub fn read_action(pool :: PoolHandle, session_token :: String, key :: ActionKey) -> ActionState!String do
-  if !exact_uuid(key.action_id) do return Err("action_scope_denied") end
-  let result = Repo.transaction(pool, fn(conn :: borrow PgConn) do
-    let current = authorize(conn, session_token, key.thread)?
-    let turn = authorize_turn(conn, key.thread, key.turn_id)?
-    let matches = matching_basis(current, turn.basis)
-    let row = read_row(conn, key, matches)?
-    case Map.get(row, "status") do
-      "pending" ->
-        if !matches do return Err("action_authority_changed") end
-        require_base(conn, key.thread.project_id, Map.get(row, "kind"), Map.get(row, "base_revision"))?
-        Ok(Pending(pending_action(key, turn, row)?))
-      "applied" -> Ok(Applied(stored_receipt(key.action_id, row)?))
-      "rejected" -> Ok(Rejected)
-      "expired" -> Ok(Expired)
-      _ -> Err("action_store_unavailable")
-    end
-  end)
+pub fn read_action(pool :: PoolHandle,
+  session_token :: String,
+  key :: ActionKey) -> ActionState!String do
+  if !exact_uuid(key.action_id) do
+    return Err("action_scope_denied")
+  end
+  let result = Repo.transaction(pool,
+    fn(conn :: borrow PgConn) do
+      let current = authorize(conn, session_token, key.thread)?
+      read_action_in(conn, key, current)
+    end)
   Result.map_err(result, action_error)
 end
 
@@ -330,6 +352,48 @@ pub fn confirm_action(pool :: PoolHandle, session_token :: String, key :: Action
     receipt(key.action_id, kind, Map.get(row, "target_id"), version)
   end)
   Result.map_err(result, action_error)
+end
+
+## Resolve a WebSocket confirmation to its stored ask under the signed-in thread.
+## Applied actions replay their receipt without running the validator again.
+pub fn confirm_thread_action(pool :: PoolHandle,
+  session_token :: String,
+  thread :: ResultThread,
+  action_id :: String,
+  adapter :: Fun(PendingAction) -> ActionPublication!String) -> ThreadActionReceipt!String do
+  if !exact_uuid(action_id) do
+    return Err("action_scope_denied")
+  end
+  let lookup = Repo.transaction(pool,
+    fn(conn :: borrow PgConn) do
+      let current = authorize(conn, session_token, thread)?
+      let rows = Pg.query(conn,
+        """
+      SELECT turn_id FROM public.chat_pending_actions
+      WHERE (project_id, user_id, thread_id, id) = ($1::bigint, $2::uuid, $3::uuid, $4::uuid)
+      """,
+        thread_params(thread) ++ [action_id])?
+      case rows do
+        [row] ->
+          let key = ActionKey {
+            thread: thread,
+            turn_id: Map.get(row, "turn_id"),
+            action_id: action_id
+          }
+          Ok((key, read_action_in(conn, key, current)?))
+        _ -> Err("action_scope_denied")
+      end
+    end)
+  let (key, state) = Result.map_err(lookup, action_error)?
+  let receipt = case state do
+    Applied(existing) -> existing
+    Pending(pending) ->
+      let prepared = prepare_action(pending, adapter)?
+      confirm_action(pool, session_token, key, prepared)?
+    Rejected -> return Err("action_rejected")
+    Expired -> return Err("action_expired")
+  end
+  Ok(ThreadActionReceipt { turn_id: key.turn_id, receipt: receipt })
 end
 
 pub fn reject_action(pool :: PoolHandle, session_token :: String, key :: ActionKey) -> ActionState!String do

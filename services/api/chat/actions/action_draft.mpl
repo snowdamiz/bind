@@ -26,7 +26,7 @@ end
 fn scrub_items(item :: JsonValue) -> JsonValue do
   case item do
     JsonObject(fields) -> without_validation(fields)
-    value -> value
+    _ -> item
   end
 end
 

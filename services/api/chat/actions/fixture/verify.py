@@ -155,6 +155,10 @@ def verify(binary, url, sql):
         return dict(id=action, prepared_id=action, digest=stamp["digest"],
                     snapshot=compact(snapshot), changes=compact(changes)) | scope
 
+    def confirm_thread(action, **fields):
+        request = dict(id=action, ask=MISSING, expect_turn=ASK, snapshot=compact(snapshot), changes=compact(changes))
+        return call("confirm_thread", **(request | fields))
+
     first, replay = parallel(lambda: stage(0), lambda: stage(0, token=SECOND_TOKEN))
     assert first == replay
     assert call("stage", **(common | dict(index=0))) == {"id": first}
@@ -184,6 +188,10 @@ def verify(binary, url, sql):
                      dict(org=HIDDEN_ORG), dict(id=first.upper())):
         for operation in ("read", "confirm", "reject"):
             check(DENIED, operation, **(dict(id=first) | mismatch))
+        if "ask" not in mismatch:
+            check(DENIED, "confirm_thread", **(dict(id=first, fail_validator="yes") | mismatch))
+    assert confirm_thread(MISSING, fail_validator="yes") == DENIED
+    assert confirm_thread(another_ask, expect_turn=NEXT, fail_validator="yes") == {"error": "fixture_validation_denied"}
     assert sql("-c", "SET ROLE bind_api; SELECT count(*) FROM chat_pending_actions") == "0"
     assert sql("-c", f"""SET ROLE bind_api; SET bind.org_id = '{VISIBLE_ORG}';
         SET bind.project_id = '{PROJECT}'; SET bind.user_id = '{PEER}';
@@ -202,9 +210,14 @@ def verify(binary, url, sql):
     assert call("read", id=first) == pending
     sql("-c", "UPDATE fixture_action_failure SET enabled = false")
 
-    discarded, replay = parallel(lambda: raw("confirm", **first_prep),
+    assert confirm_thread(first, fail_validator="yes") == {"error": "fixture_validation_denied"}
+    assert call("read", id=first) == pending
+    assert sql("-c", "SELECT count(*) FROM dashboard_revisions") == "0"
+    discarded, replay = parallel(lambda: confirm_thread(first),
                                  lambda: call("confirm", **(first_prep | dict(token=SECOND_TOKEN))))
-    assert json.loads(discarded) == replay == saved | dict(id=first)
+    assert replay == saved | dict(id=first)
+    assert discarded == {"turn_id": ASK, "receipt": replay}
+    assert confirm_thread(first, fail_validator="yes") == discarded
     assert sql("-c", "SELECT count(*) FROM dashboard_revisions") == "1"
     assert sql("-c", f"""SELECT actor_kind, actor_id, trigger, base_revision, revision
         FROM dashboard_changelog WHERE project_id={PROJECT}""") == f"chat|{first}|chat_confirmation||1"
@@ -213,6 +226,7 @@ def verify(binary, url, sql):
     check(saved | dict(id=first), "reject", id=first)
     check(BASE_CHANGED, "confirm", **other_prep)
     check(BASE_CHANGED, "read", id=another_ask, ask=NEXT)
+    assert confirm_thread(another_ask, expect_turn=NEXT, fail_validator="yes") == BASE_CHANGED
     print("PASS dashboard revision and receipt commit together, rollback at COMMIT, and lost-ack replay", flush=True)
 
     update = stage(1, kind="update", base=1, body=compact(changed_item | {"validation": {"sample": "PRIVATE"}}))
@@ -230,6 +244,7 @@ def verify(binary, url, sql):
             snapshot=compact(changed_snapshot))))
     assert sql("-c", f"SELECT head_revision FROM dashboards WHERE project_id={PROJECT}") == "2"
     check(saved | dict(id=first), "confirm", id=first)
+    assert confirm_thread(first, fail_validator="yes") == discarded
     check({"id": first}, "stage", **(common | dict(index=0)))
 
     stale_head = stage(3, base=2)
@@ -254,7 +269,7 @@ def verify(binary, url, sql):
     assert sql("-c", "SELECT count(*) FROM alert_rules") == "0"
     sql("-c", disable.replace("disabled=true", "disabled=false"))
     created = dict(status="applied", id=alert, kind="alert_created", target=RULE, version=1)
-    check(created, "confirm", **alert_prep)
+    assert confirm_thread(alert, effect="alert", validation=alert_prep["validation"]) == {"turn_id": ASK, "receipt": created}
     check(created, "confirm", id=alert)
     duplicate_target = stage(8, kind="alert", target=RULE, body=compact(policy))
     check(BASE_CHANGED, "confirm", **(prepared(duplicate_target) | dict(
@@ -269,6 +284,7 @@ def verify(binary, url, sql):
     check(EXPIRED, "read", id=expires)
     check(EXPIRED, "reject", id=expires)
     check({"error": "action_expired"}, "confirm", **expire_prep)
+    assert confirm_thread(expires, fail_validator="yes") == {"error": "action_expired"}
     assert call("purge") == {"error": "action_store_unavailable"}
     assert call("purge", login="bind_worker", limit=1) == 1
     assert call("purge", login="bind_worker", limit=1) == 0
@@ -278,6 +294,7 @@ def verify(binary, url, sql):
     check(REJECTED, "reject", id=skipped)
     check(REJECTED, "reject", id=skipped)
     check({"error": "action_rejected"}, "confirm", id=skipped)
+    assert confirm_thread(skipped, fail_validator="yes") == {"error": "action_rejected"}
     assert sql("-c", f"SELECT status, draft IS NULL FROM chat_pending_actions WHERE id='{skipped}'") == "rejected|t"
 
     lost_authority = stage(7, base=3)
@@ -304,11 +321,13 @@ def verify(binary, url, sql):
     deletion_prep = prepared(deletion, ask=UNOPENED)
     append_deletion(sql, 108, "record_ids", [4711])
     check(STALE, "confirm", **deletion_prep)
+    assert confirm_thread(deletion, expect_turn=UNOPENED, fail_validator="yes") == STALE
     check(saved | dict(id=first), "confirm", id=first)
     drop_ask = f"DELETE FROM chat_messages WHERE project_id={PROJECT} AND user_id='{USER_ID}' AND request_id='{UNOPENED}'"
     assert commit_while_read_waits(url, sql, drop_ask, "chat_action_lock_ask",
                                   lambda: call("confirm", **deletion_prep)) == DENIED
     assert sql("-c", f"SELECT count(*) FROM chat_pending_actions WHERE id='{deletion}'") == "0"
+    assert confirm_thread(deletion, fail_validator="yes") == DENIED
     append_deletion(sql, 109, "project")
     check(STALE, "confirm", id=first)
 
