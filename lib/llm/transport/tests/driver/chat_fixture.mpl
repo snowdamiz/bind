@@ -31,6 +31,7 @@ fn chat_error(error :: TransportError) -> String do
     GuardBlocked(ContextExceeded) -> "chat-context-exceeded"
     GuardBlocked(InvalidRequest) -> "chat-invalid-request"
     MeteringDenied(ProjectBudget) -> "chat-project-denied"
+    MeteringDenied(ProjectProcessingDisabled) -> "project-processing-disabled"
     MeteringDenied(BreakerOpen) -> "chat-breaker-open"
     DuplicateAttempt -> "chat-duplicate"
     ProviderFailed(reply) ->
@@ -52,7 +53,7 @@ fn chat_error(error :: TransportError) -> String do
 end
 
 pub fn fixture_chat(pool :: PoolHandle, route :: LlmRoute, policy :: GuardPolicy,
-  mode :: String, run_id :: String) -> String!String do
+  mode :: String, run_id :: String, project_id :: Int) -> String!String do
   let selected = if mode == "chat-strong" do
     %{route | tier: Strong, model: "openai/gpt-6.2-sol"}
   else
@@ -76,7 +77,7 @@ pub fn fixture_chat(pool :: PoolHandle, route :: LlmRoute, policy :: GuardPolicy
     session_id: "f543c154-b273-4f08-ab08-ea35a84f8d37",
     result_boundary: "a0000000-0000-4000-8000-000000000001"
   }
-  let key = LlmAttemptKey { project_id: 1, run_id: run_id, turn: 0 }
+  let key = LlmAttemptKey { project_id: project_id, run_id: run_id, turn: 0 }
   let result = complete_chat(pool, selected, %{policy | model_processing: mode != "chat-opt-out"}, input, key, 100)
   case result do
     Ok(reply) ->

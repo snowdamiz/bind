@@ -89,6 +89,7 @@ fn error_name(error :: TransportError) -> String do
     GuardBlocked(DetectorFailed) -> "detector-failed"
     GuardBlocked(GuardBlock.InvalidRequest) -> "guard-invalid"
     MeteringDenied(ProjectBudget) -> "project-denied"
+    MeteringDenied(ProjectProcessingDisabled) -> "project-processing-disabled"
     MeteringDenied(BreakerOpen) -> "breaker-open"
     MeteringDenied(MeterUnconfigured) -> "unconfigured"
     DuplicateAttempt -> "duplicate"
@@ -111,16 +112,16 @@ fn error_name(error :: TransportError) -> String do
   end
 end
 
-fn run(mode :: String, run_id :: String, corpus :: String) -> String!String do
+fn run(mode :: String, run_id :: String, corpus :: String, project_id :: Int) -> String!String do
   let pool = Pool.open(Env.get("BIND_LLM_TEST_DATABASE_URL", ""), 1, 1, 10_000)?
   if String.starts_with(mode, "chat-") do
-    let result = fixture_chat(pool, route(mode), policy(mode), mode, run_id)
+    let result = fixture_chat(pool, route(mode), policy(mode), mode, run_id, project_id)
     Pool.close(pool)
     return result
   end
   let request = input(mode, corpus)?
   let budget = CallBudget {
-    key: LlmAttemptKey { project_id: 1, run_id: run_id, turn: 0 },
+    key: LlmAttemptKey { project_id: project_id, run_id: run_id, turn: 0 },
     purpose: "structure.enrich",
     shapes: 1,
     reserved_nusd: 100
@@ -138,7 +139,11 @@ fn main() do
     panic("transport gate requires synthetic loopback")
   end
   let args = Env.args()
-  case run(List.get(args, 1), List.get(args, 2), List.get(args, 3)) do
+  let project_id = case String.to_int(List.get(args, 4)) do
+    Some(id) -> id
+    None -> panic("transport fixture requires a project ID")
+  end
+  case run(List.get(args, 1), List.get(args, 2), List.get(args, 3), project_id) do
     Ok(result) -> println(result)
     Err(_) -> panic("transport fixture setup failed")
   end
