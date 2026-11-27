@@ -1,4 +1,5 @@
 import type { EChartsOption, SeriesOption } from "echarts";
+import type { ChartDrillLink, ChartDrillTargets } from "../../charts/chart";
 import { formatNumber, type NumberFormat } from "../../charts/format";
 
 export type TimeSeriesStyle = "line" | "area" | "bar";
@@ -17,6 +18,7 @@ export type TimeSeriesPoint = {
   readonly timestamp: number | string;
   /** Bucket value, or null for an unobserved/missing bucket. */
   readonly value: number | null;
+  readonly drillDown?: ChartDrillLink;
 };
 
 export type TimeSeriesSeries = {
@@ -60,7 +62,7 @@ export type TimeDomain = {
   readonly buckets: readonly number[];
 };
 
-type NormalizedPoint = readonly [number, number | null];
+type NormalizedPoint = readonly [number, number | null, ChartDrillLink?];
 
 type NormalizedSeries = {
   readonly id: string;
@@ -118,14 +120,14 @@ export function normalizeSeries(
   alignBuckets: boolean,
 ): { readonly series: readonly NormalizedSeries[]; readonly domain: TimeDomain | null } {
   const raw = series.map((entry) => {
-    const byTimestamp = new Map<number, number | null>();
+    const byTimestamp = new Map<number, NormalizedPoint>();
     for (const point of entry.points) {
       const ts = parseTimestamp(point.timestamp);
       if (ts === null) continue;
       const numeric = point.value !== null && Number.isFinite(point.value) ? point.value : null;
-      byTimestamp.set(ts, numeric);
+      byTimestamp.set(ts, numeric !== null && point.drillDown ? [ts, numeric, point.drillDown] : [ts, numeric]);
     }
-    const sorted = [...byTimestamp.entries()].sort((a, b) => a[0] - b[0]);
+    const sorted = [...byTimestamp.values()].sort((a, b) => a[0] - b[0]);
     return { id: entry.id, name: entry.name, map: byTimestamp, sorted };
   });
 
@@ -152,8 +154,8 @@ export function normalizeSeries(
     id: entry.id,
     name: entry.name,
     points: alignBuckets
-      ? buckets.map((ts): NormalizedPoint => [ts, entry.map.get(ts) ?? null])
-      : entry.sorted.map(([ts, value]): NormalizedPoint => [ts, value]),
+      ? buckets.map((ts) => entry.map.get(ts) ?? [ts, null])
+      : entry.sorted,
   }));
 
   return { series: normalized, domain };
@@ -246,6 +248,13 @@ export function describeTimeSeries(data: TimeSeriesData, config: TimeSeriesConfi
 }
 
 export function buildTimeSeriesOption(data: TimeSeriesData, config: TimeSeriesConfig): EChartsOption {
+  return buildTimeSeriesPlot(data, config).option;
+}
+
+export function buildTimeSeriesPlot(data: TimeSeriesData, config: TimeSeriesConfig): {
+  option: EChartsOption;
+  targets: ChartDrillTargets | undefined;
+} {
   const stacked = Boolean(config.stack);
   const isBar = config.style === "bar";
   const isArea = config.style === "area";
@@ -279,6 +288,9 @@ export function buildTimeSeriesOption(data: TimeSeriesData, config: TimeSeriesCo
   const chartSeries: SeriesOption[] = series.map((entry, index) => {
     const attachMarkLine = index === 0 && markLine ? { markLine } : {};
     const stackProp = stacked ? { stack: "total" } : {};
+    const linked = entry.points.some(([, , link]) => link !== undefined);
+    const data = entry.points.map(([ts, value, link]) => link ? { value: [ts, value], cursor: "pointer" } : [ts, value]);
+    const cursor = linked ? { cursor: "default" } : {};
 
     if (isBar) {
       return {
@@ -286,9 +298,10 @@ export function buildTimeSeriesOption(data: TimeSeriesData, config: TimeSeriesCo
         name: entry.name,
         type: "bar",
         ...stackProp,
+        ...cursor,
         barMaxWidth: 28,
         emphasis: { focus: "series" },
-        data: entry.points.map(([ts, value]) => [ts, value]),
+        data,
         ...attachMarkLine,
       };
     }
@@ -298,14 +311,15 @@ export function buildTimeSeriesOption(data: TimeSeriesData, config: TimeSeriesCo
       name: entry.name,
       type: "line",
       ...stackProp,
+      ...cursor,
       smooth: false,
       connectNulls: false,
-      showSymbol: hasIsolatedPoints(entry.points),
+      showSymbol: linked || hasIsolatedPoints(entry.points),
       symbolSize: 5,
       lineStyle: { width: 2 },
       ...(isArea ? { areaStyle: { opacity: stacked ? 0.35 : 0.2 } } : {}),
       emphasis: { focus: "series" },
-      data: entry.points.map(([ts, value]) => [ts, value]),
+      data,
       ...attachMarkLine,
     };
   });
@@ -314,7 +328,7 @@ export function buildTimeSeriesOption(data: TimeSeriesData, config: TimeSeriesCo
     entry.points.some(([, value]) => value !== null && value < 0),
   );
 
-  return {
+  const option: EChartsOption = {
     useUTC: true,
     grid: {
       left: leftPadding,
@@ -355,4 +369,7 @@ export function buildTimeSeriesOption(data: TimeSeriesData, config: TimeSeriesCo
     },
     series: chartSeries,
   };
+  const targets = series.some((entry) => entry.points.some(([, , link]) => link !== undefined))
+    ? series.map((entry) => entry.points.map(([, , link]) => link)) : undefined;
+  return { option, targets };
 }

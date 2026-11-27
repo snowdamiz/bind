@@ -1,8 +1,8 @@
 import { createMemo, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Chart } from "../../charts/chart";
+import { Chart, ChartDrillLinks } from "../../charts/chart";
 import {
-  buildTimeSeriesOption,
+  buildTimeSeriesPlot,
   describeTimeSeries,
   formatUtcTimestamp,
   hasPlottablePoints,
@@ -116,7 +116,7 @@ export function TimeSeriesPlot(props: {
   readonly data: TimeSeriesData;
 }) {
   const plottable = createMemo(() => hasPlottablePoints(props.data));
-  const option = createMemo(() => buildTimeSeriesOption(props.data, props.config));
+  const plot = createMemo(() => buildTimeSeriesPlot(props.data, props.config));
   const description = createMemo(() => describeTimeSeries(props.data, props.config));
   const annotations = createMemo(() => resolveAnnotations(props.data, props.config.annotations));
 
@@ -134,10 +134,12 @@ export function TimeSeriesPlot(props: {
         <Chart
           label={props.title}
           description={description()}
-          option={option()}
+          option={plot().option}
           format={props.config.y_format ?? "number"}
+          drillDown={plot().targets}
         />
       </div>
+      <ChartDrillLinks targets={plot().targets} />
       <TimeSeriesAnnotationsBar annotations={annotations()} />
     </Show>
   );

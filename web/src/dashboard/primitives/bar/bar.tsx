@@ -1,9 +1,10 @@
-import { Chart } from "../../charts/chart";
+import { createMemo } from "solid-js";
+import { Chart, ChartDrillLinks, type ChartDrillLink } from "../../charts/chart";
 import { formatNumber, type NumberFormat } from "../../charts/format";
 import type { EChartsOption } from "echarts";
 import styles from "./bar.module.css";
 
-export type BarItem = { label: string; value: number };
+export type BarItem = { label: string; value: number; drillDown?: ChartDrillLink };
 export type BarData = {
   items: readonly BarItem[];
   other: { value: number } | null;
@@ -24,9 +25,11 @@ export type BarProps = {
 };
 
 function Breakdown(props: Pick<BarProps, "title" | "orientation" | "format"> & { data: BarData }) {
-  const items = () => props.data.other === null
+  const items = createMemo<readonly BarItem[]>(() => props.data.other === null
     ? props.data.items
-    : [...props.data.items, { label: "Other (remaining)", value: props.data.other.value }];
+    : [...props.data.items, { label: "Other (remaining)", value: props.data.other.value }]);
+  const targets = createMemo(() => items().some((item) => item.drillDown)
+    ? [items().map((item) => item.drillDown)] : undefined);
   const option = (): EChartsOption => {
     const horizontal = props.orientation === "horizontal";
     const category = {
@@ -41,14 +44,22 @@ function Breakdown(props: Pick<BarProps, "title" | "orientation" | "format"> & {
       xAxis: horizontal ? value : category,
       yAxis: horizontal ? category : value,
       tooltip: { trigger: "axis" },
-      series: [{ type: "bar", data: items().map(item => item.value), barMaxWidth: 32 }],
+      series: [{
+        type: "bar",
+        data: items().map((item) => item.drillDown ? { value: item.value, cursor: "pointer" } : item.value),
+        ...(targets() ? { cursor: "default" } : {}),
+        barMaxWidth: 32,
+      }],
     };
   };
   return (
-    <div class={styles.plot}>
-      <Chart label={props.title} description={items().map(item => `${item.label}: ${formatNumber(item.value, props.format)}`).join("; ")}
-        option={option()} format={props.format} />
-    </div>
+    <>
+      <div class={styles.plot}>
+        <Chart label={props.title} description={items().map(item => `${item.label}: ${formatNumber(item.value, props.format)}`).join("; ")}
+          option={option()} format={props.format} drillDown={targets()} />
+      </div>
+      <ChartDrillLinks targets={targets()} />
+    </>
   );
 }
 
