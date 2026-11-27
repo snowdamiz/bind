@@ -1,0 +1,9 @@
+[package]
+name = "bind-repo-sync-inventory-checkpoint"
+version = "0.1.0"
+
+[dependencies]
+bind-repo-sync = { path = "../.." }
+bind-repo-sync-inventory = { path = ".." }
+bind-repo-sync-inventory-producer = { path = "../producer" }
+bind-github-incremental = { path = "../../../../../lib/github_app/incremental" }

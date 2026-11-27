@@ -1,0 +1,6 @@
+[package]
+name = "bind-repo-sync-inventory-checkpoint-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-repo-sync-inventory-checkpoint = { path = "../.." }
