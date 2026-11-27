@@ -230,6 +230,64 @@ test("opens the projected actor's timeline from an event table", async ({ page }
   }]);
 });
 
+test("applies typed drill-down filters on another page and clears them without a save", async ({ page }) => {
+  const window = { from_ns: "1795651200000000001", until_ns: "1795737600000000000" };
+  const scope = { field: "env", op: "eq", value: "production" };
+  const selection = { field: "fld_Trial", op: "eq", value: true };
+  const source = { id: "itm_LinkedSource", title: "Orders by trial", primitive: "table", ownership,
+    layout: { w: 12, h: 3 }, config: { columns: [{ key: "fld_Trial" }, { key: "orders" }],
+      row_link: { to: "page", page: "pg_Detail", filters_from: ["time", "scope", "group"] } },
+    query: { kind: "breakdown", source: event, group_by: ["fld_Trial"], measures: [total],
+      time: { range: "7d" }, filters: [scope] } };
+  const detail = { kind: "scalar", source: event, measures: [total],
+    time: { range: "24h" }, filters: [{ field: "service", op: "eq", value: "checkout" }] };
+  const projectTotal = { kind: "scalar", source: { scope: "project" }, measures: [{ name: "all", agg: "count" }],
+    time: { range: "24h" } };
+  const requests: object[] = [];
+  const writes: object[] = [];
+  await page.route(`**${api}/query`, (route) => {
+    const query = route.request().postDataJSON();
+    if (query.kind === "breakdown") return route.fulfill({ json: {
+      ...grouped([{ d0: true, m0: "11" }], ["orders"], ["fld_Trial"]), window,
+    } });
+    requests.push(query);
+    return route.fulfill({ json: { current: { orders: query.filters?.length === 3 ? "11" : "94", all: "270" },
+      previous: null, queried_at_ms: measuredAt } });
+  });
+  await openDashboard(page, [
+    { id: "pg_Overview", title: "Orders", sections: [{ id: "sec_LinkSource", title: "Analysis", items: [source.id] }] },
+    { id: "pg_Detail", title: "Order detail", filter_bar: { controls: [{ primitive: "time_range", default: "24h" }] },
+      sections: [{ id: "sec_LinkTarget", title: "Orders", items: ["itm_Detail", "itm_Total"] }] },
+  ], [source, metric("itm_Detail", "Checkout orders", detail), metric("itm_Total", "Project orders", projectTotal)]);
+  await page.route(`**${api}`, (route) => {
+    if (route.request().method() === "GET") return route.fallback();
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ status: 500, json: {} });
+  });
+  await page.getByRole("link", { name: "Open dashboard page" }).click();
+  await expect(page).toHaveURL(/\/dashboards\/pg_Detail\?/);
+  await expect(page.getByLabel("Time range", { exact: true })).toHaveValue("custom");
+  await expect(page.getByRole("article", { name: "Checkout orders" }).getByText("11", { exact: true })).toBeVisible();
+  await expect(page.getByText("This query cannot use the linked event field.")).toBeVisible();
+  expect(requests).toEqual([{ ...detail, time: window, filters: [...detail.filters, scope, selection] }]);
+
+  const linked = page.url();
+  await page.getByRole("link", { name: "Clear drill-down" }).click();
+  await expect(page).toHaveURL(`${base}/pg_Detail`);
+  await expect(page.getByLabel("Time range", { exact: true })).toHaveValue("24h");
+  await expect(page.getByRole("article", { name: "Checkout orders" }).getByText("94", { exact: true })).toBeVisible();
+  await expect(page.getByRole("article", { name: "Project orders" }).getByText("270", { exact: true })).toBeVisible();
+  expect(requests.slice(1)).toEqual(expect.arrayContaining([detail, projectTotal]));
+  expect(writes).toEqual([]);
+
+  const invalid = new URL(linked);
+  invalid.searchParams.set("predicates", JSON.stringify([{ field: "project_id", op: "eq", value: "9" }]));
+  const count = requests.length;
+  await page.goto(invalid.href);
+  await expect(page.getByText("Invalid drill-down link")).toBeVisible();
+  expect(requests).toHaveLength(count);
+});
+
 test("renders distribution counts and percentiles for both saved periods", async ({ page }) => {
   const query = {
     kind: "distribution", source: event, field: "fld_Basket",

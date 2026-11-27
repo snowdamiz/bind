@@ -2,6 +2,7 @@ import type { QueryRow, ReadWindow } from "../../api/dashboard.ts";
 import { formatInstant } from "../../logs/time.ts";
 import { isFieldId, querySourceEventIds, SCOPE_FIELDS, type QueryIr } from "../controls/query-ir.ts";
 import { resolveDrillDown, type DrillDownFilter, type DrillDownProject, type ItemLink } from "../inspect/drill-down.ts";
+import { linkedPageHref, type LinkedEntity } from "./page-drill-down.ts";
 import { scopedTimelineHref } from "./timeline-location.ts";
 
 export type DrillDestination = { href: string; label: string };
@@ -48,6 +49,16 @@ function intersectMembership(filters: readonly DrillDownFilter[]): DrillDownFilt
   return result;
 }
 
+function entityFromRow(query: QueryIr, row: QueryRow): LinkedEntity | undefined {
+  if (query.kind === "entities" && typeof row.entity_value === "string" && row.entity_value) {
+    return { kind: query.entity, id: row.entity_value };
+  }
+  if (query.kind !== "rows") return undefined;
+  if (typeof row.actor === "string" && row.actor) return { kind: "actor", id: row.actor };
+  if (typeof row.account === "string" && row.account) return { kind: "account", id: row.account };
+  return undefined;
+}
+
 export function liveDrillDown(project: DrillDownProject, link: ItemLink, query: QueryIr,
   row: QueryRow, dimensions: readonly string[], exactWindow?: ReadWindow): DrillDestination | null {
   const sources = new Set(link.filters_from ?? ["time", "scope", "group"]);
@@ -65,6 +76,7 @@ export function liveDrillDown(project: DrillDownProject, link: ItemLink, query: 
   }
 
   if (link.to === "logs") {
+    if (sources.has("entity")) return null;
     const applied = intersectMembership(filters);
     if (!applied) return null;
     const to = resolveDrillDown({ to: "logs", filters_from: ["time", "filters"] }, {
@@ -81,6 +93,12 @@ export function liveDrillDown(project: DrillDownProject, link: ItemLink, query: 
     if (typeof value !== "string" || !value) return null;
     const href = scopedTimelineHref(project, entity, value, querySourceEventIds(query), filters, window);
     return href ? { href, label: `Open ${entity} timeline` } : null;
+  }
+  if (link.to === "page") {
+    const entity = sources.has("entity") ? entityFromRow(query, row) : undefined;
+    if (sources.has("entity") && !entity) return null;
+    const href = linkedPageHref(project, link, filters, window, entity);
+    return href ? { href, label: "Open dashboard page" } : null;
   }
   return null;
 }

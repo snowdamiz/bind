@@ -1,0 +1,94 @@
+import * as v from "valibot";
+import { I64_MAX } from "../../api/wire.ts";
+import { parseSignedInstant } from "../../logs/time.ts";
+import { isFieldId, isRelativeDuration, MAX_EVENT_FILTERS, type FieldId, type TimeRangeSpec } from "../controls/query-ir.ts";
+
+const Comparison = v.picklist(["eq", "ne", "gt", "gte", "lt", "lte"]);
+const TextField = v.picklist(["env", "service", "release"]);
+const Severity = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(255));
+const Exists = v.exactOptional(v.nullable(v.boolean()));
+const Field = v.custom<FieldId>((value) => typeof value === "string" && isFieldId(value));
+const Numeric = v.pipe(v.number(), v.finite());
+const Scalar = v.union([v.string(), Numeric, v.boolean()]);
+function values<T extends v.GenericSchema>(item: T) {
+  return v.pipe(v.array(item), v.minLength(1), v.maxLength(64));
+}
+const ProjectFilter = v.union([
+  v.strictObject({ field: TextField, op: v.union([Comparison, v.literal("contains")]), value: v.string() }),
+  v.strictObject({ field: TextField, op: v.literal("in"), value: values(v.string()) }),
+  v.strictObject({ field: TextField, op: v.literal("exists"), value: Exists }),
+  v.strictObject({ field: v.literal("severity"), op: Comparison, value: Severity }),
+  v.strictObject({ field: v.literal("severity"), op: v.literal("in"), value: values(Severity) }),
+  v.strictObject({ field: v.literal("severity"), op: v.literal("exists"), value: Exists }),
+]);
+const EventFilter = v.union([
+  ProjectFilter,
+  v.strictObject({ field: Field, op: v.picklist(["eq", "ne"]), value: Scalar }),
+  v.strictObject({ field: Field, op: v.picklist(["gt", "gte", "lt", "lte"]), value: v.union([Numeric, v.string()]) }),
+  v.strictObject({ field: Field, op: v.literal("contains"), value: v.string() }),
+  v.strictObject({ field: Field, op: v.literal("in"), value: values(Scalar) }),
+  v.strictObject({ field: Field, op: v.literal("exists"), value: Exists }),
+]);
+export const ProjectFilters = v.pipe(v.array(ProjectFilter), v.maxLength(MAX_EVENT_FILTERS));
+export const EventFilters = v.pipe(v.array(EventFilter), v.maxLength(MAX_EVENT_FILTERS));
+
+function validNs(text: string): boolean {
+  if (!/^(?:0|-?[1-9]\d{0,18})$/.test(text)) return false;
+  const number = BigInt(text);
+  return number >= -I64_MAX - 1n && number <= I64_MAX;
+}
+
+export function parseLinkedTime(params: URLSearchParams): TimeRangeSpec | undefined | null {
+  const names = ["range", "from", "until", "from_ns", "until_ns"];
+  const supplied = names.filter((name) => params.has(name));
+  if (!supplied.length) return undefined;
+  if (supplied.some((name) => params.getAll(name).length !== 1)) return null;
+  const range = params.get("range");
+  if (supplied.length === 1 && range !== null && isRelativeDuration(range)) return { range };
+  if (supplied.length !== 2) return null;
+  const fromNs = params.get("from_ns");
+  const untilNs = params.get("until_ns");
+  if (fromNs !== null && untilNs !== null && validNs(fromNs) && validNs(untilNs) && BigInt(fromNs) < BigInt(untilNs)) {
+    return { from_ns: fromNs, until_ns: untilNs };
+  }
+  const from = params.get("from");
+  const until = params.get("until");
+  if (from === null || until === null) return null;
+  const start = parseSignedInstant(from);
+  const end = parseSignedInstant(until);
+  return start !== null && end !== null && start < end ? { from, until } : null;
+}
+
+// The inspector's older f parameter uses text operands. Ranked links use JSON
+// so registry string, numeric and boolean operands retain their types.
+function legacyPredicates(entries: readonly string[]): unknown[] {
+  const predicates: unknown[] = [];
+  const lists = new Map<string, (string | number)[]>();
+  for (const entry of entries) {
+    const match = /^([^:]+):([^:]+):([\s\S]*)$/.exec(entry);
+    if (!match) return [null];
+    const [, field, op, text] = match;
+    if (field === undefined || op === undefined || text === undefined) return [null];
+    if (op === "exists") {
+      predicates.push({ field, op, value: text === "true" ? true : text === "false" ? false : text });
+    } else {
+      const value = field === "severity" && /^\d+$/.test(text) ? Number(text) : text;
+      if (op === "in") {
+        const items = lists.get(field) ?? [];
+        items.push(value);
+        lists.set(field, items);
+      } else {
+        predicates.push({ field, op, value });
+      }
+    }
+  }
+  return [...predicates, ...[...lists].map(([field, value]) => ({ field, op: "in", value }))];
+}
+
+export function parseLinkedPredicates(params: URLSearchParams): unknown {
+  const encoded = params.getAll("predicates");
+  const legacy = params.getAll("f");
+  if (encoded.length > 1 || (encoded.length && legacy.length)) return null;
+  if (encoded[0] === undefined) return legacyPredicates(legacy);
+  try { return JSON.parse(encoded[0]); } catch { return null; }
+}

@@ -1,4 +1,4 @@
-import { useParams } from "@solidjs/router";
+import { useLocation, useParams } from "@solidjs/router";
 import { createMemo, createSignal, Errored, For, Loading, onCleanup, Show, useContext } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { ApiFailure } from "../../api/client.ts";
@@ -16,8 +16,9 @@ import { ItemRenderer } from "../builder/item-renderer.tsx";
 import { sortPages } from "../builder/operations.ts";
 import type { BuilderRegistryCatalog, DashboardSnapshot, ItemSpec, PageSpec } from "../builder/spec.ts";
 import grid from "../builder/builder.module.css";
-import { createPageControls, createPageQueryRunner, FilterBar, PageControlsProvider } from "../controls/index.ts";
+import { createInitialControlState, createPageControls, createPageQueryRunner, FilterBar, PageControlsProvider } from "../controls/index.ts";
 import type { ItemId, PageItemBinding } from "../controls/index.ts";
+import { canonicalJson, queryRequestKey } from "../controls/query-ir.ts";
 import { InspectDrawer } from "../inspect/index.ts";
 import { inspectDashboardItem } from "./inspection.ts";
 import { executeItem, fetchedLabel, resolveLiveItem, type ItemEntry } from "./results.ts";
@@ -25,6 +26,8 @@ import { createDashboardLogSocket } from "./logs.ts";
 import { DashboardTimelineTile } from "./timeline-tile.tsx";
 import { DashboardLogTile } from "./log-tile.tsx";
 import { rankedEntityHref } from "./timeline-location.ts";
+import { liveDrillDown } from "./drill-down.ts";
+import { applyPageDrillDown, linkedTimeSelection, parsePageDrillDown, type PageDrillDown } from "./page-drill-down.ts";
 import styles from "./dashboard-page.module.css";
 
 const EMPTY_CATALOG: BuilderRegistryCatalog = { events: [], entities: [], alertRules: [] };
@@ -56,9 +59,11 @@ export function DashboardPage() {
 
 function DashboardContents(props: { project: Project }) {
   const params = useParams();
+  const location = useLocation();
   const document = createMemo(() => fetchDashboard(props.project.id));
   const pages = createMemo(() => sortPages(document().snapshot.pages));
   const active = createMemo(() => params.page ? pages().find((page) => page.id === params.page) : pages()[0]);
+  const drillDown = createMemo(() => parsePageDrillDown(location.search));
   const pageHref = (id: string) => `${projectPath(props.project)}/${encodeURIComponent(id)}`;
   const editHref = () => {
     const page = active();
@@ -84,7 +89,13 @@ function DashboardContents(props: { project: Project }) {
           </For>
         </nav>
         <Show when={active()} keyed fallback={<Notice tone="info" title="Dashboard page not found">Choose a page above.</Notice>}>
-          {(page) => <PageCanvas project={props.project} page={page} snapshot={document().snapshot} />}
+          {(page) => <Show when={drillDown()} keyed>{(selection) => selection.kind === "invalid" ? (
+            <Notice tone="info" title="Invalid drill-down link">
+              <a href={pageHref(page.id)}>Open the saved page</a>
+            </Notice>
+          ) : (
+            <PageCanvas project={props.project} page={page} snapshot={document().snapshot} selection={selection} />
+          )}</Show>}
         </Show>
       </Show>
     </>
@@ -105,12 +116,22 @@ function supportsLiveData(item: ItemSpec): boolean {
   return isLiveQuery(item.query);
 }
 
-function PageCanvas(props: { project: Project; page: PageSpec; snapshot: DashboardSnapshot }) {
+function PageCanvas(props: {
+  project: Project; page: PageSpec; snapshot: DashboardSnapshot;
+  selection: Exclude<PageDrillDown, { kind: "invalid" }>;
+}) {
   const { state, reload } = useContext(SessionContext);
   const token = () => signedIn(state())?.csrfToken;
   const sessionExpired = () => { void reload().catch(() => undefined); };
   const items = createMemo(() => new Map(props.snapshot.items.map((item) => [item.id, item])));
-  const controls = createPageControls({ spec: () => props.page.filter_bar });
+  const selected = props.selection.kind === "linked" ? props.selection : undefined;
+  const initialTime = selected?.time ? linkedTimeSelection(selected.time) : undefined;
+  const defaults = createInitialControlState(props.page.filter_bar);
+  const controls = createPageControls({ spec: () => props.page.filter_bar,
+    ...(initialTime ? { initialState: { ...defaults, time: { ...defaults.time, selection: initialTime } } } : {}),
+  });
+  const useLinkedTime = () => initialTime !== undefined
+    && canonicalJson(initialTime) === canonicalJson(controls.state().time.selection);
   const [seen, setSeen] = createSignal<ReadonlySet<ItemId>>(new Set());
   const itemIds = new Map<Element, ItemId>();
   const observer = typeof IntersectionObserver === "undefined" ? undefined : new IntersectionObserver((entries) => {
@@ -143,11 +164,27 @@ function PageCanvas(props: { project: Project; page: PageSpec; snapshot: Dashboa
       return item && seen().has(id) && supportsLiveData(item) ? [binding(item)] : [];
     }),
   ));
-  const requests = controls.effectiveRequestsFor(bindings);
+  const savedRequests = controls.effectiveRequestsFor(bindings);
+  const prepared = createMemo(() => {
+    const errors = new Map<string, string>();
+    const requests = savedRequests().map((request) => {
+      if (!selected) return request;
+      const result = applyPageDrillDown(request.query, selected, useLinkedTime());
+      if ("error" in result) {
+        errors.set(request.requestId, result.error);
+        return { ...request, requestKey: canonicalJson([request.query, result.error]) };
+      }
+      return { ...request, query: result.query, requestKey: queryRequestKey(result.query) };
+    });
+    return { requests, errors };
+  });
+  const requests = () => prepared().requests;
   const runner = createPageQueryRunner({
     requests,
     trackHistory: false,
     execute: async (request, signal) => {
+      const error = prepared().errors.get(request.requestId);
+      if (error) throw new Error(error);
       const csrfToken = token();
       if (!csrfToken) throw new Error("Sign in to load dashboard data.");
       try {
@@ -182,6 +219,11 @@ function PageCanvas(props: { project: Project; page: PageSpec; snapshot: Dashboa
     <PageControlsProvider store={controls}>
       <div class={styles.canvas}>
         <h2>{props.page.title}</h2>
+        <Show when={selected}>
+          <Notice tone="info" title="Linked drill-down">
+            <a href={`${projectPath(props.project)}/${encodeURIComponent(props.page.id)}`}>Clear drill-down</a>
+          </Notice>
+        </Show>
         <Show when={props.page.filter_bar.controls.length > 0}><FilterBar /></Show>
         <For each={props.page.sections}>
           {(section) => (
@@ -199,7 +241,8 @@ function PageCanvas(props: { project: Project; page: PageSpec; snapshot: Dashboa
                             <Button size="sm" variant="ghost" aria-label={`Inspect ${item().title}`}
                               onClick={(event) => setInspect({ id, trigger: event.currentTarget })}>Inspect</Button>
                           </div>
-                          <Tile item={item()} entryFor={runner.entryFor} filter={controls.activeFilterSummary()}
+                          <Tile item={item()} entryFor={runner.entryFor}
+                            filter={selected ? "the linked filters and selected window" : controls.activeFilterSummary()}
                             project={target} projectId={props.project.id} token={token}
                             onExpired={sessionExpired} subscribe={subscribe} />
                         </div>
@@ -244,11 +287,15 @@ function Tile(props: {
     const resolved = resolveLiveItem(item, props.entryFor, props.filter || "the selected window", project);
     if (item.primitive !== "entity_list") return resolved;
     const entry = props.entryFor(item.id);
-    const link = item.config.row_link;
-    if (link?.to !== "entity_timeline" || entry?.status !== "ready"
+    const link = item.config.row_link ?? item.link;
+    if (!link || entry?.status !== "ready"
       || entry.data.kind !== "entities" || entry.request.query.kind !== "entities") return resolved;
     const { data, request: { query } } = entry;
-    return { ...resolved, entityHref: (entity: typeof query.entity, id: string) => rankedEntityHref(project, link, query, data, entity, id) };
+    return { ...resolved, entityHref: (entity: typeof query.entity, id: string) => {
+      if (link.to === "entity_timeline") return rankedEntityHref(project, link, query, data, entity, id);
+      const row = entity === query.entity ? data.rows.find((entry) => entry.entity_value === id) : undefined;
+      return row && link.to === "page" ? liveDrillDown(project, link, query, row, [], data.window)?.href ?? null : null;
+    } };
   });
   const ready = createMemo(() => {
     const entry = props.entryFor(props.item.id);
