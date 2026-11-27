@@ -30,6 +30,7 @@ import { rankedEntityHref } from "./timeline-location.ts";
 import { liveDrillDown } from "./drill-down.ts";
 import { applyPageDrillDown, linkedTimeSelection, parsePageDrillDown, type PageDrillDown } from "./page-drill-down.ts";
 import { createAnnotations } from "./annotations.ts";
+import { DashboardSuggestionRequest } from "./suggestion-request.tsx";
 import styles from "./dashboard-page.module.css";
 
 const EMPTY_CATALOG: BuilderRegistryCatalog = { events: [], entities: [], alertRules: [] };
@@ -77,6 +78,7 @@ function DashboardContents(props: { project: Project }) {
       <Show when={document().canEdit}>
         <div class={styles.actions}>
           <a class={buttonClass({ size: "sm" })} href={editHref()}>Edit dashboard</a>
+          <DashboardSuggestionRequest project={props.project} />
         </div>
       </Show>
       <Show when={pages().length > 0} fallback={

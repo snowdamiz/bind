@@ -18,7 +18,21 @@
 }
 
 .actions {
-  justify-self: end;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: var(--space-2);
+}
+
+.suggestionStatus {
+  flex-basis: 100%;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-align: end;
+}
+
+.suggestionStatus p:not(:empty) {
+  margin-block-start: var(--space-2);
 }
 
 .header p,
