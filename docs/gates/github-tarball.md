@@ -89,7 +89,8 @@ The native gate passed on Apple Silicon at Mesh `61f423a8`. It races two
 matching publications and checks that the cache keeps the winning directory
 inode. It exercises a reader lease, expiry, immediate eviction, replay after
 interrupted cleanup, and rejection of out-of-scope receipts and unsafe
-filesystem entries. The `--tarball` lane starts the pinned extractor through
-the launcher with synthetic loopback HTTP, admits its receipt, and checks the
-exact extracted file paths and bytes. The assembled worker regression passed
-with `--worker` in the same run.
+filesystem entries. The `--tarball` lane sends the request with the pinned
+Mesh socket client. The launcher invokes the pinned extractor against a
+loopback provider and the sandbox admission call consumes the client's receipt.
+The gate checks one exact provider request and the extracted file paths and
+bytes. The `--worker` lane also runs the assembled sandbox worker's sweep.

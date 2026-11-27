@@ -386,6 +386,8 @@ def verify_archive_admission(binary, work):
     launcher = runpy.run_path(str(ROOT / "infra/config/tests/verify_tarball_handoff.py"))
     package = ROOT / "lib/github_app/tarball"
     archive_fixture = runpy.run_path(str(package / "tests/verify.py"))
+    client_fixture = runpy.run_path(str(package / "client/tests/verify.py"))
+    client_binary = client_fixture["run_build"](work / "client-fixture")
     extractor = work / "extractor"
     subprocess.run([package / "build.sh", extractor], check=True, timeout=300,
                    env=dict(os.environ, BIND_TARBALL_BUILD_FIXTURE="1", TMPDIR=str(work)))
@@ -393,12 +395,14 @@ def verify_archive_admission(binary, work):
     attempts = launcher["staging_root"](root)
     outside = work / "outside.ts"
     archive = archive_fixture["small_archive"](outside)
+    requests = []
 
     class Provider(BaseHTTPRequestHandler):
         def log_message(self, *_args):
             pass
 
         def do_GET(self):
+            requests.append(self.path)
             self.send_response(200)
             self.send_header("Content-Length", str(len(archive)))
             self.end_headers()
@@ -413,30 +417,33 @@ def verify_archive_admission(binary, work):
         thread = Thread(target=provider.serve_forever)
         thread.start()
         try:
-            # Use the actual socket protocol and wait for stage ownership to transfer.
-            client, server = socket.socketpair()
-            with client, server, launcher["start"](server, root, wrapper, "a" * 32) as process:
-                server.close()
-                client.settimeout(10)
-                client.sendall(launcher["request"]())
-                client.shutdown(socket.SHUT_WR)
-                receipt = launcher["read_reply"](client)
-                launcher["finish"](process, 0)
+            attempt = "a" * 32
+            path = work / "launcher.sock"
+            with client_fixture["accept_client"](client_binary, path) as (client, peer):
+                with launcher["start"](peer, root, wrapper, attempt) as process:
+                    peer.close()
+                    stdout, stderr = client.communicate(timeout=15)
+                    assert client.returncode == 0 and not stderr, (client.returncode, stderr)
+                    assert client_fixture["TAINT"] not in stdout
+                    receipt_repo, receipt_sha, receipt_attempt, directory = stdout.decode("ascii").strip().split()
+                    launcher["finish"](process, 0)
         finally:
             provider.shutdown()
             thread.join()
     repo, sha = launcher["REPOSITORY"], launcher["SHA"]
-    tree = attempts / receipt["attempt_id"] / receipt["checkout_directory"]
+    assert (receipt_repo, receipt_sha, receipt_attempt) == (repo, sha, attempt)
+    assert requests == [f"/owner/success/legacy.tar.gz/{sha}?token=disposable%2Fprivate-signature=="]
+    tree = attempts / receipt_attempt / directory
     run([binary, "hold", root, repo, sha], expected="MISS")
-    run(admission_args(binary, root, repo, sha, receipt["attempt_id"], receipt["checkout_directory"],
-                       receipt_repo=receipt["repository_id"], receipt_sha=receipt["commit_sha"]),
+    run(admission_args(binary, root, repo, sha, receipt_attempt, directory,
+                       receipt_repo=receipt_repo, receipt_sha=receipt_sha),
         expected="PUBLISHED")
     admitted = root / repo / sha
     assert {p.relative_to(admitted).as_posix(): p.read_bytes() for p in admitted.rglob("*") if p.is_file()} == {
         "wrapper/src/app.ts": archive_fixture["SOURCE"], "wrapper/tsconfig.json": archive_fixture["TSCONFIG"],
     }
     assert not tree.exists() and not list(attempts.iterdir()) and not outside.exists()
-    print("PASS synthetic gzip tarball through the pinned extractor, launcher receipt, and native admission",
+    print("PASS pinned Mesh socket client, launcher, streamed tarball extraction, and native admission",
           flush=True)
 
 
