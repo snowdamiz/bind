@@ -48,7 +48,8 @@ def sql_literal(value):
 
 
 def build(work, port):
-    for name in ("lib/health", "lib/llm", "lib/record", "lib/redact", "lib/github_app/incremental", str(PROFILE)):
+    for name in ("lib/health", "lib/llm", "lib/record", "lib/redact", "lib/query",
+                 "lib/github_app/incremental", "services/worker/dashboard"):
         shutil.copytree(ROOT / name, work / name, ignore=shutil.ignore_patterns(".mesh", "__pycache__"))
     for name in ("main.mpl", "mesh.toml"):
         shutil.copy2(ROOT / "services/worker" / name, work / "services/worker" / name)
@@ -148,6 +149,7 @@ class Gate:
         self.env = {**os.environ, "CREDENTIALS_DIRECTORY": str(credentials),
                     "BIND_WORKER_ROLE": "trusted", "GATE_CHECKOUTS": str(self.checkouts),
                     "GATE_DATABASE_URL": db.url("bind_worker", "bind_test"),
+                    "BIND_FIELD_STATS_PROJECTS_FILE": "",
                     "BIND_APP_PROFILE_DATABASE_URL_FILE": str(url_file),
                     "BIND_APP_PROFILE_FAST_ENDPOINTS": "fixture/us", "BIND_APP_PROFILE_RESERVED_NUSD": "100",
                     "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}

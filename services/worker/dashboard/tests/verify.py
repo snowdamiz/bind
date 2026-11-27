@@ -8,12 +8,15 @@ from math import isclose
 import os
 from pathlib import Path
 import runpy
+import signal
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 import time
 from urllib.parse import parse_qsl, urlsplit
+from urllib.request import urlopen
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -27,6 +30,8 @@ MIGRATION = "20261127020947_field_stats"
 AUTHORITY_MIGRATION = "20261127064500_field_stats_worker_authority"
 WORKER = "bind_worker"
 QUEUE_DB = "bind_stats_jobs"
+NAMESPACE = "bind-dashboard-field-stats"
+FIELD_STATS_PASSWORD = "synthetic-field-statistics"
 WIDE = 9_007_199_254_740_993
 MAX_SEQ = 2**64 - 1
 PRIVATE = "private-fixture-value@example.invalid"
@@ -95,9 +100,13 @@ def seed(db, ch, second):
     """)
     event = int(db.query("SELECT storage_id FROM registry_event_types WHERE project_id = 1 AND id = 'evt_Paid'"))
     template = int(db.query("SELECT storage_id FROM registry_templates WHERE project_id = 1 AND id = 'tpl_A'"))
+    other_event = int(db.query("SELECT storage_id FROM registry_event_types WHERE project_id = 2 AND id = 'evt_Paid'"))
+    other_template = int(db.query("SELECT storage_id FROM registry_templates WHERE project_id = 2 AND id = 'tpl_A'"))
     published = int(db.query("SELECT generation FROM event_generations WHERE published"))
     pending = int(db.query("SELECT generation FROM event_generations WHERE NOT published"))
     ch.execute("CREATE USER fixture_stats IDENTIFIED WITH no_password DEFAULT ROLE bind_field_stats_role")
+    ch.execute(f"CREATE USER bind_field_stats IDENTIFIED WITH sha256_password BY '{FIELD_STATS_PASSWORD}' "
+               "DEFAULT ROLE bind_field_stats_role")
     ch.execute("CREATE USER fixture_seed IDENTIFIED WITH no_password DEFAULT ROLE bind_admin_role")
 
     def row(seq, amount, *, offset=0, **changes):
@@ -112,13 +121,14 @@ def seed(db, ch, second):
         row(4, 3, s01="erased"), row(5, 3, parser_version=2, gen=pending),
         row(6, 4, parser_version=2, gen=999), row(7, 3, project_id=2),
         row(8, 8, offset=-8 * 86400), row(9, 9, offset=2, s01="later"),
+        row(20, 123, project_id=2, event_id=other_event, template_id=other_template),
     ]
     ch.execute("INSERT INTO bind.events FORMAT JSONEachRow\n" + "\n".join(map(json.dumps, rows)), user="fixture_seed")
     return event
 
 
 @contextmanager
-def proxy(ch, event, *, hold=False, fault=None, fail_other_once=False):
+def proxy(ch, event, *, hold=False, fault=None, fail_other_once=False, scoped_requests=None):
     """Pause the real aggregate after ClickHouse reads, before Mesh can publish."""
     arrived, release = Event(), Event()
     seen, errors = [], []
@@ -128,14 +138,18 @@ def proxy(ch, event, *, hold=False, fault=None, fail_other_once=False):
             sql = self.rfile.read(int(self.headers["Content-Length"]))
             try:
                 text = sql.decode()
-                status, body, _ = ch.raw(text, params=dict(parse_qsl(urlsplit(self.path).query)),
+                params = dict(parse_qsl(urlsplit(self.path).query))
+                if scoped_requests is not None:
+                    scoped_requests.append((params["SQL_bind_project"], self.headers["X-ClickHouse-User"], text))
+                status, body, _ = ch.raw(text, params=params,
                                          user=self.headers.get("X-ClickHouse-User"),
                                          password=self.headers.get("X-ClickHouse-Key"), timeout=8)
                 if status != 200:
                     raise RuntimeError(f"ClickHouse fixture query returned HTTP {status}: {body.strip()}")
                 data = body.encode()
                 seen.append(text)
-                if f"event_id IN ({event})".encode() in sql:
+                project = params["SQL_bind_project"]
+                if project == "1" and f"event_id IN ({event})".encode() in sql:
                     arrived.set()
                     if hold and not release.wait(8):
                         raise TimeoutError("test did not release held statistics")
@@ -145,7 +159,7 @@ def proxy(ch, event, *, hold=False, fault=None, fail_other_once=False):
                         data = json.dumps(payload).encode()
                     if fault == "http":
                         data, status = b"fixture transport failure", 503
-                elif fail_other_once and seen.count(text) == 1:
+                elif fail_other_once and project == "1" and seen.count(text) == 1:
                     data, status = b"fixture retry after partial publication", 503
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(data)))
@@ -394,43 +408,149 @@ def journal_writer(db, request, records):
     )
 
 
-def verify_daily(fixture, event):
+@contextmanager
+def production_worker(binary, env):
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    with subprocess.Popen([binary], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          env={**env, "HTTP_PORT": str(port)}, start_new_session=True) as worker:
+        try:
+            def ready():
+                if worker.poll() is not None:
+                    raise AssertionError(worker.communicate())
+                try:
+                    with urlopen(f"http://127.0.0.1:{port}/healthz", timeout=0.5) as response:
+                        return json.load(response) == {"status": "ok", "name": "worker"}
+                except OSError:
+                    return False
+
+            await_value(ready, seconds=12)
+            yield worker
+        finally:
+            if worker.poll() is None:
+                worker.terminate()
+                try:
+                    worker.communicate(timeout=8)
+                except subprocess.TimeoutExpired:
+                    os.killpg(worker.pid, signal.SIGKILL)
+                    worker.communicate(timeout=5)
+                    raise
+                assert worker.returncode == 0, worker.returncode
+
+
+@contextmanager
+def verify_daily(fixture, event, worker_binary, work):
     db = fixture.db
     db.query(f"CREATE DATABASE {QUEUE_DB} OWNER {WORKER}", database="postgres")
     finish(fixture.start(command="migrate"))
-    schedule = json.loads(finish(fixture.start(command="schedule")))
-    assert json.loads(finish(fixture.start(command="schedule"))) == schedule
-    assert (schedule["name"], schedule["expression"], schedule["timezone"], schedule["misfire"]) == (
-        "dashboard.field_stats.1", "@daily", "Etc/UTC", "coalesce"
-    ), schedule
-    assert schedule["job"]["args"]["project_id"] == 1
 
     def queue(sql):
         return db.query(sql, WORKER, database=QUEUE_DB)
 
-    # Make the current UTC day's occurrence due without waiting for midnight.
-    queue("UPDATE mesh_jobs.cron_schedules SET cursor_minute = mesh_jobs.now_ms() / 86400000 * 1440 - 1")
-    with proxy(fixture.ch, event, fail_other_once=True) as (url, _, _, seen):
-        with fixture.start(command="serve", endpoint=url) as runner:
+    def schedules():
+        return queue(f"""
+            SELECT name, expression, timezone, misfire, lookback_minutes, job->>'version', job->'args'->>'org_id'
+            FROM mesh_jobs.cron_schedules WHERE namespace = '{NAMESPACE}' ORDER BY name
+        """).splitlines()
+
+    def schedule(project):
+        return f"dashboard.field_stats.{project}|@daily|Etc/UTC|coalesce|1440|1|{JOURNAL['org_id'](project)}"
+
+    def enqueue(project, org, key):
+        finish(fixture.start(command="enqueue", STATS_PROJECT=str(project), STATS_ORG=JOURNAL["org_id"](org),
+                             STATS_REQUEST_KEY=key))
+        expected = "discarded|project is outside active field statistics placement"
+        await_value(lambda: queue(f"""
+            SELECT jobs.state, jobs.errors->0->>'reason' FROM mesh_jobs.jobs AS jobs
+            JOIN mesh_jobs.receipts AS receipts ON receipts.namespace = jobs.namespace
+              AND (receipts.receipt->>'id')::uuid = jobs.id
+            WHERE jobs.namespace = '{NAMESPACE}' AND receipts.request_key = '{key}'
+        """), lambda state: state == expected, seconds=12)
+
+    credentials = work / "credentials"
+    credentials.mkdir()
+    for name, value in {
+        "field_stats_queue_database_url": db.url(WORKER, QUEUE_DB),
+        "field_stats_database_url": db.url(WORKER, "bind_test"),
+        "clickhouse_field_stats_password": FIELD_STATS_PASSWORD,
+    }.items():
+        (credentials / name).write_text(value + "\n")
+    placements = work / "field-stats-projects.json"
+
+    def place(project, org):
+        return {"project_id": project, "org_id": JOURNAL["org_id"](org)}
+
+    env = {**os.environ, "CREDENTIALS_DIRECTORY": str(credentials), "BIND_WORKER_ROLE": "trusted",
+           "BIND_APP_PROFILE_DATABASE_URL_FILE": "", "BIND_FIELD_STATS_PROJECTS_FILE": str(placements),
+           "BIND_FIELD_STATS_CLICKHOUSE_URL": ""}
+    with production_worker(worker_binary, {**env, "BIND_WORKER_ROLE": "sandbox"}):
+        assert schedules() == []  # The missing manifest and credential config cannot activate the sandbox.
+
+    scoped_requests = []
+    with proxy(fixture.ch, event, hold=True, fail_other_once=True, scoped_requests=scoped_requests) as (
+        url, arrived, release, seen
+    ):
+        env["BIND_FIELD_STATS_CLICKHOUSE_URL"] = url
+        placements.write_text(json.dumps([place(1, 1), place(2, 1)]))
+        with production_worker(worker_binary, env):
+            assert schedules() == [schedule(1)]
+            enqueue(2, 1, "mismatched-placement-owner")
+            assert not scoped_requests
+        first_schedule = f"WHERE namespace = '{NAMESPACE}' AND name = 'dashboard.field_stats.1'"
+        first_cursor = queue("UPDATE mesh_jobs.cron_schedules SET cursor_minute = mesh_jobs.now_ms() / 60000 + 2 "
+                             f"{first_schedule} RETURNING cursor_minute")
+
+        placements.write_text(json.dumps([place(1, 1), place(2, 2)]))
+        with production_worker(worker_binary, env) as worker:
+            assert schedules() == [schedule(1), schedule(2)]
+            assert queue(f"SELECT cursor_minute FROM mesh_jobs.cron_schedules {first_schedule}") == first_cursor
+            # Make both occurrences due without waiting until midnight.
+            queue(f"UPDATE mesh_jobs.cron_schedules SET cursor_minute = mesh_jobs.now_ms() / 86400000 * 1440 - 1 "
+                  f"WHERE namespace = '{NAMESPACE}'")
             try:
-                jobs = await_value(lambda: queue("""
-                    SELECT state, attempt, inserted_at_ms, scheduled_at_ms
-                    FROM mesh_jobs.jobs WHERE worker = 'dashboard.field_stats'
-                """), lambda rows: rows.startswith("completed|"), seconds=12)
-                state, attempt, admitted, scheduled = jobs.split("|")
-                assert state == "completed" and attempt == "2" and int(scheduled) >= int(admitted), jobs
+                assert arrived.wait(8), seen
+                children = subprocess.check_output(["pgrep", "-P", str(worker.pid)], text=True).split()
+                commands = subprocess.check_output(["ps", "-ww", "-p", ",".join(children), "-o", "command="],
+                                                   text=True)
+                assert "--mesh-internal-job-attempt-v1" in commands
             finally:
-                runner.terminate()
-                finish(runner)
-        assert len(seen) == 3 and sum(f"event_id IN ({event})" in sql for sql in seen) == 1, seen
-    midnight_ns = int(admitted) // 86400000 * 86400000 * 1000000
-    for name in ("evt_Paid", "evt_Silent"):
-        assert fixture.read(name, STATS_AUTHORITY="real")["cutoff_ns"] == str(midnight_ns)
-    assert fixture.read(STATS_AUTHORITY="real")["event_count"] == 4
-    print("PASS UTC daily cron materialized a real Jobs attempt; retry reused the published event and scanned only the unfinished event")
+                release.set()
+            jobs = await_value(lambda: queue(f"""
+                SELECT args->>'project_id', state, attempt, inserted_at_ms, scheduled_at_ms
+                FROM mesh_jobs.jobs WHERE namespace = '{NAMESPACE}' AND state = 'completed' ORDER BY 1
+            """).splitlines(), lambda rows: len(rows) == 2, seconds=15)
+            for job, expected in zip(jobs, [("1", "2"), ("2", "1")]):
+                project, state, attempt, admitted, scheduled = job.split("|")
+                assert (project, attempt) == expected and state == "completed", job
+                midnight_ms = int(admitted) // 86400000 * 86400000
+                if project == "1":
+                    assert int(scheduled) >= int(admitted), job
+                else:
+                    assert int(scheduled) == midnight_ms, job
+                scope = dict(STATS_AUTHORITY="real", STATS_PROJECT=project, STATS_ORG=JOURNAL["org_id"](int(project)))
+                paid = fixture.read(**scope)
+                cutoff_ns = str(midnight_ms * 1000000)
+                assert (paid["cutoff_ns"], paid["event_count"]) == (cutoff_ns, {"1": 4, "2": 1}[project]), paid
+                if project == "1":
+                    assert fixture.read("evt_Silent", **scope)["cutoff_ns"] == cutoff_ns
+            first = [query for project, user, query in scoped_requests if project == "1" and user == "bind_field_stats"]
+            second = [query for project, user, query in scoped_requests if project == "2" and user == "bind_field_stats"]
+            assert len(scoped_requests) == 4 and len(first) == 3 and len(second) == 1
+            assert sum(f"event_id IN ({event})" in sql for sql in first) == 1
+            print("PASS production worker recovered two UTC schedules and ran scoped fresh-process attempts; "
+                  "retry reused the first published event at the original cutoff", flush=True)
+
+            def verify_retirement():
+                enqueue(1, 1, "already-retired-project")
+                await_value(schedules, lambda rows: rows == [schedule(2)], seconds=38)
+                assert len(scoped_requests) == 4
+                print("PASS owner-authorized tombstone discarded queued work and unscheduled only the retired project", flush=True)
+
+            yield verify_retirement
 
 
-def verify_real(fixture, event):
+def verify_real(fixture, event, worker_binary, work):
     db, ch, cutoff = fixture.db, fixture.ch, fixture.cutoff
     real = {"STATS_AUTHORITY": "real"}
     foreign = dict(real, STATS_PROJECT="2", STATS_ORG=JOURNAL["org_id"](2))
@@ -497,15 +617,21 @@ def verify_real(fixture, event):
     assert fixture.read(**real) is None
     print("PASS real journal append fences a held aggregate and waits behind both PostgreSQL publication and cached read")
 
-    verify_daily(fixture, event)
+    with verify_daily(fixture, event, worker_binary, work) as verify_retirement:
+        verify_pending(fixture, foreign, real)
+        verify_retirement()
 
+
+def verify_pending(fixture, foreign, real):
+    db = fixture.db
+    cutoff = int(fixture.read(**foreign)["cutoff_ns"]) + 1
     assert db.query(journal_sql(2, 10, "record_ids", [*range(1023), MAX_SEQ]), WORKER) == "1"
-    assert finish(fixture.start(command="first", **foreign)) == "evt_Paid:published"
+    assert finish(fixture.start(command="first", until=cutoff, **foreign)) == "evt_Paid:published"
     assert fixture.read(**foreign)["event_count"] == 0
     assert db.query(journal_sql(2, 11, "record_ids", [1023]), WORKER) == "2"
     baseline = fixture.query_log_count()
     for command in ("read", "first"):
-        finish(fixture.start(command=command, **foreign), "exceeds 1024 record identities")
+        finish(fixture.start(command=command, until=cutoff, **foreign), "exceeds 1024 record identities")
     pending = journal_sql(1, 5, "actor", value_digest="a" * 64)
     with held_transaction(db, pending, WORKER) as commit:
         with fixture.start(command="read", **real) as reading:
@@ -515,7 +641,15 @@ def verify_real(fixture, event):
     finish(fixture.start(command="first"), "deletion resolution is pending")
     assert db.query(journal_sql(2, 12, "field", field_id="fld_Amount", value_digest="b" * 64), WORKER) == "3"
     finish(fixture.start(command="read", **foreign), "deletion resolution is pending")
-    assert db.query(journal_sql(1, 6, "project"), WORKER) == "6"
+    owner = "00000000-0000-0000-0001-000000000001"
+    db.query(f"INSERT INTO public.users(id) VALUES ('{owner}'); INSERT INTO public.memberships VALUES "
+             f"('{JOURNAL['org_id'](1)}', '{owner}', 'owner', CURRENT_TIMESTAMP)")
+    tombstone = JOURNAL["scoped"](1, f"""
+        SELECT outcome, deletion_epoch FROM public.deletion_submit_project(
+          1, '{owner}', floor(extract(epoch FROM now()))::bigint,
+          '{{"request_id":"00000000-0000-0000-0002-000000000001"}}', NULL, NULL)
+    """)
+    assert db.query(tombstone, "bind_api") == "accepted|6"
     for command in ("read", "first"):
         finish(fixture.start(command=command, **real), "project is deleted")
     assert fixture.query_log_count() == baseline
@@ -527,7 +661,9 @@ def main():
     with TemporaryDirectory(prefix="bind-t61-worker-") as scratch:
         work = Path(scratch)
         binary = work / "fixture"
+        worker_binary = work / "worker"
         subprocess.run([meshc, "build", HERE / "mesh", "-o", binary], check=True, timeout=120)
+        subprocess.run([meshc, "build", ROOT / "services/worker", "-o", worker_binary], check=True, timeout=120)
         ch_dir = work / "clickhouse"
         ch_dir.mkdir()
         engine = native_clickhouse(ch_dir) if os.environ.get("CLICKHOUSE_BIN") else clickhouse()
@@ -538,7 +674,7 @@ def main():
             print(f"PostgreSQL {db.query('SHOW server_version')} · ClickHouse {ch.execute('SELECT version()')}", flush=True)
             fixture = Fixture(binary, db, ch, second)
             verify(fixture, second, event)
-            verify_real(fixture, event)
+            verify_real(fixture, event, worker_binary, work)
             db.query("DELETE FROM projects WHERE id = 1")
             assert db.query("SELECT count(*) FROM field_stats_heads WHERE project_id = 1") == "0"
             for migration in (AUTHORITY_MIGRATION, MIGRATION):

@@ -1,36 +1,58 @@
 from AppProfile import profile_database_url, start_app_profile_runner
+from FieldStatsService import start_field_stats_service
 from Health import serve_health
 
-fn serve_worker() -> Unit!String do
-  let database = if Env.get("BIND_WORKER_ROLE", "") == "trusted" do
-    profile_database_url()?
-  else
-    ""
-  end
+fn start_app_profiles() -> List<(PoolHandle, Int)>!String do
+  let database = profile_database_url()?
   if database == "" do
-    serve_health("worker", 8084)
-    return Ok(())
+    return Ok([])
   end
-  Process.install_shutdown_signals()
   let pool = Pool.open(database, 1, 4, 2_000)?
   case start_app_profile_runner(pool) do
     Err(error) ->
       Pool.close(pool)
       Err(error)
-    Ok(runner) ->
+    Ok(runner) -> Ok([(pool, runner)])
+  end
+end
+
+fn stop_runners(runners :: List<(PoolHandle, Int)>) -> Unit!String do
+  for (_, runner) in runners do
+    let _ = Jobs.stop(runner, 1_000)
+  end
+  let results = for (pool, runner) in runners do
+    let result = Jobs.join(runner)
+    Pool.close(pool)
+    result
+  end
+  for result in results do
+    let _ = result?
+  end
+  Ok(())
+end
+
+fn serve_worker() -> Unit!String do
+  if Env.get("BIND_WORKER_ROLE", "") != "trusted" do
+    serve_health("worker", 8084)
+    return Ok(())
+  end
+  Process.install_shutdown_signals()
+  let profiles = Result.map_err(start_app_profiles(), fn _ -> "app profile runner unavailable" end)?
+  case start_field_stats_service() do
+    Err(error) ->
+      let _ = stop_runners(profiles)
+      Err(error)
+    Ok(stats) ->
       serve_health("worker", 8084)
-      let _ = Jobs.stop(runner, 1_000)
-      let result = Jobs.join(runner)
-      Pool.close(pool)
-      Result.map(result, fn _ -> () end)
+      Result.map_err(stop_runners(profiles ++ stats), fn _ -> "Jobs runner shutdown failed" end)
   end
 end
 
 fn main() do
   case serve_worker() do
     Ok(_) -> ()
-    Err(_) ->
-      IO.eprintln("worker: app profile runner unavailable")
+    Err(error) ->
+      IO.eprintln("worker: #{error}")
       Process.exit(1)
   end
 end
