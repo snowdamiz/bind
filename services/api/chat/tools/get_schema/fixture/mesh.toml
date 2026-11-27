@@ -1,0 +1,7 @@
+[package]
+name = "bind-chat-get-schema-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-get-schema = { path = ".." }
+bind-chat-tools = { path = "../.." }
