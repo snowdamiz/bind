@@ -36,6 +36,11 @@ pub struct StoredWebResult do
   web_json :: String
 end
 
+pub struct StoredWebPreview do
+  item_spec :: String
+  web_json :: String
+end
+
 pub struct StoredResultSource do
   query_backed :: Bool
   query_from_ns :: Int
@@ -264,6 +269,28 @@ pub fn read_web_result(pool :: PoolHandle, thread :: ResultThread, result_id :: 
     Some(row) when Map.get(row, "body") != "" ->
       let kind = if Map.get(row, "preview_id") == "" do QueryResult else PreviewResult end
       Ok(Some(StoredWebResult { result_id: result_id, kind: kind, web_json: Map.get(row, "body") }))
+    _ -> Ok(None)
+  end
+end
+
+## The preview UUID and result number must identify the same call. Read the
+## item and its display rows in one current-epoch, expiry-checked snapshot.
+pub fn read_web_preview(pool :: PoolHandle,
+  thread :: ResultThread,
+  result_id :: String,
+  preview_id :: String) -> Option<StoredWebPreview>!String do
+  if !exact_uuid(preview_id) do
+    return Ok(None)
+  end
+  let found = read_thread_result(pool,
+    thread,
+    result_id,
+    "entry.preview_id, payload.item_json::text AS item, payload.web_json::text AS body")?
+  case found do
+    Some(row) when Map.get(row, "preview_id") == preview_id
+      && Map.get(row, "item") != ""
+      && Map.get(row, "body") != "" ->
+      Ok(Some(StoredWebPreview { item_spec: Map.get(row, "item"), web_json: Map.get(row, "body") }))
     _ -> Ok(None)
   end
 end

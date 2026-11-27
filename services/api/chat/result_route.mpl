@@ -1,7 +1,8 @@
 from BrowserHttp import browser_error, browser_response
-from ChatResultStore import ResultKind, read_web_result
+from ChatResultStore import ResultKind, read_web_preview, read_web_result
 from DashboardReferences import dashboard_member
 from LogsAccess import logs_project_id, visible_project_scope
+from PreviewItem import check_preview_item_shape
 from RecordJson import JsonValue, encode_json_value, parse_json_value
 from ResultAuthority import ResultThread, exact_uuid
 from ResultWire import parse_result_number
@@ -47,12 +48,30 @@ fn public_preview(web_json :: String) -> String!String do
   end
 end
 
-fn load_result(pool :: PoolHandle, token :: String,
-  project_id :: String, thread_id :: String, result_id :: String) -> String!String do
-  if logs_project_id(project_id) == None || !exact_uuid(thread_id) || parse_result_number(result_id) == None do
+fn load_result(pool :: PoolHandle,
+  token :: String,
+  project_id :: String,
+  thread_id :: String,
+  result_id :: String,
+  preview_id :: Option<String>) -> String!String do
+  if logs_project_id(project_id) == None
+    || !exact_uuid(thread_id)
+    || parse_result_number(result_id) == None do
     return Err("chat_result_not_found")
   end
   let thread = authorize_result_thread(pool, token, project_id, thread_id)?
+  case preview_id do
+    Some(id) ->
+      let preview = Option.ok_or(read_web_preview(pool, thread, result_id, id)?,
+        "chat_result_not_found")?
+      let item = Result.map_err(parse_json_value(preview.item_spec),
+        fn _ -> "chat_result_not_found" end)?
+      let _ = Result.map_err(check_preview_item_shape(item), fn _ -> "chat_result_not_found" end)?
+      let data = public_preview(preview.web_json)?
+      return Ok("{\"kind\":\"preview\",\"result_id\":#{Json.encode_string(result_id)},"
+        <> "\"preview_id\":#{Json.encode_string(id)},\"item\":#{preview.item_spec},\"data\":#{data}}")
+    None -> ()
+  end
   let result = Option.ok_or(read_web_result(pool, thread, result_id)?, "chat_result_not_found")?
   let (kind, data) = case result.kind do
     QueryResult -> ("query", result.web_json)
@@ -85,13 +104,18 @@ fn respond(request :: Request, pool :: PoolHandle, origin :: String) -> Response
   let project = Option.unwrap_or(Request.param(request, "project_id"), "")
   let thread = Option.unwrap_or(Request.param(request, "thread"), "")
   let result = Option.unwrap_or(Request.param(request, "result"), "")
-  case load_result(pool, token, project, thread, result) do
+  case load_result(pool, token, project, thread, result, Request.param(request, "preview")) do
     Ok(body) -> browser_response(request, origin, 200, body, %{"Content-Type" => "application/json"})
     Err(reason) -> result_error(request, origin, reason)
   end
 end
 
-pub fn register_chat_result_route(router :: Router, pool :: PoolHandle, origin :: String) -> Router do
-  HTTP.on_get(router, "/v1/projects/:project_id/chat/threads/:thread/results/:result",
-    fn(request :: Request) -> respond(request, pool, origin) end)
+pub fn register_chat_result_route(router :: Router,
+  pool :: PoolHandle,
+  origin :: String) -> Router do
+  let handler = fn(request :: Request) -> respond(request, pool, origin) end
+  router
+    |> HTTP.on_get("/v1/projects/:project_id/chat/threads/:thread/results/:result", handler)
+    |> HTTP.on_get("/v1/projects/:project_id/chat/threads/:thread/results/:result/previews/:preview",
+      handler)
 end

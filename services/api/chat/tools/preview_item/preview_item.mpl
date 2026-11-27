@@ -120,13 +120,7 @@ pub fn preview_item_model_payload(attempt :: PreviewItemAttempt) -> Json do
   end
 end
 
-fn checked_item(invocation :: ChatToolCall) -> JsonValue!String do
-  if invocation.tool != ChatToolKind.PreviewItem
-    || Map.size(invocation.arguments) != 1
-    || !Map.has_key(invocation.arguments, "item") do
-    return Err("preview_shape")
-  end
-  let item = Map.get(invocation.arguments, "item")
+pub fn check_preview_item_shape(item :: JsonValue) -> Unit!String do
   let fields = case item do
     JsonObject(fields) -> fields
     _ -> return Err("preview_shape")
@@ -136,8 +130,18 @@ fn checked_item(invocation :: ChatToolCall) -> JsonValue!String do
   end
   let validate = Result.map_err(create_dashboard_shape_check(), fn _ -> "preview_unavailable" end)?
   # ItemSpec requires an ID. This sentinel exists only for the shape check.
-  let _ = Result.map_err(validate([JsonObject([("id", JsonString("itm_PreviewShape"))] ++ fields)]),
-    fn _ -> "preview_shape" end)?
+  Result.map_err(validate([JsonObject([("id", JsonString("itm_PreviewShape"))] ++ fields)]),
+    fn _ -> "preview_shape" end)
+end
+
+fn checked_item(invocation :: ChatToolCall) -> JsonValue!String do
+  if invocation.tool != ChatToolKind.PreviewItem
+    || Map.size(invocation.arguments) != 1
+    || !Map.has_key(invocation.arguments, "item") do
+    return Err("preview_shape")
+  end
+  let item = Map.get(invocation.arguments, "item")
+  check_preview_item_shape(item)?
   Ok(item)
 end
 
