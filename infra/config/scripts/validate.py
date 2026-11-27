@@ -386,6 +386,7 @@ def validate_systemd_unit(name: str, rendered: str) -> None:
         assert svc.get("NoNewPrivileges") == "yes"
         assert svc.get("RuntimeMaxSec") == "145s"
         assert svc.get("ExecStart", "").startswith("/usr/bin/env -i ")
+        assert svc.get("ExecStart", "").endswith(" /opt/bind/slots/worker-sandbox/github-tarball-extractor")
         assert svc.get("ExecStopPost", "").startswith("/usr/bin/env -i ")
         assert {"/proc", "-/run/credentials"} <= set(svc.get("InaccessiblePaths", "").split())
         assert "LoadCredential" not in rendered
@@ -399,6 +400,8 @@ def validate_systemd_unit(name: str, rendered: str) -> None:
                 upper = line.upper()
                 for forbidden in ("PASSWORD", "SECRET", "API_KEY", "TOKEN", "PRIVATE_KEY"):
                     assert forbidden not in upper, f"{name}: secret-like env var forbidden: {line}"
+    if name == "bind-worker-sandbox.service.j2":
+        assert svc.get("ExecStart") == "/opt/bind/slots/worker-sandbox/worker"
     if name == "bind-api@.service.j2":
         assert env_vars.get("BIND_CLICKHOUSE_URL") == "https://10.20.0.12:8443"
         assert env_vars.get("BIND_LOGS_CLICKHOUSE_URL") == "http://127.0.0.1:18123"

@@ -18,7 +18,7 @@ Environment=BIND_PG_PORT={{ bind_services_postgres_loopback_port }}
 Environment=BIND_PG_SSLROOTCERT={{ tls_ca_cert }}
 Environment=BIND_OVERRIDES_PATH={{ bind_config_dir }}/overrides.json
 Environment=MESH_SCHEDULER_MAX_WORKERS=16
-ExecStart={{ bind_current_release_link }}/worker
+ExecStart={{ bind_services_worker_sandbox_release_link }}/worker
 Restart=always
 RestartSec=2
 TimeoutStopSec=120

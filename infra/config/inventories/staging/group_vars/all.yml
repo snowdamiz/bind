@@ -67,6 +67,7 @@ tls_generate_staging_placeholders: false
 bind_credstore_dir: /etc/credstore.encrypted
 bind_releases_dir: /opt/bind/releases
 bind_current_release_link: /opt/bind/current
+bind_services_worker_sandbox_release_link: /opt/bind/slots/worker-sandbox
 bind_config_dir: /etc/bind
 
 # Internal service ports (vRack / loopback contract)

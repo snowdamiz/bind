@@ -90,7 +90,7 @@
   block:
     - name: Check for the tarball extractor in the active release
       ansible.builtin.stat:
-        path: "{{ bind_current_release_link }}/github-tarball-extractor"
+        path: "{{ bind_services_worker_sandbox_release_link }}/github-tarball-extractor"
       register: bind_tarball_extractor
 
     - name: Require the packaged tarball extractor

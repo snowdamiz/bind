@@ -109,6 +109,9 @@ def build_release(
     """Build (or collect from .build/bin), hash, and package a verifiable Bind release bundle."""
     if not services:
         raise ValueError("At least one service binary must be specified for a release")
+    for svc in services:
+        if "/" in svc or "\\" in svc or svc in (".", ".."):
+            raise ValueError(f"Invalid service binary name: {svc!r}")
 
     git_sha, git_dirty = detect_git_sha(repo_root)
     if not release_id:
@@ -147,22 +150,33 @@ def build_release(
                     f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
                 )
         else:
-            # Default: build Mesh services with meshc if both meshc and services/<svc> exist.
-            meshc = shutil.which("meshc")
-            all_services_present = all((repo_root / "services" / svc).is_dir() for svc in services)
+            meshc = shutil.which(os.environ.get("MESHC", "meshc"))
+            extractor = repo_root / "lib/github_app/tarball/build.sh"
+            all_services_present = all(
+                extractor.is_file() if svc == "github-tarball-extractor" else (repo_root / "services" / svc).is_dir()
+                for svc in services
+            )
             if meshc and all_services_present:
+                meshc = str(Path(meshc).resolve())
                 for svc in services:
                     out_bin = bin_dir / svc
+                    env = os.environ.copy()
+                    if svc == "github-tarball-extractor":
+                        command = [str(extractor), str(out_bin)]
+                        env.update(MESHC=meshc, BIND_TARBALL_BUILD_FIXTURE="0")
+                    else:
+                        command = [meshc, "build", str(repo_root / "services" / svc), "-o", str(out_bin)]
                     proc = subprocess.run(
-                        [meshc, "build", str(repo_root / "services" / svc), "-o", str(out_bin)],
+                        command,
                         cwd=str(repo_root),
+                        env=env,
                         capture_output=True,
                         text=True,
                         check=False,
                     )
                     if proc.returncode != 0:
                         raise RuntimeError(
-                            f"meshc build failed for {svc} (rc={proc.returncode}): {proc.stderr or proc.stdout}"
+                            f"Build failed for {svc} (rc={proc.returncode}): {proc.stderr or proc.stdout}"
                         )
             else:
                 raise RuntimeError(
@@ -174,8 +188,6 @@ def build_release(
     artifacts: dict[str, dict[str, Any]] = {}
     binary_paths: dict[str, Path] = {}
     for svc in sorted(services):
-        if "/" in svc or "\\" in svc or svc in (".", ".."):
-            raise ValueError(f"Invalid service binary name: {svc!r}")
         p = bin_dir / svc
         if not p.is_file():
             raise FileNotFoundError(

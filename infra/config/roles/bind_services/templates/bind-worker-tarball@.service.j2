@@ -10,7 +10,7 @@ UMask=0077
 StandardInput=socket
 StandardOutput=null
 StandardError=null
-ExecStart=/usr/bin/env -i INVOCATION_ID=${INVOCATION_ID} /usr/bin/python3 -I -S -B {{ bind_config_dir }}/tarball-handoff.py serve {{ disk_encryption_mount_point }}/worker-sandbox {{ bind_current_release_link }}/github-tarball-extractor
+ExecStart=/usr/bin/env -i INVOCATION_ID=${INVOCATION_ID} /usr/bin/python3 -I -S -B {{ bind_config_dir }}/tarball-handoff.py serve {{ disk_encryption_mount_point }}/worker-sandbox {{ bind_services_worker_sandbox_release_link }}/github-tarball-extractor
 ExecStopPost=/usr/bin/env -i INVOCATION_ID=${INVOCATION_ID} SERVICE_RESULT=${SERVICE_RESULT} EXIT_CODE=${EXIT_CODE} EXIT_STATUS=${EXIT_STATUS} /usr/bin/python3 -I -S -B {{ bind_config_dir }}/tarball-handoff.py cleanup {{ disk_encryption_mount_point }}/worker-sandbox
 Restart=no
 TimeoutStartSec=5s

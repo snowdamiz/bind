@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import subprocess
@@ -441,6 +442,41 @@ class BindDeployTests(unittest.TestCase):
         self.assertEqual(rc_ver, 0, ver)
         for hname in ("staging-1", "staging-2"):
             self.assertEqual(ver["hosts"][hname]["result"]["current_release"], "v1")
+
+    def test_tarball_extractor_follows_verified_sandbox_release(self) -> None:
+        cluster = self._make_cluster(["staging-1"], watch_seconds=0.2)
+        inventory = json.loads(cluster.inventory_path.read_text())
+        artifact = "github-tarball-extractor"
+        inventory["build"]["services"].append(artifact)
+        cluster.inventory_path.write_text(json.dumps(inventory))
+        root = cluster.hosts["staging-1"].root_dir
+        slot = root / "slots" / "worker-sandbox"
+
+        rc, missing = self._deploy_release(cluster, "missing-extractor")
+        self.assertEqual(rc, 1, missing)
+        self.assertIn(artifact, json.dumps(missing))
+        self.assertFalse(slot.is_symlink())
+
+        def assert_active(release_id: str) -> None:
+            release = root / "releases" / release_id
+            installed_extractor = slot / artifact
+            self.assertEqual(slot.resolve(), release.resolve())
+            self.assertEqual(subprocess.check_output([installed_extractor], text=True).strip(), release_id)
+            manifest = json.loads((release / "release.json").read_text())
+            digest = hashlib.sha256(installed_extractor.read_bytes()).hexdigest()
+            self.assertEqual(manifest["artifacts"][artifact]["sha256"], digest)
+
+        for release_id in ("v1", "v2"):
+            extractor = cluster.bin_dir / artifact
+            extractor.write_text(f"#!/bin/sh\nprintf '%s\\n' {release_id}\n")
+            extractor.chmod(0o755)
+            rc, deployed = self._deploy_release(cluster, release_id)
+            self.assertEqual(rc, 0, deployed)
+            assert_active(release_id)
+
+        rc, rolled_back = cluster.run_cli("rollback", "--inventory", str(cluster.inventory_path))
+        self.assertEqual(rc, 0, rolled_back)
+        assert_active("v1")
 
     def test_08_node_local_serialization_blocks_and_times_out_cleanly(self) -> None:
         cluster = self._make_cluster(["staging-1"], watch_seconds=0.8, watch_interval=0.15)

@@ -21,7 +21,7 @@ Explicitly **outside scope** of `infra/deploy/`:
 ## How it implements section 15
 
 1. **Release build & manifest (`build`)**
-   - Runs `--build-cmd` (or packages pre-built assets already under `.build/bin` via `--skip-build`) for the four binaries (`gateway`, `loader`, `api`, `worker`).
+   - Builds the configured binaries or packages pre-built assets from `.build/bin` with `--skip-build`. The staging inventory includes `github-tarball-extractor` alongside `gateway`, `loader`, `api`, and `worker`. `scripts/build-services` writes all five to `BIND_BIN_DIR` when the deploy CLI supplies it.
    - Records `release_id`, `git_sha`, `mesh_commit` (from `--mesh-commit`, `vendor/mesh` submodule, or `docs/mesh-pin.md`), target triple (`x86_64-unknown-linux-gnu`), `SHA256SUMS`, `release.json`, and a deterministic flat `.tar.gz` archive.
 2. **Upload & host-side verification (`upload`)**
    - Streams the release archive to each target host (`ssh` or `local` transport) under the node-local lock.
@@ -62,7 +62,7 @@ infra/deploy/bind-deploy build \
 # Full deploy (build -> upload & verify -> migrate -> canary rollout -> watch -> auto-rollback)
 infra/deploy/bind-deploy deploy \
   --inventory /path/to/staging.json \
-  --build-cmd "./scripts/build-linux-x86_64.sh"
+  --build-cmd "./scripts/build-services"
 
 # Manual / Tier-1 runbook rollback (no down migrations)
 infra/deploy/bind-deploy rollback --inventory /path/to/staging.json

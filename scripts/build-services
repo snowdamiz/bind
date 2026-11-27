@@ -2,8 +2,12 @@
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-bin_dir="$root/.build/bin"
+bin_dir=${BIND_BIN_DIR:-"$root/.build/bin"}
 meshc=${MESHC:-meshc}
+case "$meshc" in
+    /*) ;;
+    */*) meshc=$PWD/$meshc ;;
+esac
 
 "$root/native/mesh-codec/build-native.sh"
 "$root/native/mesh-rs256/build-native.sh"
@@ -13,3 +17,5 @@ mkdir -p "$bin_dir"
 for service in api gateway loader worker; do
     "$meshc" build "$root/services/$service" --output "$bin_dir/$service"
 done
+MESHC="$meshc" BIND_TARBALL_BUILD_FIXTURE=0 \
+    "$root/lib/github_app/tarball/build.sh" "$bin_dir/github-tarball-extractor"
