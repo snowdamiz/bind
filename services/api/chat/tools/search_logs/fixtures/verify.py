@@ -144,7 +144,8 @@ def verify(run, hold, cutoff, sql):
     assert first["web"] == dict(rows=[web], row_count=1, truncated=False)
     assert run({"text": "start boundary"}, reads=1)["model"]["rows"][0]["ts_ns"] == str(cutoff - DAY)
     empty = dict(rows=[], row_count=0, truncated=False, count_scanned=203)
-    assert run({"text": "second tenant canary"}, reads=2) == dict(model=empty, web=empty)
+    no_match = run({"text": "second tenant canary"}, reads=2)
+    assert no_match == dict(model=empty, web=empty), no_match
     assert run({"text": "at cutoff"}, reads=2)["model"] == empty
     assert run({"text": "too old for default"}, reads=2)["model"] == empty
 

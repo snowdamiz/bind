@@ -20,8 +20,10 @@ fn closed(value :: JsonValue, allowed :: List<String>) -> Map<String, JsonValue>
   end
 end
 
-pub fn prepare_chat_logs_ir(raw :: String, value :: JsonValue, scope :: ChatToolScope,
-  journal :: EventDeletionJournal) -> ScopedQuery!String do
+pub fn prepare_chat_logs_ir(raw :: String,
+  value :: JsonValue,
+  scope :: ChatToolScope,
+  journal :: EventDeletionJournal) -> (ScopedQuery, Int)!String do
   let fields = closed(value, ["kind", "source", "time", "text", "filters", "limit"])?
   if !Map.has_key(fields, "source") || !Map.has_key(fields, "time") do
     return Err("logs IR requires source and time")
@@ -54,6 +56,10 @@ pub fn prepare_chat_logs_ir(raw :: String, value :: JsonValue, scope :: ChatTool
       binding
     end
   end
-  let statement = ScopedRelation { project_id: compiled.project_id, sql: compiled.sql, parameters: bindings }
-  Ok(ScopedQuery { statement: statement, from_ns: query.from_ns, bucket: None })
+  let statement = ScopedRelation {
+    project_id: compiled.project_id,
+    sql: compiled.sql,
+    parameters: bindings
+  }
+  Ok((ScopedQuery { statement: statement, from_ns: query.from_ns, bucket: None }, query.until_ns))
 end

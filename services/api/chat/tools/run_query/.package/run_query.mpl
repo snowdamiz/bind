@@ -42,15 +42,16 @@ end
 fn prepare_chat_ir(pool :: PoolHandle,
   scope :: ChatToolScope,
   journal :: EventDeletionJournal,
-  raw :: String) -> (ScopedQuery, Map<String, String>)!RunQueryFailure do
+  raw :: String) -> (ScopedQuery, Map<String, String>, Int)!RunQueryFailure do
   let value = Result.map_err(parse_json_value(raw), fn _ -> invalid_ir() end)?
   case value do
     JsonObject(fields) ->
       if List.contains(fields, ("kind", JsonString("logs"))) do
-        let compiled = Result.map_err(prepare_chat_logs_ir(raw, value, scope, journal),
+        let (compiled, until) = Result.map_err(prepare_chat_logs_ir(raw, value, scope, journal),
           fn _ -> invalid_ir() end)?
         return Ok((compiled,
-          Map.from_list([("seq", "rec_seq"), ("template", "template_id"), ("event", "event_id")])))
+          Map.from_list([("seq", "rec_seq"), ("template", "template_id"), ("event", "event_id")]),
+          until))
       end
     _ -> return Err(invalid_ir())
   end
@@ -78,7 +79,7 @@ fn prepare_chat_ir(pool :: PoolHandle,
       DashboardQueryError.InvalidQuery(_) -> invalid_ir()
       DashboardQueryError.QueryUnavailable -> query_unavailable()
     end end)?
-  Ok((%{prepared.query | bucket: None}, result_aliases(ir)))
+  Ok((%{prepared.query | bucket: None}, result_aliases(ir), ir.timing.window.until_ns))
 end
 
 fn execution_failure(reason :: String, deadline_ns :: Int) -> RunQueryFailure do
@@ -123,7 +124,7 @@ pub fn run_query(pool :: PoolHandle,
       "Use the checked run_query tool call."))
   end
   let (basis, deletion) = Result.map_err(initial_query_basis(pool, scope), query_scope_denied)?
-  let (query, aliases) = case (chat_argument_json(invocation, "ir"),
+  let (query, aliases, until) = case (chat_argument_json(invocation, "ir"),
     chat_argument_json(invocation, "sql")) do
     (Ok(ir), Err(_)) -> prepare_chat_ir(pool, scope, deletion.journal, ir)?
     (Err(_), Ok(value)) ->
@@ -133,7 +134,7 @@ pub fn run_query(pool :: PoolHandle,
           "arguments.sql",
           "Send one logical SQL statement.") end)?
       let compiled = prepare_chat_sql(pool, hot, scope, basis, deletion.journal, sql, deadline)?
-      (compiled, Map.new())
+      (compiled, Map.new(), scope.cutoff_ns)
     _ -> return Err(run_query_failure("invalid_query",
       "arguments",
       "Send exactly one of ir or sql."))
@@ -173,7 +174,10 @@ pub fn run_query(pool :: PoolHandle,
   Ok(RunQueryOutput {
     web: web,
     model: model,
+    registry_epoch: basis.registry_epoch,
     deletion_epoch: basis.deletion_epoch,
+    from_ns: query.from_ns,
+    until_ns: until,
     unused_scan_rows: run_query_scan_reservation() - scanned
   })
 end

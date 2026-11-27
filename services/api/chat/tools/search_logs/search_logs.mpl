@@ -1,12 +1,14 @@
+from ChatReadBudget import ChatReadBudget, charge_chat_reads, fresh_chat_read_budget
 from ChatToolContract import ChatToolCall, ChatToolKind, chat_argument_json
 from ChatToolScope import ChatToolScope, authorize_chat_tool_read
 from DeletionJournal import DeletionDecision, decode_deletion_snapshot
 from EventVisibility import EventDeletionJournal
-from Kinds.Logs.ScopedLogs import read_scoped_logs
+from Kinds.Logs.ScopedLogs import ScopedLogOrder, compile_logs, decode_scoped_logs_page
 from Kinds.Logs.Wire import log_row_json
-from Logs import ClickHouseLogReader, LogQueryError, LogRow, LogsPage, LogsQuery, scoped_log_request
+from Logs import ClickHouseLogReader, LogRow, LogsPage, LogsQuery, scoped_log_request
 from LogsInput import decode_logs_subscription
-from QueryRelation import QueryWindow, RelationSource, compile_relation
+from QueryExecution import chat_query_rows_per_read
+from QueryRelation import QueryParameter, QueryWindow, RelationSource, compile_relation
 from QueryTime import decode_query_time
 from RecordJson import JsonValue
 
@@ -20,6 +22,11 @@ pub struct SearchLogsConfig do
   retention_sql :: String
 end
 
+pub struct SearchLogsAttempt do
+  outcome :: SearchLogsResult!String
+  budget :: ChatReadBudget
+end
+
 struct SearchLogsBasis do
   deletion :: DeletionDecision
   retention_days :: Int
@@ -28,22 +35,23 @@ end
 fn read_basis(pool :: PoolHandle,
   scope :: ChatToolScope,
   retention_sql :: String) -> SearchLogsBasis!String do
-  Repo.transaction(pool, fn(conn :: borrow PgConn) do
-    let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY", [])?
-    let authority = authorize_chat_tool_read(conn, scope)?
-    let rows = Pg.query(conn,
-      "SELECT epoch::text, decision, rec_seqs::text FROM public.deletion_read_snapshot($1::bigint)",
-      ["#{scope.project_id}"])?
-    let deletion = decode_deletion_snapshot(rows, scope.project_id)?
-    let days = case Pg.query(conn, retention_sql, ["#{scope.project_id}"])? do
-      [row] -> Option.ok_or(String.to_int(Map.get(row, "days")), "search_logs_unavailable")?
-      _ -> return Err("search_logs_unavailable")
-    end
-    if deletion.epoch != authority.deletion_epoch || days < 1 || days > 65_535 do
-      return Err("search_logs_unavailable")
-    end
-    Ok(SearchLogsBasis { deletion: deletion, retention_days: days })
-  end)
+  Repo.transaction(pool,
+    fn(conn :: borrow PgConn) do
+      let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY", [])?
+      let authority = authorize_chat_tool_read(conn, scope)?
+      let rows = Pg.query(conn,
+        "SELECT epoch::text, decision, rec_seqs::text FROM public.deletion_read_snapshot($1::bigint)",
+        ["#{scope.project_id}"])?
+      let deletion = decode_deletion_snapshot(rows, scope.project_id)?
+      let days = case Pg.query(conn, retention_sql, ["#{scope.project_id}"])? do
+        [row] -> Option.ok_or(String.to_int(Map.get(row, "days")), "search_logs_unavailable")?
+        _ -> return Err("search_logs_unavailable")
+      end
+      if deletion.epoch != authority.deletion_epoch || days < 1 || days > 65_535 do
+        return Err("search_logs_unavailable")
+      end
+      Ok(SearchLogsBasis { deletion: deletion, retention_days: days })
+    end)
 end
 
 fn closed_object(value :: JsonValue, keys :: List<String>) -> Bool do
@@ -57,7 +65,8 @@ fn query_window(invocation :: ChatToolCall, cutoff_ns :: Int) -> QueryWindow!Str
   if !Map.has_key(invocation.arguments, "time") do
     return Ok(QueryWindow { from_ns: cutoff_ns - 86_400_000_000_000, until_ns: cutoff_ns })
   end
-  if !closed_object(Map.get(invocation.arguments, "time"), ["range", "from", "until", "from_ns", "until_ns"]) do
+  if !closed_object(Map.get(invocation.arguments, "time"),
+    ["range", "from", "until", "from_ns", "until_ns"]) do
     return Err("invalid_search_logs")
   end
   let time = Json.parse(chat_argument_json(invocation, "time")?)?
@@ -65,9 +74,12 @@ fn query_window(invocation :: ChatToolCall, cutoff_ns :: Int) -> QueryWindow!Str
   Ok(decoded.window)
 end
 
-fn compile_search(invocation :: ChatToolCall, cutoff_ns :: Int, retention_days :: Int) -> LogsQuery!String do
+fn compile_search(invocation :: ChatToolCall,
+  cutoff_ns :: Int,
+  retention_days :: Int) -> LogsQuery!String do
   let window = query_window(invocation, cutoff_ns)?
-  if window.from_ns < cutoff_ns - retention_days * 86_400_000_000_000 || window.until_ns > cutoff_ns do
+  if window.from_ns < cutoff_ns - retention_days * 86_400_000_000_000
+    || window.until_ns > cutoff_ns do
     return Err("invalid_search_logs")
   end
   let filters = if Map.has_key(invocation.arguments, "filters") do
@@ -96,27 +108,60 @@ fn compile_search(invocation :: ChatToolCall, cutoff_ns :: Int, retention_days :
     """)
 end
 
-# Engine progress includes rows outside the tenant. Count only visible candidates.
-fn count_candidates(reader :: ClickHouseLogReader, project :: Int, journal :: EventDeletionJournal,
-  query :: LogsQuery, deadline_ns :: Int) -> Int!String do
-  let window = QueryWindow { from_ns: query.from_ns, until_ns: query.until_ns }
-  let relation = compile_relation(project, window, RelationSource.LogRows, journal, [])?
+fn read_log_statement(reader :: ClickHouseLogReader,
+  project :: Int,
+  sql :: String,
+  parameters :: List<QueryParameter>,
+  deadline_ns :: Int,
+  body_limit :: Int) -> (String, Int)!String do
   let timeout_ms = (deadline_ns - Monotonic.now_nanos()) / 1_000_000
   if timeout_ms < 1 do
-    return Err("search_logs_unavailable")
+    return Err("chat_turn_deadline")
   end
-  let request = scoped_log_request(reader, project, timeout_ms, 1024)
-    |> Http.body("SELECT count() FROM (\n#{relation.sql}\n) FORMAT TabSeparated")
-  let bound = List.reduce(relation.parameters, request,
+  let request = scoped_log_request(reader, project, timeout_ms, body_limit)
+    |> Http.body(sql)
+  let bound = List.reduce(parameters,
+    request,
     fn handle, parameter -> Http.query(handle, parameter.name, parameter.value) end)
   let response = Http.send(bound)?
   if response.status != 200 do
     return Err("search_logs_unavailable")
   end
-  case String.to_int(String.trim(response.body)) do
-    Some(count) when count >= 0 -> Ok(count)
-    _ -> Err("search_logs_unavailable")
+  let result = Json.parse(response.body)?
+  let metrics = Json.object_get(result, "statistics")?
+  let rows = Json.as_int(Json.object_get(metrics, "rows_read")?)?
+  if rows < 0 || rows > chat_query_rows_per_read() do
+    return Err("chat_query_budget")
   end
+  Ok((response.body, rows))
+end
+
+# Engine progress can include other tenants. Return only the scoped count.
+fn read_candidate_count(reader :: ClickHouseLogReader,
+  project :: Int,
+  journal :: EventDeletionJournal,
+  query :: LogsQuery,
+  deadline_ns :: Int) -> (Int, Int)!String do
+  let window = QueryWindow { from_ns: query.from_ns, until_ns: query.until_ns }
+  let relation = compile_relation(project, window, RelationSource.LogRows, journal, [])?
+  let sql = "SELECT toString(count()) AS visible_count FROM (\n#{relation.sql}\n) FORMAT JSON"
+  let (body, scanned) = read_log_statement(reader,
+    project,
+    sql,
+    relation.parameters,
+    deadline_ns,
+    4096)?
+  let data = Json.object_get(Json.parse(body)?, "data")?
+  if Json.array_length(data)? != 1 do
+    return Err("search_logs_unavailable")
+  end
+  let count = Json.object_get(Json.array_get(data, 0)?, "visible_count")?
+  let text = Json.as_string(count)?
+  let visible = Option.ok_or(String.to_int(text), "search_logs_unavailable")?
+  if visible < 0 do
+    return Err("search_logs_unavailable")
+  end
+  Ok((visible, scanned))
 end
 
 fn clean_text(text :: String) -> String do
@@ -157,57 +202,125 @@ fn result_json(rows :: List<String>, truncated :: Bool, count :: Option<Int>) ->
     None -> ""
   end
   let total = List.length(rows)
-  "{\"rows\":[#{String.join(rows, ",")}],\"row_count\":#{total},\"truncated\":#{Json.encode_bool(truncated)}#{scanned}}"
+  "{\"rows\":[#{String.join(rows,
+    ",")}],\"row_count\":#{total},\"truncated\":#{Json.encode_bool(truncated)}#{scanned}}"
 end
 
 fn format_result(page :: LogsPage, count :: Option<Int>) -> SearchLogsResult do
   let rows = for row in page.rows do
-    %{row | env: clean_text(row.env), service_name: clean_text(row.service_name), release: clean_text(row.release)}
+    %{row |
+      env: clean_text(row.env),
+      service_name: clean_text(row.service_name),
+      release: clean_text(row.release)
+    }
   end
   let more = Option.is_some(page.next_cursor)
   SearchLogsResult {
-    model_json: result_json(List.map(List.take(rows, 20), model_row), more || List.length(rows) > 20, count),
+    model_json: result_json(List.map(List.take(rows, 20), model_row),
+      more || List.length(rows) > 20,
+      count),
     web_json: result_json(List.map(rows, log_row_json), more, count)
   }
 end
 
-## Server configuration supplies the bind_chat reader and fixed retention SQL.
-## The SQL takes the authorized project as $1 and returns one row with days.
-## Pass model_json through the chat redaction guard before any model call.
-pub fn search_logs(pool :: PoolHandle, config :: SearchLogsConfig, scope :: ChatToolScope,
-  invocation :: ChatToolCall) -> SearchLogsResult!String do
+fn rejected(budget :: ChatReadBudget, code :: String) -> SearchLogsAttempt do
+  SearchLogsAttempt { outcome: Err(code), budget: budget }
+end
+
+fn prepare_search(pool :: PoolHandle,
+  config :: SearchLogsConfig,
+  scope :: ChatToolScope,
+  invocation :: ChatToolCall) -> (SearchLogsBasis, LogsQuery)!String do
   case invocation.tool do
     ChatToolKind.SearchLogs -> ()
     _ -> return Err("invalid_search_logs")
   end
-  let reader = config.reader
-  if reader.user != "bind_chat" do
+  if config.reader.user != "bind_chat"
+    || String.contains(config.reader.endpoint, "?")
+    || String.contains(config.reader.endpoint, "#") do
     return Err("search_logs_unavailable")
   end
-  let basis = Result.map_err(read_basis(pool, scope, config.retention_sql), fn reason ->
-    if reason == "chat_scope_denied" do reason else "search_logs_unavailable" end
-  end)?
+  let basis = Result.map_err(read_basis(pool, scope, config.retention_sql),
+    fn reason -> if reason == "chat_scope_denied" do
+      reason
+    else
+      "search_logs_unavailable"
+    end end)?
   let query = Result.map_err(compile_search(invocation, scope.cutoff_ns, basis.retention_days),
     fn _ -> "invalid_search_logs" end)?
-  let deadline = Monotonic.now_nanos() + 12_000_000_000
+  Ok((basis, query))
+end
+
+## Pass model_json through the chat redaction guard. Engine scan metrics stay
+## in the turn budget and are never included in either result surface.
+pub fn search_logs_before(pool :: PoolHandle,
+  config :: SearchLogsConfig,
+  scope :: ChatToolScope,
+  invocation :: ChatToolCall,
+  budget :: ChatReadBudget) -> SearchLogsAttempt do
+  let max_rows = chat_query_rows_per_read()
+  let deadline = Math.min(budget.deadline_ns, Monotonic.now_nanos() + 12_000_000_000)
+  let charged = case charge_chat_reads(budget, 1, max_rows) do
+    Ok(charged) -> charged
+    Err(code) -> return rejected(budget, code)
+  end
+  let (basis, query) = case prepare_search(pool, config, scope, invocation) do
+    Ok(prepared) -> prepared
+    Err(code) -> return rejected(budget, code)
+  end
   let journal = basis.deletion.journal
-  let page = case read_scoped_logs(reader, scope.project_id, journal, query) do
+  let compiled = case compile_logs(scope.project_id, journal, query, ScopedLogOrder.History) do
+    Ok(compiled) -> compiled
+    Err(_) -> return rejected(budget, "invalid_search_logs")
+  end
+  let (body, scanned) = case read_log_statement(config.reader,
+    scope.project_id,
+    compiled.sql,
+    compiled.parameters,
+    deadline,
+    8_388_608) do
+    Ok(read) -> read
+    Err(_) -> return rejected(charged, "search_logs_unavailable")
+  end
+  let remaining = %{charged | rows_left: charged.rows_left + max_rows - scanned}
+  let page = case decode_scoped_logs_page(body, query.limit) do
     Ok(page) -> page
-    Err(LogQueryError.InvalidLogQuery(_)) -> return Err("invalid_search_logs")
-    Err(LogQueryError.LogReadUnavailable(_)) -> return Err("search_logs_unavailable")
+    Err(_) -> return rejected(remaining, "search_logs_unavailable")
   end
-  let count = if List.length(page.rows) == 0 do
-    let scanned = Result.map_err(count_candidates(reader, scope.project_id, journal, query, deadline),
-      fn _ -> "search_logs_unavailable" end)?
-    Some(scanned)
+  let (count, available) = if List.length(page.rows) == 0 do
+    let counted = case charge_chat_reads(remaining, 1, max_rows) do
+      Ok(counted) -> counted
+      Err(code) -> return rejected(remaining, code)
+    end
+    case read_candidate_count(config.reader, scope.project_id, journal, query, deadline) do
+      Ok((visible, scanned)) -> (Some(visible),
+        %{counted | rows_left: counted.rows_left + max_rows - scanned})
+      Err(_) -> return rejected(counted, "search_logs_unavailable")
+    end
   else
-    None
+    (None, remaining)
   end
-  let result = format_result(page, count)
-  let current = Result.map_err(read_basis(pool, scope, config.retention_sql),
-    fn _ -> "search_logs_scope_changed" end)?
-  if current.deletion.epoch != basis.deletion.epoch || current.retention_days != basis.retention_days do
-    return Err("search_logs_scope_changed")
+  let current = case read_basis(pool, scope, config.retention_sql) do
+    Ok(current) -> current
+    Err(_) -> return rejected(available, "search_logs_scope_changed")
   end
-  Ok(result)
+  if current.deletion.epoch != basis.deletion.epoch
+    || current.retention_days != basis.retention_days do
+    return rejected(available, "search_logs_scope_changed")
+  end
+  if Monotonic.now_nanos() >= deadline do
+    return rejected(available, "chat_turn_deadline")
+  end
+  SearchLogsAttempt { outcome: Ok(format_result(page, count)), budget: available }
+end
+
+## Server configuration supplies the bind_chat reader and fixed retention SQL.
+## The SQL takes the authorized project as $1 and returns one row with days.
+pub fn search_logs(pool :: PoolHandle,
+  config :: SearchLogsConfig,
+  scope :: ChatToolScope,
+  invocation :: ChatToolCall) -> SearchLogsResult!String do
+  let budget = fresh_chat_read_budget(Monotonic.now_nanos() + 12_000_000_000)
+  let attempt = search_logs_before(pool, config, scope, invocation, budget)
+  attempt.outcome
 end

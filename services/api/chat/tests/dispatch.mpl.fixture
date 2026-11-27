@@ -1,0 +1,102 @@
+from Chat.Dispatch import (
+  ChatDispatchArtifact, ChatDispatchConfig, ChatDispatchReceipt, ChatTurnBudget,
+  dispatch_chat_tool, reserve_chat_model_call, start_chat_turn_budget
+)
+from ChatResultStore import open_result_turn, read_web_result
+from ChatReadBudget import ChatReadBudget
+from ChatToolScope import ChatToolScope
+from ChatUpdateItem import UpdateItemDraft
+from Logs import ClickHouseLogReader
+from QueryExecution import QueryExecutor, start_query_executor
+from ResultAuthority import ResultThread, ResultTurn
+from SaveItem import SaveItemDraft
+from SearchLogs import SearchLogsConfig
+
+fn render(config :: ChatDispatchConfig, thread :: ResultThread, receipt :: ChatDispatchReceipt) -> Json!String do
+  let (kind, result, preview, web) = case receipt.artifact do
+    ChatDispatchArtifact.DispatchedQuery(id) ->
+      let persisted = Option.ok_or(read_web_result(config.pool, thread, id)?, "query has no persisted evidence")?
+      ("query", id, "", persisted.web_json)
+    ChatDispatchArtifact.DispatchedPreview(id, preview_id, _) ->
+      let persisted = Option.ok_or(read_web_result(config.pool, thread, id)?, "preview has no persisted evidence")?
+      ("preview", id, preview_id, persisted.web_json)
+    ChatDispatchArtifact.DispatchedLogs(rows) -> ("logs", "", "", rows)
+    ChatDispatchArtifact.DispatchedSave(draft) -> ("save", draft.item_id, "", draft.snapshot)
+    ChatDispatchArtifact.DispatchedUpdate(draft) -> ("update", draft.item_id, "", draft.idempotency_key)
+    ChatDispatchArtifact.DispatchedAlert(_) -> ("alert", "", "", "")
+    _ -> ("none", "", "", "")
+  end
+  let budget = receipt.budget
+  Ok(json { kind: kind, result_id: result, preview_id: preview, model: receipt.model_json, web: web,
+    tools: budget.tools_left, queries: budget.reads.queries_left, rows: budget.reads.rows_left,
+    repairs: budget.repairs_left, strong: budget.strong_tier })
+end
+
+fn execute_calls(config :: ChatDispatchConfig, thread :: ResultThread, turn :: ResultTurn,
+  budget :: ChatTurnBudget, operations :: List<Json>) -> List<Json>!String do
+  case operations do
+    [] -> Ok([])
+    operation :: remaining ->
+      let name = Json.as_string(Json.object_get(operation, "name")?)?
+      let raw = Json.encode(Json.object_get(operation, "args")?)
+      let result = dispatch_chat_tool(config, turn, budget, name, raw)
+      let rendered = render(config, thread, result)?
+      let rest = execute_calls(config, thread, turn, result.budget, remaining)?
+      Ok([rendered] ++ rest)
+  end
+end
+
+fn reserve_models(budget :: ChatTurnBudget, calls :: Int) -> ChatTurnBudget!String do
+  if calls == 0 do return Ok(budget) end
+  let next = reserve_chat_model_call(budget)?
+  reserve_models(next, calls - 1)
+end
+
+fn execute(pool :: PoolHandle) -> String!String do
+  let thread = ResultThread {
+    project_id: Option.ok_or(String.to_int(Env.get("FIXTURE_PROJECT", "")), "fixture project")?,
+    org_id: Env.get("FIXTURE_ORG", ""), user_id: Env.get("FIXTURE_USER", ""), thread_id: Env.get("FIXTURE_THREAD", "")
+  }
+  let turn = open_result_turn(pool, thread, Env.get("FIXTURE_REQUEST", ""))?
+  let forged = if Env.get("FIXTURE_FORGE_SCOPE", "") == "1" do
+    %{turn | scope: %{turn.scope | project_id: thread.project_id + 2}}
+  else
+    turn
+  end
+  let reader = ClickHouseLogReader { endpoint: Env.get("FIXTURE_CLICKHOUSE", ""), user: "bind_chat",
+    password: Env.get("FIXTURE_PASSWORD", "") }
+  let chat :: QueryExecutor = start_query_executor(reader, None)?
+  let dash :: QueryExecutor = start_query_executor(%{reader | user: "bind_dash"}, None)?
+  let logs = SearchLogsConfig { reader: reader, retention_sql: "SELECT '30' AS days WHERE $1::bigint > 0" }
+  let config = ChatDispatchConfig { pool: pool, chat_executor: Some(chat), dashboard_executor: Some(dash),
+    search_logs: Some(logs), alert_preview: None, expected_dashboard_head: Some(1),
+    source_expiry: fn(_scope :: ChatToolScope, from_ns :: Int) -> Ok(Some(from_ns + 2_592_000_000_000_000)) end }
+  let budget = start_chat_turn_budget(false)
+  let eight = reserve_models(budget, 8)?
+  case reserve_chat_model_call(eight) do
+    Err("chat_model_budget") -> ()
+    _ -> return Err("model cap was not enforced")
+  end
+  let initial = if Env.get("FIXTURE_EXPIRED", "") == "1" do
+    %{budget | reads: %{budget.reads | deadline_ns: 0}}
+  else
+    budget
+  end
+  let request = Json.parse(Env.get("FIXTURE_OPERATIONS", "[]"))?
+  let operations = for index in 0..Json.array_length(request)? do Json.array_get(request, index)? end
+  let receipts = execute_calls(config, thread, forged, initial, operations)?
+  Ok("[" <> String.join(List.map(receipts, fn value -> Json.encode(value) end), ",") <> "]")
+end
+
+fn main() do
+  let pool = case Pool.open(Env.get("FIXTURE_DATABASE_URL", ""), 2, 2, 3000) do
+    Ok(pool) -> pool
+    Err(reason) -> panic(reason)
+  end
+  let outcome = execute(pool)
+  Pool.close(pool)
+  case outcome do
+    Ok(transcript) -> println(transcript)
+    Err(reason) -> println(Json.encode(json { error: reason }))
+  end
+end
