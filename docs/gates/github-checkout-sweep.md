@@ -28,3 +28,9 @@ all workers exited cleanly on SIGTERM. The standalone hourly entrypoint,
 strict 24-hour cutoff, native eviction, and rate budget gates passed.
 The fixture exercises the startup and restart sweeps. The recurring
 interval is set in the worker. All test trees and processes were removed.
+
+The `--worker` gate links the complete worker. Build
+`native/mesh-rs256` first, or set `BIND_RS256_PACKAGE` to an existing
+build for the matching Rust and Mesh toolchain. The combined worker
+passed the GitHub redelivery, app profile, alert email, and dashboard
+Jobs gates. [Trusted redelivery gate](github-redelivery-activation.md)
