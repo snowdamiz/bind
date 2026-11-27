@@ -190,14 +190,6 @@ fn completed_message(choice :: Json) -> Json!ReplyError do
   Ok(message)
 end
 
-fn content_json(message :: Json) -> Json!String do
-  let content = String.trim(string_field(message, "content")?)
-  if !String.starts_with(content, "{") do
-    return Err("expected object content")
-  end
-  Json.parse(content)
-end
-
 fn metadata(body :: Json, requested_model :: String) -> (String, String, Json)!String do
   let id = string_field(body, "id")?
   let model = string_field(body, "model")?
@@ -215,10 +207,10 @@ fn metadata(body :: Json, requested_model :: String) -> (String, String, Json)!S
   Ok((id, provider, usage))
 end
 
-pub fn decode_reply<T>(response :: HttpResponse,
+## Decode the provider envelope and preserve the original content string.
+pub fn decode_reply_text(response :: HttpResponse,
   requested_model :: String,
-  latency_ms :: Int,
-  decode_content :: Fun(Json) -> T!Unit) -> Completion<T>!ReplyError do
+  latency_ms :: Int) -> Completion<String>!ReplyError do
   if response.status != 200 do
     return Err(http_error(response.status, response.headers))
   end
@@ -243,20 +235,42 @@ pub fn decode_reply<T>(response :: HttpResponse,
     Ok(value) -> value
     Err(_) -> return Err(invalid_response())
   end
-  let content = case content_json(message) do
+  let content = case string_field(message, "content") do
     Ok(value) -> value
     Err(_) -> return Err(reply_error(InvalidContent, DoNotRetry))
   end
-  case decode_content(content) do
-    Ok(value) ->
-      Ok(Completion {
-        content: value,
-        id: id,
-        model: requested_model,
-        provider: provider,
-        usage: usage,
-        latency_ms: latency_ms
-      })
-    Err(_) -> Err(reply_error(InvalidContent, DoNotRetry))
+  Ok(Completion {
+    content: content,
+    id: id,
+    model: requested_model,
+    provider: provider,
+    usage: usage,
+    latency_ms: latency_ms
+  })
+end
+
+fn decode_object_content(raw :: String) -> Json!Unit do
+  let content = String.trim(raw)
+  if !String.starts_with(content, "{") do
+    return Err(())
   end
+  Result.map_err(Json.parse(content), fn _ -> () end)
+end
+
+pub fn decode_reply<T>(response :: HttpResponse,
+  requested_model :: String,
+  latency_ms :: Int,
+  decode_content :: Fun(Json) -> T!Unit) -> Completion<T>!ReplyError do
+  let raw = decode_reply_text(response, requested_model, latency_ms)?
+  let invalid = reply_error(InvalidContent, DoNotRetry)
+  let object = Result.map_err(decode_object_content(raw.content), fn _ -> invalid end)?
+  let content = Result.map_err(decode_content(object), fn _ -> invalid end)?
+  Ok(Completion {
+    content: content,
+    id: raw.id,
+    model: raw.model,
+    provider: raw.provider,
+    usage: raw.usage,
+    latency_ms: raw.latency_ms
+  })
 end

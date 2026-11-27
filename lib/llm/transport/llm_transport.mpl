@@ -24,7 +24,7 @@ from LlmMetering import (
   record_guard_blocked,
   reserve
 )
-from LlmReply import Completion, ReplyError, decode_reply, transport_error
+from LlmReply import Completion, ReplyError, ReplyFailure, RetryDisposition, decode_reply, decode_reply_text, transport_error
 from LlmTransport.Request import seal_completion
 from LlmTransport.Usage import failure_call, response_call
 
@@ -103,13 +103,12 @@ fn credential() -> String!TransportError do
   Ok(key)
 end
 
-## Reserve the worst-case charge across all allowed endpoints. Each provider attempt uses a new turn.
-pub fn complete_model<T>(pool :: PoolHandle,
+fn complete<T>(pool :: PoolHandle,
   route :: LlmRoute,
   policy :: GuardPolicy,
   input :: ModelInput,
   budget :: CallBudget,
-  decode_content :: Fun(Json) -> T!Unit) -> Completion<T>!TransportError do
+  decode :: Fun(HttpResponse, String, Int) -> Completion<T>!ReplyError) -> Completion<T>!TransportError do
   let attempt = metered_attempt(route, budget)
   let layout = CompletionInput {
     messages: List.map(input.messages, fn message -> PromptMessage { role: message.role, content: "" } end),
@@ -162,7 +161,7 @@ pub fn complete_model<T>(pool :: PoolHandle,
   let (result, settlement) = case Http.send(request) do
     Ok(response) ->
       let latency = (Monotonic.now_nanos() - started) / 1_000_000
-      let decoded = decode_reply(response, route.model, latency, decode_content)
+      let decoded = decode(response, route.model, latency)
       let failure = case decoded do
         Ok(_) -> None
         Err(error) -> Some(error.failure)
@@ -177,4 +176,31 @@ pub fn complete_model<T>(pool :: PoolHandle,
     Ok(Finalized) | Ok(SameFinalization) -> Result.map_err(result, fn error -> ProviderFailed(error) end)
     _ -> Err(SettlementFailed)
   end
+end
+
+## Reserve the worst-case charge across all allowed endpoints. Each provider attempt uses a new turn.
+pub fn complete_model<T>(pool :: PoolHandle,
+  route :: LlmRoute,
+  policy :: GuardPolicy,
+  input :: ModelInput,
+  budget :: CallBudget,
+  decode_content :: Fun(Json) -> T!Unit) -> Completion<T>!TransportError do
+  complete(pool, route, policy, input, budget,
+    fn(response, model, latency) -> decode_reply(response, model, latency, decode_content) end)
+end
+
+## Apply the same guard and meter with a decoder that needs the original content string.
+pub fn complete_model_text<T>(pool :: PoolHandle,
+  route :: LlmRoute,
+  policy :: GuardPolicy,
+  input :: ModelInput,
+  budget :: CallBudget,
+  decode_content :: Fun(String) -> T!Unit) -> Completion<T>!TransportError do
+  complete(pool, route, policy, input, budget, fn(response, model, latency) do
+    let raw = decode_reply_text(response, model, latency)?
+    let content = Result.map_err(decode_content(raw.content),
+      fn _ -> ReplyError { failure: InvalidContent, retry: DoNotRetry } end)?
+    Ok(Completion { content: content, id: raw.id, model: raw.model, provider: raw.provider,
+      usage: raw.usage, latency_ms: raw.latency_ms })
+  end)
 end
