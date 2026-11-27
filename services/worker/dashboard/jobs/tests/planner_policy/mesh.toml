@@ -1,0 +1,6 @@
+[package]
+name = "bind-dashboard-planner-policy-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-dashboard-run-jobs = { path = "../.." }
