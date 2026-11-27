@@ -1,6 +1,8 @@
+from AcceptedCases import accepted_cases
+from AcceptedPatchWire import apply_dashboard_suggestion
 from RankingQuery import read_query_value
 from DashboardAdmission import ExecutionHealth
-from DashboardPatches import DropReason, PatchAssembly, PatchDrop, PatchSuggestion, SuggestionReason, assemble_dashboard_patches
+from DashboardPatches import DropReason, PatchAssembly, PatchDrop, PatchSuggestion, SuggestionReason, assemble_dashboard_patches, compile_dashboard_suggestion
 from DashboardRetirement import FieldStatus, RetirementEvidence
 from DashboardRuns import DashboardChangeBudget
 from Fixture import blank, fixture_candidate, check, copy, evidence, layout, run_fixture, snapshot, unwrap
@@ -10,7 +12,7 @@ from PatchTypes import (
   CandidateOption, ChartStyle, DroppedOperation, GroupOption, GroupSwitch, ItemRef, PageIcon, PageRef,
   PatchOperation, PatchRetirementReason, PlannerControl, PlannerResponse, ScalarBinding, SectionRef, SizePreset, TextTarget
 )
-from RecordJson import JsonValue
+from RecordJson import JsonValue, parse_json_value
 
 fn large_plan() do
   let rows = for i in 0..31 do fixture_candidate(i, false) end
@@ -48,7 +50,12 @@ fn large_plan() do
   check(suggestion.snapshot == base.snapshot && List.length(suggestion.changes) == 0
     && List.length(suggestion.suggestions) == 1 && List.length(List.head(suggestion.suggestions).patches) == 32,
     "suggest-only keeps the full blank layout together and leaves the head byte-for-byte intact")
-  println("PASS 24 items on four pages, dependency bundles, scoped IDs, ten replays and suggest-only")
+  let stored = unwrap(compile_dashboard_suggestion(base, List.head(suggestion.suggestions), admitted))
+  let approved = unwrap(apply_dashboard_suggestion(base, stored.patch))
+  check(List.length(stored.candidate_keys) == 24
+    && same_value(unwrap(parse_json_value(approved.snapshot)), unwrap(parse_json_value(published.snapshot))),
+    "accepting the suggest-only bundle reproduces the complete blank layout")
+  println("PASS 24 items on four pages, dependency bundles, scoped IDs, ten replays and blank suggest-only acceptance")
 end
 
 fn controls_and_notes() do
@@ -84,7 +91,12 @@ fn controls_and_notes() do
     "stored run UUID maps to the ItemSpec provenance ID")
   let stale = run_fixture(blank(), budget, evidence([%{chart_evidence | query: scalar_evidence.query}]), List.take(ops, 5))
   check(stale.snapshot == blank().snapshot && List.length(stale.changes) == 0, "stale health evidence leaves no orphan headings")
-  println("PASS admitted field and group controls, scalar note, exact query evidence and orphan cleanup")
+  let suggested = run_fixture(blank(), DashboardChangeBudget.Suggestions, evidence([chart_evidence, scalar_evidence]), ops)
+  let approved = unwrap(compile_dashboard_suggestion(blank(), List.head(suggested.suggestions), evidence([chart_evidence, scalar_evidence])))
+  let accepted = unwrap(apply_dashboard_suggestion(blank(), approved.patch))
+  check(List.length(layout(accepted.snapshot).items) == 2 && String.contains(accepted.changes, "add_note"),
+    "acceptance revalidates the scalar note and applies controls after the admitted items")
+  println("PASS admitted field and group controls, accepted scalar note, exact query evidence and orphan cleanup")
 end
 
 fn count_reason(result :: PatchAssembly, reason :: SuggestionReason) -> Int do
@@ -195,6 +207,11 @@ fn deferred_existing_layout() do
     _ -> panic("budget suggestion must target the now-live section")
   end
   let base = %{blank() | snapshot: built.snapshot, revision: Some("1"), run: "run_Anchor"}
+  let rebased = %{base | run: blank().run}
+  let offer = unwrap(compile_dashboard_suggestion(rebased, List.head(built.suggestions), admitted))
+  let accepted = unwrap(apply_dashboard_suggestion(rebased, offer.patch))
+  check(List.length(layout(accepted.snapshot).items) == 3 && List.length(offer.candidate_keys) == 1,
+    "a mixed-run offer applies to the committed publication revision and retains the existing items")
   let left_id = id_of(List.head(layout(built.snapshot).pages))
   let middle = PageRef.AddedPage("middle")
   let middle_section = SectionRef.AddedSection("section_middle")
@@ -227,4 +244,5 @@ fn main() do
   ownership_repairs_and_retirement()
   deferred_existing_layout()
   authority_and_indices()
+  accepted_cases()
 end

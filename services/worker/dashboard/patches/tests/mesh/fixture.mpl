@@ -46,7 +46,7 @@ pub fn fixture_candidate(index :: Int, scalar :: Bool) -> (PlannerCandidate, Can
     series(event_source(event), measures, ["fld_Region"], "30d", "1d", false)
   end
   let view = if scalar do tile("integer", "up", false) else chart("line", "integer", false) end
-  let draft = Candidate { key: "key_#{index}", archetype: "event_count", bound_ids: [event], title: "Event counts",
+  let draft = Candidate { key: Crypto.sha256_hex(Bytes.from_utf8("fixture-#{index}")), archetype: "event_count", bound_ids: [event], title: "Event counts",
     reason: "Shows observed events.", page: "Overview", relevance_percent: 100,
     query: CandidateQuery.Executable(ir), presentations: [view] }
   let key = candidate_key(draft)

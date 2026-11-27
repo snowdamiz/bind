@@ -188,6 +188,24 @@ fn unique_members(value :: JsonValue) -> Bool do
   end
 end
 
+pub fn write_layout(snapshot :: JsonValue, layout :: PatchLayout) -> JsonValue do
+  put_member(put_member(snapshot, "pages", JsonArray(layout.pages)), "items", JsonArray(layout.items))
+end
+
+pub fn user_modified(value :: JsonValue, paths :: List<String>, inherited :: ItemOrigin) -> JsonValue do
+  let stored = read_query_value(value, "ownership")
+  let owner = case stored do
+    JsonNull when inherited == ItemOrigin.User -> put_member(agent_ownership(), "origin", JsonString("user"))
+    JsonNull -> agent_ownership()
+    _ -> stored
+  end
+  let prior = children(owner, "user_modified")
+  let added = for path in paths when !List.any(prior, fn existing -> same_value(existing, JsonString(path)) end) do
+    JsonString(path)
+  end
+  put_member(value, "ownership", put_member(owner, "user_modified", JsonArray(prior ++ added)))
+end
+
 pub fn read_layout(snapshot :: JsonValue) -> PatchLayout!String do
   if !unique_members(snapshot) do return Err("snapshot contains duplicate object members") end
   let (pages, items) = case (read_query_value(snapshot, "spec_version"), read_query_value(snapshot, "pages"), read_query_value(snapshot, "items")) do
