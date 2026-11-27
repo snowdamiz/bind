@@ -1,9 +1,9 @@
-import { createEffect, createSignal, onSettled } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { init, use, type EChartsType } from "echarts/core";
 import { BarChart, LineChart, FunnelChart, HeatmapChart } from "echarts/charts";
 import { GridComponent, LegendComponent, TooltipComponent, VisualMapComponent, DatasetComponent, MarkLineComponent } from "echarts/components";
 import { SVGRenderer } from "echarts/renderers";
-import type { EChartsOption } from "echarts";
+import type { ECElementEvent, EChartsOption } from "echarts";
 import { formatNumber, type NumberFormat } from "./format";
 import styles from "./chart.module.css";
 
@@ -15,7 +15,29 @@ export type ChartProps = {
   label: string;
   description: string;
   format?: NumberFormat;
+  drillDown?: ChartDrillTargets | undefined;
 };
+
+export type ChartDrillLink = { href: string; label: string };
+/** Indexed by the ECharts series and datum indexes, including gaps. */
+export type ChartDrillTargets = readonly (readonly (ChartDrillLink | undefined)[])[];
+
+export function ChartDrillLinks(props: { targets: ChartDrillTargets | undefined }) {
+  const links = createMemo(() => props.targets?.flat().filter((link) => link !== undefined) ?? []);
+  const [expanded, setExpanded] = createSignal(false);
+  return (
+    <Show when={links().length > 0}>
+      <details class={styles.drillDown} onToggle={(event) => setExpanded(event.currentTarget.open)}>
+        <summary>Drill down</summary>
+        <Show when={expanded()}>
+          <ul>
+            <For each={links()}>{(link) => <li><a href={link.href}>{link.label}</a></li>}</For>
+          </ul>
+        </Show>
+      </details>
+    </Show>
+  );
+}
 
 const lightPalette = ["#0072b2", "#b34f00", "#007b56", "#9a3975", "#735800", "#4a519e"];
 const darkPalette = ["#56b4e9", "#e69f00", "#4ecb9b", "#e49ac7", "#f0e442", "#afb7ff"];
@@ -70,6 +92,12 @@ export function Chart(props: ChartProps) {
     const update = () => setDark(media.matches);
     update();
     const chart = init(host, theme(host, media.matches), { renderer: "svg" });
+    const onSeriesClick = ({ seriesIndex, dataIndex }: ECElementEvent) => {
+      if (seriesIndex === undefined || dataIndex === undefined) return;
+      const link = props.drillDown?.[seriesIndex]?.[dataIndex];
+      if (link) window.location.assign(link.href);
+    };
+    chart.on("click", "series", onSeriesClick);
     setInstance(chart);
     const observer = new ResizeObserver(() => {
       if (host.clientWidth && host.clientHeight) chart.resize();
@@ -79,6 +107,7 @@ export function Chart(props: ChartProps) {
     return () => {
       media.removeEventListener("change", update);
       observer.disconnect();
+      chart.off("click", onSeriesClick);
       chart.dispose();
     };
   });

@@ -170,6 +170,7 @@ const Grouped = v.pipe(
     measures: v.array(v.string()),
     group_by: v.array(v.string()),
     window: v.optional(ReadWindow),
+    interval_seconds: v.optional(v.nullable(v.pipe(v.number(), v.safeInteger(), v.minValue(1)))),
     ...Freshness,
   }),
   v.check((value) => value.rows.length === value.row_count, "The row count does not match the results."),

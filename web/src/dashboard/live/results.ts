@@ -15,6 +15,7 @@ import type { TableColumn, TableProps } from "../primitives/table/table.tsx";
 import type { TimeSeriesPoint, TimeSeriesSeries } from "../primitives/timeseries/index.ts";
 import { readLogHistory, type LogHistoryResult } from "./logs.ts";
 import { liveDrillDown, type DrillDestination } from "./drill-down.ts";
+import { barDrillDown, seriesBucketStart, seriesDrillDown, type ChartDrillDown } from "./chart-drill-down.ts";
 
 export type ItemResult =
   | ScalarResult
@@ -84,12 +85,14 @@ function bucketTime(cell: QueryCell | undefined): number | null {
   return Number.isFinite(time) ? time : null;
 }
 
-function lineSeries(grouped: GroupedResult): TimeSeriesSeries[] {
+function lineSeries(grouped: GroupedResult, drillDown?: ChartDrillDown): TimeSeriesSeries[] {
   const lines = new Map<string, { id: string; name: string; points: TimeSeriesPoint[] }>();
   for (const row of grouped.rows) {
-    const timestamp = bucketTime(row.bucket);
-    if (timestamp === null) continue;
+    const bucket = seriesBucketStart(row.bucket);
+    if (bucket === null) continue;
+    const timestamp = Number(bucket / 1_000_000n);
     const group = grouped.group_by.map((_, index) => row[`g${index}`]);
+    const destination = drillDown ? seriesDrillDown(drillDown, row, bucket) : undefined;
     for (const [index, name] of grouped.measures.entries()) {
       const id = JSON.stringify([index, row.period, ...group]);
       let line = lines.get(id);
@@ -99,7 +102,10 @@ function lineSeries(grouped: GroupedResult): TimeSeriesSeries[] {
         line = { id, name: caption, points: [] };
         lines.set(id, line);
       }
-      line.points.push({ timestamp, value: number(row[`m${index}`]) });
+      const value = number(row[`m${index}`]);
+      const link = value !== null && destination
+        ? { href: destination.href, label: `${destination.label} · ${line.name} · ${destination.time}` } : undefined;
+      line.points.push({ timestamp, value, ...(link ? { drillDown: link } : {}) });
     }
   }
   return [...lines.values()];
@@ -126,22 +132,13 @@ function metric(
 }
 
 function breakdown(
-  item: Extract<ItemSpec, { primitive: "bar" | "heatmap" | "table" }>,
+  item: Extract<ItemSpec, { primitive: "heatmap" | "table" }>,
   data: GroupedResult,
   filter: string,
   rowHref?: (row: QueryRow) => DrillDestination | null,
 ): ResolvedItemRenderData {
   const current = data.rows.filter((row) => row.period !== 1);
   switch (item.primitive) {
-    case "bar": {
-      const items = current.flatMap((row) => {
-        const value = number(row.m0);
-        return row.is_other || value === null ? [] : [{ label: label(row.d0), value }];
-      });
-      const remainder = number(current.find((row) => row.is_other)?.m0);
-      if (items.length === 0 && remainder === null) return { bar: { kind: "empty", filter } };
-      return { bar: { kind: "ready", data: { items, other: remainder === null ? null : { value: remainder } } } };
-    }
     case "heatmap": {
       const { x, y } = item.config;
       const xi = data.group_by.indexOf(x);
@@ -172,6 +169,21 @@ function breakdown(
       } : undefined);
     }
   }
+}
+
+function barResult(data: GroupedResult, filter: string, drillDown?: ChartDrillDown): ResolvedItemRenderData {
+  const current = data.rows.filter((row) => row.period !== 1);
+  const items = current.flatMap((row) => {
+    const value = number(row.m0);
+    if (row.is_other || value === null) return [];
+    const group = label(row.d0);
+    const destination = drillDown
+      ? barDrillDown(drillDown, row, data.group_by.map((_, index) => label(row[`d${index}`])).join(" · ")) : undefined;
+    return [{ label: group, value, ...(destination ? { drillDown: destination } : {}) }];
+  });
+  const remainder = number(current.find((row) => row.is_other)?.m0);
+  if (items.length === 0 && remainder === null) return { bar: { kind: "empty", filter } };
+  return { bar: { kind: "ready", data: { items, other: remainder === null ? null : { value: remainder } } } };
 }
 
 function exactInteger(value: unknown): bigint | null {
@@ -295,10 +307,15 @@ export function resolveLiveItem(
     } : undefined);
   }
   if (item.primitive === "timeseries" && data.kind === "series") {
-    const series = lineSeries(data);
+    const drillDown = item.link && project ? { project, link: item.link, query: result.request.query, result: data } : undefined;
+    const series = lineSeries(data, drillDown);
     return { timeseries: series.length === 0 ? { kind: "empty", filter } : { kind: "ready", data: { series } } };
   }
-  if ((item.primitive === "bar" || item.primitive === "heatmap" || item.primitive === "table") && data.kind === "breakdown") {
+  if (item.primitive === "bar" && data.kind === "breakdown") {
+    const drillDown = item.link && project ? { project, link: item.link, query: result.request.query, result: data } : undefined;
+    return barResult(data, filter, drillDown);
+  }
+  if ((item.primitive === "heatmap" || item.primitive === "table") && data.kind === "breakdown") {
     const link = item.primitive === "table" ? item.config.row_link ?? item.link : undefined;
     return breakdown(item, data, filter, link && project ? (row) =>
       liveDrillDown(project, link, result.request.query, row, data.group_by, data.window) : undefined);

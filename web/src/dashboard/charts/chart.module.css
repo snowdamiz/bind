@@ -11,3 +11,21 @@
   height: 100%;
   min-height: inherit;
 }
+.drillDown {
+  font-size: var(--text-sm);
+}
+.drillDown summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--color-accent-text);
+}
+.drillDown ul {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-5);
+  max-height: 12rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.drillDown li {
+  padding-block: var(--space-1);
+}
