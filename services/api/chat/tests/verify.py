@@ -28,6 +28,7 @@ ORG, OTHER_ORG = str(uuid4()), str(uuid4())
 PEER, OUTSIDER = str(uuid4()), str(uuid4())
 OWNER_TOKEN, SECOND_TOKEN, PEER_TOKEN, OTHER_TOKEN = (uuid4().hex * 2 for _ in range(4))
 CHAT = MIGRATIONS / "20261127023517_chat_threads"
+ADMISSION = MIGRATIONS / "20261127093020_chat_ask_admission"
 QUESTION = "How many refunds? ' \\ café\nline\t🧪"
 
 
@@ -35,7 +36,14 @@ def cookie(token):
     return f"__Host-bind_session={token}"
 
 
-def provision(sql):
+def migrate_admission(sql):
+    sql("-c", "CREATE ROLE bind_migrator NOSUPERUSER NOBYPASSRLS; "
+        "GRANT USAGE, CREATE ON SCHEMA public TO bind_migrator")
+    for step in ("up", "down", "up"):
+        sql("-1", "-c", "SET LOCAL ROLE bind_migrator", "-f", ADMISSION.with_suffix(f".{step}.sql"))
+
+
+def provision(sql, *, admission=True):
     sql("-c", "CREATE ROLE bind_api LOGIN NOSUPERUSER NOBYPASSRLS")
     for name in ("projects_and_ingest", "membership_discovery"):
         migration, = MIGRATIONS.glob(f"*_{name}.up.sql")
@@ -44,6 +52,8 @@ def provision(sql):
     sql("-1", "-f", CHAT.with_suffix(".up.sql"))
     sql("-1", "-f", CHAT.with_suffix(".down.sql"))
     sql("-1", "-f", CHAT.with_suffix(".up.sql"))
+    if admission:
+        migrate_admission(sql)
     sql("-c", f"""
         GRANT SELECT, UPDATE (last_seen_at) ON public.sessions TO bind_api;
         GRANT SELECT ON public.memberships, public.projects TO bind_api;
@@ -87,7 +97,7 @@ def chat_api(work, binary, url, *, assembled=False):
     while port == http:
         http = open_port()
     env = api_environment(work, url, port, http, assembled)
-    log = work / "api.log"
+    log = work / f"api-{port}.log"
     with log.open("w") as output, subprocess.Popen(
         [binary], env=env, stdout=output, stderr=subprocess.STDOUT,
     ) as process:
@@ -160,6 +170,11 @@ def append(ws, command):
 
 def error(ws, code, reply_to=0):
     assert recv(ws) == dict(kind="error", seq=0, reply_to=reply_to, code=code)
+
+
+def age_recent_asks(sql):
+    sql("-c", "UPDATE chat_ask_admissions SET admitted_at = admitted_at - interval '11 minutes' "
+        "WHERE admitted_at > now() - interval '10 minutes'")
 
 
 def replay(ws, thread, cursor):
@@ -289,6 +304,8 @@ def verify(port, http, sql, thread, initial):
 
     with socket(port) as ws:
         for n in range(5, 29):
+            if n == 21:
+                age_recent_asks(sql)
             assert append(ws, ask(str(uuid4()), thread, "small"))["seq"] == n * 2
         response, messages = context(http, thread)
         assert response == 200 and [message["ordinal"] for message in messages] == list(range(5, 29))
@@ -317,15 +334,21 @@ def verify(port, http, sql, thread, initial):
 
 
 def verify_thread_cap(port, sql):
+    age_recent_asks(sql)
     full = "é" * 3000
     first = ask(str(uuid4()), text=full)
     with socket(port, SECOND_TOKEN) as ws:
         thread = append(ws, first)["thread_id"]
         for ordinal in range(2, 101):
+            if ordinal % 20 == 1:
+                age_recent_asks(sql)
             assert append(ws, ask(str(uuid4()), thread, full))["seq"] == ordinal * 2
+        age_recent_asks(sql)
+        charged = sql("-c", "SELECT count(*) FROM chat_ask_admissions")
         send(ws, ask(str(uuid4()), thread, "over the cap"))
         error(ws, "thread_limit", 1)
         assert append(ws, first)["seq"] == 2
+        assert sql("-c", "SELECT count(*) FROM chat_ask_admissions") == charged
     assert sql("-c", f"SELECT message_count, content_bytes FROM chat_threads WHERE id = '{thread}'") == "100|600000"
     sql("-c", f"DELETE FROM public.chat_threads WHERE id = '{thread}'")
     assert sql("-c", f"SELECT count(*) FROM chat_messages WHERE thread_id = '{thread}'") == "0"
