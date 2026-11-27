@@ -1,0 +1,6 @@
+[package]
+name = "bind-repo-sweep"
+version = "0.1.0"
+
+[dependencies]
+bind-repo-maintenance = { path = ".." }
