@@ -17,6 +17,10 @@
   gap: var(--space-1);
 }
 
+.actions {
+  justify-self: end;
+}
+
 .header p,
 .empty p,
 .updated {

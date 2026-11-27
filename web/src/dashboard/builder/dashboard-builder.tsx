@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import type { DashboardRevision } from "../../api/dashboard-history.ts";
 import arrowDownIcon from "lucide-static/icons/arrow-down.svg?raw";
 import arrowLeftIcon from "lucide-static/icons/arrow-left.svg?raw";
 import arrowRightIcon from "lucide-static/icons/arrow-right.svg?raw";
@@ -83,11 +84,12 @@ export type DashboardBuilderProps = {
   readonly project?: { readonly org: string; readonly slug: string } | undefined;
   readonly adapter: DashboardBuilderAdapter;
   readonly initialMode?: BuilderMode;
+  readonly initialPageId?: string | undefined;
   readonly resolveItemData?: ItemDataResolver | undefined;
   readonly now?: (() => number) | undefined;
   readonly onSnapshotChange?: (info: {
     readonly snapshot: DashboardSnapshot;
-    readonly revision: number | null;
+    readonly revision: DashboardRevision | null;
     readonly dirty: boolean;
     readonly mode: BuilderMode;
   }) => void;
@@ -101,12 +103,12 @@ type LoadState =
 type SaveBannerState =
   | { readonly kind: "idle" }
   | { readonly kind: "saving" }
-  | { readonly kind: "saved"; readonly revision: number }
+  | { readonly kind: "saved"; readonly revision: DashboardRevision }
   | { readonly kind: "validation_error"; readonly message: string; readonly issues: readonly ValidationIssue[] }
   | { readonly kind: "error"; readonly message: string; readonly retryable: boolean }
   | {
       readonly kind: "stale_revision";
-      readonly currentRevision: number;
+      readonly currentRevision: DashboardRevision | null;
       readonly serverDocument?: DashboardDocument;
       readonly message: string;
     };
@@ -510,7 +512,7 @@ export function DashboardBuilder(props: DashboardBuilderProps) {
   const [saveBanner, setSaveBanner] = createSignal<SaveBannerState>({ kind: "idle" });
   const [mode, setMode] = createSignal<BuilderMode>(props.initialMode ?? "view");
 
-  const [baseRevision, setBaseRevision] = createSignal<number | null>(null);
+  const [baseRevision, setBaseRevision] = createSignal<DashboardRevision | null>(null);
   const [baseSnapshot, setBaseSnapshot] = createSignal<DashboardSnapshot>(EMPTY_SNAPSHOT);
   const [draftSnapshot, setDraftSnapshot] = createSignal<DashboardSnapshot>(EMPTY_SNAPSHOT);
   const [catalog, setCatalog] = createSignal<BuilderRegistryCatalog>(EMPTY_CATALOG);
@@ -560,7 +562,7 @@ export function DashboardBuilder(props: DashboardBuilderProps) {
     setCatalog(doc.catalog);
     const ordered = sortPages(doc.snapshot.pages);
     setActivePageId((current) =>
-      current && ordered.some((p) => p.id === current) ? current : (ordered[0]?.id ?? null),
+      ordered.find((page) => page.id === (current ?? props.initialPageId))?.id ?? ordered[0]?.id ?? null,
     );
     setSaveBanner({ kind: "idle" });
     setLoadState({ kind: "ready" });
@@ -617,7 +619,8 @@ export function DashboardBuilder(props: DashboardBuilderProps) {
     }
   }
 
-  async function persistDashboard(expectedRevisionOverride?: number | null) {
+  async function persistDashboard(expectedRevisionOverride?: DashboardRevision | null) {
+    if (saveBanner().kind === "saving") return;
     const currentDraft = draftSnapshot();
     const checked = validateDashboardSnapshot(currentDraft, catalog());
     if (!checked.ok) {
@@ -656,10 +659,13 @@ export function DashboardBuilder(props: DashboardBuilderProps) {
         case "saved": {
           setBaseRevision(result.document.revision);
           setBaseSnapshot(result.document.snapshot);
-          setDraftSnapshot(structuredClone(result.document.snapshot));
+          // A form can change the draft while the earlier snapshot is being saved.
+          if (draftSnapshot() === currentDraft) {
+            setDraftSnapshot(structuredClone(result.document.snapshot));
+          }
           setCatalog(result.document.catalog);
-          setSaveBanner({ kind: "saved", revision: result.document.revision ?? 1 });
-          announce(`Saved dashboard revision ${result.document.revision ?? 1}.`);
+          setSaveBanner({ kind: "saved", revision: result.document.revision });
+          announce(`Saved dashboard revision ${result.document.revision}.`);
           break;
         }
         case "stale_revision": {
@@ -669,7 +675,7 @@ export function DashboardBuilder(props: DashboardBuilderProps) {
             ...(result.serverDocument ? { serverDocument: result.serverDocument } : {}),
             message: result.message,
           });
-          announce(`Save conflict: dashboard is now at revision ${result.currentRevision}.`);
+          announce("Save conflict. The dashboard changed on the server.");
           break;
         }
         case "validation_error": {
@@ -703,7 +709,7 @@ export function DashboardBuilder(props: DashboardBuilderProps) {
     const banner = saveBanner();
     if (banner.kind === "stale_revision" && banner.serverDocument) {
       applyLoadedDocument(banner.serverDocument);
-      announce(`Reloaded latest dashboard revision ${banner.serverDocument.revision ?? 0}.`);
+      announce("Reloaded latest dashboard.");
       return;
     }
     await loadDashboard();
@@ -806,7 +812,7 @@ export function DashboardBuilder(props: DashboardBuilderProps) {
             </Button>
 
             <Show when={isDirty()}>
-              <Button size="sm" variant="ghost" onClick={handleDiscardChanges}>
+              <Button size="sm" variant="ghost" disabled={saveBanner().kind === "saving"} onClick={handleDiscardChanges}>
                 Discard
               </Button>
             </Show>
@@ -881,20 +887,20 @@ export function DashboardBuilder(props: DashboardBuilderProps) {
           return (
             <Notice
               tone="danger"
-              title={`Revision conflict (server is at revision ${conflict.currentRevision})`}
+              title={conflict.currentRevision ? `Revision conflict (server is at revision ${conflict.currentRevision})` : "Revision conflict"}
             >
               <p>{conflict.message}</p>
               <div class={styles.noticeActions}>
                 <Button size="sm" variant="primary" onClick={() => void handleReloadLatest()}>
                   <Icon svg={refreshIcon} />
-                  <span>Reload latest (Rev {conflict.currentRevision})</span>
+                  <span>{conflict.currentRevision ? `Reload latest (Rev ${conflict.currentRevision})` : "Reload latest"}</span>
                 </Button>
                 <Button
                   size="sm"
                   variant="secondary"
                   onClick={() => void persistDashboard(conflict.currentRevision)}
                 >
-                  Save my changes over Rev {conflict.currentRevision}
+                  {conflict.currentRevision ? `Save my changes over Rev ${conflict.currentRevision}` : "Save my changes"}
                 </Button>
               </div>
             </Notice>

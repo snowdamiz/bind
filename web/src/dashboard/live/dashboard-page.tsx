@@ -10,6 +10,7 @@ import { LoadFailure } from "../../pages/failure.tsx";
 import { SessionContext, signedIn } from "../../session/session.tsx";
 import { ProjectContext } from "../../shell/project-context.ts";
 import { Notice } from "../../ui/notice.tsx";
+import { buttonClass } from "../../ui/button.tsx";
 import { Spinner } from "../../ui/spinner.tsx";
 import { ItemRenderer } from "../builder/item-renderer.tsx";
 import { sortPages } from "../builder/operations.ts";
@@ -53,23 +54,34 @@ function DashboardContents(props: { project: Project }) {
   const pages = createMemo(() => sortPages(document().snapshot.pages));
   const active = createMemo(() => params.page ? pages().find((page) => page.id === params.page) : pages()[0]);
   const pageHref = (id: string) => `${projectPath(props.project)}/${encodeURIComponent(id)}`;
+  const editHref = () => {
+    const page = active();
+    return `${page ? pageHref(page.id) : projectPath(props.project)}/edit`;
+  };
 
   return (
-    <Show when={pages().length > 0} fallback={
-      <div class={styles.empty}>
-        <h2>No dashboard pages yet</h2>
-        <p>Published dashboard pages appear here.</p>
-      </div>
-    }>
-      <nav class={styles.pages} aria-label="Dashboard pages">
-        <For each={pages()}>
-          {(page) => <a href={pageHref(page.id)} aria-current={active()?.id === page.id ? "page" : undefined}>{page.title}</a>}
-        </For>
-      </nav>
-      <Show when={active()} keyed fallback={<Notice tone="info" title="Dashboard page not found">Choose a page above.</Notice>}>
-        {(page) => <PageCanvas project={props.project} page={page} snapshot={document().snapshot} />}
+    <>
+      <Show when={document().canEdit}>
+        <div class={styles.actions}>
+          <a class={buttonClass({ size: "sm" })} href={editHref()}>Edit dashboard</a>
+        </div>
       </Show>
-    </Show>
+      <Show when={pages().length > 0} fallback={
+        <div class={styles.empty}>
+          <h2>No dashboard pages yet</h2>
+          <p>Published dashboard pages appear here.</p>
+        </div>
+      }>
+        <nav class={styles.pages} aria-label="Dashboard pages">
+          <For each={pages()}>
+            {(page) => <a href={pageHref(page.id)} aria-current={active()?.id === page.id ? "page" : undefined}>{page.title}</a>}
+          </For>
+        </nav>
+        <Show when={active()} keyed fallback={<Notice tone="info" title="Dashboard page not found">Choose a page above.</Notice>}>
+          {(page) => <PageCanvas project={props.project} page={page} snapshot={document().snapshot} />}
+        </Show>
+      </Show>
+    </>
   );
 }
 

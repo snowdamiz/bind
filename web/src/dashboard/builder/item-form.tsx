@@ -55,6 +55,7 @@ import {
   type TimeseriesStyleConfig,
 } from "./spec.ts";
 import { validateItemSpec, type ValidationIssue } from "./validation.ts";
+import { applyFormValues } from "./form-values.ts";
 import styles from "./builder.module.css";
 
 const NUMBER_FORMATS: readonly { readonly value: NumberFormat; readonly label: string }[] = [
@@ -160,6 +161,7 @@ export function ItemForm(props: ItemFormProps) {
 
   let titleInput: HTMLInputElement | undefined;
   let restoreFocusTo: HTMLElement | null = null;
+  let initialValues: ItemSpec | undefined;
 
   const activeEvents = createMemo(() => activeCatalogEvents(props.catalog));
   const selectedEvent = createMemo(() =>
@@ -336,6 +338,7 @@ export function ItemForm(props: ItemFormProps) {
       }
 
       setIssues([]);
+      initialValues = undefined;
       if (mode === "edit" && item) {
         hydrateFromItem(item);
       } else {
@@ -347,7 +350,11 @@ export function ItemForm(props: ItemFormProps) {
         setTitle("");
       }
 
-      queueMicrotask(() => titleInput?.focus());
+      queueMicrotask(() => {
+        if (!props.open || props.initialItem !== item) return;
+        if (mode === "edit" && item) initialValues = buildCandidate();
+        titleInput?.focus();
+      });
 
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.key === "Escape") {
@@ -816,7 +823,10 @@ export function ItemForm(props: ItemFormProps) {
   function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
     const candidate = buildCandidate();
-    const validated = validateItemSpec(candidate, {
+    const saved = props.initialItem;
+    const preserve = saved && initialValues && saved.primitive === candidate.primitive
+      && saved.query?.kind === candidate.query?.kind;
+    const validated = validateItemSpec(preserve ? applyFormValues(saved, initialValues, candidate) : candidate, {
       catalog: props.catalog,
       pageIds: pageIds(),
     });

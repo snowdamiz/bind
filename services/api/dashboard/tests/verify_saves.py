@@ -119,15 +119,28 @@ def verify(port, cookie, csrf, sql, current, observed, ready, release):
         """)
 
     status(save(cookie=None), 401, "unauthenticated")
+    status(call(port, "GET", path + "/catalog"), 401, "unauthenticated")
     status(save(csrf="wrong"), 403, "csrf_mismatch")
     status(save(origin="https://other.bind.example"), 403, "origin_mismatch")
     for blocked in (FOREIGN, RESTRICTED):
         status(save(route=f"/v1/projects/{blocked}/dashboard"), 404, "project_not_found")
+        status(call(port, "GET", f"/v1/projects/{blocked}/dashboard/catalog", cookie=cookie),
+               404, "project_not_found")
     for invalid in (0, "01", "9223372036854775808"):
         status(save(expected=invalid), 400, "invalid_dashboard_save")
     sql("-c", f"UPDATE memberships SET role = 'viewer' {membership}")
     status(save(), 403, "dashboard_edit_denied")
+    status(call(port, "GET", path + "/catalog", cookie=cookie), 403, "dashboard_edit_denied")
+    _, viewer_head = status(call(port, "GET", path, cookie=cookie), 200)
+    assert viewer_head["revision"] is None and viewer_head["can_edit"] is False
     sql("-c", f"UPDATE memberships SET role = 'member' {membership}")
+    _, editor_head = status(call(port, "GET", path, cookie=cookie), 200)
+    assert editor_head["revision"] is None and editor_head["can_edit"] is True
+    _, catalog = status(call(port, "GET", path + "/catalog", cookie=cookie), 200)
+    fields = {field["id"]: field for event in catalog["events"] for field in event["fields"]}
+    assert fields[PRICE]["type"] in ("number", "money") and not fields[PRICE]["retired"]
+    assert fields["fld_Retired"]["retired"] and not any("sampleValues" in field for field in fields.values())
+    print("PASS dashboard edit permission and project-scoped editor catalog")
     retired = deepcopy(candidate)
     retired["items"][0]["query"]["measures"][0]["field"] = "fld_Retired"
     _, denied = status(save(retired), 422, "dashboard_save_invalid_snapshot")

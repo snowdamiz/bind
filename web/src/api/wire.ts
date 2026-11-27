@@ -4,10 +4,11 @@ export const U64_MAX = 18_446_744_073_709_551_615n;
 export const I64_MAX = 9_223_372_036_854_775_807n;
 
 export function decimal(max: bigint, what: string) {
+  const limit = String(max);
   return v.pipe(
     v.string(),
     v.regex(/^(0|[1-9]\d{0,19})$/, `must be a decimal string`),
-    v.check((text) => BigInt(text) <= max, `must fit in ${what}`),
+    v.check((text) => text.length < limit.length || (text.length === limit.length && text <= limit), `must fit in ${what}`),
   );
 }
 

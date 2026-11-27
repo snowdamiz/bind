@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { DashboardRevisionSchema, readRevision, type DashboardRevision } from "../../api/dashboard-history.ts";
 import { isRfc3339Instant } from "../controls/index.ts";
 import {
   SPEC_VERSION,
@@ -36,7 +37,7 @@ export type DashboardChangeRecord = {
 };
 
 export type DashboardDocument = {
-  readonly revision: number | null;
+  readonly revision: DashboardRevision | null;
   readonly updatedAt: string | null;
   readonly snapshot: DashboardSnapshot;
   readonly catalog: BuilderRegistryCatalog;
@@ -48,17 +49,17 @@ export type LoadDashboardResult =
 
 export type SaveDashboardRequest = {
   readonly projectId: string;
-  readonly expectedRevision: number | null;
+  readonly expectedRevision: DashboardRevision | null;
   readonly snapshot: DashboardSnapshot;
   readonly summary: string;
   readonly changes: readonly DashboardChangeRecord[];
 };
 
 export type SaveDashboardResult =
-  | { readonly kind: "saved"; readonly document: DashboardDocument }
+  | { readonly kind: "saved"; readonly document: DashboardDocument & { readonly revision: DashboardRevision } }
   | {
       readonly kind: "stale_revision";
-      readonly currentRevision: number;
+      readonly currentRevision: DashboardRevision | null;
       readonly serverDocument?: DashboardDocument;
       readonly message: string;
     }
@@ -76,14 +77,13 @@ export type SaveDashboardResult =
 
 /**
  * Narrowly typed persistence boundary for the dashboard builder.
- * Swappable with the real T5.4.2 save API once its HTTP contract is published.
  */
 export type DashboardBuilderAdapter = {
   readonly load: (projectId: string, signal?: AbortSignal) => Promise<LoadDashboardResult>;
   readonly save: (request: SaveDashboardRequest, signal?: AbortSignal) => Promise<SaveDashboardResult>;
 };
 
-const RevisionSchema = v.nullable(v.pipe(v.number(), v.integer(), v.minValue(1)));
+const RevisionSchema = v.nullable(DashboardRevisionSchema);
 
 const UpdatedAtSchema = v.nullable(
   v.pipe(
@@ -193,11 +193,20 @@ export function parseSaveDashboardResult(raw: unknown): SaveDashboardResult {
           retryable: true,
         };
       }
-      return { kind: "saved", document: parsed.value };
+      const { revision } = parsed.value;
+      if (!revision) {
+        return {
+          kind: "error",
+          code: "contract_error",
+          message: "The save response is missing a published revision.",
+          retryable: true,
+        };
+      }
+      return { kind: "saved", document: { ...parsed.value, revision } };
     }
     case "stale_revision": {
-      const rev = record.currentRevision;
-      if (typeof rev !== "number" || !Number.isInteger(rev) || rev < 1) {
+      const revision = v.safeParse(RevisionSchema, record.currentRevision);
+      if (!revision.success) {
         return {
           kind: "error",
           code: "contract_error",
@@ -205,6 +214,7 @@ export function parseSaveDashboardResult(raw: unknown): SaveDashboardResult {
           retryable: true,
         };
       }
+      const rev = revision.output;
       let serverDocument: DashboardDocument | undefined;
       if (record.serverDocument !== undefined) {
         const parsed = parseDashboardDocument(record.serverDocument);
@@ -253,7 +263,7 @@ export function parseSaveDashboardResult(raw: unknown): SaveDashboardResult {
 }
 
 export type MemoryAdapterOptions = {
-  readonly initialRevision?: number | null;
+  readonly initialRevision?: DashboardRevision | null;
   readonly initialSnapshot?: DashboardSnapshot;
   readonly catalog: BuilderRegistryCatalog;
   readonly now?: () => string;
@@ -263,6 +273,12 @@ export type MemoryDashboardAdapter = DashboardBuilderAdapter & {
   readonly getCurrentDocument: () => DashboardDocument;
   readonly advanceServerRevision: (updater: (current: DashboardSnapshot) => DashboardSnapshot) => DashboardDocument;
 };
+
+function nextRevision(revision: DashboardRevision | null): DashboardRevision {
+  const next = readRevision(String(BigInt(revision ?? "0") + 1n));
+  if (!next) throw new RangeError("Dashboard revision exceeds the supported range.");
+  return next;
+}
 
 export function createMemoryDashboardAdapter(options: MemoryAdapterOptions): MemoryDashboardAdapter {
   const now = options.now ?? (() => new Date().toISOString());
@@ -279,7 +295,7 @@ export function createMemoryDashboardAdapter(options: MemoryAdapterOptions): Mem
       const nextSnapshot = updater(structuredClone(current.snapshot));
       current = {
         ...current,
-        revision: (current.revision ?? 0) + 1,
+        revision: nextRevision(current.revision),
         updatedAt: now(),
         snapshot: nextSnapshot,
       };
@@ -306,18 +322,19 @@ export function createMemoryDashboardAdapter(options: MemoryAdapterOptions): Mem
       if (request.expectedRevision !== current.revision) {
         return {
           kind: "stale_revision",
-          currentRevision: current.revision ?? 1,
+          currentRevision: current.revision,
           serverDocument: structuredClone(current),
-          message: `Dashboard head changed to revision ${current.revision ?? 1}. Reload the latest snapshot before saving.`,
+          message: "The dashboard head changed. Reload the latest snapshot before saving.",
         };
       }
+      const revision = nextRevision(current.revision);
       current = {
         ...current,
-        revision: (current.revision ?? 0) + 1,
+        revision,
         updatedAt: now(),
         snapshot: structuredClone(checked.value),
       };
-      return { kind: "saved", document: structuredClone(current) };
+      return { kind: "saved", document: { ...structuredClone(current), revision } };
     },
   };
 }

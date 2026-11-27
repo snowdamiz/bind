@@ -1,7 +1,8 @@
 import * as v from "valibot";
 import { ApiFailure, readBody, readError, send, unexpectedStatus, type ApiPath } from "./client.ts";
 import { DashboardRevisionSchema } from "./dashboard-history.ts";
-import { validateDashboardSnapshot } from "../dashboard/builder/validation.ts";
+import type { DashboardBuilderAdapter, DashboardDocument } from "../dashboard/builder/adapter.ts";
+import { parseBuilderCatalog, validateDashboardSnapshot } from "../dashboard/builder/validation.ts";
 import type { QueryIr } from "../dashboard/controls/query-ir.ts";
 
 const Snapshot = v.object({
@@ -12,6 +13,7 @@ const Snapshot = v.object({
 
 const Head = v.object({
   revision: v.nullable(DashboardRevisionSchema),
+  can_edit: v.optional(v.boolean(), false),
   snapshot: Snapshot,
 });
 
@@ -19,11 +21,11 @@ function dashboardPath(project: string): ApiPath {
   return `/v1/projects/${encodeURIComponent(project)}/dashboard`;
 }
 
-export async function fetchDashboard(project: string) {
+export async function fetchDashboard(project: string, signal?: AbortSignal) {
   const path = dashboardPath(project);
-  const response = await send(path);
+  const response = await send(path, { method: "GET", ...(signal ? { signal } : {}) });
   if (!response.ok) throw unexpectedStatus(path, response, await readError(response));
-  const { revision, snapshot } = await readBody(path, response, Head);
+  const { revision, can_edit, snapshot } = await readBody(path, response, Head);
   // Early v1 saves may omit the page metadata supplied by the builder.
   const pages = snapshot.pages.map((page, index) => ({
     order: index,
@@ -36,7 +38,94 @@ export async function fetchDashboard(project: string) {
     const detail = result.issues[0]?.message ?? "The dashboard definition is invalid.";
     throw new ApiFailure(path, { kind: "contract", detail }, detail);
   }
-  return { revision, snapshot: result.value };
+  return { revision, canEdit: can_edit, snapshot: result.value };
+}
+
+async function fetchEditorCatalog(project: string, signal?: AbortSignal) {
+  const path: ApiPath = `${dashboardPath(project)}/catalog`;
+  const response = await send(path, { method: "GET", ...(signal ? { signal } : {}) });
+  if (!response.ok) throw unexpectedStatus(path, response, await readError(response));
+  const catalog = parseBuilderCatalog(await readBody(path, response, v.unknown()));
+  if (!catalog.ok) {
+    const detail = catalog.issues[0]?.message ?? "The dashboard catalog is invalid.";
+    throw new ApiFailure(path, { kind: "contract", detail }, detail);
+  }
+  return catalog.value;
+}
+
+export function createDashboardEditorAdapter(session: {
+  csrfToken: () => string | undefined;
+  expired: () => void;
+}): DashboardBuilderAdapter {
+  let catalog: DashboardDocument["catalog"] | undefined;
+
+  async function loadDocument(project: string, signal?: AbortSignal): Promise<DashboardDocument> {
+    const [head, freshCatalog] = await Promise.all([
+      fetchDashboard(project, signal),
+      fetchEditorCatalog(project, signal),
+    ]);
+    catalog = freshCatalog;
+    return { revision: head.revision, snapshot: head.snapshot, catalog, updatedAt: null };
+  }
+
+  function failure(error: unknown) {
+    const status = error instanceof ApiFailure && error.reason.kind === "status" ? error.reason.status : null;
+    if (status === 401) session.expired();
+    return {
+      kind: "error" as const,
+      retryable: status === null || status >= 500,
+      message: error instanceof Error ? error.message : "Could not reach the dashboard API.",
+    };
+  }
+
+  return {
+    async load(project, signal) {
+      try {
+        return { kind: "ok", document: await loadDocument(project, signal) };
+      } catch (error) {
+        return failure(error);
+      }
+    },
+    async save(request, signal) {
+      const csrfToken = session.csrfToken();
+      if (!csrfToken || !catalog) return { kind: "error", message: "Reload the dashboard before saving.", retryable: false };
+      const path = dashboardPath(request.projectId);
+      try {
+        const response = await send(path, {
+          method: "POST",
+          csrfToken,
+          json: { expected_revision: request.expectedRevision, snapshot: request.snapshot },
+          ...(signal ? { signal } : {}),
+        });
+        if (response.ok) {
+          const saved = await readBody(path, response, v.object({ revision: DashboardRevisionSchema }));
+          return { kind: "saved", document: {
+            revision: saved.revision, snapshot: request.snapshot, catalog, updatedAt: null,
+          } };
+        }
+        const problem = await readError(response);
+        if (problem?.code === "dashboard_save_stale_head" || problem?.code === "dashboard_save_authority_changed") {
+          const latest = await loadDocument(request.projectId, signal);
+          if (latest.revision !== request.expectedRevision) {
+            return { kind: "stale_revision", currentRevision: latest.revision, serverDocument: latest, message: problem.message };
+          }
+          return { kind: "error", code: problem.code, message: problem.message, retryable: true };
+        }
+        if (response.status === 422 && problem) {
+          return {
+            kind: "validation_error",
+            message: problem.message,
+            issues: problem.fix ? [{ path: "snapshot", message: problem.fix }] : [],
+          };
+        }
+        const rejected = failure(unexpectedStatus(path, response, problem));
+        return problem?.fix ? { ...rejected, message: `${rejected.message} ${problem.fix}` } : rejected;
+      } catch (error) {
+        if (signal?.aborted) return { kind: "error", message: "Save cancelled.", retryable: true };
+        return failure(error);
+      }
+    },
+  };
 }
 
 export type LiveQuery = Extract<QueryIr, { kind: "scalar" | "series" | "breakdown" }>;

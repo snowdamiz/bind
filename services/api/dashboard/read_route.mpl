@@ -4,28 +4,80 @@ from Session import authenticate_session, matches_app_origin, read_session_cooki
 
 type DashboardRead do
   Head
+  EditorCatalog
   Changelog(String)
 end
 
-fn head_json(conn :: borrow PgConn, project :: String) -> String!String do
+fn head_json(conn :: borrow PgConn, project :: String, user_id :: String) -> String!String do
   let rows = Pg.query(conn,
     """
     SELECT CASE WHEN octet_length(body) <= 1048576 THEN body END AS body FROM (
-      SELECT jsonb_build_object('revision', r.revision::text, 'snapshot', jsonb_build_object(
-        'spec_version', r.snapshot->'spec_version', 'pages', r.snapshot->'pages', 'items', (
+      SELECT jsonb_build_object('revision', r.revision::text,
+        'can_edit', public.dashboard_user_can_edit($1::bigint, $2::uuid),
+        'snapshot', jsonb_build_object(
+        'spec_version', coalesce(r.snapshot->'spec_version', '1'::jsonb),
+        'pages', coalesce(r.snapshot->'pages', '[]'::jsonb), 'items', (
           SELECT coalesce(jsonb_agg(item.spec - 'validation' ORDER BY item.position), '[]'::jsonb)
           FROM jsonb_array_elements(r.snapshot->'items') WITH ORDINALITY AS item(spec, position)
         )))::text AS body
-      FROM public.dashboards d JOIN public.dashboard_revisions r
+      FROM (SELECT $1::bigint AS id) AS project
+      LEFT JOIN public.dashboards d ON d.project_id = project.id
+      LEFT JOIN public.dashboard_revisions r
         ON (r.project_id, r.revision) = (d.project_id, d.head_revision)
-      WHERE d.project_id = $1::bigint
+    ) AS response
+    """,
+    [project, user_id])?
+  case rows do
+    [row] -> response_body(row)
+    _ -> Err("dashboard_head_unavailable")
+  end
+end
+
+fn editor_catalog_json(conn :: borrow PgConn,
+  project :: String,
+  user_id :: String) -> String!String do
+  let access = Pg.query(conn,
+    "SELECT public.dashboard_user_can_edit($1::bigint, $2::uuid) AS allowed",
+    [project, user_id])?
+  case access do
+    [row] ->
+      if Map.get(row, "allowed") != "t" do
+        return Err("dashboard_edit_denied")
+      end
+    _ -> return Err("dashboard_read_unavailable")
+  end
+  let rows = Pg.query(conn,
+    """
+    WITH fields AS (
+      SELECT event_type_id, jsonb_agg(jsonb_build_object(
+        'id', id, 'name', name, 'label', name, 'retired', retired_at IS NOT NULL,
+        'type', CASE
+          WHEN field_type IN ('int', 'float') AND semantic = 'money' THEN 'money'
+          WHEN field_type IN ('int', 'float') THEN 'number'
+          WHEN field_type = 'bool' THEN 'boolean'
+          WHEN field_type = 'enum' THEN 'string'
+          ELSE field_type END
+      ) ORDER BY name, id) AS specs
+      FROM public.registry_fields WHERE project_id = $1::bigint
+      GROUP BY event_type_id
+    )
+    SELECT CASE WHEN octet_length(body) <= 1048576 THEN body END AS body FROM (
+      SELECT jsonb_build_object('events', (
+        SELECT coalesce(jsonb_agg(jsonb_build_object('id', event.id,
+          'name', event.name, 'label', event.name, 'fields', coalesce(fields.specs, '[]'::jsonb))
+          ORDER BY event.name, event.id), '[]'::jsonb)
+        FROM public.registry_event_types event LEFT JOIN fields ON fields.event_type_id = event.id
+        WHERE event.project_id = $1::bigint
+      ), 'entities', (
+        SELECT coalesce(jsonb_agg(jsonb_build_object('ref', id, 'label', name) ORDER BY name, id), '[]'::jsonb)
+        FROM public.registry_entities WHERE project_id = $1::bigint
+      ), 'alertRules', '[]'::jsonb)::text AS body
     ) AS response
     """,
     [project])?
   case rows do
-    [] -> Ok("{\"revision\":null,\"snapshot\":{\"spec_version\":1,\"pages\":[],\"items\":[]}}")
     [row] -> response_body(row)
-    _ -> Err("dashboard_head_unavailable")
+    _ -> Err("dashboard_read_unavailable")
   end
 end
 
@@ -90,7 +142,8 @@ fn load_dashboard(pool :: PoolHandle,
           case Map.get(row, "decision") do
             "exclude_records" ->
               case read do
-                Head -> head_json(conn, "#{project}")
+                Head -> head_json(conn, "#{project}", session.user_id)
+                EditorCatalog -> editor_catalog_json(conn, "#{project}", session.user_id)
                 Changelog(before) -> changelog_json(conn, "#{project}", before, session.user_id)
               end
             "project_deleted" -> Err("project_not_found")
@@ -115,6 +168,12 @@ fn read_error(request :: Request, origin :: String, code :: String) -> Response 
       code,
       "The project was not found.",
       "Open a project listed in your session.")
+    "dashboard_edit_denied" -> browser_error(request,
+      origin,
+      403,
+      code,
+      "You do not have permission to edit this dashboard.",
+      "Ask a project editor.")
     _ -> browser_error(request,
       origin,
       503,
@@ -131,7 +190,10 @@ fn valid_cursor(cursor :: String) -> Bool do
   end
 end
 
-fn respond(request :: Request, pool :: PoolHandle, origin :: String, history :: Bool) -> Response do
+fn respond(request :: Request,
+  pool :: PoolHandle,
+  origin :: String,
+  read :: DashboardRead) -> Response do
   let request_origin = Request.header(request, "Origin")
   if Option.is_some(request_origin) && !matches_app_origin(origin, request_origin) do
     return browser_error(request,
@@ -149,19 +211,19 @@ fn respond(request :: Request, pool :: PoolHandle, origin :: String, history :: 
   if logs_project_id(project) == None do
     return read_error(request, origin, "project_not_found")
   end
-  let read = if history do
-    case Request.query(request, "before") do
-      None -> Changelog("")
-      Some(cursor) when valid_cursor(cursor) -> Changelog(cursor)
-      _ -> return browser_error(request,
-        origin,
-        400,
-        "invalid_dashboard_cursor",
-        "The dashboard cursor is invalid.",
-        "Use next_before from the previous response.")
-    end
-  else
-    Head
+  let read = case read do
+    Changelog(_) ->
+      case Request.query(request, "before") do
+        None -> Changelog("")
+        Some(cursor) when valid_cursor(cursor) -> Changelog(cursor)
+        _ -> return browser_error(request,
+          origin,
+          400,
+          "invalid_dashboard_cursor",
+          "The dashboard cursor is invalid.",
+          "Use next_before from the previous response.")
+      end
+    _ -> read
   end
   case load_dashboard(pool, token, project, read) do
     Ok(body) -> browser_response(request,
@@ -178,7 +240,9 @@ pub fn register_dashboard_read_routes(router :: Router,
   origin :: String) -> Router do
   router
     |> HTTP.on_get("/v1/projects/:project_id/dashboard",
-      fn(request :: Request) -> respond(request, pool, origin, false) end)
+      fn(request :: Request) -> respond(request, pool, origin, Head) end)
+    |> HTTP.on_get("/v1/projects/:project_id/dashboard/catalog",
+      fn(request :: Request) -> respond(request, pool, origin, EditorCatalog) end)
     |> HTTP.on_get("/v1/projects/:project_id/dashboard/changelog",
-      fn(request :: Request) -> respond(request, pool, origin, true) end)
+      fn(request :: Request) -> respond(request, pool, origin, Changelog("")) end)
 end

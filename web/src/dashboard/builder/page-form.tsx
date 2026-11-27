@@ -10,6 +10,7 @@ import { Button } from "../../ui/button.tsx";
 import { Icon } from "../../ui/icon.tsx";
 import { Notice } from "../../ui/notice.tsx";
 import { activeCatalogEvents, createDefaultPage } from "./defaults.ts";
+import { applyFormValues } from "./form-values.ts";
 import {
   PAGE_ICONS,
   PAGE_ICON_LABELS,
@@ -31,8 +32,13 @@ export type PageFormProps = {
   readonly onCancel: () => void;
 };
 
+function controlKey(control: FilterBarControlSpec): string {
+  return control.primitive === "field_filter" ? control.field : control.primitive;
+}
+
 export function PageForm(props: PageFormProps) {
   const [title, setTitle] = createSignal("");
+  let initialControls: readonly FilterBarControlSpec[] = [];
   const [icon, setIcon] = createSignal<PageIcon>("grid");
   const [pinned, setPinned] = createSignal(false);
   const [initialSectionTitle, setInitialSectionTitle] = createSignal("Overview");
@@ -82,6 +88,7 @@ export function PageForm(props: PageFormProps) {
       }
 
       setIssues([]);
+      initialControls = [];
       if (mode === "edit" && page) {
         setTitle(page.title);
         setIcon(page.icon ?? "grid");
@@ -117,7 +124,11 @@ export function PageForm(props: PageFormProps) {
         setSelectedFieldFilters([]);
       }
 
-      queueMicrotask(() => titleInput?.focus());
+      queueMicrotask(() => {
+        if (!props.open || props.initialPage !== page) return;
+        if (mode === "edit" && page) initialControls = buildFilterBarControls();
+        titleInput?.focus();
+      });
 
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.key === "Escape") {
@@ -161,28 +172,33 @@ export function PageForm(props: PageFormProps) {
         ...(meta ? { label: meta.shortLabel, value_type: meta.valueType, event_types: [meta.eventId] } : {}),
       });
     }
-    // Preserve any existing group_switch controls when editing a page.
-    if (props.mode === "edit" && props.initialPage) {
-      for (const ctrl of props.initialPage.filter_bar.controls) {
-        if (ctrl.primitive === "group_switch") controls.push(ctrl);
-      }
-    }
     return controls;
   }
 
   function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
-    const filter_bar = { controls: buildFilterBarControls() };
+    const editedControls = buildFilterBarControls();
+    const saved = props.mode === "edit" ? props.initialPage : null;
+    const baselineByKey = new Map(initialControls.map((control) => [controlKey(control), control]));
+    const editedByKey = new Map(editedControls.map((control) => [controlKey(control), control]));
+    const savedControls = saved?.filter_bar.controls.flatMap((control): unknown[] => {
+      const key = controlKey(control);
+      const before = baselineByKey.get(key);
+      if (!before) return [control];
+      const after = editedByKey.get(key);
+      return after ? [applyFormValues(control, before, after)] : [];
+    }) ?? [];
+    const filter_bar = { controls: [...savedControls, ...editedControls.filter((control) => !baselineByKey.has(controlKey(control)))] };
 
-    const candidate: PageSpec =
-      props.mode === "edit" && props.initialPage
+    const candidate =
+      saved
         ? {
-            ...props.initialPage,
+            ...saved,
             title: title().trim(),
-            icon: icon(),
+            ...(icon() !== (saved.icon ?? "grid") ? { icon: icon() } : {}),
             filter_bar,
             ownership: {
-              ...props.initialPage.ownership,
+              ...saved.ownership,
               pinned: pinned(),
             },
           }
@@ -190,7 +206,7 @@ export function PageForm(props: PageFormProps) {
             title: title().trim(),
             icon: icon(),
             order: props.nextOrder,
-            filter_bar,
+            filter_bar: { controls: editedControls },
             pinned: pinned(),
             existingPageIds: props.existingPageIds,
             initialSectionTitle: initialSectionTitle().trim() || "Overview",

@@ -267,7 +267,7 @@ export type DashboardSnapshot = {
   readonly items: readonly ItemSpec[];
 };
 
-export type CatalogFieldType = "string" | "number" | "boolean" | "timestamp" | "money";
+export type CatalogFieldType = "string" | "number" | "boolean" | "timestamp" | "money" | "json";
 
 export type CatalogField = {
   readonly id: FieldId;

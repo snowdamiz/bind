@@ -4,6 +4,7 @@ import "./story.css";
 
 import { createSignal, Show } from "solid-js";
 import { render } from "@solidjs/web";
+import { readRevision, type DashboardRevision } from "../../../src/api/dashboard-history.ts";
 import {
   DashboardBuilder,
   SPEC_VERSION,
@@ -642,7 +643,7 @@ function BuilderFixtureApp() {
   const initialScenario = params.get("scenario") ?? "seeded";
 
   let memory = createMemoryDashboardAdapter({
-    initialRevision: initialScenario === "empty" ? null : 3,
+    initialRevision: initialScenario === "empty" ? null : readRevision("3"),
     initialSnapshot:
       initialScenario === "empty"
         ? { spec_version: SPEC_VERSION, pages: [], items: [] }
@@ -658,7 +659,7 @@ function BuilderFixtureApp() {
   const [slowWaiting, setSlowWaiting] = createSignal(pendingSlowLoad);
   const [saveFaultMode, setSaveFaultMode] = createSignal<SaveFaultMode>("normal");
   const [adapterEpoch, setAdapterEpoch] = createSignal(0);
-  const [serverRev, setServerRev] = createSignal<number | null>(memory.getCurrentDocument().revision);
+  const [serverRev, setServerRev] = createSignal<DashboardRevision | null>(memory.getCurrentDocument().revision);
   const [draftJson, setDraftJson] = createSignal("");
   const [persistedJson, setPersistedJson] = createSignal(
     JSON.stringify(memory.getCurrentDocument().snapshot, null, 2),
@@ -737,7 +738,7 @@ function BuilderFixtureApp() {
     setSlowWaiting(false);
     setSaveFaultMode("normal");
     memory = createMemoryDashboardAdapter({
-      initialRevision: kind === "empty" ? null : 3,
+      initialRevision: kind === "empty" ? null : readRevision("3"),
       initialSnapshot:
         kind === "empty"
           ? { spec_version: SPEC_VERSION, pages: [], items: [] }
@@ -755,7 +756,8 @@ function BuilderFixtureApp() {
     const doc = memory.advanceServerRevision((curr) => {
       const targetPage = curr.pages[0];
       if (!targetPage) return curr;
-      return addSection(curr, targetPage.id, `Remote update v${(memory.getCurrentDocument().revision ?? 0) + 1}`).snapshot;
+      const next = BigInt(memory.getCurrentDocument().revision ?? "0") + 1n;
+      return addSection(curr, targetPage.id, `Remote update v${next}`).snapshot;
     });
     setServerRev(doc.revision);
     setPersistedJson(JSON.stringify(doc.snapshot, null, 2));

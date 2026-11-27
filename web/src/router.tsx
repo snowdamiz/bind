@@ -17,6 +17,7 @@ import { ProjectLayout } from "./shell/project-layout.tsx";
 import { OrgIndex, ProjectIndex } from "./shell/redirects.tsx";
 
 const DashboardPage = lazy(() => import("./dashboard/live/dashboard-page.tsx").then((page) => ({ default: page.DashboardPage })));
+const DashboardEditPage = lazy(() => import("./dashboard/live/dashboard-edit-page.tsx").then((page) => ({ default: page.DashboardEditPage })));
 
 export const Router = createRouter({
   routes: [
@@ -32,6 +33,8 @@ export const Router = createRouter({
       children: [
         { path: "/", component: ProjectIndex },
         { path: "/dashboards", component: DashboardPage },
+        { path: "/dashboards/edit", component: DashboardEditPage },
+        { path: "/dashboards/:page/edit", component: DashboardEditPage },
         { path: "/dashboards/:page", component: DashboardPage },
         { path: "/onboarding/install", component: InstallPage },
         { path: "/logs", component: LogsPage },

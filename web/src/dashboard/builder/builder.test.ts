@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readRevision } from "../../api/dashboard-history.ts";
 import { DISPLAY_PRIMITIVES } from "../inspect/index.ts";
 import {
   createMemoryDashboardAdapter,
@@ -361,7 +362,7 @@ describe("dashboard builder adapter boundary and stale-revision handling", () =>
     );
     expect(saved.kind).toBe("saved");
     if (saved.kind !== "saved") return;
-    expect(saved.document.revision).toBe(1);
+    expect(saved.document.revision).toBe("1");
 
     // Concurrent edit bumps revision to 2
     adapter.advanceServerRevision((curr) => addSection(curr, page.id, "Server section").snapshot);
@@ -370,7 +371,7 @@ describe("dashboard builder adapter boundary and stale-revision handling", () =>
     const stale = parseSaveDashboardResult(
       await adapter.save({
         projectId: "proj_1",
-        expectedRevision: 1,
+        expectedRevision: readRevision("1"),
         snapshot: togglePagePin(nextSnap, page.id),
         summary: "Pin page",
         changes: [{ op: "page_pinned", targetId: page.id, reason: "Pinned Revenue" }],
@@ -378,8 +379,8 @@ describe("dashboard builder adapter boundary and stale-revision handling", () =>
     );
     expect(stale.kind).toBe("stale_revision");
     if (stale.kind === "stale_revision") {
-      expect(stale.currentRevision).toBe(2);
-      expect(stale.serverDocument?.revision).toBe(2);
+      expect(stale.currentRevision).toBe("2");
+      expect(stale.serverDocument?.revision).toBe("2");
     }
 
     // Malformed responses are rejected cleanly at the typed boundary

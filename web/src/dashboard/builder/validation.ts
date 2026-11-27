@@ -1064,7 +1064,7 @@ const CatalogFieldSchema = v.object({
   id: v.pipe(v.string(), v.regex(FIELD_ID_RE)),
   name: v.pipe(v.string(), v.minLength(1)),
   label: v.pipe(v.string(), v.minLength(1)),
-  type: v.picklist(["string", "number", "boolean", "timestamp", "money"]),
+  type: v.picklist(["string", "number", "boolean", "timestamp", "money", "json"]),
   retired: v.optional(v.boolean()),
   sampleValues: v.optional(v.array(v.union([v.string(), v.number(), v.boolean()]))),
 });
