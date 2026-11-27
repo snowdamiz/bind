@@ -9,6 +9,7 @@ from Chat.Config import chat_execution_from_environment
 from Chat.ResultRoute import register_chat_result_route
 from Chat.Route import start_chat_live_configured
 from Dashboard.ReadRoute import register_dashboard_read_routes
+from Dashboard.RunRoute import register_dashboard_run_routes
 from Dashboard.SaveRoute import register_dashboard_write_routes
 from DashboardQuery.Route import register_dashboard_query_route
 from Drift.Route import register_drift_inbox_routes
@@ -244,6 +245,7 @@ fn serve_api(config :: MagicLinkConfig,
     |> register_chat_result_route(config.pool, config.app_origin)
     |> register_logs_route(config.pool, config.app_origin, logs)
     |> register_dashboard_read_routes(config.pool, config.app_origin)
+    |> register_dashboard_run_routes(config.pool, config.app_origin)
     |> register_dashboard_write_routes(config.pool, config.app_origin, dashboard_query)
     |> register_dashboard_query_route(config.pool, config.app_origin, dashboard_query)
     |> register_dashboard_autonomy(config.pool, config.app_origin)

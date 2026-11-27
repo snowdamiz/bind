@@ -72,12 +72,11 @@ placement, the run stays pending until a matching worker picks it up or the run
 expires. Configure placements according to the production Jobs gate.
 [Jobs gate](dashboard-run-jobs.md)
 
-## Route registration and local gate
+## Local gate
 
-Import `register_dashboard_run_routes` from `Dashboard.RunRoute` and add
-`|> register_dashboard_run_routes(config.pool, config.app_origin)` to the API
-router. The local gate compiles a disposable copy of the assembled API with
-that registration and builds the production worker at the Bind Mesh pin.
+The API registers the route in its production router. The local gate builds
+that router and the production worker from a disposable copy at the Bind Mesh
+pin.
 
 ```sh
 MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \

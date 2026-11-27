@@ -31,12 +31,6 @@ LIVE, OFF, RESTRICTED = 11, 12, 14
 def build(work):
     for tree in ("lib", "services/worker", "services/api"):
         shutil.copytree(ROOT / tree, work / tree, ignore=shutil.ignore_patterns(".mesh", "build", "__pycache__"))
-    server = work / "services/api/server.mpl"
-    source = server.read_text()
-    point = "    |> register_dashboard_read_routes(config.pool, config.app_origin)"
-    assert source.count(point) == 1
-    server.write_text("from Dashboard.RunRoute import register_dashboard_run_routes\n" +
-                      source.replace(point, point + "\n    |> register_dashboard_run_routes(config.pool, config.app_origin)"))
     worker, producer, api = (work / name for name in ("worker", "producer", "api"))
     for package, binary in (
         ("services/worker", worker), ("services/worker/dashboard/jobs/tests/mesh", producer), ("services/api", api),
