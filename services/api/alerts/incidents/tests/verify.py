@@ -7,7 +7,6 @@ from decimal import Decimal
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import sys
@@ -355,18 +354,8 @@ def verify_retention(sql, request):
 
 
 def build_api(work):
-    source = work / "services/api"
-    shutil.copytree(API, source, ignore=shutil.ignore_patterns(".build", "__pycache__"))
-    (work / "lib").symlink_to(ROOT / "lib")
-    server = source / "server.mpl"
-    registration = "    |> register_alert_routes"
-    contents = server.read_text()
-    assert contents.count(registration) == 1
-    if "    |> register_alert_incident_routes(" not in contents:
-        server.write_text("from Alerts.Incidents.Route import register_alert_incident_routes\n" + contents.replace(
-            registration, "    |> register_alert_incident_routes(config.pool, config.app_origin)\n" + registration))
     binary = work / "api"
-    subprocess.run([os.environ.get("MESHC", "meshc"), "build", source, "-o", binary], check=True, timeout=120)
+    subprocess.run([os.environ.get("MESHC", "meshc"), "build", API, "-o", binary], check=True, timeout=120)
     return binary
 
 

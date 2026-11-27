@@ -1,3 +1,4 @@
+from Alerts.Incidents.Route import register_alert_incident_routes
 from Alerts.Route import register_alert_routes
 from AuthEmail import register_email_auth
 from AuthGithub import register_github_auth
@@ -238,6 +239,7 @@ fn serve_api(config :: MagicLinkConfig,
     |> HTTP.on_get("/v1/projects/:project_id/annotations",
       fn(request :: Request) do dashboard_annotations(request, config.pool, config.app_origin) end)
     |> register_alert_routes(config.pool, config.app_origin, dashboard_query)
+    |> register_alert_incident_routes(config.pool, config.app_origin)
     |> register_registry_routes(config.pool, config.app_origin, logs)
   register_install(router, config, port)?
     |> HTTP.route("/v1/*", fn(request :: Request) -> preflight(request, config.app_origin) end)
