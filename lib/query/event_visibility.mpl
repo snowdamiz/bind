@@ -108,12 +108,11 @@ fn snapshot_rows(conn :: borrow PgConn,
   Ok(rows)
 end
 
-fn read_snapshot(conn :: borrow PgConn, org_id :: String, project_id :: Int) -> EventVisibilitySnapshot!String do
-  let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY", [])?
+## Read the generation and membership predicates under the caller's scoped
+## snapshot. Only rollup consumers also need the dirty-bucket inventory.
+pub fn read_scoped_event_visibility(conn :: borrow PgConn,
+  project_id :: Int, include_dirty :: Bool) -> EventVisibilitySnapshot!String do
   let project = "#{project_id}"
-  let _ = Pg.query(conn,
-    "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)",
-    [org_id, project])?
   let scope = Pg.query(conn,
     "SELECT 1 WHERE public.event_visibility_project() = $1::bigint",
     [project])?
@@ -125,9 +124,13 @@ fn read_snapshot(conn :: borrow PgConn, org_id :: String, project_id :: Int) -> 
   let member_rows = snapshot_rows(conn,
     "SELECT template_id::text, parser_version, generation, rec_seq::text, old_generation, old_parser_version "
       <> "FROM public.event_published_members", project, "published event membership")?
-  let dirty_rows = snapshot_rows(conn,
-    "SELECT event_id::text, left(env, 1025) AS env, extract(epoch FROM minute)::bigint * 1000 AS minute_ms, revision "
-      <> "FROM public.rollup_dirty", project, "dirty event buckets")?
+  let dirty_rows = if include_dirty do
+    snapshot_rows(conn,
+      "SELECT event_id::text, left(env, 1025) AS env, extract(epoch FROM minute)::bigint * 1000 AS minute_ms, revision "
+        <> "FROM public.rollup_dirty", project, "dirty event buckets")?
+  else
+    []
+  end
   let pending = for fields in pending_rows do
     let row = PendingRow.from_row(fields)?
     row.generation
@@ -146,7 +149,13 @@ pub fn read_event_visibility(pool :: PoolHandle, org_id :: String, project_id ::
   if !valid_project(project_id) do
     return Err("authenticated project must be a positive UInt32")
   end
-  Repo.transaction(pool, fn(conn :: borrow PgConn) -> read_snapshot(conn, org_id, project_id) end)
+  Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    let _ = Pg.execute(conn, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY", [])?
+    let _ = Pg.query(conn,
+      "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)",
+      [org_id, "#{project_id}"])?
+    read_scoped_event_visibility(conn, project_id, true)
+  end)
 end
 
 fn identity_sql(identity :: EventIdentity) -> String!String do

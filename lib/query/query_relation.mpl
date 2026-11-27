@@ -156,10 +156,15 @@ fn entity_projection(kind :: ReadFieldType, column :: String) -> String!String d
   end
 end
 
-fn field_projection(field :: ResolvedReadField, index :: Int) -> String!String do
+fn field_projection(field :: ResolvedReadField, index :: Int, allow_unbound :: Bool) -> String!String do
   if !String.starts_with(field.field_id, "fld_")
     || Bytes.length(Bytes.from_utf8(field.field_id)) > 128 do
     return Err("registry field ID is invalid")
+  end
+  let nullable = "Nullable(#{column_type(field.field_type)})"
+  let missing = "CAST(NULL AS #{nullable})"
+  if allow_unbound && List.length(field.eras) == 0 do
+    return Ok("#{missing} AS f#{index}")
   end
   if List.length(field.eras) == 0 || List.length(field.eras) > 256 do
     return Err("query field requires 1 to 256 authoritative parser eras")
@@ -172,8 +177,6 @@ fn field_projection(field :: ResolvedReadField, index :: Int) -> String!String d
   let eras = for era in field.eras do
     era_projection(field, era)?
   end
-  let nullable = "Nullable(#{column_type(field.field_type)})"
-  let missing = "CAST(NULL AS #{nullable})"
   let values = String.join(eras, ", ")
   Ok("if(event_id = #{U64.to_string(field.event_id)}, multiIf(#{values}, #{missing}), #{missing}) AS f#{index}")
 end
@@ -217,7 +220,7 @@ pub fn compile_relation(project_id :: Int,
   if List.length(fields) > 32 do
     return Err("query relation may select up to 32 registry fields")
   end
-  compile_scoped_relation(project_id, window, source, journal, fields)
+  compile_scoped_relation(project_id, window, source, journal, fields, false)
 end
 
 ## An event-wide aggregate uses the SQL byte budget instead of the interactive
@@ -228,14 +231,15 @@ pub fn compile_event_statistics_relation(project_id :: Int,
   journal :: EventDeletionJournal,
   event_id :: U64,
   fields :: List<ResolvedReadField>) -> ScopedRelation!String do
-  compile_scoped_relation(project_id, window, EventRows(snapshot, [event_id]), journal, fields)
+  compile_scoped_relation(project_id, window, EventRows(snapshot, [event_id]), journal, fields, true)
 end
 
 fn compile_scoped_relation(project_id :: Int,
   window :: QueryWindow,
   source :: RelationSource,
   journal :: EventDeletionJournal,
-  fields :: List<ResolvedReadField>) -> ScopedRelation!String do
+  fields :: List<ResolvedReadField>,
+  allow_unbound :: Bool) -> ScopedRelation!String do
   if project_id < 1 || project_id > 4294967295 || journal.project_id != project_id do
     return Err("query and deletion journal require the same authorized project")
   end
@@ -266,7 +270,7 @@ fn compile_scoped_relation(project_id :: Int,
         if !List.contains(event_ids, field.event_id) do
           return Err("registry field is outside the selected event source")
         end
-        field_projection(field, index)?
+        field_projection(field, index, allow_unbound)?
       end
       let extra = ", " <> String.join(["actor", "account"] ++ selected, ", ")
       ("bind.events",

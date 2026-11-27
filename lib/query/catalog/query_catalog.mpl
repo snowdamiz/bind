@@ -1,4 +1,5 @@
 from Catalog.StorageHistory import EntityColumn, FieldSlot, StorageEra, field_type, storage_eras
+from FieldStatistics import StatisticsField
 from QueryRelation import ParserFieldEra, ReadFieldSlot, ReadFieldType, ResolvedReadField
 
 pub struct CatalogRequest do
@@ -49,6 +50,12 @@ pub struct QueryCatalog do
   templates :: List<ResolvedQueryTemplate>
   fields :: List<CatalogField>
   entities :: List<CatalogEntity>
+end
+
+pub struct StatisticsEvent do
+  id :: String
+  storage_id :: U64
+  fields :: List<StatisticsField>
 end
 
 struct TemplateRow do
@@ -131,14 +138,18 @@ fn read_templates(conn :: borrow PgConn, project :: String,
   Ok(templates)
 end
 
-fn field_eras(eras :: List<StorageEra>, event :: String, id :: String) -> List<CatalogFieldEra>!String do
+fn matching_field_eras(eras :: List<StorageEra>, event :: String, id :: String) -> List<CatalogFieldEra> do
   let matches = List.filter(eras, fn era -> era.event == event end)
-  let bindings = List.flat_map(matches, fn(era) do
+  List.flat_map(matches, fn(era) do
     let fields = List.filter(era.fields, fn field -> field.id == id end)
     List.map(fields, fn field ->
       CatalogFieldEra { template_id: era.template, parser_version: era.version, slot: field.slot }
     end)
   end)
+end
+
+fn field_eras(eras :: List<StorageEra>, event :: String, id :: String) -> List<CatalogFieldEra>!String do
+  let bindings = matching_field_eras(eras, event, id)
   if List.length(bindings) == 0 || List.length(bindings) > 256 do
     return Err("registry field #{id} requires 1 to 256 approved parser eras")
   end
@@ -361,17 +372,50 @@ end
 
 ## Adapt fields in request order to the relation compiler's f0, f1, ... inputs.
 pub fn relation_fields(catalog :: QueryCatalog) -> List<ResolvedReadField>!String do
-  let fields = for field in catalog.fields do
-    let eras = for era in field.eras do
-      let slot = case era.slot do
-        NumberedSlot(index) -> ReadFieldSlot.FixedSlot(index)
-        OverflowSlot -> ReadFieldSlot.ExtraSlot
-        EntitySlot(ActorColumn) -> ReadFieldSlot.ActorSlot
-        EntitySlot(AccountColumn) -> ReadFieldSlot.AccountSlot
-      end
-      ParserFieldEra { template_id: era.template_id, parser_version: era.parser_version, slot: slot }
+  Ok(List.map(catalog.fields, relation_field))
+end
+
+fn relation_field(field :: CatalogField) -> ResolvedReadField do
+  let eras = for era in field.eras do
+    let slot = case era.slot do
+      NumberedSlot(index) -> ReadFieldSlot.FixedSlot(index)
+      OverflowSlot -> ReadFieldSlot.ExtraSlot
+      EntitySlot(ActorColumn) -> ReadFieldSlot.ActorSlot
+      EntitySlot(AccountColumn) -> ReadFieldSlot.AccountSlot
     end
-    ResolvedReadField { field_id: field.id, event_id: field.event_id, field_type: field.kind, eras: eras }
+    ParserFieldEra { template_id: era.template_id, parser_version: era.parser_version, slot: slot }
   end
-  Ok(fields)
+  ResolvedReadField { field_id: field.id, event_id: field.event_id, field_type: field.kind, eras: eras }
+end
+
+## Read the full live inventory in the caller's repeatable-read transaction.
+## The stable field order binds aggregate aliases to the publication inventory.
+pub fn read_statistics_catalog(conn :: borrow PgConn, project_id :: Int) -> List<StatisticsEvent>!String do
+  let project = "#{project_id}"
+  let events = Pg.query(conn, """
+    SELECT id, storage_id::text FROM public.registry_event_types
+    WHERE project_id = $1::bigint ORDER BY id COLLATE "C"
+    """, [project])?
+  let inventory = for event in events do
+    let id = Map.get(event, "id")
+    let storage_id = U64.parse(Map.get(event, "storage_id"))?
+    let live = Pg.query(conn, """
+      SELECT id, field_type, pii_class FROM public.registry_fields
+      WHERE (project_id, event_type_id) = ($1::bigint, $2) AND retired_at IS NULL
+      ORDER BY id COLLATE "C"
+      """, [project, id])?
+    let eras = if List.length(live) == 0 do [] else storage_eras(conn, project, encoded([id]))? end
+    let fields = for row in live do
+      let field_id = Map.get(row, "id")
+      let field = relation_field(CatalogField {
+        id: field_id,
+        event_id: storage_id,
+        kind: field_type(Map.get(row, "field_type"))?,
+        eras: matching_field_eras(eras, id, field_id)
+      })
+      StatisticsField { field: field, include_top_values: Map.get(row, "pii_class") == "none" }
+    end
+    StatisticsEvent { id: id, storage_id: storage_id, fields: fields }
+  end
+  Ok(inventory)
 end
