@@ -11,6 +11,7 @@ import { ChangelogPage } from "./dashboard/changelog/changelog-page.tsx";
 import { DashboardSuggestionsPage } from "./dashboard/suggestions/suggestions-page.tsx";
 import { LogsPage } from "./logs/logs-page.tsx";
 import { InstallPage } from "./onboarding/install-page.tsx";
+import { RepoOnboardingPage } from "./onboarding/repo-onboarding-page.tsx";
 import { RegistryPage } from "./registry/registry-page.tsx";
 import { TemplatePage } from "./registry/template-page.tsx";
 import { ProjectSettingsPage } from "./settings/project-settings-page.tsx";
@@ -48,6 +49,7 @@ export const Router = createRouter({
         { path: "/dashboards/edit", component: DashboardEditPage },
         { path: "/dashboards/:page/edit", component: DashboardEditPage },
         { path: "/dashboards/:page", component: DashboardPage },
+        { path: "/onboarding/repo", component: RepoOnboardingPage },
         { path: "/onboarding/install", component: InstallPage },
         { path: "/logs", component: LogsPage },
         { path: "/chat", component: ChatPage },

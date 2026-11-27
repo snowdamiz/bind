@@ -92,6 +92,11 @@ for (const colorScheme of ["light", "dark"] as const) {
 
       await page.getByLabel("Organization URL name").fill(account.orgSlug);
       await page.getByRole("button", { name: "Create project" }).click();
+      await expect(page.getByRole("button", { name: "Connect GitHub" })).toBeVisible();
+      await expectNoViolations(page);
+      await page.getByText("Save your ingest keys before opening GitHub").click();
+      await expectNoViolations(page);
+      await page.getByRole("link", { name: "Connect later" }).click();
       await expect(page.getByRole("region", { name: "Waiting for the first log" })).toBeVisible();
       await expectNoViolations(page);
       await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-install-waiting.png`, fullPage: true });

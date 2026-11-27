@@ -54,6 +54,7 @@ export async function isolatedProject(page: Page, request: APIRequestContext, la
   await expect(page).toHaveURL("/new");
   await page.getByLabel("Project name").fill("Storefront");
   await page.getByRole("button", { name: "Create project" }).click();
+  await page.getByRole("link", { name: "Connect later" }).click();
   await expect(page).toHaveURL(`/${account.orgSlug}/storefront/onboarding/install`);
   const key = /bsk_[0-9A-Za-z]{8}_[0-9A-Za-z]+/.exec((await snippet(page, "environment variable").textContent()) ?? "")?.[0];
   expect(key, "the install page shows a server key").toBeTruthy();
