@@ -186,16 +186,24 @@ def fixture_vectors():
         field("direct_int", "int", hole),
         field("direct_float", "float", hole),
         field("scale", "float", hole, scale_half),
-        field("scale_raw_as_string", "string", hole, lower, scale_half, cast_string),
         field("cast_int", "float", hole, cast_int, scale_half),
         field("cast_float", "float", hole, cast_float, scale_half),
         field("cast_string", "float", hole, cast_string, scale_half),
     ], {"kind": "text", "line": wide}, {"matched": True, "fields": {
         "direct_int": error("int_overflow"), "direct_float": error("int_overflow"),
-        "scale": error("int_overflow"), "scale_raw_as_string": error("int_overflow"),
+        "scale": error("int_overflow"),
         "cast_int": error("int_overflow"), "cast_float": ok("float", "43d0000000000000"),
         "cast_string": ok("float", "43d0000000000000"),
     }})
+    for prefix, ops in (("scale", (scale_half,)), ("lower_scale", (lower, scale_half))):
+        for label, raw, scaled in (
+            ("ordinary", "+00043", "21.5"),
+            ("overflow", wide, "4611686018427388000"),
+        ):
+            yield vector(f"int_hole_{prefix}_cast_string_{label}", text_match("int"),
+                         [field("x", "string", hole, *ops, cast_string)],
+                         {"kind": "text", "line": raw},
+                         {"matched": True, "fields": {"x": ok("string", scaled)}})
     yield vector("int_hole_compat_noncanonical_hash_input", text_match("int"), [
         field("raw_hash", "string", hole, hash_user),
         field("canonical_hash", "string", hole, cast_int, hash_user),

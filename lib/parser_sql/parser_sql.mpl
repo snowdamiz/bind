@@ -607,7 +607,7 @@ fn compile_field(value :: JsonValue,
     start,
     [],
     false,
-    int_hole && !check_int)?
+    int_hole && kind != "string" && !check_int)?
   let is_hole = hole_kind != ""
   # Direct unix_s consumes the original decimal text before any Float64 conversion.
   let direct_float_to_int = hole_kind == "float" && kind == "int" && no_transforms
