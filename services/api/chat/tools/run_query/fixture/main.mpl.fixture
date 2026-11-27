@@ -1,0 +1,88 @@
+from ChatToolContract import ChatToolCall, decode_chat_tool_call
+from ChatToolScope import ChatToolScope
+from Logs import ClickHouseLogReader
+from QueryBudget import RunQueryBudget, RunQueryFailure, reserve_run_query
+from QueryExecution import QueryExecutor, start_query_executor
+from QueryProjection import RunQueryModel, RunQueryOutput, RunQueryWeb, run_query_model_json
+from RunQuery import run_query
+
+fn failure(error :: RunQueryFailure) -> Json do
+  json { code: error.code, path: error.path, message: error.message }
+end
+
+fn result_json(outcome :: RunQueryOutput) -> Json!String do
+  let web :: RunQueryWeb = outcome.web
+  let model = case outcome.model do
+    Some(value) -> Json.parse(run_query_model_json(value))?
+    None -> Json.parse("null")?
+  end
+  let first = if web.row_count == 0 do
+    "[]"
+  else
+    "[" <> String.join(List.map(List.head(web.rows), fn cell -> Json.encode(cell) end), ",") <> "]"
+  end
+  let result = json {
+    result_id: web.result_id, rows: List.length(web.rows), row_count: web.row_count,
+    duration_ms: web.duration_ms, compiled_sql: web.compiled_sql, first: Json.parse(first)?
+  }
+  Ok(json { web: result, model: model, unused_scan_rows: outcome.unused_scan_rows })
+end
+
+fn dispatch(pool :: PoolHandle, executor :: QueryExecutor, scope :: ChatToolScope,
+  budget :: RunQueryBudget, invocation :: ChatToolCall, repeats :: Int) -> Json!String do
+  let (remaining, permit) = case reserve_run_query(scope, budget) do
+    Err(error) -> return Ok(failure(error))
+    Ok(reserved) -> reserved
+  end
+  case run_query(pool, executor, permit, invocation, "r1") do
+    Err(error) -> Ok(failure(error))
+    Ok(result) ->
+      if repeats > 1 do
+        let next = %{remaining | scan_rows_left: remaining.scan_rows_left + result.unused_scan_rows}
+        return dispatch(pool, executor, scope, next, invocation, repeats - 1)
+      end
+      result_json(result)
+  end
+end
+
+fn required_int(name :: String, fallback :: String) -> Int!String do
+  Option.ok_or(String.to_int(Env.get(name, fallback)), "fixture requires a decimal " <> name)
+end
+
+fn run(pool :: PoolHandle) -> Json!String do
+  let scope = ChatToolScope {
+    project_id: required_int("FIXTURE_PROJECT", "")?,
+    org_id: Env.get("FIXTURE_ORG", ""),
+    user_id: Env.get("FIXTURE_USER", ""),
+    thread_id: Env.get("FIXTURE_THREAD", ""),
+    turn_id: "00000000-0000-4000-8000-000000000001",
+    cutoff_ns: required_int("FIXTURE_CUTOFF", "")?
+  }
+  let reader = ClickHouseLogReader { endpoint: Env.get("FIXTURE_CLICKHOUSE", ""),
+    user: Env.get("FIXTURE_READER", "bind_chat"), password: Env.get("FIXTURE_PASSWORD", "") }
+  let cold_reader = %{reader | user: "bind_chat_long"}
+  let executor = start_query_executor(reader, Some(cold_reader))?
+  let invocation = case decode_chat_tool_call("run_query", Env.get("FIXTURE_ARGUMENTS", "")) do
+    Ok(value) -> value
+    Err(error) -> return Ok(json { code: error.code, path: error.path })
+  end
+  let budget = RunQueryBudget {
+    queries_left: required_int("FIXTURE_QUERIES_LEFT", "6")?,
+    scan_rows_left: required_int("FIXTURE_SCAN_ROWS_LEFT", "3000000000")?,
+    deadline_ns: Monotonic.now_nanos() + required_int("FIXTURE_TIMEOUT_MS", "12000")? * 1_000_000
+  }
+  dispatch(pool, executor, scope, budget, invocation, required_int("FIXTURE_REPEATS", "1")?)
+end
+
+fn main() -> Unit do
+  let pool = case Pool.open(Env.get("FIXTURE_DATABASE_URL", ""), 1, 2, 2000) do
+    Ok(pool) -> pool
+    Err(reason) -> panic(reason)
+  end
+  let result = run(pool)
+  Pool.close(pool)
+  case result do
+    Ok(body) -> println(Json.encode(body))
+    Err(reason) -> panic(reason)
+  end
+end

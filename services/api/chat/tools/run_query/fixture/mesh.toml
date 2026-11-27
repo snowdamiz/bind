@@ -1,0 +1,6 @@
+[package]
+name = "bind-chat-run-query-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-run-query = { path = "../.package" }
