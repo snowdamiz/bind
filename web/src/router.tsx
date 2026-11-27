@@ -16,6 +16,12 @@ import { AreaPage } from "./shell/area-page.tsx";
 import { ProjectLayout } from "./shell/project-layout.tsx";
 import { OrgIndex, ProjectIndex } from "./shell/redirects.tsx";
 
+const AlertsPage = lazy(() => import("./alerts/alerts-page.tsx").then((page) => ({ default: page.AlertsPage })));
+const AlertHistoryPage = lazy(() => import("./alerts/incidents-page.tsx").then((page) => ({ default: page.AlertHistoryPage })));
+const AlertIncidentPage = lazy(() => import("./alerts/incidents-page.tsx").then((page) => ({ default: page.AlertIncidentPage })));
+const NewAlertRulePage = lazy(() => import("./alerts/rule-page.tsx").then((page) => ({ default: page.NewAlertRulePage })));
+const AlertRulePage = lazy(() => import("./alerts/rule-page.tsx").then((page) => ({ default: page.AlertRulePage })));
+
 const DashboardPage = lazy(() => import("./dashboard/live/dashboard-page.tsx").then((page) => ({ default: page.DashboardPage })));
 const DashboardEditPage = lazy(() => import("./dashboard/live/dashboard-edit-page.tsx").then((page) => ({ default: page.DashboardEditPage })));
 const EntityTimelinePage = lazy(() => import("./dashboard/live/entity-timeline-page.tsx").then((page) => ({ default: page.EntityTimelinePage })));
@@ -39,6 +45,12 @@ export const Router = createRouter({
         { path: "/dashboards/:page", component: DashboardPage },
         { path: "/onboarding/install", component: InstallPage },
         { path: "/logs", component: LogsPage },
+        { path: "/alerts", component: AlertsPage },
+        { path: "/alerts/rules/new", component: NewAlertRulePage },
+        { path: "/alerts/rules/:rule", component: AlertRulePage },
+        { path: "/alerts/rules/:rule/edit", component: () => <AlertRulePage edit /> },
+        { path: "/alerts/incidents", component: AlertHistoryPage },
+        { path: "/alerts/incidents/:incident", component: AlertIncidentPage },
         { path: "/changelog", component: ChangelogPage },
         { path: "/registry", component: RegistryPage },
         { path: "/registry/templates/:template", component: TemplatePage },
