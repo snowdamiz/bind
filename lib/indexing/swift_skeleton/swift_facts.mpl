@@ -8,29 +8,29 @@ pub struct SourceSpan do
   end_column :: Int
 end deriving(Eq, Debug)
 
-pub struct Syntax do
+pub struct SwiftSyntax do
   kind :: String
   text :: String
   span :: SourceSpan
   swift :: Option<Json>
 end
 
-pub struct Argument do
+pub struct SwiftArgument do
   label :: String
-  value :: Syntax
+  value :: SwiftSyntax
 end
 
-pub struct Call do
-  callee :: Syntax
+pub struct SwiftCall do
+  callee :: SwiftSyntax
   span :: SourceSpan
-  arguments :: List<Argument>
+  arguments :: List<SwiftArgument>
 end
 
-pub struct FileFacts do
+pub struct SwiftFileFacts do
   file :: String
   has_errors :: Bool
-  calls :: List<Call>
-  calls_by_span :: Map<Int, Call>
+  calls :: List<SwiftCall>
+  calls_by_span :: Map<Int, SwiftCall>
   constants :: Json
   shadows_string :: Bool
   shadows_swift :: Bool
@@ -61,7 +61,7 @@ pub fn decode_span(file :: String, value :: Json) -> SourceSpan!String do
   })
 end
 
-pub fn decode_syntax(file :: String, value :: Json) -> Syntax!String do
+pub fn decode_syntax(file :: String, value :: Json) -> SwiftSyntax!String do
   let span = decode_span(file, Json.object_get(value, "span")?)?
   let text = text_field(value, "text")?
   if Bytes.length(Bytes.from_utf8(text)) != span.end_byte - span.start_byte do
@@ -71,7 +71,7 @@ pub fn decode_syntax(file :: String, value :: Json) -> Syntax!String do
     Ok(shape) -> Some(shape)
     Err(_) -> None
   end
-  Ok(Syntax { kind: text_field(value, "kind")?, text: text, span: span, swift: shape })
+  Ok(SwiftSyntax { kind: text_field(value, "kind")?, text: text, span: span, swift: shape })
 end
 
 pub fn json_items(array :: Json) -> List<Json>!String do
@@ -82,7 +82,7 @@ pub fn json_items(array :: Json) -> List<Json>!String do
   Ok(items)
 end
 
-pub fn decode_arguments(file :: String, value :: Json) -> List<Argument>!String do
+pub fn decode_arguments(file :: String, value :: Json) -> List<SwiftArgument>!String do
   let args = for entry in json_items(value)? do
     let label = Json.object_get(entry, "label")?
     let name = if Json.is_null(label) do
@@ -91,13 +91,13 @@ pub fn decode_arguments(file :: String, value :: Json) -> List<Argument>!String 
       text_field(label, "text")?
     end
     let value = decode_syntax(file, Json.object_get(entry, "value")?)?
-    Argument { label: name, value: value }
+    SwiftArgument { label: name, value: value }
   end
   Ok(args)
 end
 
-fn decode_call(file :: String, entry :: Json) -> Call!String do
-  Ok(Call {
+fn decode_call(file :: String, entry :: Json) -> SwiftCall!String do
+  Ok(SwiftCall {
     callee: decode_syntax(file, Json.object_get(entry, "callee")?)?,
     span: decode_span(file, Json.object_get(entry, "span")?)?,
     arguments: decode_arguments(file, Json.object_get(entry, "arguments")?)?
@@ -125,7 +125,7 @@ fn declared_names(facts :: Json) -> Set<String>!String do
   Ok(Set.from_list(List.flatten(names)))
 end
 
-pub fn decode_file_facts(file :: String, input :: Bytes) -> FileFacts!String do
+pub fn decode_file_facts(file :: String, input :: Bytes) -> SwiftFileFacts!String do
   let facts = Json.parse(Bytes.to_utf8(input)?)?
   if text_field(facts, "language")? != "swift" do
     return Err("expected Swift FileFacts")
@@ -141,7 +141,7 @@ pub fn decode_file_facts(file :: String, input :: Bytes) -> FileFacts!String do
     (span_key(site.span), site)
   end)
   let names = declared_names(facts)?
-  Ok(FileFacts {
+  Ok(SwiftFileFacts {
     file: file,
     has_errors: Json.as_bool(Json.object_get(facts, "has_syntax_errors")?)?,
     calls: calls,
@@ -152,14 +152,14 @@ pub fn decode_file_facts(file :: String, input :: Bytes) -> FileFacts!String do
   })
 end
 
-pub fn argument_at(site :: Call, index :: Int) -> Argument!String do
+pub fn argument_at(site :: SwiftCall, index :: Int) -> SwiftArgument!String do
   if index < 0 || index >= List.length(site.arguments) do
     return Err("Swift message argument is absent")
   end
   Ok(List.get(site.arguments, index))
 end
 
-pub fn nested_call(facts :: FileFacts, value :: Syntax) -> Option<Call> do
+pub fn nested_call(facts :: SwiftFileFacts, value :: SwiftSyntax) -> Option<SwiftCall> do
   let key = span_key(value.span)
   if Map.has_key(facts.calls_by_span, key) do
     Some(Map.get(facts.calls_by_span, key))
@@ -168,7 +168,7 @@ pub fn nested_call(facts :: FileFacts, value :: Syntax) -> Option<Call> do
   end
 end
 
-pub fn constant_value(facts :: FileFacts, declaration :: Int) -> Option<Syntax>!String do
+pub fn constant_value(facts :: SwiftFileFacts, declaration :: Int) -> Option<SwiftSyntax>!String do
   if facts.has_errors do
     return Ok(None)
   end

@@ -1,11 +1,11 @@
 from Bindings.Treesitter import scan_file
-from SwiftFacts import FileFacts, SourceSpan, constant_value, decode_file_facts
+from SwiftFacts import SwiftFileFacts, SourceSpan, constant_value, decode_file_facts
 from SwiftSkeleton import (
   MessageStyle,
-  Segment,
+  SwiftSegment,
   Completeness,
-  Skeleton,
-  reconstruct,
+  SwiftMessageSkeleton,
+  reconstruct_swift,
   wrapper_frame,
   apply_frame
 )
@@ -19,7 +19,7 @@ fn require<T>(result :: T!String) -> T do
   end
 end
 
-fn fixture(name :: String) -> (Bytes, FileFacts) do
+fn fixture(name :: String) -> (Bytes, SwiftFileFacts) do
   let path = "fixtures/#{name}.swift"
   let source = require(File.read_bytes(path, 0, 65536))
   let facts = require(decode_file_facts(path, require(scan_file("swift", source))))
@@ -27,15 +27,17 @@ fn fixture(name :: String) -> (Bytes, FileFacts) do
   (source, facts)
 end
 
-fn sites(facts :: FileFacts, callee :: String) -> List<Int> do
+fn sites(facts :: SwiftFileFacts, callee :: String) -> List<Int> do
   for (index, site) in List.enumerate(facts.calls) when site.callee.text == callee do
     index
   end
 end
 
-fn selected(facts :: FileFacts, callee :: String, style :: MessageStyle) -> List<Skeleton> do
+fn selected(facts :: SwiftFileFacts,
+  callee :: String,
+  style :: MessageStyle) -> List<SwiftMessageSkeleton> do
   for index in sites(facts, callee) do
-    require(reconstruct(facts, index, 0, style, None))
+    require(reconstruct_swift(facts, index, 0, style, None))
   end
 end
 
@@ -166,7 +168,7 @@ test("wrapper frame substitutes its forwarded message and renumbers holes in sou
   assert_span(source, List.get(framed.holes, 1).span, "ms")
   assert_span(source, framed.call_span, "MXLog.info(\"sync took \\(ms) ms\")")
   let private_site = List.get(sites(facts, "logger.info"), 1)
-  let private_log = require(reconstruct(facts, private_site, 0, OsLogger, None))
+  let private_log = require(reconstruct_swift(facts, private_site, 0, OsLogger, None))
   let private_frame = require(wrapper_frame(private_log, List.head(private_log.holes).span))
   let private_result = apply_frame(incoming, private_frame)
   assert_eq(private_result.segments, [Lit("forwarded "), HoleRef(0), Lit("!")])
@@ -192,13 +194,13 @@ test("a resolved let, static let or enum raw value contributes only its static l
     let bound = require(constant_value(facts, declaration))
     assert(Option.is_some(bound))
     let site = List.get(calls, List.get(message_indices, index))
-    let result = require(reconstruct(facts, site, 0, TextMessage, bound))
+    let result = require(reconstruct_swift(facts, site, 0, TextMessage, bound))
     assert_eq(result.segments, List.get(expected, index))
     if index == 1 do
       assert_span(source, result.message_span, "Strings.started")
     end
   end
-  let unresolved = require(reconstruct(facts, List.get(calls, 1), 0, TextMessage, None))
+  let unresolved = require(reconstruct_swift(facts, List.get(calls, 1), 0, TextMessage, None))
   assert_eq(unresolved.completeness, Opaque)
 end
 
