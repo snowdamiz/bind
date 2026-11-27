@@ -1,0 +1,6 @@
+[package]
+name = "bind-dashboard-save"
+version = "0.1.0"
+
+[dependencies]
+bind-dashboard-validation = { path = "../../../lib/query/dashboard_validation" }
