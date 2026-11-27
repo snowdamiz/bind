@@ -1,0 +1,6 @@
+[package]
+name = "bind-chat-tool-create-alert-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-tool-create-alert = { path = "../.." }
