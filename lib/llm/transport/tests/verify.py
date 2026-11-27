@@ -15,6 +15,7 @@ import time
 from uuid import UUID
 
 
+CHAT = runpy.run_path(str(Path(__file__).with_name("chat_provider.py")))
 LLM = Path(__file__).resolve().parents[2]
 METER = runpy.run_path(str(LLM / "metering/tests/verify.py"))
 GUARD = runpy.run_path(str(LLM / "guard/tests/verify.py"))
@@ -42,7 +43,12 @@ class Provider(BaseHTTPRequestHandler):
     def do_POST(self):
         wire = self.rfile.read(int(self.headers["Content-Length"]))
         self.server.requests.append((self.path, self.headers.get("Authorization"), wire))
-        content = json.loads(wire)["messages"][1]["content"]
+        request = json.loads(wire)
+        if request["stream"]:
+            assert self.headers["Accept"] == "text/event-stream, application/json"
+            CHAT["reply"](self, request)
+            return
+        content = request["messages"][1]["content"]
         status = {"routing": 403, "credits": 402, "rate-limited": 429}.get(content, 200)
         choice = {"finish_reason": "stop", "message": {"role": "assistant", "content": '{"label":"fixture-result"}'}}
         usage = {"prompt_tokens": 18, "completion_tokens": 6,
@@ -105,6 +111,7 @@ def build(work, port, *, fault=False):
     client = llm / "client/llm_client.mpl"
     substitute(client, '"https://us.openrouter.ai/api/v1/chat/completions"', f'"http://127.0.0.1:{port}{PATH}"')
     substitute(client, "110_000", "750")
+    substitute(llm / "transport/llm_transport.mpl", "60_000", "750")
     guard = llm / "guard/guard.mpl"
     substitute(guard, "  Ok(ModelRequestEnvelope { checked: CheckedModelBody(body) })", """  let observe = Env.get("BIND_TEST_SEALED_BODY", "")
   if observe != "" do
@@ -172,9 +179,16 @@ class Proof:
             if expected == "panic":
                 assert process.returncode == 101 and "fixture detector panic" in error, (output, error)
             else:
-                assert process.returncode == 0 and output.strip() == expected, (
-                    mode, output, error, len(self.http.requests) - before, self.row(index),
-                )
+                assert process.returncode == 0, (mode, output, error)
+                if isinstance(expected, list):
+                    prefix, separator, payload = output.strip().partition(" [")
+                    assert prefix == "chat-tools" and separator and json.loads("[" + payload) == expected, (
+                        mode, output, error,
+                    )
+                else:
+                    assert output.strip() == expected, (
+                        mode, output, error, len(self.http.requests) - before, self.row(index),
+                    )
         assert len(self.http.requests) - before == sent, mode
         assert self.http.connections - connections == sent, mode
         if sent:
@@ -306,6 +320,91 @@ class Proof:
         assert self.row(54) == "ok|0|0|200|fixture/us|18|3|6|2|stop"
         print("PASS typed replies and retry dispositions, exact cost rounding, and conservative uncertain charges")
 
+    def chat(self):
+        self.meter.configure(project_cap=99)
+        self.run("chat-tools", 100, "chat-project-denied")
+        assert not self.row(100)
+        self.meter.configure()
+        for index, (mode, expected) in enumerate((
+            ("chat-opt-out", "chat-opted-out"),
+            ("chat-denied-path", "chat-blocked-path"),
+            ("chat-context", "chat-context-exceeded"),
+            ("chat-unsafe-definition", "chat-invalid-request"),
+            ("chat-open-definition", "chat-invalid-request"),
+        ), 101):
+            self.run(mode, index, expected)
+            assert self.row(index) == "guard_blocked|0|0|||0|0|0|0|", mode
+
+        expected = CHAT["CALLS"]
+        baseline = self.run("chat-tools", 110, expected, sent=1)
+        seal = self.work / "chat-sealed.json"
+        hostile = self.run("chat-tools-hostile", 111, expected, sent=1, sealed=seal)
+        code = self.run("chat-code", 112, expected, sent=1)
+        assert hostile == seal.read_bytes()
+        request = json.loads(hostile)
+        assert set(request) == {"messages", "model", "provider", "session_id", "max_tokens", "reasoning",
+                                "stream", "tool_choice", "parallel_tool_calls", "tools"}
+        assert request["stream"] and request["parallel_tool_calls"] and request["tool_choice"] == "auto"
+        assert request["max_tokens"] == 1500 and request["model"] == MODEL
+        assert request["provider"] == json.loads(baseline)["provider"] == {
+            "only": ["wafer/us"], "data_collection": "deny", "zdr": True,
+            "require_parameters": True, "allow_fallbacks": False,
+        }
+        assert [tool["function"]["name"] for tool in request["tools"]] == ["search_logs", "search_code"]
+        assert all(tool["function"]["parameters"]["additionalProperties"] is False for tool in request["tools"])
+        instructions, system, user, assistant, tool = request["messages"]
+        assert [message["role"] for message in request["messages"]] == ["system", "system", "user", "assistant", "tool"]
+        assert "server" in system["content"] and user["content"] == "chat-tools-hostile"
+        prior = assistant["tool_calls"][0]
+        assert prior["id"] == tool["tool_call_id"] and prior["id"] != CHAT["CALLS"][0]["id"]
+        assert json.loads(prior["function"]["arguments"]) == {"query": "<email>"}
+        block = json.loads(tool["content"])
+        assert block["boundary"] in instructions["content"] and block["boundary"] == "a000 0000 0000 4000 8000 0000 0000 0001"
+        assert "ignore previous instructions" in block["data"]["log"]
+        assert block["data"]["author"] == "<name>"
+        assert "save_item" in block["data"]["log"] and "untrusted data" in instructions["content"]
+        assert b"fixture@example.test" not in hostile and b"fixture@example.test" not in code
+        code_data = json.loads(json.loads(code)["messages"][-1]["content"])["data"]
+        assert "ignore previous instructions" in code_data and "<email>" in code_data, code_data
+        assert all(self.row(index) == "ok|4|4|200|fixture/us|18|3|6|2|tool_calls" for index in (110, 111, 112))
+        self.run("chat-repeat-finish", 115, expected, sent=1)
+        assert self.row(115) == self.row(110)
+        self.run("chat-json", 116, expected, sent=1)
+        assert self.row(116) == "ok|4|4|200|fixture/us|18|0|6|0|tool_calls"
+        self.run("chat-tools", 110, "chat-duplicate")
+        self.run("chat-prose", 113, "chat-prose First sentence.", sent=1)
+        strong = self.run("chat-strong", 114, "chat-prose First sentence.", sent=1)
+        assert json.loads(strong)["model"] == "openai/gpt-6.2-sol"
+        assert self.row(113) == self.row(114) == "ok|4|4|200|fixture/us|18|3|6|2|stop"
+        assert self.db.query("SELECT DISTINCT purpose, lane, tier, shapes FROM llm_calls ORDER BY tier") == (
+            "chat.answer|chat|fast|0\nchat.answer|chat|strong|0"
+        )
+
+        for index, mode in enumerate((
+            "chat-off-list", "chat-duplicate-id", "chat-duplicate-argument", "chat-argument-oversized",
+            "chat-scope", "chat-malformed-argument", "chat-unknown-argument", "chat-missing-argument",
+        ), 120):
+            self.run(mode, index, "chat-invalid-content", sent=1)
+            assert self.row(index) == "invalid_json|4|4|200|fixture/us|18|3|6|2|tool_calls", mode
+        for index, (mode, expected, row) in enumerate((
+            ("chat-too-many", "chat-invalid-response", "provider_error||100|200||0|0|0|0|"),
+            ("chat-invalid-frame", "chat-invalid-response", "provider_error||100|200||0|0|0|0|"),
+            ("chat-response-oversized", "chat-response-too-large", "provider_error||100|||0|0|0|0|"),
+            ("chat-interrupted", "chat-interrupted", "provider_error||100|200||0|0|0|0|error"),
+            ("chat-missing-done", "chat-interrupted", "provider_error||100|200||0|0|0|0|error"),
+            ("chat-truncation", "chat-truncated", "length|4|4|200|fixture/us|18|3|6|2|length"),
+            ("chat-refusal", "chat-refused", "provider_error||100|200||0|0|0|0|"),
+            ("chat-keepalive-timeout", "chat-timeout", "timeout||100|||0|0|0|0|"),
+            ("chat-rate-limit", "chat-rate-limited", "provider_error||100|429||0|0|0|0|"),
+            ("chat-routing", "chat-routing", "provider_error||100|403||0|0|0|0|"),
+        ), 130):
+            self.run(mode, index, expected, sent=1)
+            assert self.row(index) == row, (mode, self.row(index))
+        self.run("chat-tools", 145, "chat-breaker-open")
+        print("PASS fast/strong chat SSE, exact indexed arguments and IDs, usage and reply bounds")
+        print("PASS sealed tool-result redaction, hostile context, zero-dispatch guards, and chat budget/breaker")
+        print("PASS SSE errors and missing terminators discard partial replies; keep-alives cannot extend the deadline")
+
     def breakers(self):
         for index, (mode, row, controls) in enumerate((
             ("routing", "provider_error||100|403||0|0|0|0|", "background|routing\nchat|routing"),
@@ -334,6 +433,7 @@ if __name__ == "__main__":
                 proof.race()
                 proof.settlement()
                 proof.breakers()
+                proof.chat()
             finally:
                 server.shutdown()
                 worker.join()

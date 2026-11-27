@@ -207,10 +207,7 @@ fn metadata(body :: Json, requested_model :: String) -> (String, String, Json)!S
   Ok((id, provider, usage))
 end
 
-## Decode the provider envelope and preserve the original content string.
-pub fn decode_reply_text(response :: HttpResponse,
-  requested_model :: String,
-  latency_ms :: Int) -> Completion<String>!ReplyError do
+pub fn llm_reply_choice(response :: HttpResponse) -> (Json, Json)!ReplyError do
   if response.status != 200 do
     return Err(http_error(response.status, response.headers))
   end
@@ -226,15 +223,23 @@ pub fn decode_reply_text(response :: HttpResponse,
       end
     _ -> ()
   end
-  let choice = case only_choice(body) do
-    Ok(value) -> value
-    Err(_) -> return Err(invalid_response())
+  case only_choice(body) do
+    Ok(choice) -> Ok((body, choice))
+    Err(_) -> Err(invalid_response())
   end
+end
+
+pub fn llm_reply_metadata(body :: Json, requested_model :: String) -> (String, String, Json)!ReplyError do
+  Result.map_err(metadata(body, requested_model), fn _ -> invalid_response() end)
+end
+
+## Decode the provider envelope and preserve the original content string.
+pub fn decode_reply_text(response :: HttpResponse,
+  requested_model :: String,
+  latency_ms :: Int) -> Completion<String>!ReplyError do
+  let (body, choice) = llm_reply_choice(response)?
   let message = completed_message(choice)?
-  let (id, provider, usage) = case metadata(body, requested_model) do
-    Ok(value) -> value
-    Err(_) -> return Err(invalid_response())
-  end
+  let (id, provider, usage) = llm_reply_metadata(body, requested_model)?
   let content = case string_field(message, "content") do
     Ok(value) -> value
     Err(_) -> return Err(reply_error(InvalidContent, DoNotRetry))
