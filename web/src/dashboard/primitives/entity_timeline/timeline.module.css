@@ -1,0 +1,79 @@
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  min-width: 0;
+}
+.header {
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+.header h2 { font-size: var(--text-lg); }
+.entity {
+  margin-top: var(--space-1);
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+.types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  list-style: none;
+  padding: 0;
+  margin: var(--space-3) 0 0;
+}
+.types li {
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-0-5) var(--space-2);
+  font-size: var(--text-xs);
+}
+.events {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-4);
+}
+.event {
+  display: grid;
+  grid-template-columns: minmax(0, 12rem) minmax(0, 1fr);
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+.event > time {
+  color: var(--color-text-muted);
+  font: var(--text-xs)/var(--leading-normal) var(--font-mono);
+  padding-top: var(--space-1);
+}
+.detail {
+  position: relative;
+  border-inline-start: 1px solid var(--color-border-strong);
+  padding: 0 0 var(--space-5) var(--space-4);
+}
+.detail::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -4px;
+  top: var(--space-1-5);
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+}
+.event:last-child .detail { padding-bottom: 0; border-color: transparent; }
+.detail p { color: var(--color-text-muted); }
+.identity {
+  color: var(--color-text-muted);
+  font: var(--text-xs)/var(--leading-normal) var(--font-mono);
+}
+.message, .warning, .error {
+  padding: var(--space-4);
+  overflow-wrap: anywhere;
+}
+.message { min-height: 6rem; color: var(--color-text-muted); }
+.warning { background: var(--color-warning-surface); color: var(--color-warning); }
+.error { background: var(--color-danger-surface); color: var(--color-danger); }
+@media (max-width: 480px) {
+  .event { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+}
