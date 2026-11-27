@@ -51,7 +51,7 @@ The encrypted root is `{{ disk_encryption_mount_point }}/worker-sandbox`, which 
 <sandbox root>/.tarball-attempts/<attempt_id>/<checkout_directory>/
 ```
 
-The launcher checks the receipt against the request and verifies that the attempt contains exactly one real, private, sandbox-owned checkout directory. On failure it kills and reaps a timed-out extractor and removes the attempt. Systemd stops the service cgroup and calls `ExecStopPost` to retry cleanup after an abnormal exit. A clean exit preserves the attempt for sandbox-side publication. The existing index cache uses `<sandbox root>/<repository_id>/<commit_sha>/`. Its publisher must validate authority and the staged directory before admission. Recovery for staged success receipts lost by callers and for host loss remains part of later lifecycle work. [GitHub credential isolation](../plan/14-privacy-security-compliance.md#github-credentials)
+The launcher checks the receipt against the request and verifies that the attempt contains exactly one real, private, sandbox-owned checkout directory. On failure it kills and reaps a timed-out extractor and removes the attempt. Systemd stops the service cgroup and calls `ExecStopPost` to retry cleanup after an abnormal exit. A clean exit preserves the attempt for sandbox-side publication. The sandbox publisher uses `<sandbox root>/<repository_id>/<commit_sha>/`. It takes a typed launcher receipt after the caller has fenced live durable authority. Recovery for staged success receipts lost by callers and for host loss remains part of later lifecycle work. [Sandbox checkout API](../../services/worker/repo_maintenance/README.md#staged-tarball-admission) · [GitHub credential isolation](../plan/14-privacy-security-compliance.md#github-credentials)
 
 ### Verification and deployment status
 
@@ -69,4 +69,21 @@ The Apple Silicon socket gate covers malformed and oversized requests, tainted p
 
 The cached Linux container verified socket permissions, credential file permissions, distinct process UIDs, and sandbox ownership using existing `daemon` and `nobody` accounts. The staging inventory rendered all 44 templates. `systemd-analyze verify` accepted the rendered socket and service on cached Ubuntu systemd 249, with `/usr/bin/true` in place of the image's missing Python interpreter. The container exposed a read-only cgroup and could not start a systemd manager. Live socket activation, credential masking, and service cgroup cleanup still need an authorized Linux qualification run.
 
-`bind_services_enable_tarball_handoff` defaults to `false`. Activation requires a packaged production extractor at `{{ bind_current_release_link }}/github-tarball-extractor` and explicit deployment scope. The trusted GitHub request producer, worker socket client, and sandbox checkout publisher are later integrations. Live GitHub calls, credentials, and deployment remain outside this gate.
+`bind_services_enable_tarball_handoff` defaults to `false`. Activation requires a packaged production extractor at `{{ bind_current_release_link }}/github-tarball-extractor` and explicit deployment scope. Production still needs the trusted GitHub request producer, worker socket client, and durable receipt and authority wiring for sandbox admission. Live GitHub calls, credentials, and deployment remain outside this gate.
+
+### Staged checkout admission
+
+```sh
+MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
+  PG_BINDIR=/path/to/postgresql@17/bin CARGO_NET_OFFLINE=true \
+  python3 -B services/worker/repo_maintenance/tests/verify.py --tarball
+```
+
+The native gate passed on Apple Silicon at Mesh `61f423a8`. It races two
+matching publications and checks that the cache keeps the winning directory
+inode. It exercises a reader lease, expiry, immediate eviction, replay after
+interrupted cleanup, and rejection of out-of-scope receipts and unsafe
+filesystem entries. The `--tarball` lane starts the pinned extractor through
+the launcher with synthetic loopback HTTP, admits its receipt, and checks the
+exact extracted file paths and bytes. The assembled worker regression passed
+with `--worker` in the same run.

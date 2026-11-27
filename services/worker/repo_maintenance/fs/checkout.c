@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #define _DEFAULT_SOURCE
 #define _DARWIN_C_SOURCE
@@ -21,7 +22,11 @@ typedef struct {
 
 enum { SHA_LEN = 40, MAX_CHECKOUT_PATH = 4096, MAX_TREE_DEPTH = MAX_CHECKOUT_PATH / 2 };
 enum { CLEANUP_FAILED = -1, CLEANUP_BUSY = -2, EVICT_INVALID_ID = -3 };
+enum { TARBALL_PUBLISHED, TARBALL_AVAILABLE, TARBALL_RESTAGE, TARBALL_INVALID_RECEIPT = -3 };
 static const char retired_prefix[] = ".expired-";
+static const char attempts_name[] = ".tarball-attempts";
+static const char staged_prefix[] = "bind-checkout-";
+static const char discarded_prefix[] = ".discarded-";
 static const int dir_flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
 
 static bool copy_path(const MeshBytes *bytes, char *path, size_t capacity)
@@ -368,6 +373,228 @@ static int lock_root(const MeshBytes *root, struct stat *info)
         return result;
     }
     return fd;
+}
+
+static bool private_dir(const struct stat *info)
+{
+    return owned(info) && (info->st_mode & 07777) == 0700;
+}
+
+static bool named_entry(int parent, const char *name, const struct stat *info)
+{
+    // A successful open can also resolve a differently cased name on macOS.
+    DIR *stream = directory_stream(parent);
+    if (!stream)
+        return false;
+    bool exact = false;
+    for (struct dirent *entry; (entry = readdir(stream));) {
+        if (!strcmp(entry->d_name, name)) {
+            exact = positioned_at(parent, name, info);
+            break;
+        }
+    }
+    closedir(stream);
+    return exact;
+}
+
+static int open_private_stage(int parent, const char *name, dev_t device, struct stat *info)
+{
+    int fd = open_owned(parent, name, device, info);
+    if (fd < 0)
+        return fd;
+    if (!private_dir(info) || !named_entry(parent, name, info)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+enum staged_state { STAGED_UNSAFE, STAGED_EMPTY, STAGED_READY, STAGED_DISCARDED };
+
+static enum staged_state inspect_attempt(int attempt, const char *name, const char *discard)
+{
+    DIR *stream = directory_stream(attempt);
+    if (!stream)
+        return STAGED_UNSAFE;
+    enum staged_state state = STAGED_EMPTY;
+    while (true) {
+        errno = 0;
+        struct dirent *entry = readdir(stream);
+        if (!entry) {
+            if (errno)
+                state = STAGED_UNSAFE;
+            break;
+        }
+        const char *child = entry->d_name;
+        if (!strcmp(child, ".") || !strcmp(child, ".."))
+            continue;
+        if (state != STAGED_EMPTY || (strcmp(child, name) && strcmp(child, discard))) {
+            state = STAGED_UNSAFE;
+            break;
+        }
+        state = strcmp(child, name) ? STAGED_DISCARDED : STAGED_READY;
+    }
+    closedir(stream);
+    return state;
+}
+
+static bool verify_archive_tree(DIR *stream, dev_t device, size_t budget)
+{
+    if (!stream)
+        return false;
+    int parent = dirfd(stream);
+    bool valid = false;
+    while (true) {
+        errno = 0;
+        struct dirent *entry = readdir(stream);
+        if (!entry) {
+            valid = errno == 0;
+            break;
+        }
+        const char *name = entry->d_name;
+        if (!strcmp(name, ".") || !strcmp(name, ".."))
+            continue;
+        size_t bytes = strlen(name) + 1;
+        struct stat info;
+        if (bytes > budget || fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) < 0 ||
+            info.st_dev != device || !owned(&info))
+            break;
+        if (S_ISDIR(info.st_mode)) {
+            int child = openat(parent, name, dir_flags);
+            if (child < 0)
+                break;
+            struct stat opened;
+            DIR *subtree = NULL;
+            if (fstat(child, &opened) == 0 && opened.st_ino == info.st_ino &&
+                opened.st_dev == device && private_dir(&opened))
+                subtree = fdopendir(child);
+            if (!subtree) {
+                close(child);
+                break;
+            }
+            if (!verify_archive_tree(subtree, device, budget - bytes))
+                break;
+        } else if (!S_ISREG(info.st_mode) || info.st_nlink != 1 || (info.st_mode & 07777) != 0600) {
+            break;
+        }
+    }
+    closedir(stream);
+    return valid;
+}
+
+static int move_exclusive(int source, const char *name, int target, const char *position)
+{
+#ifdef __APPLE__
+    return renameatx_np(source, name, target, position, RENAME_EXCL);
+#elif defined(__linux__)
+    return renameat2(source, name, target, position, RENAME_NOREPLACE);
+#else
+    errno = ENOTSUP;
+    return -1;
+#endif
+}
+
+int64_t bind_checkout_admit_tarball(const MeshBytes *root, const MeshBytes *repository,
+                                   const MeshBytes *commit, const MeshBytes *invocation,
+                                   const MeshBytes *checkout_name)
+{
+    char repo_name_buf[20], sha[SHA_LEN + 1], id[33], name[sizeof(staged_prefix) + 6];
+    const char hex[] = "0123456789abcdef";
+    const char alphanumeric[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    if (!copy_path(repository, repo_name_buf, sizeof(repo_name_buf)) || !repo_name(repo_name_buf) ||
+        !copy_path(commit, sha, sizeof(sha)) || !sha_name(sha) || strspn(sha, "0") == SHA_LEN ||
+        !copy_path(invocation, id, sizeof(id)) || strspn(id, hex) != sizeof(id) - 1 ||
+        !copy_path(checkout_name, name, sizeof(name)) ||
+        strncmp(name, staged_prefix, sizeof(staged_prefix) - 1) ||
+        strspn(name + sizeof(staged_prefix) - 1, alphanumeric) != 6)
+        return TARBALL_INVALID_RECEIPT;
+
+    // Readers need only the checkout lease. All changes to canonical positions
+    // run under the same root lock as expiry and eviction.
+    struct stat root_info, attempts_info, attempt_info, staged_info, repo_info, cached_info;
+    int root_fd = lock_root(root, &root_info);
+    if (root_fd < 0)
+        return root_fd;
+    dev_t device = root_info.st_dev;
+    int attempts = -1, attempt = -1, staged = -1, repo = -1, cached = -1;
+    int result = CLEANUP_FAILED;
+    if (!private_dir(&root_info))
+        goto done;
+    attempts = open_private_stage(root_fd, attempts_name, device, &attempts_info);
+    if (attempts < 0)
+        goto done;
+    attempt = open_private_stage(attempts, id, device, &attempt_info);
+    if (attempt < 0 && (attempt != -2 || !absent_at(attempts, id)))
+        goto done;
+    char discard[sizeof(discarded_prefix) - 1 + sizeof(name)];
+    snprintf(discard, sizeof(discard), "%s%s", discarded_prefix, name);
+    enum staged_state state = attempt < 0 ? STAGED_EMPTY : inspect_attempt(attempt, name, discard);
+    if (state == STAGED_UNSAFE)
+        goto done;
+    const char *entry = state == STAGED_DISCARDED ? discard : name;
+    if (state != STAGED_EMPTY) {
+        staged = open_owned(attempt, entry, device, &staged_info);
+        if (staged < 0 || !private_dir(&staged_info))
+            goto done;
+    }
+
+    repo = open_owned(root_fd, repo_name_buf, device, &repo_info);
+    if (repo < 0) {
+        if (repo != -2 || !absent_at(root_fd, repo_name_buf))
+            goto done;
+    } else {
+        cached = open_owned(repo, sha, device, &cached_info);
+        if ((cached < 0 && (cached != -2 || !absent_at(repo, sha))) ||
+            (cached >= 0 && !named_entry(repo, sha, &cached_info)))
+            goto done;
+    }
+
+    if (state == STAGED_READY && !verify_archive_tree(directory_stream(staged), device, MAX_CHECKOUT_PATH))
+        goto done;
+    if (!positioned_at(root_fd, attempts_name, &attempts_info) ||
+        (attempt >= 0 && !positioned_at(attempts, id, &attempt_info)) ||
+        (staged >= 0 && !positioned_at(attempt, entry, &staged_info)) ||
+        (repo >= 0 && !positioned_at(root_fd, repo_name_buf, &repo_info)) ||
+        (cached >= 0 && !positioned_at(repo, sha, &cached_info)))
+        goto done;
+
+    int outcome = cached >= 0 ? TARBALL_AVAILABLE : TARBALL_RESTAGE;
+    if (state == STAGED_READY && cached < 0) {
+        if (repo < 0) {
+            if (mkdirat(root_fd, repo_name_buf, 0700) < 0)
+                goto done;
+            repo = open_owned(root_fd, repo_name_buf, device, &repo_info);
+            if (repo < 0)
+                goto done;
+        }
+        const struct timespec publication[] = {{0, UTIME_OMIT}, {0, UTIME_NOW}};
+        if (futimens(staged, publication) < 0 || move_exclusive(attempt, name, repo, sha) < 0)
+            goto done;
+        outcome = TARBALL_PUBLISHED;
+    } else if (staged >= 0) {
+        // Make a losing stage ineligible for publication before removing any children.
+        if ((state == STAGED_READY && move_exclusive(attempt, name, attempt, discard) < 0) ||
+            !positioned_at(attempt, discard, &staged_info) || empty_tree(staged, staged_info) < 0 ||
+            !positioned_at(attempt, discard, &staged_info) || unlinkat(attempt, discard, AT_REMOVEDIR) < 0)
+            goto done;
+    }
+    if (attempt >= 0 &&
+        (!positioned_at(attempts, id, &attempt_info) || unlinkat(attempts, id, AT_REMOVEDIR) < 0))
+        goto done;
+    result = outcome;
+done:
+    if (cached >= 0)
+        close(cached);
+    if (repo >= 0)
+        close(repo);
+    if (staged >= 0)
+        close(staged);
+    if (attempt >= 0)
+        close(attempt);
+    if (attempts >= 0)
+        close(attempts);
+    close(root_fd);
+    return result;
 }
 
 int64_t bind_checkout_evict(const MeshBytes *root, const MeshBytes *repository)
