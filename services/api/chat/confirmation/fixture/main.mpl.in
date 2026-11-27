@@ -1,0 +1,113 @@
+from ActionDraft import ActionDraft
+from Chat.Confirmation.Adapter import prepare_chat_confirmation
+from ChatActions import ActionKey, ActionOutcome, ActionReceipt, ActionState, confirm_action, read_action, stage_action
+from ChatCreateAlert import (
+  AlertCoverage, AlertPreviewBasis, AlertPreviewEvidence, AlertPreviewReaders, AlertPreviewRequest, prepare_create_alert
+)
+from ChatResultStore import open_result_turn
+from ChatToolContract import decode_chat_tool_call
+from ChatToolScope import ChatToolScope
+from Logs import ClickHouseLogReader
+from QueryExecution import QueryExecutor, start_query_executor
+from ResultAuthority import ResultBasis, ResultThread, ResultTurn
+
+fn setting(name :: String) -> String = Env.get("CONFIRM_" <> name, "")
+
+fn source(key :: ActionKey) -> ResultTurn do
+  let thread = key.thread
+  ResultTurn {
+    scope: ChatToolScope {
+      project_id: thread.project_id, org_id: thread.org_id, user_id: thread.user_id,
+      thread_id: thread.thread_id, turn_id: key.turn_id, cutoff_ns: Env.get_int("CONFIRM_CUTOFF", 0)
+    },
+    basis: ResultBasis { registry_epoch: Env.get_int("CONFIRM_REGISTRY", 0),
+      deletion_epoch: Env.get_int("CONFIRM_DELETION", 0) }
+  }
+end
+
+fn no_watermark(_basis :: AlertPreviewBasis) -> Option<Int> = None
+
+fn no_preview(_request :: AlertPreviewRequest) -> AlertPreviewEvidence do
+  AlertPreviewEvidence { current: AlertCoverage.Unavailable, backtest: AlertCoverage.Unavailable }
+end
+
+fn draft(pool :: PoolHandle, turn :: ResultTurn, index :: Int) -> ActionDraft!String do
+  let target = setting("TARGET")
+  let body = setting("BODY")
+  let base = String.to_int(setting("BASE"))
+  case setting("KIND") do
+    "save" -> Ok(ActionDraft.SaveItem(base, target, body))
+    "update" -> Ok(ActionDraft.UpdateItem(Option.ok_or(base, "fixture_missing_base")?, target, body))
+    "alert" -> Ok(ActionDraft.CreateAlert(target, body))
+    "alert_tool" ->
+      let invocation = Result.map_err(decode_chat_tool_call("create_alert", body), fn err -> err.code end)?
+      let readers = AlertPreviewReaders { watermark: no_watermark, evidence: no_preview }
+      let checked = Result.map_err(prepare_create_alert(pool, invocation, turn.scope, index, readers), fn err -> err.code end)?
+      let policy = Json.parse(checked.policy)?
+      let id = Json.as_string(Json.object_get(policy, "id")?)?
+      Ok(ActionDraft.CreateAlert(id, checked.policy))
+    _ -> Err("fixture_unknown_draft")
+  end
+end
+
+fn receipt(row :: ActionReceipt) -> String do
+  let (kind, target, version) = case row.outcome do
+    ItemSaved(id, revision) -> ("saved", id, revision)
+    ItemUpdated(id, revision) -> ("updated", id, revision)
+    AlertCreated(id, version) -> ("alert_created", id, version)
+  end
+  Json.encode(json { id: row.action_id, kind: kind, target: target, version: version })
+end
+
+fn executor() -> Option<QueryExecutor>!String do
+  let endpoint = setting("CLICKHOUSE")
+  if endpoint == "" do return Ok(None) end
+  let engine = start_query_executor(
+    ClickHouseLogReader { endpoint: endpoint, user: "bind_dash", password: setting("PASSWORD") }, None)?
+  Ok(Some(engine))
+end
+
+fn run(pool :: PoolHandle) -> String!String do
+  let thread = ResultThread { project_id: Env.get_int("CONFIRM_PROJECT", 0), org_id: setting("ORG"),
+    user_id: setting("USER"), thread_id: setting("THREAD") }
+  let key = ActionKey { thread: thread, turn_id: setting("ASK"), action_id: setting("ID") }
+  let token = setting("TOKEN")
+  let operation = setting("OP")
+  case operation do
+    "open" ->
+      let turn = open_result_turn(pool, thread, key.turn_id)?
+      Ok(Json.encode(json { cutoff: turn.scope.cutoff_ns, registry: turn.basis.registry_epoch,
+        deletion: turn.basis.deletion_epoch }))
+    "stage" ->
+      let turn = source(key)
+      let index = Env.get_int("CONFIRM_INDEX", 0)
+      let id = stage_action(pool, token, turn, index, draft(pool, turn, index)?)?
+      Ok(Json.encode(json { id: id }))
+    _ ->
+      case read_action(pool, token, key)? do
+        Pending(pending) ->
+          let prepared = prepare_chat_confirmation(pool, executor()?, pending)?
+          if operation == "prepare" do
+            Ok(Json.encode(json { id: prepared.expected.action_id, digest: prepared.expected.draft_digest }))
+          else
+            Ok(receipt(confirm_action(pool, token, key, prepared)?))
+          end
+        Applied(row) -> Ok(receipt(row))
+        Rejected -> Err("action_rejected")
+        Expired -> Err("action_expired")
+      end
+  end
+end
+
+fn main() do
+  let pool = case Pool.open(setting("DATABASE"), 1, 1, 5000) do
+    Ok(pool) -> pool
+    Err(reason) -> panic(reason)
+  end
+  let result = run(pool)
+  Pool.close(pool)
+  case result do
+    Ok(body) -> println(body)
+    Err(code) -> println(Json.encode(json { error: code }))
+  end
+end

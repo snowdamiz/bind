@@ -77,7 +77,9 @@ fn read_basis(conn :: borrow PgConn, scope :: ChatToolScope) -> SaveItemBasis!St
   end
 end
 
-fn read_current(conn :: borrow PgConn, scope :: ChatToolScope, head :: Option<Int>) -> String!String do
+## Read the editable snapshot after the caller has established the scoped head.
+pub fn read_chat_dashboard_snapshot(conn :: borrow PgConn, scope :: ChatToolScope,
+  head :: Option<Int>) -> String!String do
   case head do
     None -> Ok("{\"spec_version\":1,\"pages\":[],\"items\":[]}")
     Some(revision) ->
@@ -189,7 +191,7 @@ pub fn prepare_save_item(pool :: PoolHandle, invocation :: ChatToolCall, scope :
   let replay = SaveItemReplayKey { turn_id: scope.turn_id, call_index: call_index }
   let initial = Repo.transaction(pool, fn (conn :: borrow PgConn) do
     let basis = read_basis(conn, scope)?
-    let current = read_current(conn, scope, basis.expected_head)?
+    let current = read_chat_dashboard_snapshot(conn, scope, basis.expected_head)?
     Ok((basis, current))
   end)
   let (basis, current) = Result.map_err(initial, initial_read_error)?

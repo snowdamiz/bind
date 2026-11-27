@@ -150,6 +150,17 @@ fn apply_changes(item :: JsonValue,
   Ok((put_member(patched, "ownership", updated), added))
 end
 
+## Reapply the tool's editable fields to the exact head item. Comparing the
+## result with the staged replacement also verifies the derived ownership.
+pub fn rebuild_update_item(item :: JsonValue, stored :: JsonValue) -> JsonValue!String do
+  let patch = Map.from_list(List.map(editable_paths(),
+    fn((key, _)) -> (key, dashboard_member(stored, key)) end))
+  let changes = item_changes(item, patch)
+  if changes == [] do return Err("update_item_no_changes") end
+  let (replacement, _) = apply_changes(item, changes)?
+  if same_value(replacement, stored) do Ok(replacement) else Err("update_item_invalid_patch") end
+end
+
 fn encode(value :: JsonValue) -> String!String do
   Result.map_err(encode_json_value(value), fn _ -> "update_item_validation_shape" end)
 end
