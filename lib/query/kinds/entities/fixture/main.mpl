@@ -9,6 +9,7 @@ from Kinds.Entities.Entities import (
   compile_entities
 )
 from Logs import ClickHouseLogReader, scoped_log_request
+from Options import compile_options
 from QueryRelation import (
   QueryWindow,
   RelationSource,
@@ -53,7 +54,9 @@ fn run(pool :: PoolHandle) -> String!String do
       _ -> EventDeletions.ExcludeRecords([U64.parse(Env.get("FIXTURE_REMOVED", ""))?])
     end
   }
-  let window = QueryWindow { from_ns: base_ms * 1000000, until_ns: (base_ms + 180000) * 1000000 }
+  let nano_offset = Env.get_int("FIXTURE_NANO_OFFSET", 0)
+  let start = base_ms * 1000000 + nano_offset
+  let window = QueryWindow { from_ns: start, until_ns: start + 180000000000 }
   let query = EntitiesQuery {
     entity: ResolvedEntity {
       entity_id: Env.get("FIXTURE_ENTITY", ""),
@@ -106,13 +109,15 @@ fn run(pool :: PoolHandle) -> String!String do
     rank_by: Env.get_int("FIXTURE_RANK_BY", 1),
     limit: Env.get_int("FIXTURE_LIMIT", 100)
   }
-  let compiled = compile_entities(project,
-    window,
-    RelationSource.EventRows(snapshot, [paid, viewed]),
-    journal,
-    query)?
-  if compiled.entity_id != query.entity.entity_id do
-    return Err("compiled query lost the stable entity ID")
+  let source = RelationSource.EventRows(snapshot, [paid, viewed])
+  let compiled = if Env.get("FIXTURE_MODE", "") == "options" do
+    compile_options(project, window, source, journal, query)?
+  else
+    let compiled = compile_entities(project, window, source, journal, query)?
+    if compiled.entity_id != query.entity.entity_id do
+      return Err("compiled query lost the stable entity ID")
+    end
+    compiled
   end
   let reader = ClickHouseLogReader {
     endpoint: Env.get("FIXTURE_CLICKHOUSE", ""),
@@ -122,7 +127,8 @@ fn run(pool :: PoolHandle) -> String!String do
   let request = List.reduce(compiled.parameters,
     scoped_log_request(reader, compiled.project_id, 12000, 65536),
     fn request, parameter -> Http.query(request, parameter.name, parameter.value) end)
-  let response = Http.send(Http.body(request, compiled.sql <> "\nFORMAT JSONEachRow"))?
+  let zoned = Http.query(request, "session_timezone", "America/Los_Angeles")
+  let response = Http.send(Http.body(zoned, compiled.sql <> "\nFORMAT JSONEachRow"))?
   if response.status != 200 do
     return Err("entities fixture ClickHouse HTTP #{response.status}: #{response.body}")
   end
