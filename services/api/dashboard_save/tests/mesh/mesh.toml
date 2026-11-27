@@ -4,4 +4,3 @@ version = "0.1.0"
 
 [dependencies]
 bind-dashboard-save = { path = "../.." }
-bind-query-series = { path = "../../../../../lib/query/kinds/series" }

@@ -8,7 +8,7 @@ from EventVisibility import EventDeletionJournal, EventVisibilitySnapshot
 from Logs import ClickHouseLogReader, scoped_log_request
 from QueryRelation import ParserFieldEra, QueryWindow, ReadFieldType, RelationSource, ResolvedReadField
 from RecordJson import JsonValue, parse_json_value
-from Series import SeriesAggregation, SeriesColumn, SeriesInterval, SeriesMeasure, SeriesPeriods, SeriesQuery, compile_series
+from Kinds.Series.Series import SeriesAggregation, SeriesColumn, SeriesInterval, SeriesMeasure, SeriesPeriods, SeriesQuery, compile_series
 
 fn require<T>(result :: T!String) -> T do
   case result do
