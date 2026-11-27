@@ -71,6 +71,12 @@ fn lower_filter(filter :: SeriesFilter) -> BreakdownFilter do
   BreakdownFilter { column: column(ref), predicate: predicate }
 end
 
+pub fn resolve_event_filters(ir :: AggregateIr,
+  fields :: List<ResolvedReadField>) -> List<BreakdownFilter>!String do
+  let (filters, _) = resolve_aggregate_inputs(ir, fields)?
+  Ok(List.map(filters, lower_filter))
+end
+
 fn aggregation(op :: SeriesAggregation) -> BreakdownAggregation do
   case op do
     SeriesAggregation.Count -> BreakdownAggregation.Count

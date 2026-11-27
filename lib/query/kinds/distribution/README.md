@@ -32,8 +32,10 @@ ClickHouse computes both aggregates.
 [Histogram](https://clickhouse.com/docs/reference/functions/aggregate-functions/parametric-functions#histogram)
 and [quantiles](https://clickhouse.com/docs/reference/functions/aggregate-functions/quantiles)
 
-The shared query IR schema and dispatcher still need to map a distribution
-request to the authorized relation inputs and typed options.
+The dashboard API uses `compile_distribution_query` for external Query IR.
+It resolves the selected field and filter fields in the authorized registry,
+accepts 2 through 200 buckets, and can return a previous-period histogram
+from the same scoped read. [Dashboard verification](../../../../docs/gates/dashboard-distribution.md)
 
 ## Verification
 

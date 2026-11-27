@@ -3,7 +3,7 @@ from DashboardRegistrySource import read_dashboard_registry
 from DashboardSave import DashboardSaveActor, DashboardSaveRequest, publish_dashboard_save, validate_dashboard_save
 from DashboardValidation import (
   DashboardCompiledQuery, DashboardDataHealth, DashboardExecution,
-  DashboardQueryLimits, DashboardRefreshBudget, DashboardValidation
+  DashboardQueryLimits, DashboardRefreshBudget, DashboardResultShape, DashboardValidation
 )
 from EventVisibility import EventDeletionJournal, EventVisibilitySnapshot
 from Logs import ClickHouseLogReader, scoped_log_request
@@ -72,7 +72,7 @@ fn fixture_compile(registry :: DashboardRegistry, query :: JsonValue, now :: Int
   let from = if string(member(timing, "compare")) == "previous_period" do now - 2 * span else now - span end
   Ok(DashboardCompiledQuery {
     project_id: compiled.project_id, sql: compiled.sql, parameters: compiled.parameters,
-    oldest_event_read_ns: Some(from)
+    oldest_event_read_ns: Some(from), result_shape: DashboardResultShape.AggregateRows
   })
 end
 

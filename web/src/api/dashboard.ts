@@ -128,10 +128,10 @@ export function createDashboardEditorAdapter(session: {
   };
 }
 
-export type LiveQuery = Extract<QueryIr, { kind: "scalar" | "series" | "breakdown" }>;
+export type LiveQuery = Extract<QueryIr, { kind: "scalar" | "series" | "breakdown" | "distribution" }>;
 
 export function isLiveQuery(query: QueryIr): query is LiveQuery {
-  return query.kind === "scalar" || query.kind === "series" || query.kind === "breakdown";
+  return query.kind === "scalar" || query.kind === "series" || query.kind === "breakdown" || query.kind === "distribution";
 }
 
 const Freshness = {
@@ -158,17 +158,46 @@ const Grouped = v.pipe(
   v.check((value) => value.rows.length === value.row_count, "The row count does not match the results."),
 );
 
+const Count = v.pipe(
+  v.union([v.number(), v.pipe(v.string(), v.regex(/^(0|[1-9][0-9]*)$/), v.transform(Number))]),
+  v.safeInteger(),
+  v.minValue(0),
+);
+const Finite = v.pipe(v.number(), v.finite());
+const HistogramBin = v.pipe(
+  v.tuple([Finite, Finite, v.pipe(Finite, v.minValue(0))]),
+  v.check(([lower, upper]) => lower <= upper, "Invalid histogram bounds."),
+);
+const DistributionPeriod = v.pipe(v.object({
+  row_count: Count,
+  sample_count: Count,
+  missing_count: Count,
+  histogram: v.pipe(v.array(HistogramBin), v.maxLength(200)),
+  quantiles: v.pipe(v.array(Finite), v.maxLength(6)),
+}), v.check((period) => period.row_count === period.sample_count + period.missing_count
+  && (period.sample_count > 0 ? period.histogram.length > 0 : !period.histogram.length && !period.quantiles.length),
+  "The distribution counts do not match its data."));
+const Distribution = v.pipe(v.object({
+  current: DistributionPeriod,
+  previous: v.nullable(DistributionPeriod),
+  percentiles: v.pipe(v.array(v.picklist([25, 50, 75, 90, 95, 99])), v.maxLength(6)),
+  ...Freshness,
+}), v.check(({ current, previous, percentiles }) => [current, previous].every((period) =>
+  !period || !period.sample_count || period.quantiles.length === percentiles.length
+), "The quantiles do not match the requested percentiles."));
+
 export type QueryCell = v.InferOutput<typeof Cell>;
 export type QueryRow = v.InferOutput<typeof Row>;
 export type ScalarResult = { kind: "scalar" } & v.InferOutput<typeof Scalar>;
 export type GroupedResult = { kind: "series" | "breakdown" } & v.InferOutput<typeof Grouped>;
+export type DistributionResult = { kind: "distribution" } & v.InferOutput<typeof Distribution>;
 
 export async function fetchDashboardQuery(options: {
   project: string;
   query: LiveQuery;
   csrfToken: string;
   signal: AbortSignal;
-}): Promise<ScalarResult | GroupedResult> {
+}): Promise<ScalarResult | GroupedResult | DistributionResult> {
   const path: ApiPath = `${dashboardPath(options.project)}/query`;
   const response = await send(path, {
     method: "POST",
@@ -183,6 +212,9 @@ export async function fetchDashboardQuery(options: {
   }
   if (options.query.kind === "scalar") {
     return { kind: "scalar", ...await readBody(path, response, Scalar) };
+  }
+  if (options.query.kind === "distribution") {
+    return { kind: "distribution", ...await readBody(path, response, Distribution) };
   }
   return { kind: options.query.kind, ...await readBody(path, response, Grouped) };
 }

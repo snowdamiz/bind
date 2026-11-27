@@ -127,6 +127,42 @@ test("uses the saved measure and format for a note binding", async ({ page }) =>
   await expect(page.getByRole("article", { name: "Dashboard note" })).toHaveText("Average basket €24.65.");
 });
 
+test("renders distribution counts and percentiles for both saved periods", async ({ page }) => {
+  const query = {
+    kind: "distribution", source: event, field: "fld_Basket",
+    percentiles: ["p95", "p50"], buckets: 200, time: absolute,
+  };
+  const item = {
+    id: "itm_Distribution", title: "Basket totals", primitive: "distribution", ownership,
+    layout: { w: 12, h: 8 }, config: { format: "currency_usd" }, query,
+  };
+  await page.route(`**${api}/query`, (route) => {
+    expect(route.request().postDataJSON()).toEqual(query);
+    return route.fulfill({ json: {
+      current: {
+        row_count: "4", sample_count: "3", missing_count: "1",
+        histogram: [[15, 30, 1.4], [30, 45, 1.6]], quantiles: [41.5, 23.75],
+      },
+      previous: {
+        row_count: "1", sample_count: "1", missing_count: "0", histogram: [[10, 10, 1]], quantiles: [10, 10],
+      },
+      percentiles: [95, 50], queried_at_ms: measuredAt,
+    } });
+  });
+  await openDashboard(page, [{
+    id: "pg_Distribution", title: "Baskets", sections: [{ id: "sec_Basket", title: "Order values", items: [item.id] }],
+  }], [item]);
+  const card = page.getByRole("region", { name: "Basket totals" });
+  const current = card.getByRole("region", { name: "Current period" });
+  await expect(current.getByText("3 observations")).toBeVisible();
+  await expect(current.getByText("1 record without a numeric value")).toBeVisible();
+  await expect(current.getByText("$41.50")).toBeVisible();
+  await expect(current.getByText("p95")).toBeVisible();
+  const previous = card.getByRole("region", { name: "Previous period" });
+  await expect(previous.getByText("1 observation", { exact: true })).toBeVisible();
+  await expect(previous.getByRole("img", { name: "fld_Basket histogram" })).toBeVisible();
+});
+
 test("limits live requests and waits for offscreen items", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 720 });
   const items = Array.from({ length: 9 }, (_, index) => metric(`itm_Tile${index}`, `Tile ${index}`, {

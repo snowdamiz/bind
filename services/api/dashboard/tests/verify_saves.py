@@ -358,6 +358,57 @@ def verify_breakdown_save(port, cookie, csrf, sql, current):
     assert [(row["d0"], row["d1"], int(row["m0"])) for row in heatmap] == [("production", 17, 57)], heatmap
     print("PASS saved bar and heatmap with live scoped breakdown evidence")
 
+def verify_distribution(port, cookie, csrf, sql, current, observed):
+    path = f"/v1/projects/{PROJECT}/dashboard"
+    time = {"from": (current - timedelta(days=15)).isoformat(),
+            "until": (current + timedelta(hours=1)).isoformat(), "compare": "previous_period"}
+    query = {
+        "kind": "distribution", "source": {"event": EVENT}, "field": PRICE, "time": time,
+        "buckets": 200, "percentiles": ["p95", "p25"],
+        "filters": [{"field": "env", "op": "eq", "value": "production"}],
+    }
+
+    def read(body):
+        return call(port, "POST", path + "/query", body, cookie=cookie, csrf=csrf)
+
+    before = len(observed)
+    for bad in (
+        query | {"buckets": 201}, query | {"buckets": 2.5}, query | {"percentiles": ["p50", "p50"]},
+        query | {"source": {"scope": "project"}}, query | {"field": "fld_Foreign"},
+        query | {"field": "fld_Retired"}, query | {"field": PLAN},
+        query | {"time": time | {"interval": "1d"}}, query | {"unexpected": True},
+    ):
+        status(read(bad), 400, "invalid_dashboard_query")
+    missing_time = {key: value for key, value in query.items() if key != "time"}
+    status(read(missing_time), 400, "invalid_dashboard_query")
+    assert len(observed) == before, observed[before:]
+    _, result = status(read(query), 200)
+    assert result["percentiles"] == [95, 25]
+    assert int(result["current"]["sample_count"]) == int(result["current"]["row_count"]) == 2
+    assert int(result["current"]["missing_count"]) == 0
+    assert result["current"]["quantiles"][0] > result["current"]["quantiles"][1], result
+    assert sum(bucket[2] for bucket in result["current"]["histogram"]) == 2, result
+    assert result["previous"]["quantiles"] == [10, 10] and int(result["previous"]["sample_count"]) == 1
+    assert observed[-1][2] == 200 and observed[-1][1]["SQL_bind_project"] == PROJECT
+    _, filtered = status(read(query | {"filters": [{"field": PLAN, "op": "eq", "value": "growth"}]}), 200)
+    assert filtered["current"]["quantiles"] == [42, 42] and filtered["previous"]["histogram"] == []
+    _, empty = status(read(query | {"filters": [{"field": "env", "op": "eq", "value": "unseen"}]}), 200)
+    assert empty["current"]["histogram"] == empty["previous"]["quantiles"] == []
+
+    item = json.loads((ROOT / "lib/query/schema/fixtures/valid/item-distribution.json").read_text())
+    item["ownership"]["origin"] = "user"
+    item["query"] = query
+    candidate = fixture(current)
+    candidate["items"] = [item]
+    candidate["pages"][0]["sections"][0]["items"] = [item["id"]]
+    assert status(call(port, "POST", path, {"expected_revision": "7", "snapshot": candidate},
+                       cookie=cookie, csrf=csrf), 200)[1] == {"revision": "8"}
+    saved = json.loads(sql("-c", f"SELECT snapshot FROM dashboard_revisions WHERE project_id = {PROJECT} AND revision = 8"))
+    evidence, = saved["items"][0]["validation"]["queries"]
+    assert [r["period"] for r in evidence["sample_rows"]] == [0, 1], evidence
+    assert [int(r["sample_count"]) for r in evidence["sample_rows"]] == [2, 1], evidence
+    print("PASS distribution authorization, era filters, prior period, empty results and saved evidence")
+
 
 def main():
     with TemporaryDirectory(prefix="bind-dashboard-save-api-") as temp:
@@ -396,6 +447,7 @@ def main():
                     cookie, csrf = login(port, mail)
                     verify_reverts(port, cookie, csrf, sql, current, observed, ready, release)
                     verify_breakdown_save(port, cookie, csrf, sql, current)
+                    verify_distribution(port, cookie, csrf, sql, current, observed)
 
 
 if __name__ == "__main__":

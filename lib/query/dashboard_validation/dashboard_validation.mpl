@@ -12,12 +12,18 @@ pub struct DashboardQueryLimits do
   max_result_rows :: Int
 end
 
+pub type DashboardResultShape do
+  AggregateRows
+  DistributionPeriods
+end
+
 pub struct DashboardCompiledQuery do
   project_id :: Int
   sql :: String
   parameters :: List<QueryParameter>
   # None for hot-only relations. Include comparison and cohort lookbacks for event reads.
   oldest_event_read_ns :: Option<Int>
+  result_shape :: DashboardResultShape
 end
 
 pub type DashboardDataHealth do

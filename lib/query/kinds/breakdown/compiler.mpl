@@ -262,6 +262,18 @@ fn compile_filters(filters :: List<BreakdownFilter>,
   })
 end
 
+pub fn compile_event_filters(filters :: List<BreakdownFilter>,
+  fields :: List<ResolvedReadField>,
+  prefix :: String) -> (String, List<QueryParameter>)!String do
+  let expression = compile_filters(filters, fields, prefix, 32)?
+  let clause = if expression.sql == "" do
+    ""
+  else
+    "WHERE #{expression.sql}"
+  end
+  Ok((clause, expression.parameters))
+end
+
 fn aggregate_function(op :: BreakdownAggregation) -> (String, String) do
   case op do
     BreakdownAggregation.Count -> ("count", "")

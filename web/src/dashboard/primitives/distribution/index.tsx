@@ -1,12 +1,18 @@
-import { For } from "solid-js";
+import { For, Show } from "solid-js";
 import type { EChartsOption } from "echarts";
 import { Chart } from "../../charts/chart";
 import { formatNumber, type NumberFormat } from "../../charts/format";
 import styles from "./distribution.module.css";
 
-export type DistributionData = {
+type DistributionPeriod = {
   buckets: readonly { lower: number; upper: number; count: number }[];
   quantiles: readonly { percentile: number; value: number }[];
+  sampleCount?: number;
+  missingCount?: number;
+};
+
+export type DistributionData = DistributionPeriod & {
+  previous?: DistributionPeriod;
 };
 
 export type DistributionState =
@@ -24,10 +30,11 @@ export type DistributionProps = {
   state: DistributionState;
 };
 
-function Histogram(props: { data: DistributionData; field: string; format: NumberFormat }) {
+function Histogram(props: { data: DistributionPeriod; field: string; format: NumberFormat }) {
   const interval = (bucket: DistributionData["buckets"][number]) =>
     `${formatNumber(bucket.lower, props.format)} – ${formatNumber(bucket.upper, props.format)}`;
   const total = () => props.data.buckets.reduce((sum, bucket) => sum + bucket.count, 0);
+  const observations = () => props.data.sampleCount ?? total();
   const option = (): EChartsOption => ({
     grid: { left: 58, right: 20, top: 24, bottom: 48 },
     xAxis: {
@@ -49,7 +56,7 @@ function Histogram(props: { data: DistributionData; field: string; format: Numbe
   return (
     <>
       <div class={styles.summary}>
-        <span>{formatNumber(total())} observations</span>
+        <span>{formatNumber(observations())} {observations() === 1 ? "observation" : "observations"}</span>
         <dl class={styles.quantiles}>
           <For each={props.data.quantiles}>{quantile =>
             <div><dt>p{formatNumber(quantile.percentile)}</dt><dd>{formatNumber(quantile.value, props.format)}</dd></div>
@@ -59,6 +66,19 @@ function Histogram(props: { data: DistributionData; field: string; format: Numbe
       <div class={styles.plot}>
         <Chart label={`${props.field} histogram`} description={props.data.buckets.map(bucket => `${interval(bucket)}: ${formatNumber(bucket.count)} observations`).join("; ")} option={option()} format="number" />
       </div>
+    </>
+  );
+}
+
+function PeriodHistogram(props: { data: DistributionPeriod; field: string; format: NumberFormat }) {
+  return (
+    <>
+      <Show when={props.data.buckets.length > 0} fallback={<p>No matching observations</p>}>
+        <Histogram data={props.data} field={props.field} format={props.format} />
+      </Show>
+      <Show when={props.data.missingCount}>
+        {(count) => <p class={styles.notice}>{formatNumber(count())} {count() === 1 ? "record" : "records"} without a numeric value</p>}
+      </Show>
     </>
   );
 }
@@ -75,7 +95,20 @@ export function Distribution(props: DistributionProps) {
       case "stale": return <>
         {state.kind === "partial" && <p class={styles.notice} role="status">Partial data · {state.message}</p>}
         {state.kind === "stale" && <p class={styles.notice} role="status">Stale data · Last fetched {state.lastFetched}</p>}
-        <Histogram data={state.data} field={props.field} format={props.format ?? "number"} />
+        <Show when={state.data.previous} fallback={
+          <PeriodHistogram data={state.data} field={props.field} format={props.format ?? "number"} />
+        }>
+          {(previous) => <>
+            <section class={styles.period} aria-label="Current period">
+              <h3>Current period</h3>
+              <PeriodHistogram data={state.data} field={props.field} format={props.format ?? "number"} />
+            </section>
+            <section class={styles.period} aria-label="Previous period">
+              <h3>Previous period</h3>
+              <PeriodHistogram data={previous()} field={props.field} format={props.format ?? "number"} />
+            </section>
+          </>}
+        </Show>
       </>;
     }
   };

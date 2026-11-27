@@ -6,10 +6,11 @@ from DashboardValidation import (
   DashboardDataHealth,
   DashboardExecution,
   DashboardQueryLimits,
+  DashboardResultShape,
   DashboardValidation
 )
 from EventVisibility import EventDeletionJournal
-from Ir.AggregateIr import decode_aggregate_ir
+from Ir.AggregateIr import AggregateKind, decode_aggregate_ir
 from QueryExecution import QueryExecutor, QueryScope, ScopedQuery, execute
 from QueryRelation import ScopedRelation
 from RecordJson import JsonValue, encode_json_value, parse_json_value
@@ -24,11 +25,16 @@ fn compile_save_query(pool :: PoolHandle,
   case prepare_dashboard_query(pool, org, journal, ir, now_ns / 1_000_000) do
     Ok(plan) ->
       let query = plan.query
+      let shape = case ir.kind do
+        AggregateKind.Distribution(_) -> DashboardResultShape.DistributionPeriods
+        _ -> DashboardResultShape.AggregateRows
+      end
       Ok(DashboardCompiledQuery {
         project_id: query.statement.project_id,
         sql: query.statement.sql,
         parameters: query.statement.parameters,
-        oldest_event_read_ns: Some(query.from_ns)
+        oldest_event_read_ns: Some(query.from_ns),
+        result_shape: shape
       })
     Err(DashboardQueryError.InvalidQuery(reason)) -> Err(reason)
     Err(DashboardQueryError.QueryUnavailable) -> Err("dashboard_save_catalog_unavailable")
@@ -83,6 +89,31 @@ fn display_health(rows :: List<JsonValue>) -> (DashboardDataHealth, Int)!String 
   Ok((health, Set.size(Set.from_list(List.map(measured, fn entry -> Tuple.first(entry) end)))))
 end
 
+fn distribution_health(rows :: List<JsonValue>) -> (DashboardDataHealth, Int)!String do
+  let current = List.find(rows, fn row -> member(row, "period") == JsonNumber("0") end)
+  case current do
+    None -> Ok((NoData, 0))
+    Some(row) ->
+      case member(row, "histogram") do
+        JsonArray([]) -> Ok((NoData, 0))
+        JsonArray(buckets) ->
+          let zero = for bucket in buckets do
+            case bucket do
+              JsonArray([lower, upper, _]) ->
+                numeric_cell(lower)? == Some(0.0) && numeric_cell(upper)? == Some(0.0)
+              _ -> return Err("unexpected histogram bucket shape")
+            end
+          end
+          if List.all(zero, fn value -> value end) do
+            Ok((AllZero, 1))
+          else
+            Ok((HasData, 1))
+          end
+        _ -> Err("dashboard distribution has no histogram")
+      end
+  end
+end
+
 fn execute_save_query(executor :: Option<QueryExecutor>,
   scope :: QueryScope,
   plan :: DashboardCompiledQuery,
@@ -109,7 +140,10 @@ fn execute_save_query(executor :: Option<QueryExecutor>,
   if read < 0 || read > limits.max_rows_read || result.rows > limits.max_result_rows do
     return Err("dashboard query exceeded validation limits")
   end
-  let (health, groups) = display_health(rows)?
+  let (health, groups) = case plan.result_shape do
+    DashboardResultShape.AggregateRows -> display_health(rows)?
+    DashboardResultShape.DistributionPeriods -> distribution_health(rows)?
+  end
   Ok(DashboardExecution {
     duration_ms: result.age_ms,
     rows_read: read,

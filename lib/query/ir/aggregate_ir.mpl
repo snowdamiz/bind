@@ -1,6 +1,7 @@
 from Catalog.QueryCatalog import CatalogRequest
 from Ir.Series.Formula import decode_formula
 from Kinds.Breakdown.Compiler import BreakdownDirection
+from Kinds.Distribution.Compile import DistributionOptions
 from Kinds.Series.Series import (
   SeriesAggregation,
   SeriesColumn,
@@ -34,12 +35,18 @@ pub type AggregateKind do
   Series
   Scalar
   Breakdown(BreakdownOptions)
+  Distribution(DistributionSelection)
 end
 
 pub struct BreakdownOptions do
   top :: Int
   other_bucket :: Bool
   sort :: Option<(String, BreakdownDirection)>
+end
+
+pub struct DistributionSelection do
+  field_id :: String
+  options :: DistributionOptions
 end
 
 pub struct AggregateIr do
@@ -363,6 +370,45 @@ pub fn measure_names(ir :: AggregateIr) -> List<String> do
   List.map(ir.measures, measure_name)
 end
 
+fn distribution_selection(value :: JsonValue) -> DistributionSelection!String do
+  let id = string_member(value, "field")?
+  if !Regex.is_match(~r/\Afld_[A-Za-z0-9]{4,64}\z/, id) do
+    return Err("Distribution requires a registry field ID.")
+  end
+  let buckets = case member(value, "buckets") do
+    Err(_) -> 12
+    Ok(JsonNumber(token)) ->
+      case String.to_float(token) do
+        Some(number) when number >= 2.0 && number <= 200.0 ->
+          let integer = Float.to_int(number)
+          if Int.to_float(integer) != number do
+            return Err("Distribution bucket count must be an integer.")
+          end
+          integer
+        _ -> return Err("Distribution bucket count must be between 2 and 200.")
+      end
+    _ -> return Err("Distribution bucket count must be an integer.")
+  end
+  let quantiles = for percentile in optional_array(value, "percentiles", 1, 6)? do
+    case string(percentile)? do
+      "p25" -> 2500
+      "p50" -> 5000
+      "p75" -> 7500
+      "p90" -> 9000
+      "p95" -> 9500
+      "p99" -> 9900
+      _ -> return Err("Unsupported distribution percentile.")
+    end
+  end
+  if Set.size(Set.from_list(quantiles)) != List.length(quantiles) do
+    return Err("Distribution percentiles must be unique.")
+  end
+  Ok(DistributionSelection {
+    field_id: id,
+    options: DistributionOptions { buckets: buckets, quantile_bps: quantiles }
+  })
+end
+
 pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String do
   let value = parse_json_value(body)?
   let common = ["kind", "source", "filters", "measures", "time"]
@@ -380,12 +426,20 @@ pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String 
     "breakdown" ->
       closed(value, common ++ ["group_by", "limit", "sort", "other_bucket"])?
       AggregateKind.Breakdown(breakdown_options(value)?)
-    _ -> return Err("Use kind scalar, series, or breakdown.")
+    "distribution" ->
+      closed(value, ["kind", "source", "field", "filters", "buckets", "percentiles", "time"])?
+      AggregateKind.Distribution(distribution_selection(value)?)
+    _ -> return Err("Use kind scalar, series, breakdown, or distribution.")
   end
   let events = source_events(member(value, "source")?)?
   let event_source = List.length(events) > 0
   let (group_values, filter_limit, in_limit) = case kind do
     AggregateKind.Breakdown(_) -> (array(member(value, "group_by")?, 1, 2)?, 32, 64)
+    AggregateKind.Distribution(_) ->
+      if !event_source do
+        return Err("Distribution requires an event source.")
+      end
+      ([], 32, 64)
     _ -> (optional_array(value, "group_by", 0, 2)?, 16, 32)
   end
   let groups = for item in group_values do
@@ -400,7 +454,11 @@ pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String 
   let filters = for item in optional_array(value, "filters", 0, filter_limit)? do
     decode_filter(item, event_source, in_limit)?
   end
-  let measures = for item in array(member(value, "measures")?, 1, 16)? do
+  let measure_values = case kind do
+    AggregateKind.Distribution(_) -> []
+    _ -> array(member(value, "measures")?, 1, 16)?
+  end
+  let measures = for item in measure_values do
     decode_measure(item, event_source, in_limit)?
   end
   if Set.size(Set.from_list(List.map(measures, measure_name))) != List.length(measures) do
@@ -411,6 +469,10 @@ pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String 
     AggregateKind.Series ->
       let time = member(value, "time")?
       closed(time, time_keys ++ ["interval"])?
+      time
+    AggregateKind.Distribution(_) ->
+      let time = member(value, "time")?
+      closed(time, time_keys)?
       time
     _ ->
       case member(value, "time") do
@@ -424,7 +486,11 @@ pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String 
   let refs = group_columns
     ++ List.map(filters, filter_column)
     ++ List.flat_map(measures, measure_columns)
-  let fields = List.sort(Set.to_list(Set.from_list(field_ids(refs))),
+  let requested_fields = case kind do
+    AggregateKind.Distribution(distribution) -> [distribution.field_id] ++ field_ids(refs)
+    _ -> field_ids(refs)
+  end
+  let fields = List.sort(Set.to_list(Set.from_list(requested_fields)),
     fn a, b -> if a == b do
       0
     else if a < b do

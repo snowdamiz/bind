@@ -1,10 +1,13 @@
 from Catalog.QueryCatalog import read_query_catalog, relation_fields
 from DeletionJournal import read_project_deletions
 from EventVisibility import EventDeletionJournal, read_event_visibility
-from Ir.AggregateIr import AggregateIr, AggregateKind, BreakdownOptions, measure_names, resolve_series_ir
-from Ir.BreakdownIr import resolve_breakdown_ir
+from Ir.AggregateIr import (
+  AggregateIr, AggregateKind, BreakdownOptions, DistributionSelection, measure_names, resolve_series_ir
+)
+from Ir.BreakdownIr import resolve_breakdown_ir, resolve_event_filters
 from Ir.ScalarIr import resolve_scalar_ir
 from Kinds.Breakdown.Compiler import CompiledBreakdown, compile_breakdown_periods
+from Kinds.Distribution.Compile import DistributionQuerySpec, compile_distribution_query
 from Kinds.Scalar.Scalar import ScalarScope, compile_scalar_relation
 from Kinds.Series.Series import SeriesInterval, compile_series
 from QueryExecution import (
@@ -168,6 +171,28 @@ fn prepare_breakdown(ir :: AggregateIr,
   })
 end
 
+fn prepare_distribution(ir :: AggregateIr,
+  selection :: DistributionSelection,
+  source :: RelationSource,
+  journal :: EventDeletionJournal,
+  fields :: List<ResolvedReadField>,
+  now_ms :: Int) -> Result<PreparedQuery, DashboardQueryError> do
+  let bucket = unavailable(query_bucket(now_ms, 30_000))?
+  let time :: QueryTime = ir.timing
+  let window = invalid(align_window(time.window, bucket, ir.relative, now_ms))?
+  let filters = invalid(resolve_event_filters(ir, fields))?
+  let spec = DistributionQuerySpec {
+    field_id: selection.field_id, options: selection.options, filters: filters,
+    compare_previous: time.compare_previous
+  }
+  let (statement, from_ns) = invalid(compile_distribution_query(journal.project_id,
+    window, source, journal, fields, spec))?
+  Ok(PreparedQuery {
+    query: ScopedQuery { statement: statement, from_ns: from_ns, bucket: Some(bucket) },
+    interval_seconds: None
+  })
+end
+
 fn grouped_response(ir :: AggregateIr,
   interval :: Option<Int>,
   rows :: Json,
@@ -234,6 +259,48 @@ fn scalar_response(ir :: AggregateIr, rows :: Json, result :: QueryResult) -> St
   }))
 end
 
+fn distribution_response(selection :: DistributionSelection,
+  compare_previous :: Bool,
+  rows :: Json,
+  result :: QueryResult) -> String!String do
+  if result.rows > 2 do
+    return Err("Expected at most two distribution periods.")
+  end
+  let periods = for index in 0..result.rows do
+    let row = Json.array_get(rows, index)?
+    let period = Json.as_int(Json.object_get(row, "period")?)?
+    if period != 0 && !(compare_previous && period == 1) do
+      return Err("Unexpected distribution period.")
+    end
+    (period, row)
+  end
+  if Set.size(Set.from_list(List.map(periods, Tuple.first))) != result.rows do
+    return Err("Unexpected duplicate distribution period.")
+  end
+  let empty = Json.parse("{\"row_count\":\"0\",\"sample_count\":\"0\",\"missing_count\":\"0\",\"histogram\":[],\"quantiles\":[]}")?
+  let current = case List.find(periods, fn((period, _)) -> period == 0 end) do
+    Some((_, row)) -> row
+    None -> empty
+  end
+  let previous = if compare_previous do
+    case List.find(periods, fn((period, _)) -> period == 1 end) do
+      Some((_, row)) -> row
+      None -> empty
+    end
+  else
+    Json.parse("null")?
+  end
+  Ok(Json.encode(json {
+    current: current,
+    previous: previous,
+    percentiles: List.map(selection.options.quantile_bps, fn level -> level / 100 end),
+    cache_hit: result.cache_hit,
+    queried_at_ms: result.queried_at_ms,
+    age_ms: result.age_ms,
+    expires_at_ms: result.expires_at_ms
+  }))
+end
+
 pub fn prepare_dashboard_query(
   pool :: PoolHandle,
   org_id :: String,
@@ -254,6 +321,7 @@ pub fn prepare_dashboard_query(
     AggregateKind.Series -> prepare_series(ir, source, journal, fields, now_ms)
     AggregateKind.Scalar -> prepare_scalar(ir, source, journal, fields, now_ms)
     AggregateKind.Breakdown(options) -> prepare_breakdown(ir, options, source, journal, fields, now_ms)
+    AggregateKind.Distribution(selection) -> prepare_distribution(ir, selection, source, journal, fields, now_ms)
   end
 end
 
@@ -289,6 +357,9 @@ pub fn run_dashboard_query(executor :: QueryExecutor,
   let rows = unavailable(Json.object_get(data, "data"))?
   let response = case ir.kind do
     AggregateKind.Scalar -> unavailable(scalar_response(ir, rows, result))?
+    AggregateKind.Distribution(selection) ->
+      let time :: QueryTime = ir.timing
+      unavailable(distribution_response(selection, time.compare_previous, rows, result))?
     _ -> unavailable(grouped_response(ir, prepared.interval_seconds, rows, result))?
   end
   let latest_epoch = unavailable(registry_epoch(pool, org_id, project_id))?

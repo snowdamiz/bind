@@ -1,14 +1,18 @@
-import { fetchDashboardQuery, isLiveQuery, type GroupedResult, type QueryCell, type ScalarResult } from "../../api/dashboard.ts";
+import {
+  fetchDashboardQuery, isLiveQuery, type DistributionResult, type GroupedResult, type QueryCell, type ScalarResult,
+} from "../../api/dashboard.ts";
 import { dateTime } from "../../lib/when.ts";
 import type { ResolvedItemRenderData } from "../builder/item-renderer.tsx";
 import type { ItemSpec } from "../builder/spec.ts";
 import type { EffectiveItemRequest, QueryExecutionEntry } from "../controls/index.ts";
+import type { DistributionData, DistributionState } from "../primitives/distribution/index.tsx";
 import type { TableColumn } from "../primitives/table/table.tsx";
 import type { TimeSeriesPoint, TimeSeriesSeries } from "../primitives/timeseries/index.ts";
 
 export type ItemResult =
   | ScalarResult
   | GroupedResult
+  | DistributionResult
   | { kind: "sparkline"; value: ScalarResult; buckets: GroupedResult };
 
 export type ItemEntry = QueryExecutionEntry<ItemResult>;
@@ -195,6 +199,7 @@ export function resolveLiveItem(
   if (state) {
     switch (item.primitive) {
       case "bar": return { bar: state };
+      case "distribution": return { distribution: state };
       case "heatmap": return { heatmap: state };
       case "metric_tile": return { metric_tile: state };
       case "timeseries": return { timeseries: state };
@@ -205,6 +210,9 @@ export function resolveLiveItem(
   if (result?.status !== "ready") return {};
   const data = result.data;
   if (item.primitive === "metric_tile") return metric(item, data, filter);
+  if (item.primitive === "distribution" && data.kind === "distribution") {
+    return { distribution: distribution(data, filter) };
+  }
   if (item.primitive === "timeseries" && data.kind === "series") {
     const series = lineSeries(data);
     return { timeseries: series.length === 0 ? { kind: "empty", filter } : { kind: "ready", data: { series } } };
@@ -213,4 +221,28 @@ export function resolveLiveItem(
     return breakdown(item, data, filter);
   }
   return {};
+}
+
+function distribution(result: DistributionResult, filter: string): DistributionState {
+  const { current, previous, percentiles } = result;
+  if (current.sample_count === 0 && !previous?.sample_count) {
+    return {
+      kind: "empty", filter: current.missing_count || previous?.missing_count
+        ? "The matching records do not contain numeric values for this field."
+        : filter,
+    };
+  }
+  const period = (slice: typeof current): Omit<DistributionData, "previous"> => ({
+    buckets: slice.histogram.map(([lower, upper, count]) => ({ lower, upper, count })),
+    quantiles: slice.quantiles.flatMap((value, index) => {
+      const percentile = percentiles[index];
+      return percentile === undefined ? [] : [{ percentile, value }];
+    }),
+    sampleCount: slice.sample_count,
+    missingCount: slice.missing_count,
+  });
+  return {
+    kind: "ready",
+    data: { ...period(current), ...(previous ? { previous: period(previous) } : {}) },
+  };
 }
