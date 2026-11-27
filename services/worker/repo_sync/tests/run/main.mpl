@@ -1,4 +1,9 @@
 from RepoSyncAuthority import RepoSyncBasis, RepoSyncTarget, decode_repo_sync_args, resolve_repo_sync_page
+from RepoSyncAttempt import set_repo_sync_scope_in
+from RepoSyncDriver import RepoSyncHeadRead, RepoSyncProviderHead
+from RepoSyncPublish import (
+  RepoSyncPublicationInput, RepoSyncPublicationResult, RepoSyncPublisher, publish_repo_sync_job
+)
 from RepoSyncRun import (
   RepoSyncFileDisposition, RepoSyncFileOutcome, RepoSyncObservation, RepoSyncRun,
   RepoSyncRunKey, RepoSyncRunState, RepoSyncSeal,
@@ -108,10 +113,8 @@ fn publish(conn :: borrow PgConn, key :: RepoSyncRunKey, mode :: String) -> Stri
   end
 end
 
-fn publish_sealed(conn :: borrow PgConn,
-  key :: RepoSyncRunKey,
-  args :: List<String>) -> String!String do
-  let dispositions = Json.parse(List.get(args, 7))?
+fn proof_files(raw :: String) -> List<RepoSyncFileDisposition>!String do
+  let dispositions = Json.parse(raw)?
   let count = Json.array_length(dispositions)?
   let files = for index in 0..count do
     let file = Json.array_get(dispositions, index)?
@@ -124,6 +127,12 @@ fn publish_sealed(conn :: borrow PgConn,
     end
     RepoSyncFileDisposition { ordinal: ordinal, outcome: outcome }
   end
+  Ok(files)
+end
+
+fn publish_sealed(conn :: borrow PgConn,
+  key :: RepoSyncRunKey,
+  args :: List<String>) -> String!String do
   let seal = RepoSyncSeal {
     inventory_digest: List.get(args, 5),
     resolution_digest: List.get(args, 6)
@@ -133,8 +142,80 @@ fn publish_sealed(conn :: borrow PgConn,
     key,
     List.get(args, 4),
     seal,
-    files)?
+    proof_files(List.get(args, 7))?)?
   Ok(display(Some(receipt)))
+end
+
+fn staged_resolution_in(tx :: borrow PgConn, run :: RepoSyncRun) -> RepoSyncPublicationInput!String do
+  set_repo_sync_scope_in(tx, run.key.org_id, run.key.project_id)?
+  let rows = Pg.query(tx, "SELECT inventory, resolution, files FROM public.gate_publish_resolution
+    WHERE revision = $1::bigint AND project_id = current_setting('bind.project_id')::bigint",
+    ["#{run.key.revision}"])?
+  case rows do
+    [row] ->
+      let seal = RepoSyncSeal { inventory_digest: Map.get(row, "inventory"), resolution_digest: Map.get(row, "resolution") }
+      Ok(RepoSyncPublicationInput { seal: seal, files: proof_files(Map.get(row, "files"))? })
+    _ -> Err("fixture resolution is unavailable")
+  end
+end
+
+fn staged_resolution(run :: RepoSyncRun) -> RepoSyncPublicationInput!String do
+  let pool = Pool.open(Env.get("GATE_APP_DB", ""), 1, 1, 3_000)?
+  let result = Repo.transaction(pool, fn(tx :: borrow PgConn) do staged_resolution_in(tx, run) end)
+  Pool.close(pool)
+  result
+end
+
+fn provider_read_in(conn :: borrow PgConn, target :: RepoSyncTarget, deadline :: Int) -> RepoSyncHeadRead!String do
+  let budget = (deadline - Monotonic.now_nanos()) / 1_000_000
+  let _ = Pg.execute(conn, "INSERT INTO public.gate_publish_reads(project_id, installation_id, repository_id, git_ref, budget)
+    VALUES ($1::bigint, $2::bigint, $3::bigint, $4, $5::bigint)",
+    ["#{target.project_id}", "#{target.installation_id}", "#{target.repository_id}", target.git_ref, "#{budget}"])?
+  let head = case Env.get("GATE_PUBLISH_MODE", "") do
+    "hold" ->
+      println("provider")
+      String.trim(IO.read_line()?)
+    "defer" -> return Ok(HeadDeferred(DateTime.to_unix_ms(DateTime.utc_now()) + 1_000))
+    "unavailable" -> return Ok(HeadUnavailable)
+    "slow" ->
+      Timer.sleep(250)
+      Env.get("GATE_HEAD", "")
+    _ -> Env.get("GATE_HEAD", "")
+  end
+  Ok(ObservedHead(RepoSyncProviderHead {
+    installation_id: target.installation_id,
+    repository_id: target.repository_id,
+    git_ref: Env.get("GATE_REPLY_REF", target.git_ref),
+    sha: head
+  }))
+end
+
+fn provider_read(target :: RepoSyncTarget, deadline :: Int) -> RepoSyncHeadRead!String do
+  let conn = Pg.connect(Env.get("GATE_APP_DB", ""))?
+  let result = provider_read_in(conn, target, deadline)
+  Pg.close(conn)
+  result
+end
+
+fn drive_publish(context :: String) -> RepoSyncPublicationResult!String do
+  let timeout = number(Env.get("GATE_PROVIDER_MS", "5000"))?
+  let config = RepoSyncPublisher {
+    database_url: Env.get("GATE_APP_DB", ""),
+    provider_timeout_ms: timeout,
+    read_resolution: staged_resolution,
+    read_head: provider_read
+  }
+  publish_repo_sync_job(context, config, Monotonic.now_nanos() + 10_000_000_000)
+end
+
+fn publication_output(result :: RepoSyncPublicationResult) -> String do
+  case result do
+    SyncPublished(run) -> display(Some(run))
+    SyncReobservationQueued -> "reobservation"
+    SyncPublicationObsolete -> "obsolete"
+    SyncPublicationHeadUnavailable -> "unavailable"
+    SyncPublicationRetryAt(at) -> "retry #{at}"
+  end
 end
 
 fn run_command(conn :: borrow PgConn, command :: String, args :: List<String>) -> String!String do
@@ -204,11 +285,28 @@ fn observe_job(context :: String) -> String!String do
   result
 end
 
+fn is_publish_context(context :: String) -> Bool!String do
+  let args = Json.object_get(Json.parse(context)?, "args")?
+  let phase = Json.as_string(Json.object_get(args, "phase")?)?
+  Ok(phase == "publish")
+end
+
 fn handle(context :: String) -> String do
-  case observe_job(context) do
-    Ok(_) -> Json.encode(json { action: "complete" })
-    Err(reason) -> Json.encode(json { action: "fail", reason: reason })
+  let outcome = if is_publish_context(context) == Ok(true) do
+    case drive_publish(context) do
+      Ok(SyncPublicationRetryAt(at)) ->
+        let delay = at - DateTime.to_unix_ms(DateTime.utc_now())
+        json { action: "retry_after", delay_ms: if delay > 0 do delay else 0 end, reason: "fixture deferred" }
+      Ok(_) -> json { action: "complete" }
+      Err(reason) -> json { action: "fail", reason: reason }
+    end
+  else
+    case observe_job(context) do
+      Ok(_) -> json { action: "complete" }
+      Err(reason) -> json { action: "fail", reason: reason }
+    end
   end
+  Json.encode(outcome)
 end
 
 fn serve(pool :: PoolHandle) -> String!String do
@@ -247,6 +345,10 @@ fn main() do
     "enqueue" -> queue(command, args)
     "enqueue-publish" -> queue(command, args)
     "serve" -> queue(command, args)
+    "drive-publish" -> case drive_publish(List.get(args, 2)) do
+      Ok(outcome) -> Ok(publication_output(outcome))
+      Err(error) -> Err(error)
+    end
     _ -> application(command, args)
   end
   case result do

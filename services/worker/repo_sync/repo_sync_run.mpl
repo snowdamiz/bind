@@ -1,4 +1,4 @@
-from RepoSyncAttempt import set_repo_sync_scope_in
+from RepoSyncAttempt import bound_repo_sync_read_in, set_repo_sync_scope_in
 from RepoSyncAuthority import RepoSyncBasis, RepoSyncTarget
 
 pub struct RepoSyncObservation do
@@ -167,6 +167,12 @@ end
 pub fn lock_repo_sync_run_in(tx :: borrow PgConn, key :: RepoSyncRunKey) -> Option<RepoSyncRun>!String do
   set_repo_sync_scope_in(tx, key.org_id, key.project_id)?
   query_run(tx, "SELECT * FROM public.repo_sync_lock_run($1::bigint)", ["#{key.revision}"])
+end
+
+## Authorize the exact committed publish phase in a fresh transaction.
+pub fn lock_repo_sync_publish_scope_in(tx :: borrow PgConn, context :: String) -> Option<RepoSyncRun>!String do
+  bound_repo_sync_read_in(tx)?
+  query_run(tx, "SELECT * FROM public.repo_sync_lock_publish_scope($1::jsonb)", [context])
 end
 
 ## Phase handlers also fence their own Jobs attempt in the same transaction.

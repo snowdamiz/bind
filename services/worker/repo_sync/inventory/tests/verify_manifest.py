@@ -36,16 +36,21 @@ def record_file(db, entry, resolve_hash, language):
     """), WORKER))
 
 
-def claim_publication(gate, label, head):
+def enqueue_publication(gate, label, head):
     run = gate.next(label, head)
     revision = run["revision"]
     inventory_context = gate.phase(revision)
     gate.record(revision, inventory_context, list(reversed(ENTRIES)))
     seal = gate.seal(revision, inventory_context, ENTRIES)
     receipt = json.loads(gate.call("enqueue-publish", revision))
+    return revision, inventory_context, seal["inventory_digest"], receipt["id"]
+
+
+def claim_publication(gate, label, head):
+    revision, inventory_context, seal, job_id = enqueue_publication(gate, label, head)
     context = gate.claim()
-    assert receipt["id"] == json.loads(context)["id"]
-    return revision, inventory_context, seal["inventory_digest"], context
+    assert job_id == json.loads(context)["id"]
+    return revision, inventory_context, seal, context
 
 
 def publish(gate, revision, context, head, seal, proof=PROOF, resolution=RESOLUTION, error=None):
@@ -54,8 +59,7 @@ def publish(gate, revision, context, head, seal, proof=PROOF, resolution=RESOLUT
         return json.loads(result)
 
 
-def verify_publication(gate):
-    db = gate.db
+def seed_dispositions(db):
     second = record_file(db, ENTRIES[1], B_HASH, "jsx")
     first = record_file(db, ENTRIES[0], A_HASH, "ts")
     record_file(db, dict(ENTRIES[0], blob_sha=sha("e")), WRONG_HASH, "ts")
@@ -64,6 +68,12 @@ def verify_publication(gate):
             INSERT INTO public.index_blob_facts (project_id, repo_id, blob_sha, extractor_version, language, status)
             VALUES (1, {REPO}, {Q(entry["blob_sha"])}, 1, {Q(language)}, {Q(status)})
         """), WORKER)
+    return first, second
+
+
+def verify_publication(gate):
+    db = gate.db
+    first, second = seed_dispositions(db)
 
     head = sha("a")
     rev, inventory_context, seal, context = claim_publication(gate, "publish-ready", head)
@@ -123,26 +133,35 @@ def verify_rollback(gate, receipt):
           flush=True)
 
 
+def build_fixture(work):
+    staged = work / "repo_sync"
+    shutil.copytree(HERE.parents[1], staged, ignore=shutil.ignore_patterns(".mesh", "mesh.lock", "__pycache__"))
+    compiler = os.environ.get("MESHC", "meshc")
+    for project, binary in (("tests/run", "runs"), ("inventory/tests/driver", "inventory")):
+        subprocess.run([compiler, "build", staged / project, "--output", work / binary], check=True, timeout=120)
+
+
+def migrated_gate(db, work, migration):
+    INVENTORY["migrate"](db)
+    runner = runpy.run_path(str(ROOT / "scripts/migrate"))
+    pairs = [pair for pair in runner["postgres_pairs"]() if pair[0].filename <= migration + ".up.sql"]
+    assert pairs[-1][0].filename == migration + ".up.sql"
+    for _ in range(2):
+        runner["migrate_postgres"](db.url(OWNER, "bind_test"), pairs)
+    gate = Gate(db, work / "runs", work / "inventory")
+    assert gate.call("migrate") == "migrated"
+    db.query(f"INSERT INTO mesh_jobs.queues (namespace, name, concurrency) VALUES ('{NS}', 'github', 40)", OWNER)
+    return gate
+
+
 def main():
     with TemporaryDirectory(prefix="bind-repo-sync-manifest-") as temp:
         work = Path(temp)
-        staged = work / "repo_sync"
-        shutil.copytree(HERE.parents[1], staged, ignore=shutil.ignore_patterns(".mesh", "mesh.lock", "__pycache__"))
-        compiler = os.environ.get("MESHC", "meshc")
-        for project, binary in (("tests/run", "runs"), ("inventory/tests/driver", "inventory")):
-            subprocess.run([compiler, "build", staged / project, "--output", work / binary], check=True, timeout=120)
+        build_fixture(work)
         with DB["POSTGRES"](work) as db:
             version = db.query("SHOW server_version", database="postgres")
             assert version.startswith("17."), version
-            INVENTORY["migrate"](db)
-            runner = runpy.run_path(str(ROOT / "scripts/migrate"))
-            pairs = [pair for pair in runner["postgres_pairs"]() if pair[0].filename <= MIGRATION + ".up.sql"]
-            assert pairs[-1][0].filename == MIGRATION + ".up.sql"
-            for _ in range(2):
-                runner["migrate_postgres"](db.url(OWNER, "bind_test"), pairs)
-            gate = Gate(db, work / "runs", work / "inventory")
-            assert gate.call("migrate") == "migrated"
-            db.query(f"INSERT INTO mesh_jobs.queues (namespace, name, concurrency) VALUES ('{NS}', 'github', 40)", OWNER)
+            gate = migrated_gate(db, work, MIGRATION)
             receipt = verify_publication(gate)
             verify_rollback(gate, receipt)
             down = ROOT / "db/migrations/postgres" / f"{MIGRATION}.down.sql"

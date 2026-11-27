@@ -1,5 +1,6 @@
 from RepoSyncAttempt import (
-  decode_repo_sync_job, lock_repo_sync_authority_in, lock_repo_sync_lease_in, set_repo_sync_scope_in
+  bound_repo_sync_read_in, decode_repo_sync_job, lock_repo_sync_authority_in, lock_repo_sync_lease_in,
+  set_repo_sync_scope_in
 )
 from RepoSyncAuthority import RepoSyncArgs, RepoSyncCursor, RepoSyncSelection, RepoSyncTarget, resolve_repo_sync_page
 from RepoSyncRun import (
@@ -51,17 +52,16 @@ end
 
 fn utc_ms() -> Int = DateTime.to_unix_ms(DateTime.utc_now())
 
-fn bound_page_query_in(tx :: borrow PgConn) -> Unit!String do
-  let rows = Pg.query(tx, """
-    SELECT current_user = 'bind_worker' AS worker,
-           set_config('lock_timeout', '500ms', true),
-           set_config('statement_timeout', '3s', true),
-           set_config('transaction_timeout', '5s', true)
-    """, [])?
-  if Map.get(List.head(rows), "worker") != "t" do
-    return Err("repo.sync access checks require bind_worker")
+pub fn check_repo_sync_provider_head(target :: RepoSyncTarget, observed :: RepoSyncProviderHead) -> String!String do
+  if observed.installation_id != target.installation_id || observed.repository_id != target.repository_id
+    || observed.git_ref != target.git_ref do
+    return Err("repo.sync provider head does not match the target")
   end
-  Ok(())
+  if !Regex.is_match(~r/\A[0-9a-f]{40}\z/, observed.sha)
+    || observed.sha == "0000000000000000000000000000000000000000" do
+    return Err("invalid repo.sync provider head")
+  end
+  Ok(observed.sha)
 end
 
 fn read_cursor_in(tx :: borrow PgConn, context :: String) -> Option<RepoSyncCursor>!String do
@@ -80,7 +80,7 @@ fn first_cursor(pool :: PoolHandle, drive :: Drive) -> Option<RepoSyncCursor>!St
   case drive.args.selection do
     RepoSyncSelection.ExplicitLink(_, _) -> Ok(None)
     RepoSyncSelection.CoalescedPush -> Repo.transaction(pool, fn(tx :: borrow PgConn) do
-      bound_page_query_in(tx)?
+      bound_repo_sync_read_in(tx)?
       read_cursor_in(tx, drive.context)
     end)
   end
@@ -142,16 +142,7 @@ fn observe_target(pool :: PoolHandle, drive :: Drive, target :: RepoSyncTarget) 
   let head = case read do
     HeadDeferred(at) -> return Ok(SyncRetryAt(at))
     HeadUnavailable -> None
-    ObservedHead(observed) ->
-      if observed.installation_id != target.installation_id || observed.repository_id != target.repository_id
-        || observed.git_ref != target.git_ref do
-        return Err("repo.sync provider head does not match the target")
-      end
-      if !Regex.is_match(~r/\A[0-9a-f]{40}\z/, observed.sha)
-        || observed.sha == "0000000000000000000000000000000000000000" do
-        return Err("invalid repo.sync provider head")
-      end
-      Some(observed.sha)
+    ObservedHead(observed) -> Some(check_repo_sync_provider_head(target, observed)?)
   end
   Repo.transaction(pool, fn(tx :: borrow PgConn) do finish_observation_in(tx, drive, observation, head) end)?
   Ok(SyncObserved)
@@ -161,7 +152,7 @@ fn drive_pages(pool :: PoolHandle, drive :: Drive, position :: Option<RepoSyncCu
   limit :: Int) -> RepoSyncDriveResult!String do
   if Monotonic.now_nanos() >= drive.deadline_ns do return Ok(SyncRetryAt(utc_ms() + 1_000)) end
   let page = Repo.transaction(pool, fn(tx :: borrow PgConn) do
-    bound_page_query_in(tx)?
+    bound_repo_sync_read_in(tx)?
     let page = resolve_repo_sync_page(tx, drive.args, position, limit)?
     if List.length(page) == 0 do lock_repo_sync_lease_in(tx, drive.context)? end
     Ok(page)

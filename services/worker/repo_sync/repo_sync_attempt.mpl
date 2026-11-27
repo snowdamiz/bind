@@ -42,6 +42,19 @@ pub fn lock_repo_sync_lease_in(tx :: borrow PgConn, context :: String) -> Unit!S
   end
 end
 
+pub fn bound_repo_sync_read_in(tx :: borrow PgConn) -> Unit!String do
+  let rows = Pg.query(tx, """
+    SELECT current_user = 'bind_worker' AS worker,
+           set_config('lock_timeout', '500ms', true),
+           set_config('statement_timeout', '3s', true),
+           set_config('transaction_timeout', '5s', true)
+    """, [])?
+  if Map.get(List.head(rows), "worker") != "t" do
+    return Err("repo.sync access checks require bind_worker")
+  end
+  Ok(())
+end
+
 pub fn set_repo_sync_scope_in(tx :: borrow PgConn, org_id :: String, project_id :: Int) -> Unit!String do
   let rows = Pg.query(tx,
     """

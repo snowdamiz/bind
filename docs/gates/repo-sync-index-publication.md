@@ -86,3 +86,35 @@ MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
   PG_BINDIR=/path/to/postgresql17/bin \
   python3 -B services/worker/repo_sync/inventory/tests/verify_manifest.py
 ```
+
+## Publish Jobs handler
+
+Call `RepoSyncPublish.publish_repo_sync_job` with the original Jobs context
+and a monotonic deadline that leaves time for publication and settlement.
+The handler derives the repository and tracked ref from the committed publish
+receipt and the live run. `read_resolution` loads immutable staged inputs
+for the returned run in a separate scoped PostgreSQL transaction. A fresh
+authority check precedes the provider callback. The callback runs after
+those locks have been released and receives its own monotonic deadline.
+
+A matching head goes through sealed publication. When the ref moves, the
+handler checks the lease and authority again and enqueues an exact-target
+observation with a request key tied to the old revision. That observation
+reads the ref afresh, so recovery can proceed without a new webhook.
+An accepted revision returns its existing receipt while its authority and
+the claim remain valid. Map `SyncPublicationRetryAt` to the Jobs retry
+deadline. An unavailable head returns `SyncPublicationHeadUnavailable`.
+
+The gate ran the native handler in a fresh Jobs process on the Bind Mesh pin
+and PostgreSQL 17.11. It used fixture resolution data and a synthetic provider
+callback. It verified the exact ref and read deadline, zero reads for denied
+claims and accepted replay, one observation handoff across retries, and
+supersession and revocation during provider work. Production worker
+registration, the resolution reader, and protected GitHub transport still
+need to be connected.
+
+```sh
+MESHC=/path/to/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
+  PG_BINDIR=/path/to/postgresql17/bin \
+  python3 -B services/worker/repo_sync/inventory/tests/verify_publish_driver.py
+```
