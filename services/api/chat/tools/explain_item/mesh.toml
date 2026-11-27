@@ -1,0 +1,7 @@
+[package]
+name = "bind-chat-explain-item"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-tools = { path = ".." }
+bind-record = { path = "../../../../../lib/record" }

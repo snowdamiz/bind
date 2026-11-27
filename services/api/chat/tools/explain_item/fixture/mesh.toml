@@ -1,0 +1,7 @@
+[package]
+name = "bind-chat-explain-item-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-explain-item = { path = ".." }
+bind-chat-tools = { path = "../.." }
