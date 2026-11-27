@@ -4,6 +4,7 @@
 from hashlib import sha256
 from hmac import new as hmac
 from http.client import HTTPConnection
+import json
 import os
 from pathlib import Path
 import runpy
@@ -13,7 +14,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from verify_auth import ORIGIN, api_process, call, cors, open_port, status
-from verify_github_webhook import AUTHORITY, environment, rejects_startup
+from verify_github_webhook import AUTHORITY, WEBHOOK, environment, rejects_startup
 
 ROOT = Path(__file__).resolve().parents[3]
 PROVIDER = runpy.run_path(str(ROOT / "lib/github_app/connect/tests/verify.py"))
@@ -22,7 +23,7 @@ OWNER, VIEWER = AUTHORITY["OWNER"], AUTHORITY["VIEWER"]
 TOKEN, OTHER_TOKEN, VIEWER_TOKEN = ("51" * 32, "52" * 32, "53" * 32)
 START = "/v1/projects/1/github/connect"
 CALLBACK = "/v1/github/connect/callback"
-PENDING = "20261127162533_github_pending_connect.up.sql"
+CURRENT = "20261127163353_github_repository_choice.up.sql"
 
 
 def build(work, oauth, github):
@@ -40,10 +41,11 @@ def build(work, oauth, github):
     return binary
 
 
-def setup(db):
+def setup(db, jobs_driver):
     runner, _ = AUTHORITY["bootstrap"](db)
-    migrations = [pair for pair in runner["postgres_pairs"]() if pair[0].filename <= PENDING]
+    migrations = [pair for pair in runner["postgres_pairs"]() if pair[0].filename <= CURRENT]
     runner["migrate_postgres"](db.url("bind_migrator", "bind_test"), migrations)
+    WEBHOOK["setup_jobs"](db, jobs_driver)
     values = []
     for token, user in ((TOKEN, OWNER), (OTHER_TOKEN, OWNER), (VIEWER_TOKEN, VIEWER)):
         token_hash = sha256(bytes.fromhex(token)).hexdigest()
@@ -120,19 +122,19 @@ def verify(port, db, oauth, github):
 
     repos = [PROVIDER["repo"](PROVIDER["MAX_ID"]), PROVIDER["repo"](INSTALLATION, "docs", "release", False)]
 
-    def reachable_repositories():
+    def reachable_repositories(verified):
         oauth.reset({PROVIDER["TOKEN_PATH"]: (200, PROVIDER["TOKEN"], {})})
         github.reset({
             PROVIDER["page"](PROVIDER["INSTALLATIONS"]): (
                 200, PROVIDER["payload"]("installations", [{"id": INSTALLATION}]), {},
             ),
             PROVIDER["page"](PROVIDER["REPOSITORIES"]): (
-                200, PROVIDER["payload"]("repositories", repos), {},
+                200, PROVIDER["payload"]("repositories", verified), {},
             ),
         })
 
     state = start()
-    reachable_repositories()
+    reachable_repositories(repos)
     db.query("REVOKE SELECT ON public.organizations FROM bind_api; "
              "GRANT SELECT (id) ON public.organizations TO bind_api")
     callback(port, state, 503)
@@ -142,7 +144,7 @@ def verify(port, db, oauth, github):
     db.query("GRANT SELECT ON public.organizations TO bind_api")
 
     state = start()
-    reachable_repositories()
+    reachable_repositories(repos)
     headers, body = callback(port, state, 303)
     assert headers["location"] == f"{ORIGIN}/first/alpha/onboarding/repo?installation_id={INSTALLATION}"
     assert headers["referrer-policy"] == "no-referrer" and body == b""
@@ -157,14 +159,70 @@ def verify(port, db, oauth, github):
     assert db.query("SELECT count(*) FROM public.github_project_repositories") == "0"
     print("PASS assembled GitHub start/callback, exact scope and IDs, checked subset, and one-time response")
 
+    picker = "/v1/projects/1/github/repositories"
+    _, options = status(call(port, "GET", f"{picker}?installation_id={INSTALLATION}", cookie=cookie(TOKEN)), 200)
+    assert options == {"installation_id": str(INSTALLATION), "repositories": [
+        dict(repo_id=str(INSTALLATION), default_ref="refs/heads/release", full_name="team/docs",
+             private=False, linked=False),
+        dict(repo_id=str(PROVIDER["MAX_ID"]), default_ref="refs/heads/main", full_name="team/accessible",
+             private=True, linked=False),
+    ]}
+    selection = {"installation_id": str(INSTALLATION), "repo_ids": [str(INSTALLATION)]}
+    for _ in range(2):
+        assert status(call(port, "POST", picker, selection, cookie=cookie(TOKEN), csrf=csrf(TOKEN)), 200)[1] == {
+            "linked_repo_ids": [str(INSTALLATION)]
+        }
+    assert db.query("SELECT count(*) FROM mesh_jobs.jobs WHERE worker = 'repo.sync'") == "1"
+    assert db.query("SELECT count(*) FROM public.audit_log WHERE action = 'repo.connect'") == "1"
+    print("PASS assembled picker exposes verified metadata and replays selection without duplicates")
+
+    singleton = "/v1/projects/3/github/connect"
+    state = start(route=singleton)
+    reachable_repositories(repos[:1])
+    db.query("""
+        CREATE FUNCTION public.fixture_reject_singleton_sync() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE EXCEPTION 'fixture rejected singleton enqueue';
+        END;
+        $$;
+        CREATE CONSTRAINT TRIGGER fixture_reject_singleton_sync AFTER INSERT ON mesh_jobs.jobs
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+            WHEN (NEW.worker = 'repo.sync' AND NEW.args->>'project_id' = '3')
+            EXECUTE FUNCTION public.fixture_reject_singleton_sync();
+    """)
+    callback(port, state, 503)
+    assert db.query("SELECT count(*) FROM public.github_installation_repositories WHERE project_id = 3") == "0"
+    assert db.query("SELECT count(*) FROM public.github_project_repositories WHERE project_id = 3") == "0"
+    assert db.query("SELECT count(*) FROM public.audit_log WHERE project_id = 3") == "0"
+    db.query("DROP TRIGGER fixture_reject_singleton_sync ON mesh_jobs.jobs")
+    state = start(route=singleton)
+    reachable_repositories(repos[:1])
+    headers, _ = callback(port, state, 303)
+    assert headers["location"] == f"{ORIGIN}/first/gamma/onboarding/install"
+    callback(port, state, 409)
+    assert oauth.requests == [("POST", PROVIDER["TOKEN_PATH"])]
+    assert db.query("SELECT count(*) FROM public.github_project_repositories WHERE project_id = 3") == "1"
+    assert db.query("SELECT count(*) FROM public.audit_log WHERE project_id = 3 AND action = 'repo.connect'") == "1"
+    jobs = json.loads(db.query("""
+        SELECT jsonb_agg(args) FROM mesh_jobs.jobs
+        WHERE namespace = 'bind-github' AND worker = 'repo.sync' AND args->>'project_id' = '3'
+    """))
+    assert jobs == [dict(project_id=3, repository_id=PROVIDER["MAX_ID"], installation_id=INSTALLATION,
+                         ref="refs/heads/main")]
+    assert db.query("SELECT count(*) FROM mesh_jobs.receipts WHERE namespace = 'bind-github'") == "2"
+    print("PASS singleton links and queues once, with full rollback on a deferred enqueue failure")
+
 
 def main():
     with (TemporaryDirectory(prefix="bind-api-github-connect-") as scratch,
           PROVIDER["serve"]("oauth") as oauth, PROVIDER["serve"]("api") as github):
         work = Path(scratch)
         binary = build(work, oauth, github)
+        jobs_driver = work / "jobs-driver"
+        subprocess.run([os.environ.get("MESHC", "meshc"), "build", WEBHOOK["HERE"] / "driver",
+                        "-o", jobs_driver], check=True, timeout=120)
         with AUTHORITY["POSTGRES"](work) as db:
-            setup(db)
+            setup(db, jobs_driver)
             credentials = work / "credentials"
             credentials.mkdir(mode=0o700)
             (credentials / "email_api_key").write_text("disposable-postmark-key")

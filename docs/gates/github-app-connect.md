@@ -41,16 +41,18 @@ committed one-time state.
 Register `/v1/github/connect/callback` at the API origin on the GitHub App
 with user authorization during installation enabled. The callback requires
 the original session, `state`, `code`, and `installation_id`. After verifying
-the full user-visible list, it records that subset and redirects to the
-project's `/onboarding/repo` with the installation ID. The redirect carries
-neither the code nor the state. The picker and automatic single-repository
-link are separate integration steps.
+the full user-visible list, it records that subset. A single verified
+repository is linked and queued for sync in the same transaction. Its
+redirect goes directly to the project's install screen. Other results
+redirect to the project's `/onboarding/repo` with the installation ID.
+Redirects carry neither code nor state. [Repository choice contract](github-repository-choice.md)
 [GitHub App callback settings](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration#requesting-user-authorization-oauth-during-installation)
 
 Set `BIND_GITHUB_APP_SLUG` and `BIND_GITHUB_APP_CLIENT_ID` for the read-only
 GitHub App. Deliver its separate `github_app_client_secret` credential under
-`$CREDENTIALS_DIRECTORY`. Apply the installation authority and pending
-connect migrations before enabling the routes. The callback from a
+`$CREDENTIALS_DIRECTORY`. Apply the installation authority, pending
+connect, and repository choice migrations and provision the Mesh Jobs
+producer before enabling the routes. The callback from a
 GitHub-initiated install without pending Bind state still needs project
 selection.
 
@@ -62,9 +64,12 @@ MESHC=/path/to/pinned/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
 The assembled Mesh listener, PostgreSQL 17.11, and loopback GitHub provider
 passed. The gate covered owner and viewer access, CSRF, wrong session,
 exact wide IDs, percent-encoded OAuth code, refused installation access,
-and replay with zero additional provider calls. Denying the callback's final
-redirect lookup rolled back the verified subset. The fixture changed only
-the provider origins in its disposable API build. Live callback delivery
-from GitHub still requires the configured App.
+and replay with zero additional provider calls. The picker returned the
+provider's exact metadata and retried selection without duplicating links,
+audit entries, or Jobs. An injected deferred singleton enqueue failure
+rolled back the verified subset, link and audit. Denying the callback's final
+redirect lookup also rolled back the subset. The fixture changed only the
+provider origins in its disposable API build. Live callback delivery from
+GitHub and production sync consumers remain open.
 
 The gate used separate loopback OAuth and REST origins and a third listener to detect redirect or Link traversal. It checked the form, REST headers, reuse of the same user token, membership before repository access, bigint neighbors beyond `2^53`, and the signed bigint maximum. It exercised 1,000 repositories and rejected malformed JSON, ambiguous fields and page links, count changes, duplicate IDs, truncation, byte and page overflow, redirects, and a deadline across individually timely requests. The gate closed its listeners and removed its temporary credential and executable. All OAuth traffic was synthetic.

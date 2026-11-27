@@ -1,4 +1,5 @@
 from BrowserHttp import browser_error, browser_post_rejection, browser_response
+from Github.RepositoriesRoute import link_github_repositories_in
 from GithubAppConnect import GithubAppConnectError, verify_github_app_connect
 from GithubConnectState import (
   GithubConnectTarget,
@@ -126,7 +127,9 @@ fn callback_args(request :: Request) -> (String, String, Int)!String do
   Ok((state, code, installation))
 end
 
-fn picker_path(conn :: borrow PgConn, target :: GithubConnectTarget) -> String!String do
+fn onboarding_path(conn :: borrow PgConn,
+  target :: GithubConnectTarget,
+  page :: String) -> String!String do
   let rows = Pg.query(conn,
     """
       SELECT organization.slug AS org_slug, project.slug AS project_slug
@@ -135,7 +138,7 @@ fn picker_path(conn :: borrow PgConn, target :: GithubConnectTarget) -> String!S
       """,
     ["#{target.project_id}", target.org_id])?
   case rows do
-    [row] -> Ok("/#{Map.get(row, "org_slug")}/#{Map.get(row, "project_slug")}/onboarding/repo")
+    [row] -> Ok("/#{Map.get(row, "org_slug")}/#{Map.get(row, "project_slug")}/onboarding/#{page}")
     _ -> Err("project_not_found")
   end
 end
@@ -143,6 +146,7 @@ end
 fn complete_connect(pool :: PoolHandle,
   token :: String,
   config :: GithubConnectSettings,
+  request :: Request,
   state :: String,
   code :: String,
   installation :: Int) -> String!String do
@@ -167,7 +171,14 @@ fn complete_connect(pool :: PoolHandle,
   let repository_subset = Json.parse("["
     <> String.join(List.map(repositories, Json.encode), ",")
     <> "]")?
-  let path = Repo.transaction(pool,
+  let ip_header = Env.get("BIND_AUTH_CLIENT_IP_HEADER", "")
+  let client = if ip_header == "" do
+    ""
+  else
+    Option.unwrap_or(Request.header(request, ip_header), "")
+  end
+  let agent = Option.unwrap_or(Request.header(request, "User-Agent"), "")
+  let destination = Repo.transaction(pool,
     fn(conn :: borrow PgConn) do
       if !finish_github_connect_in_transaction(conn,
         token,
@@ -176,9 +187,21 @@ fn complete_connect(pool :: PoolHandle,
         repository_subset)? do
         return Err("github_connect_expired")
       end
-      picker_path(conn, target)
+      case verified.repositories do
+        [repo] ->
+          let _ = link_github_repositories_in(conn,
+            target.project_id,
+            verified.installation_id,
+            [repo.id],
+            client,
+            agent)?
+          onboarding_path(conn, target, "install")
+        _ ->
+          let path = onboarding_path(conn, target, "repo")?
+          Ok("#{path}?installation_id=#{verified.installation_id}")
+      end
     end)?
-  Ok("#{config.app_origin}#{path}?installation_id=#{verified.installation_id}")
+  Ok("#{config.app_origin}#{destination}")
 end
 
 fn finish_connect(request :: Request,
@@ -192,7 +215,7 @@ fn finish_connect(request :: Request,
     Ok(args) -> args
     Err(reason) -> return connect_failure(request, config.app_origin, reason)
   end
-  case complete_connect(pool, token, config, state, code, installation) do
+  case complete_connect(pool, token, config, request, state, code, installation) do
     Ok(url) ->
       HTTP.response_with_headers(303,
         "",

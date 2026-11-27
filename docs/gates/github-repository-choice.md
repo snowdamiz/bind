@@ -10,7 +10,7 @@ repository IDs use canonical decimal strings on both HTTP paths. A successful
 POST returns the selected IDs in first-occurrence order, including repositories
 that were already linked. Both routes require a current session and owner or
 admin authority. POST also requires the app Origin, JSON and session CSRF.
-Production registration belongs to the start and callback integration.
+The normal API registers both routes. [Assembled connection gate](github-app-connect.md#assembled-api)
 
 The callback can pass `full_name` and `private` in each verified entry supplied
 to `finish_github_connect`. Entries with only `repo_id` and `default_ref`

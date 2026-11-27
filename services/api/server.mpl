@@ -14,6 +14,7 @@ from Dashboard.SaveRoute import register_dashboard_write_routes
 from DashboardQuery.Route import register_dashboard_query_route
 from Drift.Route import register_drift_inbox_routes
 from Github.ConnectRoute import register_github_connect
+from Github.RepositoriesRoute import register_github_repository_routes
 from Github.WebhookRoute import register_github_webhook
 from GithubProvider import GithubOAuth
 from Health import serve_health
@@ -258,6 +259,7 @@ fn serve_api(config :: MagicLinkConfig,
     |> register_alert_incident_routes(config.pool, config.app_origin)
     |> register_registry_routes(config.pool, config.app_origin, logs)
     |> register_drift_inbox_routes(config.pool, config.app_origin)
+    |> register_github_repository_routes(config.pool, config.app_origin)
   let router = register_github_webhook(router, config.pool)?
   let router = register_github_connect(router, config.pool, config.app_origin)?
   register_install(router, config, port)?
