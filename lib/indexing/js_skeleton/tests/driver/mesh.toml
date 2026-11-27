@@ -1,0 +1,7 @@
+[package]
+name = "js-skeleton-fixtures"
+version = "0.1.0"
+
+[dependencies]
+js-skeleton = { path = "../.." }
+mesh-treesitter = { path = "../../../../../native/mesh-treesitter" }
