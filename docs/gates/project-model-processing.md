@@ -20,6 +20,26 @@ FROM public.project_model_processing_set($1::bigint, $2::bigint, $3::boolean, $4
 
 Use the existing metering pool with `bind_worker` execute privileges and the server-resolved project ID in `LlmAttemptKey`. Use `LlmTransport.complete_chat_before` or `complete_chat` for chat and `complete_model` or `complete_model_text` for background. The transport handles a database denial as `MeteringDenied(ProjectProcessingDisabled)`. A cached `GuardPolicy` can still block a call earlier. A cached policy that allows processing cannot override the database.
 
+## Project settings API
+
+`GET /v1/projects/:project_id/settings/model-processing` returns `enabled`,
+`revision`, and `can_edit` for the signed-in member. `POST` accepts the enabled
+boolean and `expected_revision`, using the current revision as a decimal
+string. It requires the app origin and session CSRF token. A conflicting
+revision returns `409` and the client can fetch the current setting. Responses
+use `Cache-Control: no-store`. [Settings route](../../services/api/settings/model_processing.mpl)
+
+The assembled native API fixture checked project visibility, owner and admin
+updates, session and request validation, concurrent edits, and the audit row.
+A committed HTTP update stopped and then restored real PostgreSQL metering in
+both lanes. It used PostgreSQL 17.11 and pinned Mesh. [HTTP gate](../../services/api/settings/tests/verify_model_processing.py)
+
+```sh
+MESHC=/path/to/pinned/meshc MESH_RT_LIB_PATH=/path/to/libmesh_rt.a \
+	PG_BINDIR=/path/to/postgresql-17/bin \
+	python3 -B services/api/settings/tests/verify_model_processing.py
+```
+
 ## Commit and retry semantics
 
 A positive reservation takes a shared lock on the existing project deletion epoch row before the global meter locks. The setter takes a conflicting lock on that row even when the setting has never been written. A reservation waiting behind a committed switch-off sees the new state at `READ COMMITTED`. It returns `project_processing_disabled` without a permit or spend row. Missing deletion authority, a project tombstone, or a legacy deleted loader state also denies new positive reservations.
