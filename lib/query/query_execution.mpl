@@ -33,6 +33,16 @@ pub struct QueryExecutor do
   cold_reader :: Option<ClickHouseLogReader>
 end
 
+struct QueryReadLimits do
+  hot_timeout_ms :: Int
+  max_rows_read :: Int
+  max_result_rows :: Int
+end
+
+pub fn chat_query_rows_per_read() -> Int = 1_000_000_000
+
+pub fn chat_query_result_rows() -> Int = 5_000
+
 struct CacheKey do
   identity :: String
   expires_at_ms :: Int
@@ -263,13 +273,13 @@ fn query_key(scope :: QueryScope, query :: ScopedQuery, bindings :: List<QueryPa
   end
 end
 
-fn response_rows(body :: String) -> Int!String do
+fn response_rows(body :: String, limits :: QueryReadLimits) -> Int!String do
   let result = Json.parse(body)?
   let rows = Json.as_int(Json.object_get(result, "rows")?)?
   let data = Json.object_get(result, "data")?
   let statistics = Json.object_get(result, "statistics")?
   let read = Json.as_int(Json.object_get(statistics, "rows_read")?)?
-  if rows < 0 || rows > 10_000 || read < 0 || read > 500_000_000
+  if rows < 0 || rows > limits.max_result_rows || read < 0 || read > limits.max_rows_read
     || rows != Json.array_length(data)? do
     return Err("ClickHouse result exceeds the query budget or has inconsistent counts")
   end
@@ -277,7 +287,7 @@ fn response_rows(body :: String) -> Int!String do
 end
 
 fn fetch(reader :: ClickHouseLogReader, project_id :: Int, sql :: String,
-  parameters :: List<QueryParameter>, timeout_ms :: Int) -> (String, Int)!String do
+  parameters :: List<QueryParameter>, timeout_ms :: Int, limits :: QueryReadLimits) -> (String, Int)!String do
   let request = scoped_log_request(reader, project_id, timeout_ms, 8_388_608)
     |> Http.query("default_format", "JSON")
     |> Http.body(sql)
@@ -287,12 +297,12 @@ fn fetch(reader :: ClickHouseLogReader, project_id :: Int, sql :: String,
   if response.status != 200 || Map.has_key(response.headers, "x-clickhouse-exception-code") do
     return Err("ClickHouse query failed: HTTP #{response.status}")
   end
-  let rows = response_rows(response.body)?
+  let rows = response_rows(response.body, limits)?
   Ok((response.body, rows))
 end
 
 fn run_query(executor :: QueryExecutor, reader :: ClickHouseLogReader, permit :: ReadPermit,
-  sql :: String, bindings :: List<QueryParameter>) -> QueryResult!String do
+  sql :: String, bindings :: List<QueryParameter>, limits :: QueryReadLimits) -> QueryResult!String do
   case QueryCoordinator.admit(executor.coordinator, permit)? do
     Hit(result) -> Ok(result)
     Run(id) ->
@@ -302,7 +312,7 @@ fn run_query(executor :: QueryExecutor, reader :: ClickHouseLogReader, permit ::
       let result = if remaining <= 0 do
         Err("query request deadline elapsed")
       else
-        case fetch(reader, permit.project_id, sql, bindings, remaining) do
+        case fetch(reader, permit.project_id, sql, bindings, remaining, limits) do
           Ok((body, rows)) ->
             let finished_ns = Monotonic.now_nanos()
             if finished_ns >= permit.deadline_ns do
@@ -326,7 +336,7 @@ fn run_query(executor :: QueryExecutor, reader :: ClickHouseLogReader, permit ::
 end
 
 fn execute_query(executor :: QueryExecutor, scope :: QueryScope,
-  query :: ScopedQuery, deadline_ns :: Option<Int>) -> QueryResult!String do
+  query :: ScopedQuery, deadline_ns :: Option<Int>, limits :: QueryReadLimits) -> QueryResult!String do
   let start_ns = Monotonic.now_nanos()
   let now_ms = unix_ms()
   if scope.project_id < 1 || scope.project_id > 4_294_967_295
@@ -340,20 +350,20 @@ fn execute_query(executor :: QueryExecutor, scope :: QueryScope,
     let cold = Option.ok_or(executor.cold_reader, "long-range dashboard reader is unavailable")?
     (cold, 12_000)
   else
-    (executor.hot_reader, 5_000)
+    (executor.hot_reader, limits.hot_timeout_ms)
   end
   let reader_deadline = start_ns + timeout_ms * 1_000_000
   let deadline = Math.min(Option.unwrap_or(deadline_ns, reader_deadline), reader_deadline)
   let permit = ReadPermit { project_id: scope.project_id, deadline_ns: deadline, key: key }
   let sql = query.statement.sql
   if Option.is_some(deadline_ns) do
-    return run_query(executor, reader, permit, sql, bindings)
+    return run_query(executor, reader, permit, sql, bindings, limits)
   end
   let remaining = (permit.deadline_ns - Monotonic.now_nanos()) / 1_000_000
   if remaining <= 0 do
     return Err("query request deadline elapsed")
   end
-  let job = Job.async(fn -> run_query(executor, reader, permit, sql, bindings) end)
+  let job = Job.async(fn -> run_query(executor, reader, permit, sql, bindings, limits) end)
   case Job.await_timeout(job, remaining) do
     Ok(result) -> result
     Err(_) -> Err("query execution unavailable or deadline elapsed")
@@ -364,11 +374,34 @@ end
 ## both versions with the visibility and deletion inputs used by the compiler.
 ## from_ns is the oldest bound of any scan in the compiled statement.
 pub fn execute(executor :: QueryExecutor, scope :: QueryScope, query :: ScopedQuery) -> QueryResult!String do
-  execute_query(executor, scope, query, None)
+  execute_query(executor, scope, query, None, dashboard_read_limits())
 end
 
 ## Run in the caller's task and release the read permit before returning.
 pub fn execute_before(executor :: QueryExecutor, scope :: QueryScope,
   query :: ScopedQuery, deadline_ns :: Int) -> QueryResult!String do
-  execute_query(executor, scope, query, Some(deadline_ns))
+  execute_query(executor, scope, query, Some(deadline_ns), dashboard_read_limits())
+end
+
+fn dashboard_read_limits() -> QueryReadLimits do
+  QueryReadLimits { hot_timeout_ms: 5_000, max_rows_read: 500_000_000, max_result_rows: 10_000 }
+end
+
+## Use the configured chat logins whose CONST profiles enforce the server limits.
+## Chat evidence is a fresh read at the turn's fixed cutoff.
+pub fn execute_chat_before(executor :: QueryExecutor, scope :: QueryScope,
+  query :: ScopedQuery, deadline_ns :: Int) -> QueryResult!String do
+  let valid_cold = case executor.cold_reader do
+    None -> true
+    Some(reader) -> reader.user == "bind_chat_long"
+  end
+  if executor.hot_reader.user != "bind_chat" || !valid_cold || Option.is_some(query.bucket) do
+    return Err("chat execution requires uncached queries and chat reader logins")
+  end
+  let limits = QueryReadLimits {
+    hot_timeout_ms: 10_000,
+    max_rows_read: chat_query_rows_per_read(),
+    max_result_rows: chat_query_result_rows()
+  }
+  execute_query(executor, scope, query, Some(deadline_ns), limits)
 end
