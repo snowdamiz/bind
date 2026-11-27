@@ -7,7 +7,7 @@ from EventVisibility import (
 )
 from Events import ClickHouseEventReader
 from QueryRelation import QueryWindow, ParserFieldEra, ReadFieldSlot, ReadFieldType, ResolvedReadField
-from Rows import (
+from Kinds.Rows.Rows import (
   EventRow,
   RowsColumn,
   RowsColumnValue,

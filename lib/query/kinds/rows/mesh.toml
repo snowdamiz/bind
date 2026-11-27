@@ -1,6 +1,0 @@
-[package]
-name = "bind-query-rows"
-version = "0.1.0"
-
-[dependencies]
-bind-query = { path = "../.." }

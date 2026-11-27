@@ -91,7 +91,7 @@ pub struct BreakdownSpec do
   other_bucket :: Bool
 end
 
-type ColumnType do
+type BreakdownValueType do
   IdColumn
   SeverityColumn
   TextColumn
@@ -102,9 +102,9 @@ type ColumnType do
   JsonColumn
 end deriving(Eq)
 
-struct Column do
+struct ResolvedBreakdownColumn do
   sql :: String
-  value_type :: ColumnType
+  value_type :: BreakdownValueType
 end
 
 struct Expression do
@@ -124,7 +124,8 @@ type CompiledMeasure do
   Calculated(Expression)
 end
 
-fn resolve_column(column :: BreakdownColumn, fields :: List<ResolvedReadField>) -> Column!String do
+fn resolve_column(column :: BreakdownColumn,
+  fields :: List<ResolvedReadField>) -> ResolvedBreakdownColumn!String do
   let (sql, value_type) = case column do
     BreakdownColumn.EventId -> ("event_id", IdColumn)
     BreakdownColumn.TemplateId -> ("template_id", IdColumn)
@@ -153,7 +154,7 @@ fn resolve_column(column :: BreakdownColumn, fields :: List<ResolvedReadField>) 
           end
       end
   end
-  Ok(Column { sql: sql, value_type: value_type })
+  Ok(ResolvedBreakdownColumn { sql: sql, value_type: value_type })
 end
 
 fn parameter(name :: String, value :: String) -> QueryParameter do
@@ -161,7 +162,7 @@ fn parameter(name :: String, value :: String) -> QueryParameter do
 end
 
 fn bind_value(value :: BreakdownValue,
-  value_type :: ColumnType,
+  value_type :: BreakdownValueType,
   name :: String) -> Expression!String do
   let (sql, encoded) = case (value_type, value) do
     (TextColumn, BreakdownValue.TextValue(text)) ->
@@ -280,9 +281,9 @@ fn compile_state(op :: BreakdownAggregation,
     Some(key) ->
       let column = resolve_column(key, fields)?
       let numeric_column = case column.value_type do
-        ColumnType.SeverityColumn -> true
-        ColumnType.IntegerColumn -> true
-        ColumnType.FloatColumn -> true
+        BreakdownValueType.SeverityColumn -> true
+        BreakdownValueType.IntegerColumn -> true
+        BreakdownValueType.FloatColumn -> true
         _ -> false
       end
       if column.value_type == JsonColumn || (numeric && !numeric_column) do
@@ -406,7 +407,7 @@ fn with_formulas(sql :: String, measures :: List<(Int, CompiledMeasure)>) -> Str
 end
 
 fn render_sql(relation :: ScopedRelation,
-  groups :: List<Column>,
+  groups :: List<ResolvedBreakdownColumn>,
   filters :: Expression,
   measures :: List<(Int, CompiledMeasure)>,
   rank :: Int,

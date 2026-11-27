@@ -14,7 +14,7 @@ from QueryRelation import (
   RelationSource,
   ResolvedReadField
 )
-from Series import (
+from Kinds.Series.Series import (
   CompiledSeries,
   SeriesAggregation,
   SeriesArithmetic,

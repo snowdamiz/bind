@@ -4,4 +4,3 @@ version = "0.1.0"
 
 [dependencies]
 bind-query = { path = "../../../.." }
-bind-query-rows = { path = "../.." }

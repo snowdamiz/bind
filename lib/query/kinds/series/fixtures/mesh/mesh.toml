@@ -3,5 +3,4 @@ name = "bind-query-series-fixture"
 version = "0.1.0"
 
 [dependencies]
-bind-query-series = { path = "../.." }
 bind-query = { path = "../../../.." }

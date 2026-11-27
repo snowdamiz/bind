@@ -1,6 +1,6 @@
 # Event rows query
 
-The `bind-query-rows` package exposes two functions in the `Rows` module.
+The `bind-query` package exposes two functions in `Kinds.Rows.Rows`.
 
 - `compile_rows(scope, query)` returns the SQL statement, HTTP parameter bindings, and tenant project ID.
 - `read_rows(reader, scope, query)` compiles and executes the page with the configured ClickHouse event reader. Use a dashboard read-role login. The compiled project ID supplies both the tenant setting and the quota key.
