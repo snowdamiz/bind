@@ -1,8 +1,4 @@
-// Mesh already links the Rust standard library in its runtime archive.
-#![no_std]
-
 use core::ffi::c_void;
-use core::panic::PanicInfo;
 use core::slice;
 
 use zstd_safe::{DCtx, DParameter, FrameHeaderStatus, InBuffer, OutBuffer};
@@ -30,12 +26,6 @@ unsafe extern "C" {
     fn mesh_string_new(data: *const u8, len: u64) -> *mut c_void;
     fn calloc(count: usize, size: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
-    fn abort() -> !;
-}
-
-#[panic_handler]
-fn panic(_: &PanicInfo<'_>) -> ! {
-    unsafe { abort() }
 }
 
 fn mesh_error(message: &str) -> MeshResult {
@@ -160,3 +150,6 @@ pub unsafe extern "C" fn bind_mesh_codec_zstd_decode(
 ) -> MeshResult {
     unsafe { run_codec(input, |input| decode(input, max_output_bytes)) }
 }
+
+#[cfg(test)]
+mod tests;

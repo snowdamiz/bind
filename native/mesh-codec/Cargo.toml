@@ -9,6 +9,3 @@ crate-type = ["staticlib"]
 
 [dependencies]
 zstd-safe = { version = "8.4.0", default-features = false, features = ["vendored"] }
-
-[profile.release]
-panic = "abort"
