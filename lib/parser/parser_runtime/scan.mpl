@@ -23,6 +23,9 @@ pub type ParserCapture do
   CapturedText(String)
   CapturedJson(String, JsonValue)
   CapturedValue(JsonValue)
+  CapturedInteger(String)
+  CapturedFloat(String)
+  InnerEdgeCapture
 end
 
 pub type ParserHoleClass do
@@ -187,6 +190,10 @@ fn lower_hex(c :: Int) -> Bool do
   digit(c) || (c >= 97 && c <= 102)
 end
 
+fn kind_char(c :: Int) -> Bool do
+  lower_alpha(c) || digit(c) || c == 95
+end
+
 fn tag_category(src :: ScanInput, start :: Int, stop :: Int) -> RedactionToken do
   let size = stop - start
   if size == 16 && scan_while(src, start, stop, lower_hex) == stop do
@@ -200,14 +207,18 @@ fn tag_category(src :: ScanInput, start :: Int, stop :: Int) -> RedactionToken d
   end
 end
 
-pub fn token_prefix(src :: ScanInput, at :: Int) -> (Int, RedactionToken) do
+fn token_kind_end(src :: ScanInput, at :: Int) -> Int do
   if byte(src, at) != 60 || !lower_alpha(byte(src, at + 1)) do
+    return at
+  end
+  scan_while(src, at + 2, src.size, kind_char)
+end
+
+pub fn token_prefix(src :: ScanInput, at :: Int) -> (Int, RedactionToken) do
+  let kind_end = token_kind_end(src, at)
+  if kind_end == at do
     return (at, NoToken)
   end
-  let kind_end = scan_while(src,
-    at + 2,
-    src.size,
-    fn c -> lower_alpha(c) || digit(c) || c == 95 end)
   let kind = case slice(src, at + 1, kind_end) do
     Ok(text) -> text
     Err(_) -> return (at, NoToken)
@@ -232,6 +243,68 @@ pub fn token_prefix(src :: ScanInput, at :: Int) -> (Int, RedactionToken) do
   end
 end
 
+pub fn inner_edge_end(src :: ScanInput, at :: Int) -> Int do
+  let kind_end = token_kind_end(src, at)
+  if kind_end == at || byte(src, kind_end) != 58 || byte(src, kind_end + 1) != 126 do
+    return at
+  end
+  let digest = kind_end + 2
+  let end_of_digest = digest + 64
+  if byte(src, end_of_digest) == 62
+    && scan_while(src, digest, end_of_digest, lower_hex) == end_of_digest do
+    end_of_digest + 1
+  else
+    at
+  end
+end
+
+# A label cannot contain '<'. Candidate labels are disjoint, and probing a
+# digest examines at most 64 bytes. A tail call advances without a range list.
+pub fn next_inner_edge(src :: ScanInput, offset :: Int, capture_start :: Int) -> Int do
+  if offset >= src.size do
+    src.size
+  else
+    let stop = inner_edge_end(src, offset)
+    if stop == offset do
+      next_inner_edge(src, offset + 1, capture_start)
+    else if stop <= capture_start do
+      next_inner_edge(src, stop, capture_start)
+    else
+      offset
+    end
+  end
+end
+
+pub fn contains_inner_edge(text :: String) -> Bool do
+  if !String.contains(text, "<") do
+    return false
+  end
+  let src = scan_input(text)
+  next_inner_edge(src, 0, 0) < src.size
+end
+
+pub fn json_contains_inner_edge(value :: JsonValue) -> Bool do
+  case value do
+    JsonString(text) -> contains_inner_edge(text)
+    JsonArray(values) ->
+      for entry in values do
+        if json_contains_inner_edge(entry) do
+          return true
+        end
+      end
+      false
+    JsonObject(members) ->
+      # RecordJson retains every pair, including overwritten names.
+      for (name, entry) in members do
+        if contains_inner_edge(name) || json_contains_inner_edge(entry) do
+          return true
+        end
+      end
+      false
+    _ -> false
+  end
+end
+
 pub fn token_category(text :: String) -> RedactionToken do
   if !String.starts_with(text, "<") || !String.ends_with(text, ">") do
     return NoToken
@@ -240,6 +313,8 @@ pub fn token_category(text :: String) -> RedactionToken do
   let (stop, category) = token_prefix(src, 0)
   if stop == src.size do
     category
+  else if inner_edge_end(src, 0) == src.size do
+    InnerEdgeTag
   else
     NoToken
   end
@@ -264,6 +339,11 @@ pub fn scan_hole(src :: ScanInput,
     _ -> ()
   end
   let (token, _) = token_prefix(src, at)
+  let token = if token == at do
+    inner_edge_end(src, at)
+  else
+    token
+  end
   if token > at do
     let bounded = case following do
       Some((_, lit)) -> literal_at(src, token, lit)
@@ -310,7 +390,13 @@ pub fn scan_hole(src :: ScanInput,
       if stop <= at do
         return Err("hole did not match")
       end
-      text_capture(src, at, stop)
+      let text = slice(src, at, stop)?
+      let capture = case class do
+        IntegerHole -> CapturedInteger(text)
+        FloatHole -> CapturedFloat(text)
+        _ -> CapturedText(text)
+      end
+      Ok((stop, capture))
   end
 end
 

@@ -15,6 +15,8 @@ from ParserRuntime.Cursor import (
 from ParserRuntime.Scan import (
   ParserCapture,
   ParserHoleClass,
+  inner_edge_end,
+  next_inner_edge,
   scan_hole
 )
 from ParserRuntime.Transform import (
@@ -309,6 +311,8 @@ end
 fn scan_segments(src :: ScanInput,
   at :: Int,
   segments :: List<Segment>,
+  edge_start :: Int,
+  edge_stop :: Int,
   bindings :: Map<String, ParserCapture>) -> Map<String, ParserCapture>!String do
   if List.length(segments) == 0 do
     if at == src.size do
@@ -322,7 +326,7 @@ fn scan_segments(src :: ScanInput,
       if !literal_at(src, at, lit) do
         return Err("literal did not match")
       end
-      scan_segments(src, at + lit.size, tail, bindings)
+      scan_segments(src, at + lit.size, tail, edge_start, edge_stop, bindings)
     Hole(name, class) ->
       let following = if List.length(tail) == 0 do
         None
@@ -333,7 +337,22 @@ fn scan_segments(src :: ScanInput,
         end
       end
       let (stop, value) = scan_hole(src, at, class, following, List.length(tail))?
-      scan_segments(src, stop, tail, Map.put(bindings, name, value))
+      let start = if edge_stop <= at && edge_start < src.size do
+        next_inner_edge(src, edge_stop, at)
+      else
+        edge_start
+      end
+      let end_byte = if start == edge_start do
+        edge_stop
+      else
+        inner_edge_end(src, start)
+      end
+      let capture = if at < stop && start < stop && at < end_byte do
+        InnerEdgeCapture
+      else
+        value
+      end
+      scan_segments(src, stop, tail, start, end_byte, Map.put(bindings, name, capture))
   end
 end
 
@@ -341,7 +360,9 @@ fn match_text(line :: String, segments :: List<Segment>) -> Map<String, ParserCa
   if Bytes.length(Bytes.from_utf8(line)) > 65536 do
     return Err("text exceeds 64 KiB")
   end
-  scan_segments(scan_input(line), 0, segments, Map.new())
+  let src = scan_input(line)
+  let start = next_inner_edge(src, 0, 0)
+  scan_segments(src, 0, segments, start, inner_edge_end(src, start), Map.new())
 end
 
 fn path_value(value :: JsonValue, path :: List<String>) -> Option<JsonValue> do
