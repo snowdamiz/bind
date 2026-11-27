@@ -29,9 +29,10 @@ registry projections `f0`, `f1`, and so on in input order.
   entries per IN filter. A text value can contain up to 1,024 UTF-8 bytes.
   The compiler also checks the combined HTTP bindings and SQL body sizes.
 
-The shared Query IR schema and dispatch still need to map external
-`entity_timeline` requests to these typed inputs and supply the authorized
-registry bindings.
+The dashboard API resolves `entity_timeline` Query IR and uses
+`compile_timeline_page`. The page compiler uses the shared event filters and
+supports ascending or descending reads with an exclusive cursor.
+[Dashboard timeline gate](../../../../docs/gates/dashboard-timeline.md)
 
 ## Verification
 

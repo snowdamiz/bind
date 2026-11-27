@@ -1,9 +1,11 @@
 import { For } from "solid-js";
+import type { EntityRef } from "../../controls/query-ir.ts";
 import styles from "./timeline.module.css";
 
 export type EntityTimelineConfig = {
-  entity: { kind: "actor" | "account"; id: string };
+  entity: { kind: EntityRef; id: string };
   event_types: readonly { id: string; name: string }[];
+  order?: "asc" | "desc";
 };
 
 export type TimelineEvent = {
@@ -33,7 +35,7 @@ export function EntityTimeline(props: {
   state: EntityTimelineState;
 }) {
   function events(rows: readonly TimelineEvent[]) {
-    const ordered = () => rows.toSorted((a, b) =>
+    const ordered = () => props.config.order ? rows : rows.toSorted((a, b) =>
       Date.parse(a.timestamp) - Date.parse(b.timestamp) || a.id.localeCompare(b.id));
     return (
       <ol class={styles.events} aria-label="Events in time order">

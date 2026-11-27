@@ -1,4 +1,5 @@
 from EventVisibility import EventDeletionJournal, EventVisibilitySnapshot
+from Kinds.Breakdown.Compiler import BreakdownFilter, compile_event_filters
 from QueryRelation import (
   QueryParameter,
   QueryWindow,
@@ -49,6 +50,18 @@ end
 pub struct TimelineCursor do
   ts_ms :: Int
   rec_seq :: U64
+end
+
+pub type TimelineOrder do
+  Ascending
+  Descending
+end
+
+pub struct TimelinePage do
+  identity :: TimelineEntity
+  order :: TimelineOrder
+  limit :: Int
+  cursor :: Option<TimelineCursor>
 end
 
 pub struct EntityTimeline do
@@ -202,6 +215,45 @@ fn keyset_predicate(cursor :: Option<TimelineCursor>,
       }
     ]
   end
+end
+
+pub fn compile_timeline_page(relation :: ScopedRelation,
+  fields :: List<ResolvedReadField>,
+  filters :: List<BreakdownFilter>,
+  page :: TimelinePage) -> ScopedRelation!String do
+  let (column, value) = case page.identity do
+    TimelineEntity.Actor(value) -> ("actor", value)
+    TimelineEntity.Account(value) -> ("account", value)
+  end
+  if value == "" || page.limit < 1 || page.limit > 1000 do
+    return Err("Use an entity value and a timeline limit from 1 to 1000.")
+  end
+  let (direction, operator) = case page.order do
+    TimelineOrder.Ascending -> ("ASC", ">")
+    TimelineOrder.Descending -> ("DESC", "<")
+  end
+  let (filter_clause, parameters) = compile_event_filters(filters, fields, "timeline_filter")?
+  let keyset = keyset_predicate(page.cursor, "timeline_after", operator)
+  let predicate = String.join(["#{column} = #{text_sql("timeline_entity")}"]
+    ++ List.map(keyset, fn part -> part.sql end), " AND ")
+  # Only display columns leave this query. Era fields and entity columns are for filtering.
+  let sql = """
+SELECT toString(toUnixTimestamp64Milli(ts)) AS ts_ms, toString(rec_seq) AS record_seq,
+  toString(event_id) AS event, env, service, release, severity
+FROM (
+  SELECT ts, rec_seq, event_id, env, service, release, severity, #{column}
+  FROM (
+#{String.trim(relation.sql)}
+  ) AS scoped
+  #{filter_clause}
+) AS filtered
+WHERE #{predicate}
+ORDER BY ts #{direction}, rec_seq #{direction}
+LIMIT {timeline_limit:UInt64}
+"""
+  let bindings = relation.parameters ++ parameters ++ List.flat_map(keyset, fn part -> part.parameters end)
+    ++ [bind("timeline_entity", text_bytes(value)?), bind("timeline_limit", "#{page.limit + 1}")]
+  Ok(%{relation | sql: sql, parameters: bindings})
 end
 
 ## Pass the caller's authorized event IDs, field eras, visibility snapshot and

@@ -2,6 +2,7 @@ from Catalog.QueryCatalog import CatalogRequest
 from Ir.Series.Formula import decode_formula
 from Kinds.Breakdown.Compiler import BreakdownDirection
 from Kinds.Distribution.Compile import DistributionOptions
+from Kinds.EntityTimeline.Compiler import TimelineCursor, TimelineOrder
 from Kinds.Rows.Rows import (
   RowsColumn,
   RowsDirection,
@@ -44,6 +45,7 @@ pub type AggregateKind do
   Breakdown(BreakdownOptions)
   Distribution(DistributionSelection)
   Rows(RowsSelection)
+  EntityTimeline(TimelineSelection)
 end
 
 pub struct BreakdownOptions do
@@ -55,6 +57,20 @@ end
 pub struct DistributionSelection do
   field_id :: String
   options :: DistributionOptions
+end
+
+pub type TimelineIdentity do
+  Actor
+  Account
+  Registry(String)
+end
+
+pub struct TimelineSelection do
+  identity :: TimelineIdentity
+  value :: String
+  order :: TimelineOrder
+  limit :: Int
+  cursor :: Option<TimelineCursor>
 end
 
 pub struct AggregateIr do
@@ -470,8 +486,49 @@ fn rows_selection(value :: JsonValue) -> RowsSelection!String do
   Ok(RowsSelection { columns: columns, sort: sort, direction: direction, limit: limit })
 end
 
+fn timeline_selection(value :: JsonValue) -> TimelineSelection!String do
+  let ref = string_member(value, "entity")?
+  let identity = case ref do
+    "actor" -> TimelineIdentity.Actor
+    "account" -> TimelineIdentity.Account
+    _ when Regex.is_match(~r/\Aent_[A-Za-z0-9]{4,64}\z/, ref) -> TimelineIdentity.Registry(ref)
+    _ -> return Err("Use actor, account, or a registry entity ID.")
+  end
+  let identity_value = case member(value, "entity_value") do
+    Ok(member) -> string(member)?
+    Err(_) -> return Err("Select an entity value to load its timeline.")
+  end
+  if identity_value == "" || String.length(identity_value) > 256 do
+    return Err("Entity value must contain 1 to 256 characters.")
+  end
+  let order = case member(value, "order") do
+    Err(_) -> TimelineOrder.Ascending
+    Ok(JsonString("asc")) -> TimelineOrder.Ascending
+    Ok(JsonString("desc")) -> TimelineOrder.Descending
+    _ -> return Err("Timeline order must be asc or desc.")
+  end
+  let limit = case member(value, "limit") do
+    Err(_) -> 100
+    Ok(JsonNumber(token)) ->
+      case String.to_float(token) do
+        Some(number) when number >= 1.0 && number <= 1000.0 ->
+          let integer = Float.to_int(number)
+          if Int.to_float(integer) != number do
+            return Err("Timeline limit must be an integer.")
+          end
+          integer
+        _ -> return Err("Timeline limit must be from 1 to 1000.")
+      end
+    _ -> return Err("Timeline limit must be an integer from 1 to 1000.")
+  end
+  Ok(TimelineSelection { identity: identity, value: identity_value, order: order, limit: limit, cursor: None })
+end
+
 pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String do
-  let value = parse_json_value(body)?
+  decode_ir_value(parse_json_value(body)?, now_ns)
+end
+
+fn decode_ir_value(value :: JsonValue, now_ns :: Int) -> AggregateIr!String do
   let common = ["kind", "source", "filters", "measures", "time"]
   let kind = case string_member(value, "kind")? do
     "series" ->
@@ -493,7 +550,10 @@ pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String 
     "rows" ->
       closed(value, ["kind", "source", "fields", "filters", "sort", "limit", "time"])?
       AggregateKind.Rows(rows_selection(value)?)
-    _ -> return Err("Use kind scalar, series, breakdown, distribution, or rows.")
+    "entity_timeline" ->
+      closed(value, ["kind", "source", "entity", "entity_value", "filters", "limit", "order", "time"])?
+      AggregateKind.EntityTimeline(timeline_selection(value)?)
+    _ -> return Err("Use kind scalar, series, breakdown, distribution, rows, or entity_timeline.")
   end
   let events = source_events(member(value, "source")?)?
   let event_source = List.length(events) > 0
@@ -509,6 +569,7 @@ pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String 
         return Err("Rows require an event source.")
       end
       ([], 32, 64)
+    AggregateKind.EntityTimeline(_) -> ([], 32, 64)
     _ -> (optional_array(value, "group_by", 0, 2)?, 16, 32)
   end
   let groups = for item in group_values do
@@ -526,6 +587,7 @@ pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String 
   let measure_values = case kind do
     AggregateKind.Distribution(_) -> []
     AggregateKind.Rows(_) -> []
+    AggregateKind.EntityTimeline(_) -> []
     _ -> array(member(value, "measures")?, 1, 16)?
   end
   let measures = for item in measure_values do
@@ -545,6 +607,10 @@ pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String 
       closed(time, time_keys)?
       time
     AggregateKind.Rows(_) ->
+      let time = member(value, "time")?
+      closed(time, ["range", "from", "until", "from_ns", "until_ns"])?
+      time
+    AggregateKind.EntityTimeline(_) ->
       let time = member(value, "time")?
       closed(time, ["range", "from", "until", "from_ns", "until_ns"])?
       time
@@ -592,6 +658,36 @@ pub fn decode_aggregate_ir(body :: String, now_ns :: Int) -> AggregateIr!String 
     timing: timing,
     relative: relative
   })
+end
+
+## Pagination is a transport envelope. A persisted query contains only Query IR.
+pub fn decode_dashboard_query(body :: String, now_ns :: Int) -> AggregateIr!String do
+  let input = parse_json_value(body)?
+  case member(input, "query") do
+    Err(_) -> decode_ir_value(input, now_ns)
+    Ok(query) ->
+      closed(input, ["query", "page_after"])?
+      let ir = decode_ir_value(query, now_ns)?
+      let timeline = case ir.kind do
+        AggregateKind.EntityTimeline(timeline) -> timeline
+        _ -> return Err("Only entity timelines accept a cursor.")
+      end
+      if ir.relative do
+        return Err("Timeline continuation requires the original absolute window.")
+      end
+      let cursor = member(input, "page_after")?
+      closed(cursor, ["ts_ms", "rec_seq"])?
+      let ts_text = string_member(cursor, "ts_ms")?
+      let seq_text = string_member(cursor, "rec_seq")?
+      let ts = Option.ok_or(String.to_int(ts_text), "Use an Int64 millisecond cursor.")?
+      let rec_seq = U64.parse(seq_text)?
+      if ts_text != "#{ts}" || seq_text != U64.to_string(rec_seq)
+        || ts < -9_223_372_036_854 || ts > 9_223_372_036_854 do
+        return Err("Use exact decimal timeline cursor values.")
+      end
+      let key = TimelineCursor { ts_ms: ts, rec_seq: rec_seq }
+      Ok(%{ir | kind: AggregateKind.EntityTimeline(%{timeline | cursor: Some(key)})})
+  end
 end
 
 fn filter_type(ref :: SeriesColumn, fields :: List<ResolvedReadField>) -> ReadFieldType!String do

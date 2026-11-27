@@ -20,6 +20,7 @@ import { createPageControls, createPageQueryRunner, FilterBar, PageControlsProvi
 import type { ItemId, PageItemBinding } from "../controls/index.ts";
 import { executeItem, fetchedLabel, resolveLiveItem, type ItemEntry } from "./results.ts";
 import { createDashboardLogSocket } from "./logs.ts";
+import { DashboardTimelineTile } from "./timeline-tile.tsx";
 import { DashboardLogTile } from "./log-tile.tsx";
 import styles from "./dashboard-page.module.css";
 
@@ -236,6 +237,14 @@ function Tile(props: {
       ? { item, initial: entry.data }
       : null;
   }, { equals: (left, right) => left?.item === right?.item && left?.initial === right?.initial });
+  const timeline = createMemo(() => {
+    const item = props.item;
+    const entry = props.entryFor(item.id);
+    return item.primitive === "entity_timeline" && entry?.status === "ready"
+      && entry.request.query.kind === "entity_timeline" && entry.data.kind === "entity_timeline"
+      ? { item, query: entry.request.query, initial: entry.data }
+      : null;
+  }, { equals: (left, right) => left?.item === right?.item && left?.initial === right?.initial });
   return (
     <div class={grid.itemBody}>
       <Show when={supportsLiveData(props.item)} fallback={
@@ -245,8 +254,14 @@ function Tile(props: {
           <h4 class={styles.tileTitle}>{props.item.title}</h4>
         </Show>
         <Show when={logs()} keyed fallback={
-          <ItemRenderer item={itemToRender()} data={data()} catalog={EMPTY_CATALOG}
-            activeFilterSummary={props.filter} project={props.project} />
+          <Show when={timeline()} keyed fallback={
+            <ItemRenderer item={itemToRender()} data={data()} catalog={EMPTY_CATALOG}
+              activeFilterSummary={props.filter} project={props.project} />
+          }>
+            {(value) => <DashboardTimelineTile item={value.item} query={value.query} initial={value.initial}
+              project={props.projectId} filter={props.filter || "the selected window"}
+              token={props.token} onExpired={props.onExpired} />}
+          </Show>
         }>
           {(value) => <DashboardLogTile item={value.item} initial={value.initial} project={props.projectId}
             filter={props.filter || "the selected window"} token={props.token} onExpired={props.onExpired}

@@ -7,7 +7,7 @@ import { AlertList, type AlertListState, type IncidentState } from "../primitive
 import { Bar, type BarState } from "../primitives/bar/bar.tsx";
 import { Distribution, type DistributionState } from "../primitives/distribution/index.tsx";
 import { EntityList, type EntityKind, type EntityListState } from "../primitives/entity_list/entity-list.tsx";
-import { EntityTimeline, type EntityTimelineState } from "../primitives/entity_timeline/index.tsx";
+import { EntityTimeline, type EntityTimelineConfig, type EntityTimelineState } from "../primitives/entity_timeline/index.tsx";
 import { Funnel, type FunnelState } from "../primitives/funnel/funnel.tsx";
 import { Heatmap, type HeatmapState } from "../primitives/heatmap/heatmap.tsx";
 import { LogStream, type LogColumn, type LogStreamState } from "../primitives/log_stream/log-stream.tsx";
@@ -36,6 +36,7 @@ export type ResolvedItemRenderData = {
   readonly logControls?: { readonly loadOlder: (cursor: LogCursor) => void; readonly loadingOlder: boolean };
   readonly entity_list?: EntityListState;
   readonly entity_timeline?: EntityTimelineState;
+  readonly timelineConfig?: EntityTimelineConfig;
   readonly alert_list?: AlertListState;
   readonly note?: NoteState;
   readonly inspect?: InspectItem;
@@ -249,7 +250,7 @@ export function ItemRenderer(props: ItemRendererProps) {
         return (
           <EntityTimeline
             title={item.title}
-            config={{
+            config={props.data.timelineConfig ?? {
               entity: { kind, id: item.query.entity_value ?? "selected" },
               event_types: eventTypes,
             }}

@@ -1,5 +1,6 @@
 import {
-  fetchDashboardQuery, isLiveQuery, type DistributionResult, type EventRowsResult, type GroupedResult, type QueryCell, type ScalarResult,
+  fetchDashboardQuery, isLiveQuery, type DistributionResult, type EventRowsResult, type GroupedResult, type QueryCell,
+  type ScalarResult, type TimelineResult,
 } from "../../api/dashboard.ts";
 import { dateTime } from "../../lib/when.ts";
 import type { ResolvedItemRenderData } from "../builder/item-renderer.tsx";
@@ -15,6 +16,7 @@ export type ItemResult =
   | GroupedResult
   | DistributionResult
   | EventRowsResult
+  | TimelineResult
   | LogHistoryResult
   | { kind: "sparkline"; value: ScalarResult; buckets: GroupedResult };
 
@@ -242,6 +244,7 @@ export function resolveLiveItem(
       case "bar": return { bar: state };
       case "distribution": return { distribution: state };
       case "log_stream": return { log_stream: state };
+      case "entity_timeline": return { entity_timeline: state };
       case "heatmap": return { heatmap: state };
       case "metric_tile": return { metric_tile: state };
       case "timeseries": return { timeseries: state };

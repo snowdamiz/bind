@@ -30,6 +30,9 @@ def prepare_registry(sql, current):
     sql("-c", f"""
       INSERT INTO registry_event_types (project_id, id, name) VALUES
         ({PROJECT}, '{EVENT}', 'order.paid'), ({FOREIGN}, 'evt_Foreign', 'Foreign');
+      INSERT INTO registry_entities (project_id, id, name) VALUES ({PROJECT}, 'ent_Timeline', 'Customer account');
+      INSERT INTO registry_fields (project_id, id, event_type_id, name, field_type, slot, entity_id)
+        VALUES ({PROJECT}, 'fld_TimelineAccount', '{EVENT}', 'account_id', 'string', 'account', 'ent_Timeline');
       INSERT INTO registry_fields (project_id, id, event_type_id, name, field_type, slot, retired_at) VALUES
         ({PROJECT}, '{PRICE}', '{EVENT}', 'price', 'int', 'i01', NULL),
         ({PROJECT}, '{PLAN}', '{EVENT}', 'plan', 'string', 's01', NULL),
@@ -41,7 +44,7 @@ def prepare_registry(sql, current):
         SELECT {PROJECT}, 'tpl_Orders', '{EVENT}', version,
           jsonb_build_object('template', 'tpl_Orders', 'version', version,
             'origin', 'user', 'status', 'active', 'match', '{{"kind":"text"}}'::jsonb,
-            'fields', '[{{"id":"{PRICE}","type":"int"}}]'::jsonb ||
+            'fields', '[{{"id":"{PRICE}","type":"int"}},{{"id":"fld_TimelineAccount","type":"string"}}]'::jsonb ||
               CASE WHEN version = 2 THEN '[{{"id":"{PLAN}","type":"string"}}]'::jsonb ELSE '[]'::jsonb END,
             'tests', '[]'::jsonb)
         FROM generate_series(1, 2) AS version;
@@ -51,7 +54,8 @@ def prepare_registry(sql, current):
           'template_id', t.id, 'parser_version', p.version, 'event_type_id', e.id,
           'template_storage_id', t.storage_id::text, 'event_type_storage_id', e.storage_id::text,
           'fields', jsonb_build_array(jsonb_build_object('field_id', '{PRICE}', 'type', 'int', 'pii', 'none',
-            'slot', CASE WHEN p.version = 1 THEN 'i01' ELSE 'i02' END)) ||
+            'slot', CASE WHEN p.version = 1 THEN 'i01' ELSE 'i02' END),
+            jsonb_build_object('field_id', 'fld_TimelineAccount', 'type', 'string', 'pii', 'none', 'slot', 'account')) ||
               CASE WHEN p.version = 2 THEN
                 '[{{"field_id":"{PLAN}","type":"string","pii":"none","slot":"s01"}}]'::jsonb
               ELSE '[]'::jsonb END) ORDER BY p.version)))

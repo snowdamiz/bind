@@ -1,13 +1,16 @@
 from Catalog.QueryCatalog import read_query_catalog, relation_fields
+from Catalog.StorageHistory import EntityColumn
 from DeletionJournal import read_project_deletions
 from EventVisibility import EventDeletionJournal, read_event_visibility
 from Ir.AggregateIr import (
-  AggregateIr, AggregateKind, BreakdownOptions, DistributionSelection, measure_names, resolve_series_ir
+  AggregateIr, AggregateKind, BreakdownOptions, DistributionSelection, TimelineIdentity, TimelineSelection,
+  measure_names, resolve_series_ir
 )
 from Ir.BreakdownIr import resolve_breakdown_ir, resolve_event_filters
 from Ir.ScalarIr import resolve_scalar_ir
 from Kinds.Breakdown.Compiler import CompiledBreakdown, compile_breakdown_periods
 from Kinds.Distribution.Compile import DistributionQuerySpec, compile_distribution_query
+from Kinds.EntityTimeline.Compiler import TimelineEntity, TimelinePage, compile_timeline_page
 from Kinds.Rows.Rows import RowsDirection, RowsSelection, RowsSelectionScope, compile_rows_selection, selection_name
 from Kinds.Scalar.Scalar import ScalarScope, compile_scalar_relation
 from Kinds.Series.Series import SeriesInterval, compile_series
@@ -20,7 +23,9 @@ from QueryExecution import (
   execute,
   query_bucket
 )
-from QueryRelation import QueryWindow, RelationSource, ResolvedReadField, ScopedRelation
+from QueryRelation import (
+  QueryWindow, RelationSource, ResolvedReadField, ScopedRelation, compile_project_events_relation, compile_relation
+)
 from QueryTime import QueryTime
 
 pub type DashboardQueryError do
@@ -38,8 +43,8 @@ end
 
 fn catalog_error(error :: String) -> DashboardQueryError do
   if String.starts_with(error, "registry reference ")
-    || String.starts_with(error, "registry field ") do
-    DashboardQueryError.InvalidQuery("Use an active field or event ID from the selected project and event source.")
+    || String.starts_with(error, "registry field ") || String.starts_with(error, "registry entity ") do
+    DashboardQueryError.InvalidQuery("Use an active registry reference from the selected project and event source.")
   else
     DashboardQueryError.QueryUnavailable
   end
@@ -208,6 +213,79 @@ fn prepare_rows(ir :: AggregateIr,
   })
 end
 
+fn timeline_event_refs(pool :: PoolHandle,
+  org :: String,
+  project :: Int,
+  entity :: String) -> List<String>!String do
+  Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
+    let _ = Pg.query(conn, "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)",
+      [org, "#{project}"])?
+    let rows = Pg.query(conn,
+      """
+      SELECT DISTINCT event_type_id FROM public.registry_fields
+      WHERE project_id = $1::bigint AND entity_id = $2 AND retired_at IS NULL
+      ORDER BY event_type_id LIMIT 65
+      """, ["#{project}", entity])?
+    Ok(List.map(rows, fn row -> Map.get(row, "event_type_id") end))
+  end)
+end
+
+fn prepare_timeline(pool :: PoolHandle,
+  org :: String,
+  ir :: AggregateIr,
+  timeline :: TimelineSelection,
+  journal :: EventDeletionJournal,
+  now_ms :: Int) -> Result<PreparedQuery, DashboardQueryError> do
+  let project = journal.project_id
+  let refs = ir.catalog_request
+  let scoped = case timeline.identity do
+    TimelineIdentity.Registry(entity) ->
+      let events = if List.length(refs.events) == 0 do
+        unavailable(timeline_event_refs(pool, org, project, entity))?
+      else
+        refs.events
+      end
+      if List.length(events) == 0 || List.length(events) > 64 do
+        return Err(DashboardQueryError.InvalidQuery("Select one to 64 events with a registered binding for this entity."))
+      end
+      %{refs | events: events, entities: [entity]}
+    _ -> refs
+  end
+  let catalog = Result.map_err(read_query_catalog(pool, org, project, scoped), catalog_error)?
+  let entity = case timeline.identity do
+    TimelineIdentity.Actor -> TimelineEntity.Actor(timeline.value)
+    TimelineIdentity.Account -> TimelineEntity.Account(timeline.value)
+    TimelineIdentity.Registry(_) ->
+      case catalog.entities do
+        [resolved] ->
+          case resolved.column do
+            EntityColumn.ActorColumn -> TimelineEntity.Actor(timeline.value)
+            EntityColumn.AccountColumn -> TimelineEntity.Account(timeline.value)
+          end
+        _ -> return Err(DashboardQueryError.QueryUnavailable)
+      end
+  end
+  let time :: QueryTime = ir.timing
+  let bucket = unavailable(query_bucket(now_ms, 30_000))?
+  let window = invalid(align_window(time.window, bucket, ir.relative, now_ms))?
+  let visibility = unavailable(read_event_visibility(pool, org, project))?
+  let fields = invalid(relation_fields(catalog))?
+  let source = if List.length(catalog.event_ids) == 0 do
+    invalid(compile_project_events_relation(project, window, visibility, journal))?
+  else
+    invalid(compile_relation(project, window,
+      RelationSource.EventRows(visibility, catalog.event_ids), journal, fields))?
+  end
+  let filters = invalid(resolve_event_filters(ir, fields))?
+  let statement = invalid(compile_timeline_page(source, fields, filters,
+    TimelinePage { identity: entity, order: timeline.order, limit: timeline.limit, cursor: timeline.cursor }))?
+  Ok(PreparedQuery {
+    query: ScopedQuery { statement: statement, from_ns: window.from_ns, bucket: Some(bucket) },
+    interval_seconds: None
+  })
+end
+
 fn grouped_response(ir :: AggregateIr,
   interval :: Option<Int>,
   rows :: Json,
@@ -334,12 +412,80 @@ fn rows_response(selection :: RowsSelection, rows :: Json, result :: QueryResult
   })
 end
 
+fn timeline_event_names(pool :: PoolHandle,
+  org :: String,
+  project :: Int,
+  ids :: List<String>) -> Map<String, (String, String)>!String do
+  if List.length(ids) == 0 do
+    return Ok(Map.new())
+  end
+  Repo.transaction(pool, fn(conn :: borrow PgConn) do
+    let _ = Pg.execute(conn, "SET LOCAL statement_timeout = '1500ms'", [])?
+    let _ = Pg.query(conn, "SELECT set_config('bind.org_id', $1, true), set_config('bind.project_id', $2, true)",
+      [org, "#{project}"])?
+    let rows = Pg.query(conn,
+      """
+      SELECT storage_id::text AS storage_id, id, name FROM public.registry_event_types
+      WHERE project_id = $1::bigint AND storage_id IN (SELECT jsonb_array_elements_text($2::jsonb)::bigint)
+      """, ["#{project}", "[" <> String.join(List.map(ids, Json.encode_string), ",") <> "]"])?
+    Ok(Map.from_list(List.map(rows, fn row ->
+      (Map.get(row, "storage_id"), (Map.get(row, "id"), Map.get(row, "name"))) end)))
+  end)
+end
+
+fn timeline_response(pool :: PoolHandle,
+  org :: String,
+  project :: Int,
+  ir :: AggregateIr,
+  timeline :: TimelineSelection,
+  rows :: Json,
+  result :: QueryResult,
+  now_ms :: Int) -> String!String do
+  let count = if result.rows < timeline.limit do result.rows else timeline.limit end
+  let page = for index in 0..count do
+    Json.array_get(rows, index)?
+  end
+  let ids = for row in page do
+    Json.as_string(Json.object_get(row, "event")?)?
+  end
+  let names = timeline_event_names(pool, org, project, Set.to_list(Set.from_list(ids)))?
+  let events = for (row, id) in List.zip(page, ids) do
+    let (event, name) = if Map.has_key(names, id) do Map.get(names, id) else (id, "Event #{id}") end
+    json {
+      event: event, name: name,
+      ts_ms: Json.object_get(row, "ts_ms")?, rec_seq: Json.object_get(row, "record_seq")?,
+      env: Json.object_get(row, "env")?, service_name: Json.object_get(row, "service")?,
+      release: Json.object_get(row, "release")?, severity: Json.object_get(row, "severity")?
+    }
+  end
+  let cursor = if result.rows > timeline.limit do
+    let last = Json.array_get(rows, count - 1)?
+    json { ts_ms: Json.object_get(last, "ts_ms")?, rec_seq: Json.object_get(last, "record_seq")? }
+  else
+    Json.parse("null")?
+  end
+  let time :: QueryTime = ir.timing
+  let bucket = query_bucket(now_ms, 30_000)?
+  let window = align_window(time.window, bucket, ir.relative, now_ms)?
+  let encoded_events = Json.parse("[" <> String.join(List.map(events, Json.encode), ",") <> "]")?
+  Ok(Json.encode(json {
+    events: encoded_events, next_cursor: cursor,
+    window: json { from_ns: "#{window.from_ns}", until_ns: "#{window.until_ns}" },
+    cache_hit: result.cache_hit, queried_at_ms: result.queried_at_ms,
+    age_ms: result.age_ms, expires_at_ms: result.expires_at_ms
+  }))
+end
+
 pub fn prepare_dashboard_query(
   pool :: PoolHandle,
   org_id :: String,
   journal :: EventDeletionJournal,
   ir :: AggregateIr,
   now_ms :: Int) -> Result<PreparedQuery, DashboardQueryError> do
+  case ir.kind do
+    AggregateKind.EntityTimeline(timeline) -> return prepare_timeline(pool, org_id, ir, timeline, journal, now_ms)
+    _ -> ()
+  end
   let project_id = journal.project_id
   let catalog = Result.map_err(read_query_catalog(pool, org_id, project_id, ir.catalog_request),
     catalog_error)?
@@ -362,6 +508,7 @@ pub fn prepare_dashboard_query(
         fields: fields, event_refs: List.zip(ir.catalog_request.events, catalog.event_ids)
       }
       prepare_rows(ir, selection, scope, now_ms)
+    AggregateKind.EntityTimeline(_) -> Err(DashboardQueryError.QueryUnavailable)
   end
 end
 
@@ -401,6 +548,8 @@ pub fn run_dashboard_query(executor :: QueryExecutor,
       let time :: QueryTime = ir.timing
       unavailable(distribution_response(selection, time.compare_previous, rows, result))?
     AggregateKind.Rows(selection) -> rows_response(selection, rows, result)
+    AggregateKind.EntityTimeline(timeline) -> unavailable(timeline_response(pool, org_id, project_id,
+      ir, timeline, rows, result, now_ms))?
     _ -> unavailable(grouped_response(ir, prepared.interval_seconds, rows, result))?
   end
   let latest_epoch = unavailable(registry_epoch(pool, org_id, project_id))?

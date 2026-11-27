@@ -1,6 +1,6 @@
 from BrowserHttp import browser_error, browser_post_rejection, browser_response
 from DashboardQuery.Execution import DashboardQueryError, run_dashboard_query
-from Ir.AggregateIr import decode_aggregate_ir
+from Ir.AggregateIr import decode_dashboard_query
 from LogsAccess import logs_project_id, visible_project_scope
 from QueryExecution import QueryExecutor
 from Session import allow_session_mutation, authenticate_session, read_session_cookie
@@ -97,7 +97,7 @@ fn respond(request :: Request,
       "Send fewer or shorter filter values.")
   end
   let now_ms = DateTime.to_unix_ms(DateTime.utc_now())
-  let ir = case decode_aggregate_ir(Request.body(request), now_ms * 1_000_000) do
+  let ir = case decode_dashboard_query(Request.body(request), now_ms * 1_000_000) do
     Ok(ir) -> ir
     Err(error) -> return invalid(request, origin, error)
   end

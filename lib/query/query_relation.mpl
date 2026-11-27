@@ -239,6 +239,29 @@ fn compile_scoped_relation(project_id :: Int,
         ceil_millisecond(window.from_ns),
         ceil_millisecond(window.until_ns))
   end
+  emit_relation(project_id, table, extra_columns, predicate, time_fn, start, stop)
+end
+
+## Read visible events across all event types under the authorized project.
+pub fn compile_project_events_relation(project_id :: Int,
+  window :: QueryWindow,
+  snapshot :: EventVisibilitySnapshot,
+  journal :: EventDeletionJournal) -> ScopedRelation!String do
+  if snapshot.project_id != project_id || window.from_ns >= window.until_ns do
+    return Err("project event relation requires an authorized project and a nonempty window")
+  end
+  let visible = compile_event_predicate(snapshot, journal)?
+  emit_relation(project_id, "bind.events", ", actor, account", visible.sql, "fromUnixTimestamp64Milli",
+    ceil_millisecond(window.from_ns), ceil_millisecond(window.until_ns))
+end
+
+fn emit_relation(project_id :: Int,
+  table :: String,
+  extra_columns :: String,
+  predicate :: String,
+  time_fn :: String,
+  start :: Int,
+  stop :: Int) -> ScopedRelation!String do
   let sql = """
 SELECT ts, rec_seq, event_id, template_id, env, service, release, severity#{extra_columns}
 FROM #{table}

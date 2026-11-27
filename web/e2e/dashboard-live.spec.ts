@@ -306,6 +306,41 @@ test("multiplexes live log tiles on one socket and closes it when leaving the pa
   await expect.poll(() => closed).toBe(1);
 });
 
+test("continues an entity timeline in its exact window and preserves server order", async ({ page }) => {
+  const window = { from_ns: "1795651200000000000", until_ns: "1795737600000000000" };
+  const query = { kind: "entity_timeline", source: event, entity: "account", entity_value: "acct_Checkout",
+    time: { from: absolute.from, until: absolute.until }, limit: 1, order: "desc" };
+  const item = { id: "itm_Timeline", title: "Account events", primitive: "entity_timeline", ownership,
+    layout: { w: 6, h: 4 }, config: { entity: "account" }, query };
+  const first = { ts_ms: String(measuredAt), rec_seq: "18446744073709551615" };
+  const second = { ts_ms: String(measuredAt), rec_seq: "18446744073709551614" };
+  const requests: unknown[] = [];
+  await page.route("**" + api + "/query", (route) => {
+    requests.push(route.request().postDataJSON());
+    const initial = requests.length === 1;
+    const key = initial ? first : second;
+    return route.fulfill({ json: {
+      events: [{ ...key, event: event.event, name: "Order paid",
+        service_name: initial ? "checkout" : "shipping", env: "production", release: "", severity: 9 }],
+      next_cursor: initial ? first : null, window, queried_at_ms: measuredAt,
+    } });
+  });
+  await openDashboard(page, [{ id: "pg_Events", title: "Events",
+    sections: [{ id: "sec_Timeline", title: "Account", items: [item.id] }] }], [item]);
+  const card = page.getByRole("region", { name: "Account events" });
+  const rows = card.getByRole("list", { name: "Events in time order" }).getByRole("listitem");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText(first.rec_seq);
+  await expect(rows.first()).toContainText("checkout");
+  await page.getByRole("button", { name: "Load more events" }).click();
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText(first.rec_seq);
+  await expect(rows.nth(1)).toContainText(second.rec_seq);
+  await expect(rows.nth(1)).toContainText("shipping");
+  await expect(page.getByRole("button", { name: "Load more events" })).toHaveCount(0);
+  expect(requests).toEqual([query, { query: { ...query, time: window }, page_after: first }]);
+});
+
 test("limits live requests and waits for offscreen items", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 720 });
   const items = Array.from({ length: 9 }, (_, index) => metric(`itm_Tile${index}`, `Tile ${index}`, {

@@ -499,6 +499,84 @@ def verify_log_stream(port, cookie, csrf, sql, current, base):
     print("PASS saved log stream, exact history cursor and validation samples")
 
 
+def verify_entity_timeline(port, cookie, csrf, sql, current, observed, ch, ids):
+    path = f"/v1/projects/{PROJECT}/dashboard"
+    event, template, _, pending = ids
+    stamp = current.strftime("%Y-%m-%d %H:%M:%S")
+    sql("-c", f"""
+      INSERT INTO registry_event_types (project_id, id, name) VALUES ({PROJECT}, 'evt_Later', 'order.shipped');
+      INSERT INTO registry_fields (project_id, id, event_type_id, name, field_type, slot, entity_id)
+        VALUES ({PROJECT}, 'fld_LaterAccount', 'evt_Later', 'account_id', 'string', 'account', 'ent_Timeline');
+    """)
+    shipped = int(sql("-c", f"SELECT storage_id FROM registry_event_types WHERE project_id = {PROJECT} AND id = 'evt_Later'"))
+    max_seq = 2**64 - 1
+    identity = "acct_timeline"
+    base = {"ts": stamp, "ingest_ts": stamp, "retention_days": 396, "project_id": int(PROJECT),
+            "event_id": event, "template_id": template, "parser_version": 1,
+            "service": "checkout", "env": "production", "account": identity, "severity": 9}
+    rows = [
+        base | {"rec_seq": max_seq, "event_id": shipped, "service": "shipping\x00dock"},
+        base | {"rec_seq": max_seq - 1, "i01": 41},
+        base | {"rec_seq": 3, "service": "journal-deleted"},
+        base | {"rec_seq": 73, "gen": pending, "parser_version": 2, "service": "pending"},
+        base | {"rec_seq": 74, "project_id": int(FOREIGN), "service": "foreign"},
+        base | {"rec_seq": 75, "account": "other-account", "service": "different-account"},
+    ]
+    ch.execute("INSERT INTO bind.events FORMAT JSONEachRow\n" + "\n".join(map(json.dumps, rows)), user="logs_seed")
+    time = {"from": current.isoformat(), "until": (current + timedelta(seconds=1)).isoformat()}
+    query = {"kind": "entity_timeline", "source": {"events": [EVENT, "evt_Later"]}, "entity": "account",
+             "entity_value": identity, "filters": [{"field": "env", "op": "eq", "value": "production"}],
+             "time": time, "order": "desc", "limit": 1}
+
+    def read(body):
+        return call(port, "POST", path + "/query", body, cookie=cookie, csrf=csrf)
+
+    before = len(observed)
+    for bad in (
+        query | {"entity_value": ""}, query | {"entity": "ent_Foreign"}, query | {"limit": 1001},
+        query | {"source": {"events": [EVENT, "evt_Foreign"]}},
+        query | {"filters": [{"field": "fld_Retired", "op": "exists"}]},
+        query | {"page_after": None},
+        {"query": query, "page_after": {"ts_ms": str(int(current.timestamp() * 1000)), "rec_seq": max_seq}},
+    ):
+        status(read(bad), 400, "invalid_dashboard_query")
+    assert len(observed) == before, observed[before:]
+    _, first = status(read(query), 200)
+    assert [row["event"] for row in first["events"]] == ["evt_Later"], first
+    assert first["events"][0]["name"] == "order.shipped" and first["events"][0]["service_name"] == "shipping\x00dock"
+    cursor = first["next_cursor"]
+    assert cursor == {"ts_ms": str(int(current.timestamp() * 1000)), "rec_seq": str(max_seq)}, cursor
+    _, second = status(read({"query": query | {"time": first["window"]}, "page_after": cursor}), 200)
+    assert [row["rec_seq"] for row in second["events"]] == [str(max_seq - 1)] and second["next_cursor"] is None, second
+    _, across = status(read(query | {"source": {"scope": "project"}, "limit": 5, "order": "asc"}), 200)
+    assert [(row["rec_seq"], row["event"]) for row in across["events"]] == [
+        (str(max_seq - 1), EVENT), (str(max_seq), "evt_Later"),
+    ], across
+    assert observed[-1][1]["SQL_bind_project"] == PROJECT and observed[-1][2] == 200
+    typed = {"field": PRICE, "op": "eq", "value": 41}
+    # Storage v1 certifies the alias and selects the historical numbered slot.
+    alias = query | {"source": {"event": EVENT}, "entity": "ent_Timeline", "filters": [typed]}
+    _, resolved = status(read(alias), 200)
+    assert [row["rec_seq"] for row in resolved["events"]] == [str(max_seq - 1)], resolved
+    _, empty = status(read(query | {"entity_value": "not-present"}), 200)
+    assert empty["events"] == [] and empty["next_cursor"] is None
+
+    item = json.loads((ROOT / "lib/query/schema/fixtures/valid/item-entity-timeline.json").read_text())
+    item["ownership"]["origin"] = "user"
+    item["query"] = query
+    item["config"]["event_types"] = [EVENT, "evt_Later"]
+    candidate = fixture(current)
+    candidate["items"] = [item]
+    candidate["pages"][0]["sections"][0]["items"] = [item["id"]]
+    assert status(call(port, "POST", path, {"expected_revision": "10", "snapshot": candidate},
+                       cookie=cookie, csrf=csrf), 200)[1] == {"revision": "11"}
+    saved = json.loads(sql("-c", f"SELECT snapshot FROM dashboard_revisions WHERE project_id = {PROJECT} AND revision = 11"))
+    evidence, = saved["items"][0]["validation"]["queries"]
+    assert [row["record_seq"] for row in evidence["sample_rows"]] == [str(max_seq)], evidence
+    assert evidence["sample_rows"][0]["service"] == "shipping␀dock", evidence
+    print("PASS timeline scope, visibility, exact pagination, registry labels and saved samples")
+
+
 def main():
     with TemporaryDirectory(prefix="bind-dashboard-save-api-") as temp:
         work = Path(temp)
@@ -539,6 +617,7 @@ def main():
                     verify_distribution(port, cookie, csrf, sql, current, observed)
                     verify_event_rows(port, cookie, csrf, sql, current, observed, ch, ids)
                     verify_log_stream(port, cookie, csrf, sql, current, logs_base)
+                    verify_entity_timeline(port, cookie, csrf, sql, current, observed, ch, ids)
 
 
 if __name__ == "__main__":

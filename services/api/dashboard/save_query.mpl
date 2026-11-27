@@ -12,7 +12,7 @@ from DashboardValidation import (
 from EventVisibility import EventDeletionJournal
 from Ir.AggregateIr import AggregateKind, decode_aggregate_ir
 from Kinds.Logs.ScopedLogs import ScopedLogOrder, compile_logs, decode_scoped_logs_page
-from Logs import LogRow, LogsPage, LogsQuery
+from Logs import LogsPage, LogsQuery
 from LogsInput import decode_saved_logs_query
 from LogsRoute import log_row_json
 from QueryExecution import QueryExecutor, QueryScope, ScopedQuery, execute
@@ -43,6 +43,7 @@ fn compile_save_query(pool :: PoolHandle,
       let shape = case ir.kind do
         AggregateKind.Distribution(_) -> DashboardResultShape.DistributionPeriods
         AggregateKind.Rows(_) -> DashboardResultShape.EventRows
+        AggregateKind.EntityTimeline(timeline) -> DashboardResultShape.TimelinePage(timeline.limit)
         _ -> DashboardResultShape.AggregateRows
       end
       Ok(DashboardCompiledQuery {
@@ -131,14 +132,17 @@ fn distribution_health(rows :: List<JsonValue>) -> (DashboardDataHealth, Int)!St
 end
 
 # PostgreSQL JSONB cannot represent a NUL. Evidence is a display preview.
-fn log_preview(row :: LogRow, zero :: String) -> JsonValue!String do
-  let preview = %{row |
-    env: String.replace(row.env, zero, "␀"),
-    service_name: String.replace(row.service_name, zero, "␀"),
-    release: String.replace(row.release, zero, "␀"),
-    body: String.replace(row.body, zero, "␀")
-  }
-  parse_json_value(log_row_json(preview))
+fn stored_preview(row :: JsonValue, zero :: String) -> JsonValue do
+  case row do
+    JsonObject(fields) ->
+      JsonObject(List.map(fields, fn((name, value)) ->
+        case value do
+          JsonString(text) -> (name, JsonString(String.replace(text, zero, "␀")))
+          _ -> (name, value)
+        end
+      end))
+    _ -> row
+  end
 end
 
 fn execute_save_query(executor :: Option<QueryExecutor>,
@@ -161,7 +165,14 @@ fn execute_save_query(executor :: Option<QueryExecutor>,
       let page :: LogsPage = decode_scoped_logs_page(result.body, limit)?
       let zero = Bytes.to_utf8(Bytes.from_hex("00")?)?
       for row in page.rows do
-        log_preview(row, zero)?
+        stored_preview(parse_json_value(log_row_json(row))?, zero)
+      end
+    DashboardResultShape.TimelinePage(limit) ->
+      case member(data, "data") do
+        JsonArray(rows) ->
+          let zero = Bytes.to_utf8(Bytes.from_hex("00")?)?
+          List.map(List.take(rows, limit), fn row -> stored_preview(row, zero) end)
+        _ -> return Err("dashboard timeline result has no data array")
       end
     _ ->
       case member(data, "data") do

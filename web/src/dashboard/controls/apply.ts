@@ -590,7 +590,7 @@ export function applyControlsToQuery<Q extends QueryIr>(
       break;
     }
     case "entity_timeline": {
-      const time = buildTimeRangeSpec(state.time.selection);
+      const time = hasTimeControl ? buildTimeRangeSpec(state.time.selection) : base.time;
       if (hasProjectSource(base)) {
         const filters = mergeFilters<ProjectFilter>(base.filters, scopeFilters, MAX_EVENT_FILTERS);
         updated = filters !== undefined ? { ...base, time, filters } : { ...base, time };

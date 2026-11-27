@@ -17,6 +17,7 @@ pub type DashboardResultShape do
   DistributionPeriods
   EventRows
   LogPage(Int)
+  TimelinePage(Int)
 end
 
 pub struct DashboardCompiledQuery do

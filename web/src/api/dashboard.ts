@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { ApiFailure, readBody, readError, send, unexpectedStatus, type ApiPath } from "./client.ts";
 import { DashboardRevisionSchema } from "./dashboard-history.ts";
+import { decimal, I64_MAX, U64_MAX } from "./wire.ts";
 import type { DashboardBuilderAdapter, DashboardDocument } from "../dashboard/builder/adapter.ts";
 import { parseBuilderCatalog, validateDashboardSnapshot } from "../dashboard/builder/validation.ts";
 import { isFieldId, type QueryIr } from "../dashboard/controls/query-ir.ts";
@@ -128,11 +129,11 @@ export function createDashboardEditorAdapter(session: {
   };
 }
 
-export type LiveQuery = Extract<QueryIr, { kind: "scalar" | "series" | "breakdown" | "distribution" | "rows" }>;
+export type LiveQuery = Extract<QueryIr, { kind: "scalar" | "series" | "breakdown" | "distribution" | "rows" | "entity_timeline" }>;
 
 export function isLiveQuery(query: QueryIr): query is LiveQuery {
   return query.kind === "scalar" || query.kind === "series" || query.kind === "breakdown"
-    || query.kind === "distribution" || query.kind === "rows";
+    || query.kind === "distribution" || query.kind === "rows" || query.kind === "entity_timeline";
 }
 
 const Freshness = {
@@ -175,6 +176,34 @@ const EventRows = v.pipe(v.object({
   });
 }, "Event rows do not match their declared columns and count."));
 
+const ExactTimelineInteger = v.pipe(v.string(), v.check((text) => {
+  if (!/^(0|-?[1-9]\d{0,18})$/.test(text)) return false;
+  const number = BigInt(text);
+  return number >= -I64_MAX - 1n && number <= I64_MAX;
+}, "Use an exact signed 64-bit decimal."));
+const TimelineKey = {
+  ts_ms: v.pipe(ExactTimelineInteger, v.check((text) =>
+    /^-?\d{1,13}$/.test(text) && Math.abs(Number(text)) <= 9_223_372_036_854, "Use a valid event timestamp.")),
+  rec_seq: decimal(U64_MAX, "UInt64"),
+};
+const TimelineCursor = v.object(TimelineKey);
+const Timeline = v.pipe(v.object({
+  events: v.pipe(v.array(v.object({
+    ...TimelineKey,
+    event: v.string(),
+    name: v.string(),
+    env: v.string(),
+    service_name: v.string(),
+    release: v.string(),
+    severity: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(255)),
+  })), v.maxLength(1000)),
+  next_cursor: v.nullable(TimelineCursor),
+  window: v.object({ from_ns: ExactTimelineInteger, until_ns: ExactTimelineInteger }),
+  ...Freshness,
+}), v.check(({ events, next_cursor }) => !next_cursor
+  || (events.at(-1)?.ts_ms === next_cursor.ts_ms && events.at(-1)?.rec_seq === next_cursor.rec_seq),
+"The timeline cursor must identify its last event."));
+
 const Count = v.pipe(
   v.union([v.number(), v.pipe(v.string(), v.regex(/^(0|[1-9][0-9]*)$/), v.transform(Number))]),
   v.safeInteger(),
@@ -209,18 +238,24 @@ export type ScalarResult = { kind: "scalar" } & v.InferOutput<typeof Scalar>;
 export type GroupedResult = { kind: "series" | "breakdown" } & v.InferOutput<typeof Grouped>;
 export type DistributionResult = { kind: "distribution" } & v.InferOutput<typeof Distribution>;
 export type EventRowsResult = { kind: "rows" } & v.InferOutput<typeof EventRows>;
+export type TimelineResult = { kind: "entity_timeline" } & v.InferOutput<typeof Timeline>;
+type TimelineCursor = v.InferOutput<typeof TimelineCursor>;
 
-export async function fetchDashboardQuery(options: {
+type DashboardFetchOptions = {
   project: string;
-  query: LiveQuery;
   csrfToken: string;
   signal: AbortSignal;
-}): Promise<ScalarResult | GroupedResult | DistributionResult | EventRowsResult> {
+} & ({ query: LiveQuery; cursor?: never }
+  | { query: Extract<LiveQuery, { kind: "entity_timeline" }>; cursor: TimelineCursor });
+
+export async function fetchDashboardQuery(options: DashboardFetchOptions): Promise<
+  ScalarResult | GroupedResult | DistributionResult | EventRowsResult | TimelineResult
+> {
   const path: ApiPath = `${dashboardPath(options.project)}/query`;
   const response = await send(path, {
     method: "POST",
     csrfToken: options.csrfToken,
-    json: options.query,
+    json: options.cursor ? { query: options.query, page_after: options.cursor } : options.query,
     signal: options.signal,
   });
   if (!response.ok) {
@@ -236,6 +271,9 @@ export async function fetchDashboardQuery(options: {
   }
   if (options.query.kind === "rows") {
     return { kind: "rows", ...await readBody(path, response, EventRows) };
+  }
+  if (options.query.kind === "entity_timeline") {
+    return { kind: "entity_timeline", ...await readBody(path, response, Timeline) };
   }
   return { kind: options.query.kind, ...await readBody(path, response, Grouped) };
 }
