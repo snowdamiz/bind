@@ -16,6 +16,8 @@ sql_json = PLAN["sql_json"]
 MIGRATIONS = PLAN["MIGRATIONS"]
 MIGRATION = "20261126202202_load_finish"
 DAY_NS = PLAN["DAY_NS"]
+LIVE_TARGET = "fd40ddb2-0281-4bdd-b800-1113beba220a"
+RESTORED_TARGET = "dd99bfb7-396e-42d1-ad40-eb91a168e01d"
 
 
 def counters(project, accepted, unknown_key=0, quota=0):
@@ -45,17 +47,27 @@ def prepare(db, shard, specs, batches, rows, drops):
     inventory = [[ordinals[index], *batch] for index, *batch in batches]
     planned = [[ordinals[index], *row] for index, *row in rows]
     loader(db, f"select_unit_batches({shard}, 1, {first}, {sql_json(inventory)})")
-    loader(db, f"prepare_unit({shard}, 1, {first}, 'live', {sql_json(planned)}, {sql_json(drops)})")
+    loader(db, f"prepare_unit({shard}, 1, {first}, '{LIVE_TARGET}', {sql_json(planned)}, {sql_json(drops)})")
     return first, ordinals
 
 
-def mark(db, shard, first, epoch, target, table, size_delta=0, error=None):
-    membership = db.query(f"""
+def request_write(db, shard, epoch, holder):
+    return loader(db, f"request_write({shard}, {epoch}, '{holder}')")
+
+
+def part_membership(db, shard, first, table, size_delta=0):
+    return db.query(f"""
         SELECT jsonb_object_agg(partition_day::text, {'rec_seqs' if size_delta == 0 else
             'rec_seqs - 0' if size_delta < 0 else "rec_seqs || jsonb_build_array(rec_seqs->0)"})
-        FROM loader_unit_parts WHERE shard_id = {shard} AND first_ordinal = {first} AND table_name = '{table}'
+        FROM loader_unit_parts
+        WHERE (shard_id, first_ordinal, chunk, table_name) = ({shard}, {first}, 0, '{table}')
     """)
-    loader(db, f"mark_unit_chunk({shard}, {epoch}, {first}, '{target}', 0, '{table}', '{membership}')", error)
+
+
+def mark(db, shard, first, epoch, target, holder, table, *, size_delta=0, error=None):
+    membership = part_membership(db, shard, first, table, size_delta)
+    db.query(f"SELECT public.loader_write_mark('{target}', 1, {shard}, {epoch}, '{holder}', "
+             f"{first}, 0, '{table}', '{membership}')", "bind_load_dispatcher", error=error)
 
 
 def finish_sql(shard, epoch, first, target, data):
@@ -90,8 +102,9 @@ def reset_for_restore(db, shard, first):
     db.query(f"""
         BEGIN;
         DELETE FROM loader_unit_marks WHERE (shard_id, first_ordinal) = ({shard}, {first});
-        UPDATE loader_units SET settled_at = NULL, target_incarnation = 'restored'
+        UPDATE loader_units SET settled_at = NULL, target_incarnation = '{RESTORED_TARGET}'
         WHERE (shard_id, first_ordinal) = ({shard}, {first});
+        UPDATE loader_write_shards SET incarnation = '{RESTORED_TARGET}' WHERE shard_id = {shard};
         COMMIT;
     """, "bind_migrator")
 
@@ -113,52 +126,60 @@ def test_finish(db):
                          [counters(None, 0, unknown_key=1), counters(1, 2), counters(2, 1)]),
         str(b): evidence([[800, False]], [counters(1, 1, quota=2)]),
     }
-    call = finish_sql(shard, 2, first, "live", data)
+    call = finish_sql(shard, 2, first, LIVE_TARGET, data)
     before = snapshot(db, shard)
-    db.query(finish_sql(shard, 1, first, "live", data), "bind_loader", error="55000")
+    db.query(finish_sql(shard, 1, first, LIVE_TARGET, data), "bind_loader", error="55000")
     assert snapshot(db, shard) == before
 
     db.query("UPDATE loader_shards SET lease_until = clock_timestamp() WHERE shard_id = 1")
     assert loader(db, "acquire_lease(1, 'successor', 120000)") == "2"
     loader(db, f"mark_segment_loaded(1, 2, {a}, {a_flush}, false)", "55000")
     loader(db, f"mark_segment_loaded_internal(1, 2, {a}, {a_flush}, false)", "42501")
-    loader(db, f"settle_unit(1, 2, {first}, 'live')", "42501")
+    loader(db, f"settle_unit(1, 2, {first}, '{LIVE_TARGET}')", "42501")
     db.query(call, "bind_gateway", error="42501")
-    mark(db, shard, first, 2, "live", "logs", size_delta=-1, error="55000")
-    mark(db, shard, first, 2, "live", "logs", size_delta=1, error="55000")
-    mark(db, shard, first, 2, "live", "logs")
+    db.query(call, "bind_load_dispatcher", error="42501")
+    assert request_write(db, shard, 2, "successor") == "f"
+    membership = part_membership(db, shard, first, "logs")
+    loader(db, f"mark_unit_chunk(1, 2, {first}, '{LIVE_TARGET}', 0, 'logs', '{membership}')", "42501")
+    loader(db, f"write_mark('{LIVE_TARGET}', 1, 1, 2, 'successor', {first}, 0, 'logs', '{membership}')", "42501")
+    mark(db, shard, first, 2, LIVE_TARGET, "successor", "logs", size_delta=-1, error="55000")
+    mark(db, shard, first, 2, LIVE_TARGET, "successor", "logs", size_delta=1, error="55000")
+    assert db.query("SELECT count(*) FROM loader_unit_marks WHERE shard_id = 1") == "0"
+    mark(db, shard, first, 2, LIVE_TARGET, "successor", "logs")
     db.query(call, "bind_loader", error="55000")
-    mark(db, shard, first, 2, "live", "events")
-    db.query(finish_sql(shard, 1, first, "live", data), "bind_loader", error="55000")
-    db.query(finish_sql(shard, 2, first, "wrong-target", data), "bind_loader", error="55000")
+    mark(db, shard, first, 2, LIVE_TARGET, "successor", "events")
+    assert request_write(db, shard, 2, "successor") == "t"
+    db.query(finish_sql(shard, 1, first, LIVE_TARGET, data), "bind_loader", error="55000")
+    db.query(finish_sql(shard, 2, first, RESTORED_TARGET, data), "bind_loader", error="55000")
     assert snapshot(db, shard) == before
 
     for delta in [-1, 1]:
         incorrect = deepcopy(data)
         incorrect[str(a)]["counts"][1]["accepted"] += delta
-        db.query(finish_sql(shard, 2, first, "live", incorrect), "bind_loader", error="22023")
+        db.query(finish_sql(shard, 2, first, LIVE_TARGET, incorrect), "bind_loader", error="22023")
         incorrect = deepcopy(data)
         incorrect[str(a)]["records"][1][0] += delta
-        db.query(finish_sql(shard, 2, first, "live", incorrect), "bind_loader", error="22023")
+        db.query(finish_sql(shard, 2, first, LIVE_TARGET, incorrect), "bind_loader", error="22023")
     for invalid in data[str(a)]["records"][:-1], data[str(a)]["records"] + [[200, False]]:
         incorrect = deepcopy(data)
         incorrect[str(a)]["records"] = invalid
-        db.query(finish_sql(shard, 2, first, "live", incorrect), "bind_loader", error="22023")
+        db.query(finish_sql(shard, 2, first, LIVE_TARGET, incorrect), "bind_loader", error="22023")
 
     # The byte total still fits with this damaged position, but it is in the marked logs.
     # This check fails after the statement has written trailers and attempted the ledger insert.
     incomplete = deepcopy(data)
     incomplete[str(a)]["records"][0] = None
-    db.query(finish_sql(shard, 2, first, "live", incomplete), "bind_loader", error="22023")
+    db.query(finish_sql(shard, 2, first, LIVE_TARGET, incomplete), "bind_loader", error="22023")
     db.query(f"BEGIN; {call}; SELECT 1/0; COMMIT", "bind_loader", error="22012")
     assert snapshot(db, shard) == before
-    print("PASS exact marks, stale epoch, trailer and ledger under/overcounts, and atomic rollback", flush=True)
+    print("PASS loader/dispatcher authority, exact marks, stale epoch, trailer and ledger counts, and atomic rollback",
+          flush=True)
 
     first_result, retry_result = db.race(call, call)
     assert first_result == ["3|2"] and retry_result == "3|2"
     finished = snapshot(db, shard)
-    assert db.query(finish_sql(shard, 2, first, "live", None), "bind_loader") == "3|2"
-    db.query(finish_sql(shard, 1, first, "live", None), "bind_loader", error="55000")
+    assert db.query(finish_sql(shard, 2, first, LIVE_TARGET, None), "bind_loader") == "3|2"
+    db.query(finish_sql(shard, 1, first, LIVE_TARGET, None), "bind_loader", error="55000")
     assert snapshot(db, shard) == finished
     assert db.query(f"SELECT project_id, record_count, billable_bytes, flush_ns FROM usage_ledger "
                     f"WHERE segment_id IN ({a}, {b}) ORDER BY project_id") == f"1|1|200|{a_flush}\n2|1|300|{a_flush}"
@@ -180,11 +201,12 @@ def test_finish(db):
     original_trailers = db.query("SELECT * FROM loader_segment_trailers ORDER BY segment_id")
     original_timestamp = db.query(f"SELECT first_finished_at FROM loader_units WHERE first_ordinal = {first}")
     reset_for_restore(db, shard, first)
-    replay = finish_sql(shard, 2, first, "restored", None)
+    replay = finish_sql(shard, 2, first, RESTORED_TARGET, None)
     db.query(call, "bind_loader", error="55000")
     db.query(replay, "bind_loader", error="55000")
-    mark(db, shard, first, 2, "restored", "logs")
-    mark(db, shard, first, 2, "restored", "events")
+    assert request_write(db, shard, 2, "successor") == "f"
+    mark(db, shard, first, 2, RESTORED_TARGET, "successor", "logs")
+    mark(db, shard, first, 2, RESTORED_TARGET, "successor", "events")
     assert db.query(replay, "bind_loader") == "3|2"
     assert db.query("SELECT * FROM usage_ledger ORDER BY segment_id, project_id") == original_ledger
     assert db.query("SELECT * FROM loader_segment_trailers ORDER BY segment_id") == original_trailers
@@ -195,20 +217,24 @@ def test_finish(db):
     flush = register(db, 2, "source") + DAY_NS
     first, (ordinal,) = prepare(db, 2, [segment("source", 1, flush, 1)],
         [(0, 0, 1, "zero-charge", 1)], [(0, 0, 0, flush, "hidden", None)], [0] * 5)
-    mark(db, 2, first, 1, "live", "logs")
+    assert request_write(db, 2, 1, "first") == "f"
+    mark(db, 2, first, 1, LIVE_TARGET, "first", "logs")
     data = {str(ordinal): evidence([[200, True]], [counters(1, 1)])}
-    assert db.query(finish_sql(2, 1, first, "live", data), "bind_loader") == "1|0"
+    assert db.query(finish_sql(2, 1, first, LIVE_TARGET, data), "bind_loader") == "1|0"
     reset_for_restore(db, 2, first)
-    mark(db, 2, first, 1, "restored", "logs")
+    assert request_write(db, 2, 1, "first") == "f"
+    mark(db, 2, first, 1, RESTORED_TARGET, "first", "logs")
     data[str(ordinal)]["records"][0][1] = False
-    assert db.query(finish_sql(2, 1, first, "restored", data), "bind_loader") == "1|0"
+    assert db.query(finish_sql(2, 1, first, RESTORED_TARGET, data), "bind_loader") == "1|0"
     assert db.query(f"SELECT count(*) FROM usage_ledger WHERE segment_id = {ordinal}") == "0"
     print("PASS restored target requires fresh marks and retains original charges, including zero charge", flush=True)
 
 
 def test_mesh(db):
     env = {**os.environ, "BIND_TEST_GATEWAY_URL": db.url("bind_gateway", "bind_test"),
-           "BIND_TEST_LOADER_URL": db.url("bind_loader", "bind_test")}
+           "BIND_TEST_LOADER_URL": db.url("bind_loader", "bind_test"),
+           "BIND_TEST_DISPATCHER_URL": db.url("bind_load_dispatcher", "bind_test"),
+           "BIND_TEST_WRITE_TARGET": LIVE_TARGET}
     subprocess.run([os.environ.get("MESHC_BIN", "meshc"), "test", HERE / "mesh"],
                    env=env, check=True, timeout=120)
     assert db.query("""
@@ -232,20 +258,33 @@ def migration_cycle(db):
 def main():
     with tempfile.TemporaryDirectory(prefix="bind-load-finish-") as work, PG_FIXTURE(work) as db:
         print(db.run("postgres", "--version").strip(), flush=True)
-        db.query("CREATE ROLE bind_migrator LOGIN; CREATE ROLE bind_gateway LOGIN; CREATE ROLE bind_loader LOGIN",
-                 database="postgres")
+        db.query("""
+            CREATE ROLE bind_migrator LOGIN;
+            CREATE ROLE bind_gateway LOGIN;
+            CREATE ROLE bind_loader LOGIN;
+            CREATE ROLE bind_load_dispatcher LOGIN;
+        """, database="postgres")
         db.query("CREATE DATABASE bind_test OWNER bind_migrator", database="postgres")
         migrate = runpy.run_path(str(ROOT / "scripts/migrate"))
         os.environ["PATH"] = os.pathsep.join([str(db.bin), os.environ.get("PATH", "")])
         pairs = [pair for pair in migrate["postgres_pairs"]() if pair[0].filename <= f"{MIGRATION}.up.sql"]
         for _ in range(2):
             migrate["migrate_postgres"](db.url("bind_migrator", "bind_test"), pairs)
-        db.query("""
+        db.query(f"""
             INSERT INTO organizations (slug, name) VALUES ('finish', 'Finish');
             INSERT INTO projects (org_id, slug, name)
                 SELECT id, item.slug, item.slug FROM organizations
                 CROSS JOIN (VALUES ('first'), ('second')) AS item(slug) ORDER BY item.slug;
             SELECT setval('loader_segment_ordinal', 549755813888);
+            INSERT INTO loader_shards (shard_id) VALUES (1), (2), (20);
+            INSERT INTO loader_write_targets
+                (incarnation, endpoint, server_uuid, database_name, replica_name, logs_path, events_path,
+                 reader_user, writer_user, qualification, frozen)
+            SELECT id, endpoint, id, 'default', 'fixture', '/fixture/logs', '/fixture/events',
+                'reader', 'writer', 'disposable PostgreSQL fixture', false
+            FROM (VALUES ('{LIVE_TARGET}'::uuid, 'http://127.0.0.1:8123'),
+                         ('{RESTORED_TARGET}'::uuid, 'http://127.0.0.1:8124')) AS targets(id, endpoint);
+            INSERT INTO loader_write_shards SELECT shard_id, '{LIVE_TARGET}'::uuid FROM loader_shards;
         """)
         assert db.query("""
             SELECT current_user <> tableowner AND NOT rolsuper AND NOT rolbypassrls
