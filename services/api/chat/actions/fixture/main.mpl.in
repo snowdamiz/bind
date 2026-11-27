@@ -1,0 +1,123 @@
+from ActionDraft import ActionDraft
+from ChatActions import (
+  ActionKey, ActionOutcome, ActionPublication, ActionReceipt, ActionStamp, ActionState,
+  ChatDashboardPublication, PreparedAction, confirm_action, prepare_action, purge_expired_actions,
+  read_action, reject_action, stage_action
+)
+from ChatResultStore import open_result_turn
+from ChatToolScope import ChatToolScope
+from ResultAuthority import ResultBasis, ResultThread, ResultTurn
+
+fn setting(name :: String) -> String do
+  Env.get("ACTION_" <> name, "")
+end
+
+fn fixture_thread() -> ResultThread do
+  ResultThread { org_id: setting("ORG"), user_id: setting("USER"),
+    project_id: Env.get_int("ACTION_PROJECT", 0), thread_id: setting("THREAD") }
+end
+
+fn fixture_turn(thread :: ResultThread, request_id :: String) -> ResultTurn do
+  ResultTurn {
+    scope: ChatToolScope {
+      project_id: thread.project_id, org_id: thread.org_id, user_id: thread.user_id,
+      thread_id: thread.thread_id, turn_id: request_id, cutoff_ns: Env.get_int("ACTION_CUTOFF", 0)
+    },
+    basis: ResultBasis { registry_epoch: Env.get_int("ACTION_REGISTRY", 0),
+      deletion_epoch: Env.get_int("ACTION_DELETION", 0) }
+  }
+end
+
+fn draft_body(draft :: ActionDraft) -> String do
+  case draft do
+    SaveItem(_, _, body) | UpdateItem(_, _, body) | CreateAlert(_, body) -> body
+  end
+end
+
+fn fixture_draft() -> ActionDraft!String do
+  let input = setting("BODY")
+  let body = if input == "oversized" do String.repeat("界", 349526) else input end
+  let target = setting("TARGET")
+  let base = String.to_int(setting("BASE"))
+  case setting("KIND") do
+    "save" -> Ok(SaveItem(base, target, body))
+    "update" -> Ok(UpdateItem(Option.ok_or(base, "fixture_missing_base")?, target, body))
+    "alert" -> Ok(CreateAlert(target, body))
+    _ -> Err("fixture_missing_kind")
+  end
+end
+
+fn action_publication() -> ActionPublication do
+  if setting("EFFECT") == "alert" do
+    PublishAlert(setting("VALIDATION"))
+  else
+    PublishDashboard(ChatDashboardPublication { snapshot: setting("SNAPSHOT"),
+      summary: "Confirmed chat change", changes: setting("CHANGES") })
+  end
+end
+
+fn encode_receipt(receipt :: ActionReceipt) -> String do
+  let (kind, target, version) = case receipt.outcome do
+    ItemSaved(target, version) -> ("saved", target, version)
+    ItemUpdated(target, version) -> ("updated", target, version)
+    AlertCreated(target, version) -> ("alert_created", target, version)
+  end
+  Json.encode(json { status: "applied", id: receipt.action_id, kind: kind, target: target, version: version })
+end
+
+fn encode_state(state :: ActionState) -> String do
+  case state do
+    Pending(pending) ->
+      Json.encode(json { status: "pending", digest: pending.stamp.draft_digest, body: draft_body(pending.draft) })
+    Applied(receipt) -> encode_receipt(receipt)
+    Rejected -> "{\"status\":\"rejected\"}"
+    Expired -> "{\"status\":\"expired\"}"
+  end
+end
+
+fn run(pool :: PoolHandle, operation :: String) -> String!String do
+  let thread = fixture_thread()
+  let turn_id = setting("ASK")
+  let session = setting("TOKEN")
+  let key = ActionKey { thread: thread, turn_id: turn_id, action_id: setting("ID") }
+  case operation do
+    "open" ->
+      let turn = open_result_turn(pool, thread, turn_id)?
+      Ok(Json.encode(json { cutoff: turn.scope.cutoff_ns, registry: turn.basis.registry_epoch,
+        deletion: turn.basis.deletion_epoch }))
+    "stage" ->
+      let id = stage_action(pool, session, fixture_turn(thread, turn_id), Env.get_int("ACTION_INDEX", 0),
+        fixture_draft()?)?
+      Ok(Json.encode(json { id: id }))
+    "read" -> Ok(encode_state(read_action(pool, session, key)?))
+    "reject" -> Ok(encode_state(reject_action(pool, session, key)?))
+    "prepare" ->
+      case read_action(pool, session, key)? do
+        Pending(pending) ->
+          let prepared = prepare_action(pending, fn _ -> Ok(action_publication()) end)?
+          Ok(Json.encode(json { id: prepared.expected.action_id, digest: prepared.expected.draft_digest }))
+        state -> Ok(encode_state(state))
+      end
+    "confirm" ->
+      let prep = PreparedAction {
+        expected: ActionStamp { action_id: setting("PREPARED_ID"), draft_digest: setting("DIGEST") },
+        publication: action_publication()
+      }
+      Ok(encode_receipt(confirm_action(pool, session, key, prep)?))
+    "purge" -> Ok("#{purge_expired_actions(pool, Env.get_int("ACTION_LIMIT", 100))?}")
+    _ -> Err("fixture_unknown_operation")
+  end
+end
+
+fn main() do
+  let pool = case Pool.open(setting("DATABASE"), 1, 1, 5000) do
+    Ok(pool) -> pool
+    Err(reason) -> panic(reason)
+  end
+  let result = run(pool, setting("OPERATION"))
+  Pool.close(pool)
+  case result do
+    Ok(body) -> println(body)
+    Err(code) -> println(Json.encode(json { error: code }))
+  end
+end

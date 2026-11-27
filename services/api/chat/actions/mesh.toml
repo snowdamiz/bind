@@ -1,0 +1,9 @@
+[package]
+name = "bind-chat-actions"
+version = "0.1.0"
+
+[dependencies]
+bind-chat-result-store = { path = "../result_store" }
+bind-chat-tools = { path = "../tools" }
+bind-record = { path = "../../../../lib/record" }
+bind-session = { path = "../../../../lib/session" }
