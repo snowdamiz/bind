@@ -142,6 +142,38 @@ pub fn manage_project(conn :: borrow PgConn,
   Ok(())
 end
 
+pub fn request_project_deletion(conn :: borrow PgConn,
+  principal :: AuditActor,
+  project_id :: String,
+  authenticated_at :: Int,
+  body :: String) -> Json!String do
+  let rows = Pg.query(conn,
+    """
+    SELECT outcome, request_id::text, deletion_epoch::text FROM public.deletion_submit_project(
+        $1::bigint, $2::uuid, $3::bigint, $4, nullif($5, '')::inet, nullif($6, ''))
+    """,
+    [
+      project_id,
+      principal.user_id,
+      "#{authenticated_at}",
+      body,
+      principal.address,
+      principal.user_agent
+    ])?
+  case rows do
+    [row] ->
+      case Map.get(row, "outcome") do
+        "accepted" -> Ok(json {
+          request_id: Map.get(row, "request_id"),
+          deletion_epoch: Map.get(row, "deletion_epoch"),
+          status: "accepted"
+        })
+        outcome -> Err(outcome)
+      end
+    _ -> Err("deletion_request_unavailable")
+  end
+end
+
 fn audit(conn :: borrow PgConn,
   principal :: AuditActor,
   org_id :: String,

@@ -10,6 +10,7 @@ from Projects import (
   list_envs,
   list_keys,
   manage_project,
+  request_project_deletion,
   revoke_key,
   rotate_key
 )
@@ -31,6 +32,7 @@ type ProjectRoute do
   Onboard
   CreateOrg
   CreateProject
+  RequestDeletion
   ListEnvs
   CreateEnv
   DeleteEnv
@@ -207,6 +209,16 @@ fn dispatch_project(conn :: borrow PgConn,
       let project_id = project_param(request)?
       manage_project(conn, org_id, project_id)?
       case operation do
+        RequestDeletion ->
+          if Bytes.length(Request.body_bytes(request)) > 2048 do
+            return Err("invalid_deletion_request")
+          end
+          let receipt = request_project_deletion(conn,
+            principal,
+            project_id,
+            session.authenticated_at,
+            Request.body(request))?
+          Ok((202, Json.encode(receipt)))
         ListEnvs ->
           let found = list_envs(conn, project_id)?
           Ok((200, Json.encode(json { environments: found })))
@@ -297,6 +309,22 @@ fn error_response(error :: String) -> (Int, String) do
       error,
       "Rotating a key requires a recent sign-in.",
       "Sign in again and retry the rotation.")
+    "deletion_owner_required" -> (403,
+      error,
+      "Only an organization owner can delete a project.",
+      "Ask an owner to make the request.")
+    "deletion_step_up_required" -> (403,
+      error,
+      "Deleting a project requires a recent sign-in.",
+      "Sign in again and retry the request.")
+    "invalid_deletion_request" -> (400,
+      error,
+      "The project deletion request is invalid.",
+      "Send a JSON object containing a request_id UUID.")
+    "deletion_request_conflict" -> (409,
+      error,
+      "This request ID is already in use.",
+      "Use a new UUID for the project deletion request.")
     "resource_not_found" -> (404,
       error,
       "The requested resource was not found.",
@@ -400,6 +428,7 @@ pub fn register_project_routes(router :: Router,
     |> HTTP.on_post("/v1/onboarding", handler(pool, config, Onboard))
     |> HTTP.on_post("/v1/orgs", handler(pool, config, CreateOrg))
     |> HTTP.on_post(projects, handler(pool, config, CreateProject))
+    |> HTTP.on_post(project <> "/deletion-requests", handler(pool, config, RequestDeletion))
     |> HTTP.on_get(envs, handler(pool, config, ListEnvs))
     |> HTTP.on_post(envs, handler(pool, config, CreateEnv))
     |> HTTP.on_delete(envs <> "/:env", handler(pool, config, DeleteEnv))
