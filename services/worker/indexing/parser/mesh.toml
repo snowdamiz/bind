@@ -1,0 +1,7 @@
+[package]
+name = "bind-index-parser"
+version = "0.1.0"
+
+[dependencies]
+bind-index-launcher = { path = "../launcher" }
+mesh-treesitter = { path = "../../../../native/mesh-treesitter" }

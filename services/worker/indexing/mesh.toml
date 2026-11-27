@@ -1,0 +1,6 @@
+[package]
+name = "bind-indexing"
+version = "0.1.0"
+
+[dependencies]
+bind-index-launcher = { path = "launcher" }

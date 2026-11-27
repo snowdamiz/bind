@@ -1,0 +1,6 @@
+[package]
+name = "bind-indexing-proof"
+version = "0.1.0"
+
+[dependencies]
+bind-indexing = { path = "../.." }
