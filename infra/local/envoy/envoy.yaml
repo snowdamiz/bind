@@ -1,0 +1,174 @@
+# Bind local front proxy (host-mode upstreams: Mesh processes running on host via host.docker.internal).
+# Validated with: envoy --mode validate -c /etc/envoy/envoy.yaml
+#
+# Architecture contract (docs/plan/02-architecture.md, 06-ingest-storage.md, 15-reliability-operations.md):
+# - Accepts HTTP/1.1 and HTTP/2 (h2c) on :8080 (published strictly to 127.0.0.1:8080).
+# - Bridges OTLP/gRPC (LogsService/Export) to HTTP/1.1 protobuf POST /otlp/v1/logs on gateway (:8081).
+# - Enforces Mesh 1 MiB body cap, 8 KiB header cap, 100 header cap, and 400 concurrent gateway requests.
+# - Uses HTTP/1.1 with max_requests_per_connection=1 upstream (matching Mesh Connection: close until M3).
+# - Routes only public path prefixes; /healthz, /readyz, and /metrics stay loopback-private on 8081..8084.
+
+admin:
+  address:
+    socket_address:
+      address: 0.0.0.0
+      port_value: 9901
+
+static_resources:
+  listeners:
+    - name: bind_local_http
+      address:
+        socket_address:
+          address: 0.0.0.0
+          port_value: 8080
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: bind_ingress_http
+                codec_type: AUTO
+                use_remote_address: true
+                max_request_headers_kb: 8
+                common_http_protocol_options:
+                  idle_timeout: 60s
+                  max_headers_count: 100
+                http2_protocol_options:
+                  max_concurrent_streams: 100
+                upgrade_configs:
+                  - upgrade_type: websocket
+                access_log:
+                  - name: envoy.access_loggers.stdout
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                route_config:
+                  name: bind_local_routes
+                  virtual_hosts:
+                    - name: bind_local
+                      domains:
+                        - "*"
+                      routes:
+                        # OTLP/gRPC bridged to gateway HTTP/1.1 protobuf endpoint
+                        - match:
+                            path: "/opentelemetry.proto.collector.logs.v1.LogsService/Export"
+                          route:
+                            cluster: bind_gateway
+                            prefix_rewrite: "/otlp/v1/logs"
+                            timeout: 15s
+                            retry_policy:
+                              retry_on: "connect-failure"
+                              num_retries: 1
+                        # SDK batch ingest -> gateway (8081)
+                        - match:
+                            path: "/v1/batch"
+                          route:
+                            cluster: bind_gateway
+                            timeout: 15s
+                            retry_policy:
+                              retry_on: "connect-failure"
+                              num_retries: 1
+                        # OTLP/HTTP logs -> gateway (8081)
+                        - match:
+                            path: "/otlp/v1/logs"
+                          route:
+                            cluster: bind_gateway
+                            timeout: 15s
+                            retry_policy:
+                              retry_on: "connect-failure"
+                              num_retries: 1
+                        # WebSocket live tail & chat -> api (8082)
+                        - match:
+                            prefix: "/ws/"
+                          route:
+                            cluster: bind_api
+                            timeout: 0s
+                            upgrade_configs:
+                              - upgrade_type: websocket
+                                enabled: true
+                          typed_per_filter_config:
+                            envoy.filters.http.buffer:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.buffer.v3.BufferPerRoute
+                              disabled: true
+                            envoy.filters.http.grpc_http1_reverse_bridge:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.grpc_http1_reverse_bridge.v3.FilterConfigPerRoute
+                              disabled: true
+                        # Public API & SDK config -> api (8082)
+                        - match:
+                            prefix: "/v1/"
+                          route:
+                            cluster: bind_api
+                            timeout: 30s
+                        - match:
+                            prefix: "/api/"
+                          route:
+                            cluster: bind_api
+                            timeout: 30s
+                        # Inbound GitHub & Stripe webhooks -> api (8082)
+                        - match:
+                            prefix: "/webhooks/"
+                          route:
+                            cluster: bind_api
+                            timeout: 10s
+                http_filters:
+                  - name: envoy.filters.http.buffer
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.buffer.v3.Buffer
+                      max_request_bytes: 1048576
+                  - name: envoy.filters.http.grpc_http1_reverse_bridge
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.grpc_http1_reverse_bridge.v3.FilterConfig
+                      content_type: application/x-protobuf
+                      withhold_grpc_frames: true
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+  clusters:
+    - name: bind_gateway
+      type: STRICT_DNS
+      dns_lookup_family: V4_ONLY
+      connect_timeout: 2s
+      circuit_breakers:
+        thresholds:
+          - priority: DEFAULT
+            max_connections: 400
+            max_pending_requests: 128
+            max_requests: 400
+            max_retries: 16
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          common_http_protocol_options:
+            max_requests_per_connection: 1
+          explicit_http_config:
+            http_protocol_options: {}
+      load_assignment:
+        cluster_name: bind_gateway
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: host.docker.internal
+                      port_value: 8081
+
+    - name: bind_api
+      type: STRICT_DNS
+      dns_lookup_family: V4_ONLY
+      connect_timeout: 2s
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          common_http_protocol_options:
+            max_requests_per_connection: 1
+          explicit_http_config:
+            http_protocol_options: {}
+      load_assignment:
+        cluster_name: bind_api
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: host.docker.internal
+                      port_value: 8082

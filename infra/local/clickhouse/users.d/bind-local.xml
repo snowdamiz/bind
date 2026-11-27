@@ -1,0 +1,14 @@
+<clickhouse>
+    <profiles>
+        <default>
+            <!-- Allow row-policy enforcement tests (section 9, T0.3.8, T5.2.1) -->
+            <throw_on_unmatched_row_policies>1</throw_on_unmatched_row_policies>
+        </default>
+    </profiles>
+    <users>
+        <default>
+            <!-- Enable SQL-driven access management for local roles and row policies -->
+            <access_management>1</access_management>
+        </default>
+    </users>
+</clickhouse>
