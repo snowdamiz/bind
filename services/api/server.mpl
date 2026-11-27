@@ -5,8 +5,9 @@ from AuthGithub import register_github_auth
 from AuthSession import register_session_auth
 from BrowserHttp import browser_response, browser_error
 from Chat.ActionRoute import register_chat_action_route
+from Chat.Config import chat_execution_from_environment
 from Chat.ResultRoute import register_chat_result_route
-from Chat.Route import start_chat_live_with_executor
+from Chat.Route import start_chat_live_configured
 from Dashboard.ReadRoute import register_dashboard_read_routes
 from Dashboard.SaveRoute import register_dashboard_write_routes
 from DashboardQuery.Route import register_dashboard_query_route
@@ -209,13 +210,15 @@ fn serve_api(config :: MagicLinkConfig,
   github :: Option<GithubOAuth>,
   logs :: Option<ClickHouseLogReader>,
   port :: Int,
-  public_daily_byte_cap :: Int) -> Result<Unit, String> do
+  public_daily_byte_cap :: Int,
+  database_url :: String) -> Result<Unit, String> do
   Process.install_shutdown_signals()
   let logs_ws = Env.get("BIND_LOGS_WS_PORT", "")
   let install_port = Option.unwrap_or(String.to_int(Env.get("BIND_INSTALL_WS_PORT", "")), 0)
   let logs_port = Option.unwrap_or(String.to_int(logs_ws), 0)
   let chat_ws = Env.get("BIND_CHAT_WS_PORT", "")
   let dashboard_query = dashboard_executor(logs)
+  let chat_execution = chat_execution_from_environment(config.pool, database_url, dashboard_query, chat_ws != "")?
   if chat_ws != "" do
     let chat_port = Option.unwrap_or(String.to_int(chat_ws), 0)
     if chat_port < 1
@@ -225,7 +228,7 @@ fn serve_api(config :: MagicLinkConfig,
       || chat_port == logs_port do
       return Err("BIND_CHAT_WS_PORT must be a private port distinct from HTTP, install, and logs ports")
     end
-    start_chat_live_with_executor(config.pool, config.app_origin, chat_port, dashboard_query)?
+    start_chat_live_configured(config.pool, config.app_origin, chat_port, dashboard_query, chat_execution)?
   end
   if logs_ws != "" do
     if logs_port < 1 || logs_port > 65535 || logs_port == port || logs_port == install_port do
@@ -297,7 +300,7 @@ fn run_auth(database_url :: String, configure :: ConfigureGithub) -> Result<Unit
     Err(_) -> return Err("auth database connection failed")
   end
   let result = case email_config(pool, app_origin) do
-    Ok(config) -> serve_api(config, github, logs, port, public_daily_byte_cap)
+    Ok(config) -> serve_api(config, github, logs, port, public_daily_byte_cap, database_url)
     Err(error)
   end
   Pool.close(pool)
@@ -319,6 +322,9 @@ end
 pub fn run_api_server(configure :: ConfigureGithub) -> Result<Unit, String> do
   let url = database_url()?
   if url == "" do
+    if Env.get("BIND_CHAT_EXECUTION", "") == "1" do
+      return Err("chat execution requires the authenticated API database")
+    end
     serve_health("api", 8082)
     Ok(())
   else

@@ -103,3 +103,22 @@ pub fn chat_applied_action_frame(reply_to :: Int, thread :: String, receipt :: A
   Json.encode(json { kind: "action", status: "applied", seq: 0, reply_to: reply_to,
     thread_id: thread, action_id: receipt.action_id, action_kind: kind, target_id: target, version: version })
 end
+
+## The receipt and replay encoders supply these fields on every durable frame.
+pub fn stored_chat_frame_sequence(raw :: String) -> Int!String do
+  let frame = Json.parse(raw)?
+  Json.as_int(Json.object_get(frame, "seq")?)
+end
+
+pub fn stored_chat_frame_kind(raw :: String, request_id :: String) -> Option<String> do
+  let identity = fn() do
+    let frame = Json.parse(raw)?
+    let request = Json.as_string(Json.object_get(frame, "request_id")?)?
+    let kind = Json.as_string(Json.object_get(frame, "kind")?)?
+    Ok((request, kind))
+  end
+  case identity() do
+    Ok((request, kind)) when request == request_id -> Some(kind)
+    _ -> None
+  end
+end
