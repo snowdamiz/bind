@@ -470,6 +470,7 @@ export function applyControlsToQuery<Q extends QueryIr>(
   options?: ApplyControlOptions,
 ): Q {
   const base: QueryIr = query;
+  const hasTimeControl = !options?.spec || options.spec.controls.some((control) => control.primitive === "time_range");
   const scopeFilters = buildScopeFilters(
     state.scope,
     base.kind === "logs" ? MAX_LOG_IN_VALUES : MAX_EVENT_IN_VALUES,
@@ -483,47 +484,47 @@ export function applyControlsToQuery<Q extends QueryIr>(
 
   switch (base.kind) {
     case "scalar": {
-      const time = buildTimeRangeWithCompareSpec(state.time);
-      if (hasProjectSource(base)) {
-        const filters = mergeFilters<ProjectFilter>(base.filters, scopeFilters, MAX_EVENT_FILTERS);
-        updated = filters !== undefined ? { ...base, time, filters } : { ...base, time };
+      const timed = hasTimeControl ? { ...base, time: buildTimeRangeWithCompareSpec(state.time) } : base;
+      if (hasProjectSource(timed)) {
+        const filters = mergeFilters<ProjectFilter>(timed.filters, scopeFilters, MAX_EVENT_FILTERS);
+        updated = filters !== undefined ? { ...timed, filters } : timed;
       } else {
         const filters = mergeFilters<EventFilter>(
-          base.filters,
+          timed.filters,
           [...scopeFilters, ...fieldFilters],
           MAX_EVENT_FILTERS,
         );
-        updated = filters !== undefined ? { ...base, time, filters } : { ...base, time };
+        updated = filters !== undefined ? { ...timed, filters } : timed;
       }
       break;
     }
     case "series": {
-      const time = buildSeriesTimeSpec(state.time, base.time.interval);
-      if (hasProjectSource(base)) {
-        const filters = mergeFilters<ProjectFilter>(base.filters, scopeFilters, MAX_EVENT_FILTERS);
-        updated = filters !== undefined ? { ...base, time, filters } : { ...base, time };
+      const timed = hasTimeControl ? { ...base, time: buildSeriesTimeSpec(state.time, base.time.interval) } : base;
+      if (hasProjectSource(timed)) {
+        const filters = mergeFilters<ProjectFilter>(timed.filters, scopeFilters, MAX_EVENT_FILTERS);
+        updated = filters !== undefined ? { ...timed, filters } : timed;
       } else {
         const filters = mergeFilters<EventFilter>(
-          base.filters,
+          timed.filters,
           [...scopeFilters, ...fieldFilters],
           MAX_EVENT_FILTERS,
         );
-        updated = filters !== undefined ? { ...base, time, filters } : { ...base, time };
+        updated = filters !== undefined ? { ...timed, filters } : timed;
       }
       break;
     }
     case "breakdown": {
-      const time = buildTimeRangeWithCompareSpec(state.time);
-      if (hasProjectSource(base)) {
-        const filters = mergeFilters<ProjectFilter>(base.filters, scopeFilters, MAX_EVENT_FILTERS);
-        updated = filters !== undefined ? { ...base, time, filters } : { ...base, time };
+      const timed = hasTimeControl ? { ...base, time: buildTimeRangeWithCompareSpec(state.time) } : base;
+      if (hasProjectSource(timed)) {
+        const filters = mergeFilters<ProjectFilter>(timed.filters, scopeFilters, MAX_EVENT_FILTERS);
+        updated = filters !== undefined ? { ...timed, filters } : timed;
       } else {
         const filters = mergeFilters<EventFilter>(
-          base.filters,
+          timed.filters,
           [...scopeFilters, ...fieldFilters],
           MAX_EVENT_FILTERS,
         );
-        updated = filters !== undefined ? { ...base, time, filters } : { ...base, time };
+        updated = filters !== undefined ? { ...timed, filters } : timed;
       }
       break;
     }
@@ -689,7 +690,7 @@ export function summarizeActiveFilters(
     parts.push(describeFieldFilter(normalized, labelMap));
   }
 
-  if (parts.length === 0) {
+  if (parts.length === 0 && (!options?.spec || options.spec.controls.some((control) => control.primitive === "time_range"))) {
     const t = state.time.selection;
     return t.kind === "relative" ? `time = ${t.range}` : `time = ${t.from}..${t.until}`;
   }

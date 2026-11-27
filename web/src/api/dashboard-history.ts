@@ -2,12 +2,12 @@ import * as v from "valibot";
 import { readBody, readError, send, unexpectedStatus, type ApiPath } from "./client.ts";
 import { decimal, I64_MAX, Instant } from "./wire.ts";
 
-const Revision = v.pipe(decimal(I64_MAX, "a revision"), v.check((text) => text !== "0"), v.brand("DashboardRevision"));
+export const DashboardRevisionSchema = v.pipe(decimal(I64_MAX, "a revision"), v.check((text) => text !== "0"), v.brand("DashboardRevision"));
 
-export type DashboardRevision = v.InferOutput<typeof Revision>;
+export type DashboardRevision = v.InferOutput<typeof DashboardRevisionSchema>;
 
 export function readRevision(input: unknown): DashboardRevision | null {
-  const parsed = v.safeParse(Revision, input);
+  const parsed = v.safeParse(DashboardRevisionSchema, input);
   return parsed.success ? parsed.output : null;
 }
 
@@ -26,8 +26,8 @@ const Change = v.pipe(v.unknown(), v.transform((value) => {
 }));
 
 const Entry = v.object({
-  revision: Revision,
-  reverts_revision: v.nullable(Revision),
+  revision: DashboardRevisionSchema,
+  reverts_revision: v.nullable(DashboardRevisionSchema),
   actor: v.object({ kind: v.picklist(["user", "agent", "chat"]), id: v.string() }),
   summary: v.string(),
   changes: v.array(Change),
@@ -36,10 +36,10 @@ const Entry = v.object({
 });
 
 const History = v.object({
-  head_revision: v.nullable(Revision),
+  head_revision: v.nullable(DashboardRevisionSchema),
   can_revert: v.boolean(),
   entries: v.array(Entry),
-  next_before: v.nullable(Revision),
+  next_before: v.nullable(DashboardRevisionSchema),
 });
 
 export type DashboardEntry = v.InferOutput<typeof Entry>;
@@ -73,6 +73,6 @@ export async function revertDashboardEntry(request: RevertRequest) {
   if (!response.ok) {
     return { kind: "rejected" as const, status: response.status, error: await readError(response) };
   }
-  const { revision } = await readBody(path, response, v.object({ revision: Revision }));
+  const { revision } = await readBody(path, response, v.object({ revision: DashboardRevisionSchema }));
   return { kind: "reverted" as const, revision };
 }

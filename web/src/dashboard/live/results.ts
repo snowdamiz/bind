@@ -1,0 +1,216 @@
+import { fetchDashboardQuery, isLiveQuery, type GroupedResult, type QueryCell, type ScalarResult } from "../../api/dashboard.ts";
+import { dateTime } from "../../lib/when.ts";
+import type { ResolvedItemRenderData } from "../builder/item-renderer.tsx";
+import type { ItemSpec } from "../builder/spec.ts";
+import type { EffectiveItemRequest, QueryExecutionEntry } from "../controls/index.ts";
+import type { TableColumn } from "../primitives/table/table.tsx";
+import type { TimeSeriesPoint, TimeSeriesSeries } from "../primitives/timeseries/index.ts";
+
+export type ItemResult =
+  | ScalarResult
+  | GroupedResult
+  | { kind: "sparkline"; value: ScalarResult; buckets: GroupedResult };
+
+export type ItemEntry = QueryExecutionEntry<ItemResult>;
+
+export async function executeItem(options: {
+  project: string;
+  request: EffectiveItemRequest;
+  csrfToken: string;
+  signal: AbortSignal;
+  sparkline?: boolean | undefined;
+}): Promise<ItemResult> {
+  const { query, primitive } = options.request;
+  if (!isLiveQuery(query)) throw new Error("This query is not available on live dashboards yet.");
+  if (query.kind !== "series" || primitive !== "metric_tile") {
+    return fetchDashboardQuery({ ...options, query });
+  }
+  const { group_by: _groups, limit: _limit, ...ungrouped } = query;
+  const { interval: _interval, ...time } = ungrouped.time;
+  // The period aggregate must come from ClickHouse, even for rates and percentiles.
+  const value = await fetchDashboardQuery({ ...options, query: { ...ungrouped, kind: "scalar", time } });
+  if (value.kind !== "scalar") throw new Error("Unexpected period aggregate.");
+  if (options.sparkline === false) return value;
+  options.signal.throwIfAborted();
+  const buckets = await fetchDashboardQuery({ ...options, query: ungrouped });
+  if (buckets.kind !== "series") throw new Error("Unexpected sparkline results.");
+  return { kind: "sparkline", value, buckets };
+}
+
+export function fetchedLabel(data: ItemResult): string {
+  const ms = data.kind === "sparkline" ? Math.min(data.value.queried_at_ms, data.buckets.queried_at_ms) : data.queried_at_ms;
+  return dateTime(new Date(ms));
+}
+
+function number(value: QueryCell | undefined): number | null {
+  if (typeof value !== "number" && (typeof value !== "string" || !/^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value))) {
+    return null;
+  }
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
+function label(value: QueryCell | undefined): string {
+  return value === null || value === undefined ? "(missing)" : String(value);
+}
+
+const bucketPattern = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z?$/;
+
+function bucketTime(cell: QueryCell | undefined): number | null {
+  if (typeof cell !== "string" || !bucketPattern.test(cell)) return null;
+  const utc = cell.replace(" ", "T");
+  const time = Date.parse(utc.endsWith("Z") ? utc : utc + "Z");
+  return Number.isFinite(time) ? time : null;
+}
+
+function lineSeries(grouped: GroupedResult): TimeSeriesSeries[] {
+  const lines = new Map<string, { id: string; name: string; points: TimeSeriesPoint[] }>();
+  for (const row of grouped.rows) {
+    const timestamp = bucketTime(row.bucket);
+    if (timestamp === null) continue;
+    const group = grouped.group_by.map((_, index) => row[`g${index}`]);
+    for (const [index, name] of grouped.measures.entries()) {
+      const id = JSON.stringify([index, row.period, ...group]);
+      let line = lines.get(id);
+      if (!line) {
+        const suffix = (row.period === 1 ? " (previous)" : "");
+        const caption = [name, ...group.map(label)].join(" · ") + suffix;
+        line = { id, name: caption, points: [] };
+        lines.set(id, line);
+      }
+      line.points.push({ timestamp, value: number(row[`m${index}`]) });
+    }
+  }
+  return [...lines.values()];
+}
+
+function metric(
+  item: Extract<ItemSpec, { primitive: "metric_tile" }>,
+  data: ItemResult,
+  filter: string,
+): ResolvedItemRenderData {
+  if (data.kind !== "scalar" && data.kind !== "sparkline") return { metric_tile: { kind: "error", message: "Missing period aggregate." } };
+  const read = data.kind === "sparkline" ? data.value : data;
+  const name = item.query.measures[0]?.name ?? "";
+  const value = number(read.current[name]);
+  if (value === null) return { metric_tile: { kind: "empty", filter } };
+  const previousValue = number(read.previous?.[name]);
+  const previous = previousValue === null ? { kind: "unavailable" as const } : { kind: "available" as const, value: previousValue };
+  if (data.kind === "scalar") return { metric_tile: { kind: "ready", result: { kind: "scalar", value, previous } } };
+  const points = data.buckets.rows.flatMap((row) => {
+    const time = bucketTime(row.bucket);
+    return row.period === 1 || time === null ? [] : [{ label: dateTime(new Date(time)), value: number(row.m0) }];
+  });
+  return { metric_tile: { kind: "ready", result: { kind: "series", value, previous, points } } };
+}
+
+function breakdown(
+  item: Extract<ItemSpec, { primitive: "bar" | "heatmap" | "table" }>,
+  data: GroupedResult,
+  filter: string,
+): ResolvedItemRenderData {
+  const current = data.rows.filter((row) => row.period !== 1);
+  switch (item.primitive) {
+    case "bar": {
+      const items = current.flatMap((row) => {
+        const value = number(row.m0);
+        return row.is_other || value === null ? [] : [{ label: label(row.d0), value }];
+      });
+      const remainder = number(current.find((row) => row.is_other)?.m0);
+      if (items.length === 0 && remainder === null) return { bar: { kind: "empty", filter } };
+      return { bar: { kind: "ready", data: { items, other: remainder === null ? null : { value: remainder } } } };
+    }
+    case "heatmap": {
+      const { x, y } = item.config;
+      const xi = data.group_by.indexOf(x);
+      const yi = data.group_by.indexOf(y);
+      const rows = current.filter((row) => !row.is_other).map((row) => ({
+        keys: [label(row[`d${xi}`]), label(row[`d${yi}`])] as const,
+        value: number(row.m0),
+      }));
+      if (xi < 0 || yi < 0) return { heatmap: { kind: "error", message: "The query did not return both dimensions." } };
+      if (rows.length === 0) return { heatmap: { kind: "empty", filter } };
+      return { heatmap: { kind: "ready", data: {
+        dimensions: [
+          { field: x, label: x, values: [...new Set(rows.map((row) => row.keys[0]))] },
+          { field: y, label: y, values: [...new Set(rows.map((row) => row.keys[1]))] },
+        ],
+        rows,
+      } } };
+    }
+    case "table": {
+      if (current.length === 0) return { table: { state: { kind: "empty", reason: filter } } };
+      const rows = current.map((row) => Object.fromEntries([
+        ...data.group_by.map((field, index) => [field, row.is_other ? (index === 0 ? "Other" : null) : row[`d${index}`]]),
+        ...data.measures.map((name, index) => [name, row[`m${index}`]]),
+      ]));
+      const columns = item.config.columns.map<TableColumn<Record<string, unknown>>>((column) => {
+        const key = column.key;
+        const name = column.label ?? key;
+        const canFormat = rows.every((row) => {
+          const raw: unknown = row[key];
+          return raw === undefined || raw === null || (typeof raw === "string" || typeof raw === "number")
+            && number(raw) !== null && (!/^-?\d+$/.test(String(raw)) || Number.isSafeInteger(Number(raw)));
+        });
+        if (column.format && canFormat) {
+          return { id: key, label: name, kind: "number", format: column.format,
+            value: (row) => typeof row[key] === "number" || typeof row[key] === "string" ? number(row[key]) : null };
+        }
+        return { id: key, label: name, kind: "text",
+          value: (row) => row[key] === undefined || row[key] === null ? null : String(row[key]) };
+      });
+      return { table: { state: { kind: "ready", rows }, columns } };
+    }
+  }
+}
+
+function note(item: Extract<ItemSpec, { primitive: "note" }>, entry: (id: string) => ItemEntry | undefined): ResolvedItemRenderData {
+  const values: Record<string, number | null> = {};
+  let failed = false;
+  for (const [name, binding] of Object.entries(item.config.bindings ?? {})) {
+    const result = entry(`${item.id}:${name}`);
+    if (!result || result.status === "loading") return { note: { kind: "loading" } };
+    if (result.status === "error" || result.data.kind !== "scalar") {
+      failed = true;
+      values[name] = null;
+    } else {
+      values[name] = number(result.data.current[binding.measure ?? binding.query.measures[0]?.name ?? ""]);
+    }
+  }
+  return { note: failed
+    ? { kind: "partial", values, reason: "Some values could not be loaded." }
+    : { kind: "ready", values } };
+}
+
+export function resolveLiveItem(
+  item: ItemSpec,
+  entry: (id: string) => ItemEntry | undefined,
+  filter: string,
+): ResolvedItemRenderData {
+  if (item.primitive === "note") return note(item, entry);
+  const result = entry(item.id);
+  const state = !result || result.status === "loading"
+    ? { kind: "loading" as const }
+    : result.status === "error" ? { kind: "error" as const, message: result.message } : null;
+  if (state) {
+    switch (item.primitive) {
+      case "bar": return { bar: state };
+      case "heatmap": return { heatmap: state };
+      case "metric_tile": return { metric_tile: state };
+      case "timeseries": return { timeseries: state };
+      case "table": return { table: { state } };
+      default: return {};
+    }
+  }
+  if (result?.status !== "ready") return {};
+  const data = result.data;
+  if (item.primitive === "metric_tile") return metric(item, data, filter);
+  if (item.primitive === "timeseries" && data.kind === "series") {
+    const series = lineSeries(data);
+    return { timeseries: series.length === 0 ? { kind: "empty", filter } : { kind: "ready", data: { series } } };
+  }
+  if ((item.primitive === "bar" || item.primitive === "heatmap" || item.primitive === "table") && data.kind === "breakdown") {
+    return breakdown(item, data, filter);
+  }
+  return {};
+}

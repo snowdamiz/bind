@@ -41,9 +41,10 @@ const ErrorEnvelope = v.object({
 
 export type ApiErrorBody = v.InferOutput<typeof ErrorEnvelope>["error"];
 
-type SendOptions =
+type SendOptions = (
   | { method: "GET" }
-  | { method: "POST"; json: Record<string, unknown>; csrfToken?: string };
+  | { method: "POST"; json: Record<string, unknown>; csrfToken?: string }
+) & { signal?: AbortSignal };
 
 function headersFor(options: SendOptions): Record<string, string> {
   if (options.method === "GET") return { Accept: "application/json" };
@@ -58,6 +59,7 @@ export async function send(path: ApiPath, options: SendOptions = { method: "GET"
       credentials: "include",
       headers: headersFor(options),
       body: options.method === "POST" ? JSON.stringify(options.json) : null,
+      ...(options.signal ? { signal: options.signal } : {}),
     });
   } catch {
     throw new ApiFailure(path, { kind: "unreachable" }, `No answer from ${path}.`);

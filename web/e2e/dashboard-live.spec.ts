@@ -1,0 +1,173 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+import { REAL_API_URL } from "../playwright.config.ts";
+
+const base = "/acme/storefront/dashboards";
+const api = "/v1/projects/42/dashboard";
+const ownership = { origin: "user", pinned: false, user_modified: [] };
+const absolute = { from: "2026-11-26T00:00:00Z", until: "2026-11-27T00:00:00Z", compare: "previous_period" };
+const event = { event: "evt_Checkout" };
+const measuredAt = Date.parse("2026-11-26T15:30:00Z");
+const total = { name: "orders", agg: "count" };
+
+test.use({ baseURL: REAL_API_URL, locale: "en-US", timezoneId: "UTC" });
+
+test.beforeEach(async ({ page }) => {
+  await page.route("**/v1/session", (route) => route.fulfill({ json: {
+    user: { id: "demo", name: "Demo", email: "demo@example.test" },
+    orgs: [{ id: "org-acme", slug: "acme", name: "Acme",
+      projects: [{ id: "42", slug: "storefront", name: "Storefront" }] }],
+    csrf_token: "fixture-dashboard-csrf",
+  } }));
+});
+
+function metric(id: string, title: string, query: object) {
+  return { id, title, primitive: "metric_tile", ownership, layout: { w: 3, h: 1 },
+    config: { format: "integer", compare: "none" }, query };
+}
+
+async function openDashboard(page: Page, pages: object[], items: object[], route = base) {
+  await page.route(`**${api}`, (request) => request.fulfill({ json: {
+    revision: "9007199254740993", snapshot: { spec_version: 1, pages, items },
+  } }));
+  await page.goto(route);
+}
+
+function grouped(rows: object[], measures: string[], group_by: string[]) {
+  return { rows, row_count: rows.length, measures, group_by, queried_at_ms: measuredAt };
+}
+
+test("loads the selected saved page, preserves its time window, and renders exact table cells", async ({ page }) => {
+  const seen: unknown[] = [];
+  const item = metric("itm_Orders", "Orders", { kind: "series", source: event, measures: [total], time: { ...absolute, interval: "1h" } });
+  const table = { id: "itm_Ledger", title: "Ledger", primitive: "table", ownership, layout: { w: 8, h: 2 },
+    config: { columns: [{ key: "env", label: "Environment" }, { key: "orders", label: "Orders", format: "integer" }] },
+    query: { kind: "breakdown", source: event, group_by: ["env"], measures: [total], time: absolute } };
+  const pages = [
+    { id: "pg_Overview", title: "Overview", sections: [{ id: "sec_Totals", title: "Totals", items: [item.id] }] },
+    { id: "pg_Ledger", title: "Ledger detail", sections: [{ id: "sec_Ledger", title: "Rows", items: [table.id] }] },
+  ];
+  await page.route(`**${api}/query`, async (route) => {
+    const request = route.request();
+    expect(request.headers()["x-csrf-token"]).toBe("fixture-dashboard-csrf");
+    const query = request.postDataJSON();
+    seen.push(query);
+    if (query.kind === "scalar") {
+      await route.fulfill({ json: { current: { orders: "57" }, previous: { orders: "10" }, queried_at_ms: measuredAt } });
+    } else if (query.kind === "series") {
+      await route.fulfill({ json: grouped([
+        { bucket: "2026-11-26 14:00:00.000000000", period: 0, m0: "12" },
+        { bucket: "2026-11-26 15:00:00.000000000", period: 0, m0: "15" },
+      ], ["orders"], []) });
+    } else {
+      await route.fulfill({ json: grouped([{ d0: "production", is_other: false, period: 0, m0: "9007199254740995" }],
+        ["orders"], ["env"]) });
+    }
+  });
+
+  await openDashboard(page, pages, [item, table]);
+  const card = page.getByRole("article", { name: "Orders", exact: true });
+  await expect(card.getByText("57", { exact: true })).toBeVisible();
+  await expect(card.getByRole("img", { name: "Orders trend" })).toBeVisible();
+  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+  expect(a11y.violations).toEqual([]);
+  expect(seen).toEqual([
+    { kind: "scalar", source: event, measures: [total], time: absolute },
+    item.query,
+  ]);
+  await page.getByRole("link", { name: "Ledger detail" }).click();
+  await expect(page).toHaveURL(`${base}/pg_Ledger`);
+  await expect(page.getByRole("heading", { name: "Ledger detail" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "9007199254740995" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("cell", { name: "production" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Ledger detail" })).toHaveAttribute("aria-current", "page");
+});
+
+test("reissues a visible query when its page filter changes", async ({ page }) => {
+  const requests: unknown[] = [];
+  const item = metric("itm_Orders", "Orders", { kind: "scalar", source: event, measures: [total] });
+  await page.route(`**${api}/query`, (route) => {
+    const query = route.request().postDataJSON();
+    requests.push(query.time);
+    return route.fulfill({ json: {
+      current: { orders: query.time.range === "7d" ? "71" : "23" }, previous: null, queried_at_ms: measuredAt,
+    } });
+  });
+  await openDashboard(page, [{
+    id: "pg_Orders", title: "Orders page", filter_bar: { controls: [{ primitive: "time_range", default: "7d" }] },
+    sections: [{ id: "sec_Orders", title: "Order totals", items: [item.id] }],
+  }], [item]);
+  const card = page.getByRole("article", { name: "Orders", exact: true });
+  await expect(card.getByText("71", { exact: true })).toBeVisible();
+  await page.getByLabel("Time range", { exact: true }).selectOption("24h");
+  await expect(card.getByText("23", { exact: true })).toBeVisible();
+  expect(requests).toEqual([{ range: "7d" }, { range: "24h" }]);
+});
+
+test("uses the saved measure and format for a note binding", async ({ page }) => {
+  const note = { id: "itm_Basket", title: "Basket notes", primitive: "note", ownership, layout: { w: 8, h: 1 },
+    config: {
+      text: "Average basket {{basket}}.",
+      bindings: {
+        basket: {
+          query: { kind: "scalar", source: event, measures: [total, { name: "average", agg: "avg", field: "fld_Basket" }] },
+          measure: "average",
+          format: "currency_eur",
+        },
+      },
+    },
+  };
+  await page.route(`**${api}/query`, (route) => route.fulfill({ json: {
+    current: { orders: "15", average: "24.65" }, previous: null, queried_at_ms: measuredAt,
+  } }));
+  await openDashboard(page, [{
+    id: "pg_Baskets", title: "Baskets", sections: [{ id: "sec_Notes", title: "Notes", items: [note.id] }],
+  }], [note]);
+  await expect(page.getByRole("article", { name: "Dashboard note" })).toHaveText("Average basket €24.65.");
+});
+
+test("limits live requests and waits for offscreen items", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 720 });
+  const items = Array.from({ length: 9 }, (_, index) => metric(`itm_Tile${index}`, `Tile ${index}`, {
+    kind: "scalar", source: event, measures: [{ name: `tile_${index}`, agg: "count" }],
+  }));
+  const spacer = { id: "itm_Static", title: "Notes", primitive: "note", ownership,
+    config: { text: "A note about the reporting window." }, layout: { w: 12, h: 12 } };
+  const started: string[] = [];
+  let highest = 0;
+  let inFlight = 0;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(`**${api}/query`, async (route) => {
+    const query = route.request().postDataJSON();
+    const name = String(query.measures[0].name);
+    started.push(name);
+    inFlight += 1;
+    highest = Math.max(highest, inFlight);
+    await held;
+    inFlight -= 1;
+    await route.fulfill({ json: { current: { [name]: "42" }, previous: null, queried_at_ms: measuredAt } });
+  });
+  try {
+    await openDashboard(page, [{
+      id: "pg_Loads", title: "Load order", sections: [
+        { id: "sec_Visible", title: "First", items: items.slice(0, 8).map((item) => item.id) },
+        { id: "sec_Notes", title: "Notes", items: [spacer.id] },
+        { id: "sec_Later", title: "Later", items: ["itm_Tile8"] },
+      ],
+    }], [...items, spacer]);
+    await expect.poll(() => started.length).toBe(6);
+    expect(started).toEqual(Array.from({ length: 6 }, (_, index) => `tile_${index}`));
+    release();
+    await expect(page.getByRole("article", { name: "Tile 7", exact: true }).getByText("42", { exact: true })).toBeVisible();
+    expect(highest).toBe(6);
+    expect(started).toHaveLength(8);
+    const later = page.getByRole("article", { name: "Tile 8", exact: true });
+    await later.scrollIntoViewIfNeeded();
+    await expect(later.getByText("42", { exact: true })).toBeVisible();
+    expect(started.at(-1)).toBe("tile_8");
+  } finally {
+    release();
+  }
+});

@@ -445,6 +445,16 @@ export function createFixtureApi(): FixtureApi {
     const logsQuery = req.method === "POST" ? LOGS_QUERY_ROUTE.exec(url.pathname) : null;
     if (logsQuery) return queryLogs(req, res, logsQuery[1]!);
 
+    const dashboard = req.method === "GET" ? /^\/v1\/projects\/([^/]+)\/dashboard$/.exec(url.pathname) : null;
+    if (dashboard?.[1]) {
+      const session = sessionOf(req);
+      if (!session) return fail(res, 401, "unauthenticated", "You are not signed in.", "Sign in at /login.");
+      if (!visibleProject(session.user, decodeURIComponent(dashboard[1]))) {
+        return fail(res, 404, "project_not_found", "There is no such project that you can open.", "Pick a project from the switcher.");
+      }
+      return send(res, 200, { revision: null, snapshot: { spec_version: 1, pages: [], items: [] } });
+    }
+
     const registry = req.method === "GET" ? REGISTRY_ROUTE.exec(url.pathname) : null;
     if (registry) return answerRegistry(req, res, registry);
 

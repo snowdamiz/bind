@@ -1,3 +1,4 @@
+import { isNumberFormat } from "../charts/format.ts";
 import * as v from "valibot";
 import {
   BUILTIN_GROUP_BY_DIMENSIONS,
@@ -50,7 +51,6 @@ export type ValidationResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly issues: readonly ValidationIssue[] };
 
-const VALUE_FORMATS = new Set(["number", "currency_usd", "percent", "duration_ms", "bytes"]);
 const ANNOTATION_SOURCES = new Set(["deploys", "alerts", "parser_changes"]);
 const PERCENTILE_NAMES = new Set(["p25", "p50", "p75", "p90", "p95", "p99"]);
 const RETENTION_PERIODS = new Set(["hour", "day", "week", "month"]);
@@ -280,7 +280,7 @@ function validateConfig(
 
   switch (primitive) {
     case "metric_tile": {
-      if (config.format !== undefined && (typeof config.format !== "string" || !VALUE_FORMATS.has(config.format))) {
+      if (config.format !== undefined && !isNumberFormat(config.format)) {
         issues.push({ path: `${prefix}.format`, message: "Invalid number format." });
       }
       if (config.compare !== undefined && config.compare !== "none" && config.compare !== "previous_period") {
@@ -306,7 +306,7 @@ function validateConfig(
       if (config.stack !== undefined && typeof config.stack !== "boolean") {
         issues.push({ path: `${prefix}.stack`, message: "stack must be a boolean." });
       }
-      if (config.y_format !== undefined && (typeof config.y_format !== "string" || !VALUE_FORMATS.has(config.y_format))) {
+      if (config.y_format !== undefined && !isNumberFormat(config.y_format)) {
         issues.push({ path: `${prefix}.y_format`, message: "Invalid Y-axis format." });
       }
       if (config.annotations !== undefined) {
@@ -337,7 +337,7 @@ function validateConfig(
       if (config.other_bucket !== undefined && typeof config.other_bucket !== "boolean") {
         issues.push({ path: `${prefix}.other_bucket`, message: "other_bucket must be a boolean." });
       }
-      if (config.format !== undefined && (typeof config.format !== "string" || !VALUE_FORMATS.has(config.format))) {
+      if (config.format !== undefined && !isNumberFormat(config.format)) {
         issues.push({ path: `${prefix}.format`, message: "Invalid bar value format." });
       }
       if (config.show_share !== undefined && typeof config.show_share !== "boolean") {
@@ -382,7 +382,7 @@ function validateConfig(
       if (config.scale !== undefined && (typeof config.scale !== "string" || !SCALE_TYPES.has(config.scale))) {
         issues.push({ path: `${prefix}.scale`, message: "Scale must be linear or log." });
       }
-      if (config.format !== undefined && (typeof config.format !== "string" || !VALUE_FORMATS.has(config.format))) {
+      if (config.format !== undefined && !isNumberFormat(config.format)) {
         issues.push({ path: `${prefix}.format`, message: "Invalid value format." });
       }
       break;
@@ -397,7 +397,7 @@ function validateConfig(
       if (config.scale !== undefined && (typeof config.scale !== "string" || !SCALE_TYPES.has(config.scale))) {
         issues.push({ path: `${prefix}.scale`, message: "Scale must be linear or log." });
       }
-      if (config.format !== undefined && (typeof config.format !== "string" || !VALUE_FORMATS.has(config.format))) {
+      if (config.format !== undefined && !isNumberFormat(config.format)) {
         issues.push({ path: `${prefix}.format`, message: "Invalid value format." });
       }
       break;
@@ -412,7 +412,7 @@ function validateConfig(
             issues.push({ path: `${prefix}.columns[${i}].key`, message: "Column key is required." });
           } else {
             checkClosedKeys(col, new Set(["key", "label", "format"]), `${prefix}.columns[${i}]`, issues);
-            if (col.format !== undefined && (typeof col.format !== "string" || !VALUE_FORMATS.has(col.format))) {
+            if (col.format !== undefined && !isNumberFormat(col.format)) {
               issues.push({ path: `${prefix}.columns[${i}].format`, message: "Invalid column format." });
             }
           }

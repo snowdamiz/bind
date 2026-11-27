@@ -286,22 +286,58 @@ export type QueryHistoryRecord = {
 export function createPageQueryRunner<TResult>(options: {
   readonly requests: Accessor<readonly EffectiveItemRequest[]>;
   readonly execute: QueryExecutor<TResult>;
+  readonly trackHistory?: boolean;
 }) {
   const [entries, setEntries] = createSignal<Readonly<Record<string, QueryExecutionEntry<TResult>>>>({});
   const [history, setHistory] = createSignal<readonly QueryHistoryRecord[]>([]);
   const activeKeys = new Map<string, string>();
   const controllers = new Map<string, AbortController>();
   const runCounts = new Map<string, number>();
+  let queue: { request: EffectiveItemRequest; controller: AbortController; count: number }[] = [];
+  let running = 0;
+  let closed = false;
   let sequence = 0;
 
-  function abortAll() {
+  onCleanup(() => {
+    closed = true;
     for (const controller of controllers.values()) {
       controller.abort();
     }
     controllers.clear();
-  }
+    queue = [];
+  });
 
-  onCleanup(abortAll);
+  function drain() {
+    while (!closed && running < 6) {
+      const next = queue.shift();
+      if (!next) break;
+      const { request, controller, count } = next;
+      if (controller.signal.aborted) continue;
+      running += 1;
+      const current = () => !controller.signal.aborted && activeKeys.get(request.requestId) === request.requestKey;
+
+      void Promise.resolve().then(() => {
+        controller.signal.throwIfAborted();
+        return options.execute(request, controller.signal);
+      }).then((data) => {
+        if (!current()) return;
+        setEntries((prev) => ({
+          ...prev,
+          [request.requestId]: { status: "ready", request, data, runCount: count },
+        }));
+      }).catch((error: unknown) => {
+        if (!current()) return;
+        const message = error instanceof Error ? error.message : "Query execution failed.";
+        setEntries((prev) => ({
+          ...prev,
+          [request.requestId]: { status: "error", request, message, runCount: count },
+        }));
+      }).finally(() => {
+        running -= 1;
+        drain();
+      });
+    }
+  }
 
   createEffect(options.requests, (currentRequests) => {
     const presentIds = new Set(currentRequests.map((req) => req.requestId));
@@ -327,18 +363,19 @@ export function createPageQueryRunner<TResult>(options: {
 
       const nextCount = (runCounts.get(req.requestId) ?? 0) + 1;
       runCounts.set(req.requestId, nextCount);
-      sequence += 1;
-      const record: QueryHistoryRecord = {
-        sequence,
-        requestId: req.requestId,
-        itemId: req.itemId,
-        bindingKey: req.bindingKey,
-        primitive: req.primitive,
-        requestKey: req.requestKey,
-        query: req.query,
-      };
-
-      setHistory((prev) => [...prev, record]);
+      if (options.trackHistory !== false) {
+        sequence += 1;
+        const record: QueryHistoryRecord = {
+          sequence,
+          requestId: req.requestId,
+          itemId: req.itemId,
+          bindingKey: req.bindingKey,
+          primitive: req.primitive,
+          requestKey: req.requestKey,
+          query: req.query,
+        };
+        setHistory((prev) => [...prev, record]);
+      }
       setEntries((prev) => ({
         ...prev,
         [req.requestId]: {
@@ -348,34 +385,9 @@ export function createPageQueryRunner<TResult>(options: {
         },
       }));
 
-      void options
-        .execute(req, controller.signal)
-        .then((data) => {
-          if (controller.signal.aborted || activeKeys.get(req.requestId) !== req.requestKey) return;
-          setEntries((prev) => ({
-            ...prev,
-            [req.requestId]: {
-              status: "ready",
-              request: req,
-              data,
-              runCount: nextCount,
-            },
-          }));
-        })
-        .catch((error: unknown) => {
-          if (controller.signal.aborted || activeKeys.get(req.requestId) !== req.requestKey) return;
-          const message = error instanceof Error ? error.message : "Query execution failed.";
-          setEntries((prev) => ({
-            ...prev,
-            [req.requestId]: {
-              status: "error",
-              request: req,
-              message,
-              runCount: nextCount,
-            },
-          }));
-        });
+      queue.push({ request: req, controller, count: nextCount });
     }
+    drain();
   });
 
   function entryFor(requestId: string): QueryExecutionEntry<TResult> | undefined {

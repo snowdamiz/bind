@@ -283,7 +283,7 @@ export function ItemRenderer(props: ItemRendererProps) {
       }
       case "note": {
         const bindings = item.config.bindings
-          ? Object.keys(item.config.bindings).map((name) => ({ name }))
+          ? Object.entries(item.config.bindings).map(([name, binding]) => ({ name, format: binding.format }))
           : [];
         return (
           <Note

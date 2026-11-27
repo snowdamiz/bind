@@ -1,8 +1,8 @@
 import { For } from "solid-js";
-import { formatNumber } from "../../charts/format";
+import { formatNumber, type NumberFormat } from "../../charts/format";
 import styles from "./note.module.css";
 
-export type NoteBinding = { readonly name: string };
+export type NoteBinding = { readonly name: string; readonly format?: NumberFormat | undefined };
 export type NoteConfig = {
   readonly text: string;
   readonly bindings?: readonly NoteBinding[];
@@ -63,10 +63,10 @@ export function noteParts(config: NoteConfig): Part[] {
   return parts;
 }
 
-function value(state: NoteState, name: string): string {
+function value(state: NoteState, name: string, format?: NumberFormat): string {
   if (!("values" in state) || !Object.hasOwn(state.values, name)) return "—";
   const scalar = state.values[name];
-  return typeof scalar === "number" ? formatNumber(scalar) : "—";
+  return typeof scalar === "number" ? formatNumber(scalar, format) : "—";
 }
 
 function status(state: NoteState): string | undefined {
@@ -88,7 +88,9 @@ export function Note(props: NoteProps) {
           switch (part.kind) {
             case "text": return part.text;
             case "link": return <a href={part.href}>{part.text}</a>;
-            case "binding": return <strong class={styles.value}>{value(props.state, part.name)}</strong>;
+            case "binding": return <strong class={styles.value}>
+              {value(props.state, part.name, props.config.bindings?.find((binding) => binding.name === part.name)?.format)}
+            </strong>;
           }
         }}</For>
       </p>

@@ -1,4 +1,5 @@
 import { createRouter } from "@solidjs/router";
+import { lazy } from "solid-js";
 import { AREA_SLUGS } from "./lib/areas.ts";
 import { ConfirmLink } from "./pages/confirm.tsx";
 import { GitHubConfirm } from "./pages/github-confirm.tsx";
@@ -15,6 +16,8 @@ import { AreaPage } from "./shell/area-page.tsx";
 import { ProjectLayout } from "./shell/project-layout.tsx";
 import { OrgIndex, ProjectIndex } from "./shell/redirects.tsx";
 
+const DashboardPage = lazy(() => import("./dashboard/live/dashboard-page.tsx").then((page) => ({ default: page.DashboardPage })));
+
 export const Router = createRouter({
   routes: [
     { path: "/", component: Home },
@@ -28,6 +31,8 @@ export const Router = createRouter({
       component: ProjectLayout,
       children: [
         { path: "/", component: ProjectIndex },
+        { path: "/dashboards", component: DashboardPage },
+        { path: "/dashboards/:page", component: DashboardPage },
         { path: "/onboarding/install", component: InstallPage },
         { path: "/logs", component: LogsPage },
         { path: "/changelog", component: ChangelogPage },

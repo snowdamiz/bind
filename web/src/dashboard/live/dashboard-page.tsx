@@ -1,0 +1,217 @@
+import { useParams } from "@solidjs/router";
+import { createMemo, createSignal, Errored, For, Loading, onCleanup, Show, useContext } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { ApiFailure } from "../../api/client.ts";
+import { fetchDashboard, isLiveQuery } from "../../api/dashboard.ts";
+import type { Project } from "../../api/session.ts";
+import { projectPath } from "../../lib/paths.ts";
+import { useDocumentTitle } from "../../lib/title.ts";
+import { LoadFailure } from "../../pages/failure.tsx";
+import { SessionContext, signedIn } from "../../session/session.tsx";
+import { ProjectContext } from "../../shell/project-context.ts";
+import { Notice } from "../../ui/notice.tsx";
+import { Spinner } from "../../ui/spinner.tsx";
+import { ItemRenderer } from "../builder/item-renderer.tsx";
+import { sortPages } from "../builder/operations.ts";
+import type { BuilderRegistryCatalog, DashboardSnapshot, ItemSpec, PageSpec } from "../builder/spec.ts";
+import grid from "../builder/builder.module.css";
+import { createPageControls, createPageQueryRunner, FilterBar, PageControlsProvider } from "../controls/index.ts";
+import type { ItemId, PageItemBinding } from "../controls/index.ts";
+import { executeItem, fetchedLabel, resolveLiveItem, type ItemEntry } from "./results.ts";
+import styles from "./dashboard-page.module.css";
+
+const EMPTY_CATALOG: BuilderRegistryCatalog = { events: [], entities: [], alertRules: [] };
+
+export function DashboardPage() {
+  const project = useContext(ProjectContext);
+  const [attempt, setAttempt] = createSignal(0);
+  const retry = () => setAttempt((value) => value + 1);
+  useDocumentTitle(() => `Dashboards · ${project().name}`);
+
+  return (
+    <section class={styles.page} aria-labelledby="dashboards-title">
+      <header class={styles.header}>
+        <p>{project().org.name} / {project().name}</p>
+        <h1 id="dashboards-title">Dashboards</h1>
+      </header>
+      <Show when={`${project().id}:${attempt()}`} keyed>
+        {(_key) => (
+          <Errored fallback={(failure) => <LoadFailure error={failure()} onRetry={retry} />}>
+            <Loading fallback={<div class={styles.loading}><Spinner label="Loading dashboard" /></div>}>
+              <DashboardContents project={project()} />
+            </Loading>
+          </Errored>
+        )}
+      </Show>
+    </section>
+  );
+}
+
+function DashboardContents(props: { project: Project }) {
+  const params = useParams();
+  const document = createMemo(() => fetchDashboard(props.project.id));
+  const pages = createMemo(() => sortPages(document().snapshot.pages));
+  const active = createMemo(() => params.page ? pages().find((page) => page.id === params.page) : pages()[0]);
+  const pageHref = (id: string) => `${projectPath(props.project)}/${encodeURIComponent(id)}`;
+
+  return (
+    <Show when={pages().length > 0} fallback={
+      <div class={styles.empty}>
+        <h2>No dashboard pages yet</h2>
+        <p>Published dashboard pages appear here.</p>
+      </div>
+    }>
+      <nav class={styles.pages} aria-label="Dashboard pages">
+        <For each={pages()}>
+          {(page) => <a href={pageHref(page.id)} aria-current={active()?.id === page.id ? "page" : undefined}>{page.title}</a>}
+        </For>
+      </nav>
+      <Show when={active()} keyed fallback={<Notice tone="info" title="Dashboard page not found">Choose a page above.</Notice>}>
+        {(page) => <PageCanvas project={props.project} page={page} snapshot={document().snapshot} />}
+      </Show>
+    </Show>
+  );
+}
+
+function binding(item: ItemSpec): PageItemBinding {
+  if (item.primitive === "alert_list") return { id: item.id, primitive: "alert_list" };
+  if (item.primitive === "note") {
+    return { id: item.id, primitive: "note", ...(item.config.bindings ? { bindings: item.config.bindings } : {}) };
+  }
+  return { id: item.id, primitive: item.primitive, query: item.query };
+}
+
+function supportsLiveData(item: ItemSpec): boolean {
+  if (item.primitive === "note") return true;
+  if (item.primitive === "alert_list") return false;
+  return isLiveQuery(item.query);
+}
+
+function PageCanvas(props: { project: Project; page: PageSpec; snapshot: DashboardSnapshot }) {
+  const { state, reload } = useContext(SessionContext);
+  const items = createMemo(() => new Map(props.snapshot.items.map((item) => [item.id, item])));
+  const controls = createPageControls({ spec: () => props.page.filter_bar });
+  const [seen, setSeen] = createSignal<ReadonlySet<ItemId>>(new Set());
+  const itemIds = new Map<Element, ItemId>();
+  const observer = typeof IntersectionObserver === "undefined" ? undefined : new IntersectionObserver((entries) => {
+    const visible: ItemId[] = [];
+    for (const entry of entries) {
+      const id = itemIds.get(entry.target);
+      if (entry.isIntersecting && id) {
+        observer?.unobserve(entry.target);
+        itemIds.delete(entry.target);
+        visible.push(id);
+      }
+    }
+    if (visible.length) setSeen((previous) => new Set([...previous, ...visible]));
+  }, { rootMargin: "120px 0px" });
+
+  onCleanup(() => observer?.disconnect());
+
+  function watch(element: Element, item: ItemId) {
+    if (!observer) {
+      setSeen((previous) => new Set([...previous, item]));
+      return;
+    }
+    itemIds.set(element, item);
+    observer.observe(element);
+  }
+
+  const bindings = createMemo(() => props.page.sections.flatMap((section) =>
+    section.items.flatMap((id) => {
+      const item = items().get(id);
+      return item && seen().has(id) && supportsLiveData(item) ? [binding(item)] : [];
+    }),
+  ));
+  const requests = controls.effectiveRequestsFor(bindings);
+  const runner = createPageQueryRunner({
+    requests,
+    trackHistory: false,
+    execute: async (request, signal) => {
+      const session = signedIn(state());
+      if (!session) throw new Error("Sign in to load dashboard data.");
+      try {
+        const item = items().get(request.itemId);
+        const sparkline = item?.primitive === "metric_tile" ? item.config.sparkline : undefined;
+        return await executeItem({ project: props.project.id, request, csrfToken: session.csrfToken, signal, sparkline });
+      } catch (failure) {
+        if (failure instanceof ApiFailure && failure.reason.kind === "status" && failure.reason.status === 401) {
+          void reload().catch(() => undefined);
+        }
+        throw failure;
+      }
+    },
+  });
+  const target = { org: props.project.org.slug, slug: props.project.slug };
+
+  return (
+    <PageControlsProvider store={controls}>
+      <div class={styles.canvas}>
+        <h2>{props.page.title}</h2>
+        <Show when={props.page.filter_bar.controls.length > 0}><FilterBar /></Show>
+        <For each={props.page.sections}>
+          {(section) => (
+            <section class={styles.section} aria-label={section.title}>
+              <h3>{section.title}</h3>
+              <div class={grid.viewGrid}>
+                <For each={section.items}>
+                  {(id) => (
+                    <Show when={items().get(id)}>
+                      {(item) => (
+                        <div class={grid.viewCard}
+                          data-col-span={item().layout.w} data-row-span={item().layout.h}
+                          ref={(element) => watch(element, id)}>
+                          <Tile item={item()} entryFor={runner.entryFor} filter={controls.activeFilterSummary()}
+                            project={target} />
+                        </div>
+                      )}
+                    </Show>
+                  )}
+                </For>
+              </div>
+            </section>
+          )}
+        </For>
+      </div>
+    </PageControlsProvider>
+  );
+}
+
+function Tile(props: {
+  item: ItemSpec;
+  entryFor: (id: string) => ItemEntry | undefined;
+  filter: string;
+  project: { org: string; slug: string };
+}): JSX.Element {
+  const itemToRender = createMemo(() => {
+    const item = props.item;
+    if (item.primitive !== "heatmap") return item;
+    const query = props.entryFor(item.id)?.request.query;
+    if (query?.kind !== "breakdown") return item;
+    if (query.group_by.some((field) => field === item.config.x)
+      && query.group_by.some((field) => field === item.config.y)) return item;
+    const [x, y] = query.group_by;
+    return x && y ? { ...item, config: { ...item.config, x, y } } : item;
+  });
+  const data = createMemo(() =>
+    resolveLiveItem(itemToRender(), props.entryFor, props.filter || "the selected window"),
+  );
+  const ready = createMemo(() => {
+    const entry = props.entryFor(props.item.id);
+    return entry?.status === "ready" ? fetchedLabel(entry.data) : undefined;
+  });
+  return (
+    <div class={grid.itemBody}>
+      <Show when={supportsLiveData(props.item)} fallback={
+        <Notice tone="info" title={props.item.title}>Live data for this item is unavailable.</Notice>
+      }>
+        <Show when={props.item.primitive === "table" || props.item.primitive === "note"}>
+          <h4 class={styles.tileTitle}>{props.item.title}</h4>
+        </Show>
+        <ItemRenderer item={itemToRender()} data={data()} catalog={EMPTY_CATALOG}
+          activeFilterSummary={props.filter} project={props.project} />
+        <Show when={ready()}>{(stamp) => <p class={styles.updated}>Queried {stamp()}</p>}</Show>
+      </Show>
+    </div>
+  );
+}

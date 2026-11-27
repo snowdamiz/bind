@@ -316,6 +316,18 @@
 .viewCard[data-row-span="10"] { grid-row: span 10; }
 .viewCard[data-row-span="11"] { grid-row: span 11; }
 .viewCard[data-row-span="12"] { grid-row: span 12; }
+.viewCard[data-row-span="13"] { grid-row: span 13; }
+.viewCard[data-row-span="14"] { grid-row: span 14; }
+.viewCard[data-row-span="15"] { grid-row: span 15; }
+.viewCard[data-row-span="16"] { grid-row: span 16; }
+.viewCard[data-row-span="17"] { grid-row: span 17; }
+.viewCard[data-row-span="18"] { grid-row: span 18; }
+.viewCard[data-row-span="19"] { grid-row: span 19; }
+.viewCard[data-row-span="20"] { grid-row: span 20; }
+.viewCard[data-row-span="21"] { grid-row: span 21; }
+.viewCard[data-row-span="22"] { grid-row: span 22; }
+.viewCard[data-row-span="23"] { grid-row: span 23; }
+.viewCard[data-row-span="24"] { grid-row: span 24; }
 
 @media (max-width: 720px) {
   .viewGrid {
