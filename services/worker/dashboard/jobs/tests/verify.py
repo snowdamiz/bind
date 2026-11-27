@@ -93,10 +93,13 @@ class Gate:
         return result.stdout.strip()
 
     def jobs(self, number):
+        return self.jobs_for_run(run_id(number))
+
+    def jobs_for_run(self, run):
         return self.db.query(f"""
             SELECT args->>'target', id, state, attempt
             FROM mesh_jobs.jobs
-            WHERE {NAMESPACE} AND args->>'run_id' = '{run_id(number)}'
+            WHERE {NAMESPACE} AND args->>'run_id' = '{run}'
               AND args->>'org_id' = (SELECT org_id::text FROM projects WHERE id = (args->>'project_id')::int)
             ORDER BY args->>'target'
         """).splitlines()
@@ -255,6 +258,146 @@ def verify_scope_and_policy(gate, running_worker, wait_for):
           flush=True)
 
 
+@contextmanager
+def hold_admission(db, project):
+    with subprocess.Popen(db.psql("bind_test_admin", "bind_test"), stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as session:
+        try:
+            session.stdin.write(f"BEGIN;\nSELECT dashboard_run_serialize({project});\n\\echo LOCKED\n")
+            session.stdin.flush()
+            assert any(line == "LOCKED\n" for line in session.stdout)
+            yield
+        finally:
+            session.stdin.close()
+            assert session.wait(timeout=5) == 0
+
+
+def verify_automatic_wake(gate, work, running_worker, wait_for):
+    db = gate.db
+    first = COORDINATOR["FIRST"]["Gate"](db, gate.producer)
+    fast, timer, off, raw, failing = 6, 7, 8, 9, 10
+    target = COORDINATOR["FIRST"]["LIVE_TARGET"]
+    # Project 1 has the wrong organization in the operator file. Project 5 is absent.
+    db.query(f"""
+        WITH org AS (
+            INSERT INTO organizations (slug, name) VALUES ('wake-failure', 'Wake failure') RETURNING id
+        )
+        INSERT INTO projects (org_id, slug, name) SELECT id, 'wake-failure', 'Wake failure' FROM org;
+        INSERT INTO loader_raw_project_states (project_id, deleted)
+        SELECT id, false FROM projects WHERE id IN (1, 5, 6, 7, 8, 9, 10);
+        UPDATE loader_raw_snapshots SET projects = projects || (
+            SELECT jsonb_object_agg(id, jsonb_build_object('registry_empty', id = {raw}, 'logs_retention_days', 30))
+            FROM public.projects WHERE id IN (1, 5, 6, 7, 8, 9, 10)
+        ) WHERE version = 1;
+        INSERT INTO loader_hosted_project_policy (project_id, default_field_policy, no_repo)
+        SELECT id, true, true FROM projects WHERE id IN (1, 5, 6, 7, 8, 9, 10);
+        INSERT INTO loader_shards (shard_id) SELECT generate_series(60, 68);
+        INSERT INTO loader_write_shards
+        SELECT shard_id, '{target}'::uuid
+        FROM loader_shards WHERE shard_id BETWEEN 60 AND 68;
+        CREATE SEQUENCE fixture_failed_wakes;
+        GRANT USAGE ON SEQUENCE fixture_failed_wakes TO bind_worker;
+        CREATE FUNCTION fixture_fail_automatic_enqueue() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.namespace = 'bind-dashboard-runs' AND NEW.args->>'project_id' = '{failing}' THEN
+                PERFORM nextval('public.fixture_failed_wakes');
+                RAISE EXCEPTION 'fixture automatic enqueue failure';
+            END IF;
+            RETURN NEW;
+        END $$;
+        CREATE CONSTRAINT TRIGGER fixture_fail_automatic_enqueue AFTER INSERT ON mesh_jobs.jobs
+        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fixture_fail_automatic_enqueue();
+    """)
+    orgs = dict(row.split("|") for row in db.query("SELECT id, org_id FROM projects").splitlines())
+    placements = work / "automatic-placements.json"
+    placements.write_text(json.dumps([dict(project_id=project, org_id=orgs[str(2 if project == 1 else project)])
+                                      for project in (1, fast, timer, off, raw, failing)]))
+    env = gate.env | {"BIND_DASHBOARD_RUNS_PROJECTS_FILE": str(placements)}
+
+    for project in (fast, timer, off, 5, failing):
+        first.publish(project, "Sample")
+    for stem in ("Second", "Third"):
+        first.publish(fast, stem)
+    first.publish(1, "A")
+    gate.publication.policy(off, "off")
+    for project, shard in ((1, 60), (5, 61), (off, 62), (failing, 68)):
+        # The timer project shares an already mature unit whose only event belongs to another project.
+        batches = [(project, 1, 1), (timer, 1, 0)] if project == failing else [(project, 1, 1)]
+        unit = first.prepare(shard, batches)
+        first.finish(unit)
+        first.first_ns(unit, minutes=11)
+    first.finish(first.prepare(63, [(raw, 205, 0)], raw=True))
+    fast_first_ns = first.finish(first.prepare(64, [(fast, 199, 199), (raw, 1, 0)]))
+    prepared = first.prepare(65, [(fast, 1, 1)])
+    timer_unit = first.prepare(66, [(timer, 1, 1)])
+    first.finish(timer_unit)
+    for project in (fast, timer, failing):
+        gate.gate.event(project, 800 + project, time.time_ns() - 120_000_000_000)
+
+    def receipt(project):
+        value = db.query(f"""
+            SELECT jsonb_build_object('id', id, 'signal', signal, 'status', status,
+                'admitted_ns', (extract(epoch FROM admitted_at) * 1000000000)::bigint)
+            FROM dashboard_runs WHERE project_id = {project} AND trigger = 'first_structured_events'
+        """)
+        return json.loads(value) if value else None
+
+    def timer_watermark():
+        return db.query(f"""
+            SELECT xmin, first_finished_at, settled_at FROM loader_units WHERE first_ordinal = {timer_unit[1]}
+        """)
+
+    def settle_run(project, first_ns, published, rows):
+        result = wait_for(lambda: receipt(project), lambda row: row and row["status"] == "finished", seconds=25)
+        assert result["signal"] == dict(first_event_ns=first_ns, published_event_types=published, total_events=rows)
+        jobs = wait_for(lambda: gate.jobs_for_run(result["id"]),
+                        lambda jobs: len(jobs) == 3 and all("|completed|" in job for job in jobs))
+        assert [job.split("|")[0] for job in jobs] == ["arrange", "fill", "publication"], jobs
+        assert gate.publication.counts(project) == (1, 0, 1)
+        assert sum(run == result["id"] for run, _ in gate.gate.model.calls) == 1
+        return result, jobs
+
+    db.query("SELECT dashboard_first_events_wake(6)", role="bind_api", error="42501")
+    assert db.query("SELECT state FROM dashboard_first_events_wake(6)", role="bind_worker") == "idle"
+    with (running_worker(gate.configured, env | {"BIND_WORKER_ROLE": "sandbox"}),
+          running_worker(gate.configured, env | {"BIND_DASHBOARD_RUNS_PROJECTS_FILE": ""})):
+        assert all(receipt(project) is None for project in (fast, timer, failing))
+
+    # Advance only the fixture's existing finish timestamp. The timer must pass with no new load write.
+    timer_first_ns = first.first_ns(timer_unit, minutes=9.72)
+    watermark = timer_watermark()
+    with running_worker(gate.configured, env), running_worker(gate.configured, env):
+        wait_for(lambda: db.query("SELECT is_called FROM fixture_failed_wakes"), lambda found: found == "t")
+        assert all(receipt(project) is None for project in (fast, timer, failing))
+        with hold_admission(db, fast):
+            first.finish(prepared)
+            wait_for(lambda: db.query("""
+                SELECT count(*) FROM pg_stat_activity WHERE usename = 'bind_worker' AND wait_event = 'advisory'
+                   AND query LIKE 'SELECT status FROM public.dashboard_admit_first_events%'
+            """), lambda blocked: blocked == "2", seconds=10)
+        fast_run, fast_jobs = settle_run(fast, fast_first_ns, 3, 200)
+        timer_run, timer_jobs = settle_run(timer, timer_first_ns, 1, 1)
+        assert fast_run["admitted_ns"] - fast_first_ns < 600_000_000_000
+        assert 600_000_000_000 <= timer_run["admitted_ns"] - timer_first_ns < 620_000_000_000
+        assert timer_watermark() == watermark
+        assert all(receipt(project) is None for project in (1, 5, off, raw, failing))
+        assert db.query(f"SELECT count(*) FROM mesh_jobs.jobs WHERE {NAMESPACE} "
+                        "AND args->>'project_id' IN ('1','8','9','10')") == "0"
+    print("PASS automatic volume and write-free timer paths, concurrent producers, placement and policy fences, "
+          "raw-only inputs, and isolation from a failed enqueue transaction", flush=True)
+
+    first.finish(first.prepare(67, [(fast, 1, 1)]))
+    db.query("DROP TRIGGER fixture_fail_automatic_enqueue ON mesh_jobs.jobs")
+    failing_first_ns = int(db.query("""
+        SELECT (extract(epoch FROM first_finished_at) * 1000000000)::bigint FROM loader_units WHERE shard_id = 68
+    """))
+    with running_worker(gate.configured, env):
+        settle_run(failing, failing_first_ns, 1, 1)
+        assert receipt(fast) == fast_run and gate.jobs_for_run(fast_run["id"]) == fast_jobs
+        assert receipt(timer) == timer_run and gate.jobs_for_run(timer_run["id"]) == timer_jobs
+    print("PASS producer restart recovers failed admission and preserves terminal run and Jobs IDs", flush=True)
+
+
 def main():
     with TemporaryDirectory(prefix="bind-dashboard-jobs-") as directory, COORDINATOR["provider"]() as model:
         work = Path(directory)
@@ -276,6 +419,7 @@ def main():
             verify_native_modes(gate, native["running_worker"])
             verify_worker_loss(gate, native["running_worker"], native["wait_for"])
             verify_scope_and_policy(gate, native["running_worker"], native["wait_for"])
+            verify_automatic_wake(gate, work, native["running_worker"], native["wait_for"])
 
 
 if __name__ == "__main__":

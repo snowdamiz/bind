@@ -56,9 +56,14 @@ fn serve_worker() -> Unit!String do
             Err(error) ->
               let _ = stop_runners(runners)
               Err(error)
-            Ok(dashboard) ->
+            Ok((dashboard, first_events)) ->
               serve_health("worker", 8084)
-              Result.map_err(stop_runners(runners ++ dashboard), fn _ -> "Jobs runner shutdown failed" end)
+              let wake = case first_events do
+                Some(poller) -> Job.await(poller)
+                None -> Ok(())
+              end
+              Result.map_err(stop_runners(runners ++ dashboard), fn _ -> "Jobs runner shutdown failed" end)?
+              Result.map_err(wake, fn _ -> "dashboard first-events wake shutdown failed" end)
           end
       end
   end
