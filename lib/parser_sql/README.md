@@ -67,3 +67,8 @@ python3 lib/parser_sql/tests/clickhouse/verify.py \
 
 When using a local Mesh compiler with an adjacent runtime archive, export
 `MESH_RT_LIB_PATH` with the path to `libmesh_rt.a`.
+
+The fixture defaults to four parallel queries and a 15-second server time
+budget. On a smaller hosted test runner, use `--workers 1 --query-timeout 60`
+to avoid temporary query-queue contention. These flags affect only this
+isolated correctness fixture; application query limits are unchanged.
