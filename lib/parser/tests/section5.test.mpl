@@ -4,6 +4,10 @@ from Parser import (
   run,
   run_record
 )
+from ParserRuntime.Cursor import (
+  number_end,
+  scan_input
+)
 from ParserRuntime.ResultJson import (
   binary64,
   result_json
@@ -12,6 +16,7 @@ from ParserRuntime.Transform import (
   ParserContext,
   default_context
 )
+from ParserRuntime.Value import seconds_milliseconds
 from Record import (
   TemplateCapture,
   decode_segment_record
@@ -118,6 +123,40 @@ test("unit conversion multiplies then divides by the reduced integer ratio") do
   verify(check(spec,
     TextInput("9"),
     """{"matched":true,"fields":{"seconds":{"status":"ok","type":"float","value":"3f826e978d4fdf3b"},"kilobytes":{"status":"ok","type":"float","value":"40226e978d4fdf3b"}}}"""))
+end
+
+test("unit accepts strict structured numeric strings without implicit widening") do
+  let expected = """{"matched":true,"fields":{"identity":{"status":"ok","type":"float","value":"c049000000000000"},"multiplied":{"status":"ok","type":"float","value":"c0e86a0000000000"},"divided":{"status":"ok","type":"float","value":"bfa999999999999a"},"cross_base":{"status":"ok","type":"float","value":"c04999999999999a"},"integer":{"status":"ok","type":"int","value":"-50000"},"implicit_float":{"status":"parse_error","code":"type_mismatch"},"implicit_int":{"status":"parse_error","code":"type_mismatch"}}}"""
+  let mismatch = """{"status":"parse_error","code":"type_mismatch"}"""
+  let errors = """{"matched":true,"fields":{"identity":#{mismatch},"multiplied":#{mismatch},"divided":#{mismatch},"cross_base":#{mismatch},"integer":#{mismatch},"implicit_float":#{mismatch},"implicit_int":#{mismatch}}}"""
+  for (match_json, from_json, args) in [
+    ("""{"kind":"object","shape":["v"]}""", """{"path":"v"}""", false),
+    ("""{"kind":"args","strings":["",""]}""", """{"arg":0}""", true)
+  ] do
+    let spec = """
+      {"spec_version":1,"match":#{match_json},"fields":[
+        {"name":"identity","from":#{from_json},"type":"float","transforms":[{"op":"unit","from":"ms","to":"ms"}]},
+        {"name":"multiplied","from":#{from_json},"type":"float","transforms":[{"op":"unit","from":"s","to":"ms"}]},
+        {"name":"divided","from":#{from_json},"type":"float","transforms":[{"op":"unit","from":"ms","to":"s"}]},
+        {"name":"cross_base","from":#{from_json},"type":"float","transforms":[{"op":"unit","from":"KiB","to":"KB"}]},
+        {"name":"integer","from":#{from_json},"type":"int","transforms":[{"op":"unit","from":"s","to":"ms"}]},
+        {"name":"implicit_float","from":#{from_json},"type":"float"},
+        {"name":"implicit_int","from":#{from_json},"type":"int"}]}
+      """
+    for raw in [JsonString("-.5E+2"), JsonString("."), JsonString("19."),
+      JsonString(".5e+"), JsonString(" .5"), JsonString("0x10"), JsonString(""), JsonBool(true)] do
+      let input = if args do
+        ArgsInput(TemplateCapture { strings: ["", ""], args: [raw] })
+      else
+        ObjectInput(JsonObject([("v", raw)]))
+      end
+      let wanted = case raw do
+        JsonString("-.5E+2") -> expected
+        _ -> errors
+      end
+      verify(check(spec, input, wanted))
+    end
+  end
 end
 
 test("SDK arguments require exact literals and arity and retain JSON numbers") do
@@ -389,6 +428,96 @@ test("interior literals select the first complete capture and adjacent holes use
   verify(check(adjacent, TextInput("42"), """{"matched":false}"""))
 end
 
+test("number cursor consumes a point only with a following digit inside the limit") do
+  let cases = [
+    ("19.", 0, 3, true, 2),
+    ("19.e2", 0, 5, true, 2),
+    ("19.0", 0, 3, true, 2),
+    ("19.0", 0, 4, true, 4),
+    ("☃+1.0", 3, 6, true, 5),
+    (".5", 0, 1, true, 0),
+    ("+.", 0, 2, true, 0),
+    ("x+.5E+1!", 1, 8, true, 7),
+    ("1e+", 0, 3, true, 1),
+    ("1.2", 0, 3, false, 1)
+  ]
+  for (line, at, limit, decimal, expected) in cases do
+    assert_eq(number_end(scan_input(line), at, limit, decimal), expected)
+  end
+end
+
+test("terminal and literal-bounded floats reject dangling decimal points") do
+  let terminal = simple_text_spec("float")
+  let bounded = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v","class":"float"},{"lit":";"}]},
+      "fields":[{"name":"value","from":{"hole":"v"},"type":"string"}]}
+    """
+  let no_match = """{"matched":false}"""
+  for line in ["19.", "-19.", "19.e2", ".", "+.", "19.99.", "1e+"] do
+    verify(check(terminal, TextInput(line), no_match))
+    verify(check(bounded, TextInput(line <> ";"), no_match))
+  end
+  for line in ["19", "+19.0", ".5", "-.5E+1", "1e-2", "19.99"] do
+    verify(check(terminal, TextInput(line), expected_text(line)))
+    verify(check(bounded, TextInput(line <> ";"), expected_text(line)))
+  end
+end
+
+test("historical seed bind-t216-v3 case 88 preserves the first literal boundary") do
+  let spec = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"h0","class":"float"},{"lit":"0"},
+      {"hole":"h1","class":"float"}]},"fields":[
+      {"name":"f_h0","from":{"hole":"h0"},"type":"float"},
+      {"name":"f_h1","from":{"hole":"h1"},"type":"float"}]}
+    """
+  verify(check(spec, TextInput("19.99019."), """{"matched":false}"""))
+  # The first literal's digit cannot complete the preceding float's fraction.
+  # A later "0" would make both captures valid, but must not be tried.
+  verify(check(spec, TextInput("19.019019.99"), """{"matched":false}"""))
+  verify(check(spec, TextInput("19.99019.99"),
+    """{"matched":true,"fields":{"f_h0":{"status":"ok","type":"float","value":"4033fd70a3d70a3d"},"f_h1":{"status":"ok","type":"float","value":"4033fd70a3d70a3d"}}}"""))
+end
+
+test("adjacent float and word holes leave an unconsumed point or incomplete exponent") do
+  let spec = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v","class":"float"},{"hole":"tail"}]},
+      "fields":[{"name":"value","from":{"hole":"v"},"type":"string"},
+      {"name":"tail","from":{"hole":"tail"},"type":"string"}]}
+    """
+  for (line, value, tail) in [
+    ("19.", "19", "."),
+    ("19.e2", "19", ".e2"),
+    ("1e+", "1", "e+"),
+    ("-.5E+1ms", "-.5E+1", "ms")
+  ] do
+    let expected = """{"matched":true,"fields":{"value":{"status":"ok","type":"string","value":"""
+      <> Json.encode_string(value)
+      <> """},"tail":{"status":"ok","type":"string","value":"""
+      <> Json.encode_string(tail)
+      <> "}}}"
+    verify(check(spec, TextInput(line), expected))
+  end
+  verify(check(spec, TextInput("19.99"), """{"matched":false}"""))
+end
+
+test("float conversions reject dangling decimal points without losing the text capture") do
+  let spec = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v","class":"rest"}]},"fields":[
+      {"name":"raw","from":{"hole":"v"},"type":"string"},
+      {"name":"direct","from":{"hole":"v"},"type":"float"},
+      {"name":"cast","from":{"hole":"v"},"type":"float","transforms":[{"op":"cast","to":"float"}]},
+      {"name":"scaled","from":{"hole":"v"},"type":"float","transforms":[{"op":"scale","div":2}]}]}
+    """
+  for line in ["19.", "19.e2"] do
+    let expected = """{"matched":true,"fields":{"raw":{"status":"ok","type":"string","value":"""
+      <> Json.encode_string(line)
+      <> """},"direct":{"status":"parse_error","code":"cast_failed"},"cast":{"status":"parse_error","code":"cast_failed"},"scaled":{"status":"parse_error","code":"type_mismatch"}}}"""
+    verify(check(spec, TextInput(line), expected))
+  end
+  verify(check(spec, TextInput(".5E+1"),
+    """{"matched":true,"fields":{"raw":{"status":"ok","type":"string","value":".5E+1"},"direct":{"status":"ok","type":"float","value":"4014000000000000"},"cast":{"status":"ok","type":"float","value":"4014000000000000"},"scaled":{"status":"ok","type":"float","value":"4004000000000000"}}}"""))
+end
+
 test("float result encoding preserves signed zero and the smallest subnormal") do
   assert_eq(binary64(0.0), "0000000000000000")
   case String.to_float("-0") do
@@ -576,6 +705,51 @@ test("unix_s scales the original JSON decimal and truncates toward zero") do
   verify(exact_unix_seconds())
 end
 
+test("exact Unix seconds accept leading-dot mantissas with signed Int64 bounds") do
+  for (raw, expected) in [
+    (".5", 500),
+    ("-.0009", 0),
+    ("+.5e-2", 5),
+    ("-.00199999999999999999", -1),
+    ("-.5E+000000002", -50000),
+    ("-0.00199999999999999999", -1),
+    (".9223372036854775807e16", 9223372036854775807),
+    ("-.9223372036854775808e16", 0 - 9223372036854775807 - 1),
+    (".0e99999999999999999999", 0)
+  ] do
+    assert_eq(seconds_milliseconds(raw), Ok(expected))
+  end
+  for raw in [".", "+.", "19.", "19.e2", ".e2", ".5e+", "e2", "-", " .5", ".5 "] do
+    assert_eq(seconds_milliseconds(raw), Err("type_mismatch"))
+  end
+  for raw in [".9223372036854775808e16", "-.9223372036854775809e16"] do
+    assert_eq(seconds_milliseconds(raw), Err("int_overflow"))
+  end
+end
+
+test("direct Unix second transforms retain leading-dot lexemes and normalize invalid time") do
+  let rest = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v","class":"rest"}]},"fields":[
+      {"name":"ts","from":{"hole":"v"},"type":"timestamp","transforms":[{"op":"parse_time","format":"unix_s"}]}]}
+    """
+  let float_spec = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v","class":"float"}]},"fields":[
+      {"name":"ts","from":{"hole":"v"},"type":"timestamp","transforms":[{"op":"parse_time","format":"unix_s"}]}]}
+    """
+  for (raw, millis) in [(".5", 500), ("+.5e-2", 5), ("-.0009", 0), ("-.00199999999999999999", -1)] do
+    let expected = """{"matched":true,"fields":{"ts":{"status":"ok","type":"timestamp","value":"""
+      <> Int.to_string(millis) <> "}}}"
+    verify(check(rest, TextInput(raw), expected))
+    verify(check(float_spec, TextInput(raw), expected))
+  end
+  let invalid = """{"matched":true,"fields":{"ts":{"status":"parse_error","code":"invalid_time"}}}"""
+  for raw in [".", "19.", ".e2", ".5e+"] do
+    verify(check(rest, TextInput(raw), invalid))
+    verify(check(float_spec, TextInput(raw), """{"matched":false}"""))
+  end
+  verify(check(rest, TextInput(".9223372036854775808e16"), invalid))
+end
+
 test("explicit Unix integer formats normalize errors but preserve integer casts") do
   let spec = """
     {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v","class":"rest"}]},"fields":[
@@ -659,4 +833,22 @@ test("JSON holes retain the original text for string fields") do
   verify(check(spec,
     TextInput("""{"a": 1, "b": 2}"""),
     """{"matched":true,"fields":{"source":{"status":"ok","type":"string","value":"{\\"a\\": 1, \\"b\\": 2}"},"object":{"status":"ok","type":"json","value":{"a":1,"b":2}}}}"""))
+end
+
+fn raw_duplicate_int64() -> Unit!String do
+  let spec = """
+    {"spec_version":1,"match":{"kind":"object","shape":["v"]},"fields":[
+      {"name":"implicit","from":{"path":"v"},"type":"int"},
+      {"name":"cast","from":{"path":"v"},"type":"int","transforms":[{"op":"cast","to":"int"}]}]}
+    """
+  let forward = parse_json_value("""{"v":9007199254740992,"v":9007199254740993}""")?
+  let reverse = parse_json_value("""{"v":9007199254740993,"v":9007199254740992}""")?
+  check(spec, ObjectInput(forward),
+    """{"matched":true,"fields":{"implicit":{"status":"ok","type":"int","value":"9007199254740993"},"cast":{"status":"ok","type":"int","value":"9007199254740993"}}}""")?
+  check(spec, ObjectInput(reverse),
+    """{"matched":true,"fields":{"implicit":{"status":"ok","type":"int","value":"9007199254740992"},"cast":{"status":"ok","type":"int","value":"9007199254740992"}}}""")
+end
+
+test("raw duplicate structured numbers retain the final exact Int64 token") do
+  verify(raw_duplicate_int64())
 end

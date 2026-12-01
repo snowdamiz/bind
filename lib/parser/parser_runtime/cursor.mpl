@@ -107,8 +107,10 @@ pub fn number_end(src :: ScanInput, at :: Int, limit :: Int, decimal :: Bool) ->
   end
   let start = sign_end(src, at)
   let digits = scan_while(src, start, limit, digit)
-  let fraction = if decimal && digits < limit && byte(src, digits) == 46 do
-    scan_while(src, digits + 1, limit, digit)
+  # A decimal point belongs to the number only with a digit inside its bound.
+  let fraction = if decimal && digits + 1 < limit && byte(src, digits) == 46
+    && digit(byte(src, digits + 1)) do
+    scan_while(src, digits + 2, limit, digit)
   else
     digits
   end

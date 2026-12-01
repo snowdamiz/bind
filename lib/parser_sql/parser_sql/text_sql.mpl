@@ -15,7 +15,7 @@ pub fn text_sql() -> String do
   ((bps_arg0,bps_arg1) -> arrayMap((kind,s) -> multiIf(
       kind = 'word', extractGroups(s, '\\\\A([^ \\\\x09-\\\\x0D]+)')[1],
       kind = 'int', extractGroups(s, '\\\\A([+-]?[0-9]+)')[1],
-      kind = 'float', extractGroups(s, '\\\\A([+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE][+-]?[0-9]+)?)')[1],
+      kind = 'float', extractGroups(s, '\\\\A([+-]?(?:[0-9]+(?:[.][0-9]+)?|[.][0-9]+)(?:[eE][+-]?[0-9]+)?)')[1],
       kind = 'hex', if(match(s,'^0[xX]'),extractGroups(s,'\\\\A(0[xX][[:xdigit:]]+)')[1],extractGroups(s,'\\\\A([[:xdigit:]]+)')[1]),
       kind = 'ip', bps_ip_prefix(s,bps_v4_prefix(s),bps_ip_chars(s)),
       s), [bps_arg0],[bps_arg1])[1]) AS bps_scalar,

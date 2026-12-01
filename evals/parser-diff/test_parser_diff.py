@@ -48,8 +48,8 @@ from runners import (
 class PinnedContractTests(unittest.TestCase):
     def test_exact_recovery_refs_and_historical_override(self) -> None:
         wanted = (
-            "corpus:6cbbba645ff5016dd17e0faa7598b697ccf20eea"
-            "+pr6:746a80cf12a8b861419c8a0626db287ab8a95075"
+            "corpus:ed0782a03ed46844b7904807c7d56a2e4a4caa05"
+            "+pr6:526f0affccc48b2c8a720d116229cfef6526afd3"
         )
         self.assertEqual(DEFAULT_BIND_OSS_REF, wanted)
         with patch.dict(os.environ, {}, clear=True):
