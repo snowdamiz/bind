@@ -48,13 +48,16 @@ from runners import (
 class PinnedContractTests(unittest.TestCase):
     def test_exact_recovery_refs_and_historical_override(self) -> None:
         wanted = (
-            "corpus:ed0782a03ed46844b7904807c7d56a2e4a4caa05"
-            "+pr6:526f0affccc48b2c8a720d116229cfef6526afd3"
+            "corpus:ffc78700fe0ed132e442f4ad79bbe432828d228a"
+            "+pr6:12ccdcb5d12bf14eb16a7d1bf4ff0b8e4ae0bcf8"
         )
         self.assertEqual(DEFAULT_BIND_OSS_REF, wanted)
         with patch.dict(os.environ, {}, clear=True):
-            args = build_parser().parse_args(["fuzz"])
-            self.assertEqual(args.bind_oss_ref, wanted)
+            for lane in ("golden", "fuzz", "self-check"):
+                with self.subTest(lane=lane):
+                    argv = [lane, "--suites", "fixture"] if lane == "golden" else [lane]
+                    args = build_parser().parse_args(argv)
+                    self.assertEqual(args.bind_oss_ref, wanted)
         # Historical seed replays can still identify their original baseline.
         with patch.dict(os.environ, {"BIND_OSS_REF": "corpus:32b99e0+pr6:f131008"}):
             args = build_parser().parse_args(["replay", "--seed", "bind-t216-v1", "--case-index", "3"])

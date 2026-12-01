@@ -33,7 +33,7 @@ explicit integer-unit `parse_time` rejecting out-of-Int64 inputs **before**
 dividing to milliseconds. Once the transform runs, its integer-conversion
 failure code is `invalid_time`; earlier hole validation, ordinary integer
 casts and implicit timestamp conversion paths are unchanged. The
-[open public domain decisions](https://github.com/snowdamiz/bind-oss/blob/ed0782a03ed46844b7904807c7d56a2e4a4caa05/spec/vectors/README.md#open-cross-runtime-domain-decisions-p2-follow-up)
+[open public domain decisions](https://github.com/snowdamiz/bind-oss/blob/ffc78700fe0ed132e442f4ad79bbe432828d228a/spec/vectors/README.md#open-cross-runtime-domain-decisions-p2-follow-up)
 are not new validation rules: safe-integer `scale` factors, exact Int64
 timestamp results versus the reference's safe-integer range, and structured
 JSON number precision still require agreement. The fuzzer does not round,
@@ -68,11 +68,11 @@ ClickHouse server (e.g. `clickhouse/clickhouse-server:26.3.72.6` on
 
 | Input | Revision |
 | --- | --- |
-| Public corpus, [PR #5](https://github.com/snowdamiz/bind-oss/pull/5) | `ed0782a03ed46844b7904807c7d56a2e4a4caa05` |
-| Packed TypeScript CLI, [PR #6](https://github.com/snowdamiz/bind-oss/pull/6) | `526f0affccc48b2c8a720d116229cfef6526afd3` |
+| Public corpus, [PR #5](https://github.com/snowdamiz/bind-oss/pull/5) | `ffc78700fe0ed132e442f4ad79bbe432828d228a` |
+| Packed TypeScript CLI, [PR #6](https://github.com/snowdamiz/bind-oss/pull/6) | `12ccdcb5d12bf14eb16a7d1bf4ff0b8e4ae0bcf8` |
 
 The default report provenance tag is the concatenation
-`corpus:ed0782a03ed46844b7904807c7d56a2e4a4caa05+pr6:526f0affccc48b2c8a720d116229cfef6526afd3`.
+`corpus:ffc78700fe0ed132e442f4ad79bbe432828d228a+pr6:12ccdcb5d12bf14eb16a7d1bf4ff0b8e4ae0bcf8`.
 The caller is responsible for supplying artifacts from these revisions; the
 tag does not authenticate arbitrary binary paths. Override it with
 `--bind-oss-ref` or `BIND_OSS_REF` for historical replay.
