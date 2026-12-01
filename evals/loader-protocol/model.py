@@ -118,6 +118,7 @@ class Generation:
     frontier: int
     chunks: dict[int, tuple[Row, ...]]
     marks: set[int] = field(default_factory=set)
+    marked_rows: dict[int, tuple[Row, ...]] = field(default_factory=dict)
     pending: bool = True
 
 
@@ -566,19 +567,40 @@ class Model:
         elif Counter(exists) != Counter(wanted):
             return False
         job.marks.add(day)
+        # Preserve the journal-adjusted expectation at verification time.
+        # A later deletion hides a row immediately but physical purge is
+        # fenced while any generation is pending.
+        job.marked_rows[day] = wanted
         return True
 
     def replace_generation_rows(self, generation, day, rows):
         # Explicit fault injection, analogous to remove_part_row: pending
-        # hidden storage may be damaged before the completion probe.
+        # hidden storage may be damaged before mark or before publication,
+        # including in a partition outside the pinned plan. None removes
+        # the physical chunk; an empty tuple represents a settled empty fill.
         job = self.generations[generation]
-        assert job.pending and day not in job.marks and not self.restore
-        self.generated[generation, day] = tuple(rows)
+        assert job.pending and not self.restore
+        if rows is None:
+            self.generated.pop((generation, day), None)
+        else:
+            self.generated[generation, day] = tuple(rows)
 
     def cutover(self, generation):
         job = self.generations[generation]
         if not d.cutover_allowed(bool(self.restore), job.pending, job.marks == job.chunks.keys()):
             return False
+        # Marks prove past per-day probes, not current target membership.
+        # Read every physical chunk, including unexpected days, without
+        # filtering by the live journal or the visibility projection.
+        if self.defect != "marks-only-generation-cutover":
+            actual = {day: Counter(rows) for (gen, day), rows in self.generated.items()
+                      if gen == generation}
+            expected = {day: Counter(rows) for day, rows in job.marked_rows.items()}
+            if self.defect == "set-generation-cutover":
+                actual = {day: set(rows) for day, rows in actual.items()}
+                expected = {day: set(rows) for day, rows in expected.items()}
+            if expected.keys() != job.chunks.keys() or actual != expected:
+                return False
         if self.defect != "clean-cutover":
             rewritten = {row.seq for row in chain.from_iterable(job.chunks.values())}
             self.touch("events", (row for row in self.visible("events") if row.seq in rewritten))
@@ -598,10 +620,11 @@ class Model:
             for gen, job in self.generations.items():
                 if job.pending:
                     continue
-                for day, planned in job.chunks.items():
+                for planned in job.chunks.values():
                     for row in planned:
                         replacement[row.seq] = gen
-                    rows.extend(self.generated.get((gen, day), ()))
+                rows.extend(row for (stored_gen, _), values in self.generated.items()
+                            if stored_gen == gen for row in values)
             rows = [row for row in rows if d.generation_visible(row.generation, replacement.get(row.seq, 0))]
             if self.defect == "show-pending-generation":
                 rows.extend(row for (gen, _), values in self.generated.items()
@@ -710,6 +733,7 @@ class Model:
         for job in self.generations.values():
             if job.pending:
                 job.marks.clear()
+                job.marked_rows.clear()
         self.active.clear()
         self.installed = True
         self.activate_replay()

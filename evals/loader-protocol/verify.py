@@ -156,7 +156,7 @@ def named(name=None, trace=False):
 def controls():
     baselines = set()
     results = []
-    for defect, (case, expected, detail) in CONTROLS.items():
+    for defect, (case, expected, detail, checkpoint) in CONTROLS.items():
         scenario, size = CASES[case]
         if case not in baselines:
             baseline = Run(chunk_size=size)
@@ -170,6 +170,10 @@ def controls():
         except Violation as violation:
             if violation.invariant != expected or not violation.detail.startswith(detail):
                 raise
+            if run.checkpoint != checkpoint:
+                raise AssertionError(
+                    f"{defect} detected at checkpoint {run.checkpoint}, expected {checkpoint}"
+                ) from violation
             print(f"DETECTED {defect} at checkpoint {run.checkpoint}: {violation}")
             results.append({"defect": defect, "case": case, "invariant": violation.invariant,
                             "detail": violation.detail, "checkpoint": run.checkpoint,

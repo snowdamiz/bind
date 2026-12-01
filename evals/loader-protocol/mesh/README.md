@@ -24,7 +24,10 @@ These are scalar universal law obligations for transition functions,
 **not proofs of the six global invariants**. In particular, comparing
 two generation IDs cannot establish uniqueness of stored rows; the
 simulator checks exact payload membership and multiplicity of each
-hidden chunk against pinned inputs at fill and mark. Likewise the
+hidden chunk against pinned inputs at fill and mark, then checks the
+full physical generation (including unexpected day chunks) against
+mark-time expectations at cutover. The scalar cutover guard alone
+does not establish this collection invariant. Likewise the
 scalar guards cannot prove that the snapshot floor includes the last
 implicit claim, dirty intent was committed before admission, or the
 unresolved-write fact actually describes all affected buckets. The

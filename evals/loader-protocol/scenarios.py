@@ -599,6 +599,45 @@ def generation_mark_membership(r):
     assert r.call("cutover", gen)
 
 
+def generation_cutover_membership(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history", Record(r.m.now, "alice"), Record(r.m.now, "bob")))
+    r.load()
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+    gen = r.call("begin_generation", 1, 0, version, 0)
+    day, = r.m.generations[gen].chunks
+    assert day == 100
+    assert r.call("fill_generation", gen, day)
+    good = r.m.generated[gen, day]
+    # R3: a valid row copied into unexpected day 101 cannot earn a
+    # mark there, but the old cutover gate accepted day 100's mark alone.
+    r.call("replace_generation_rows", gen, day + 1, good[:1])
+    assert not r.call("mark_generation", gen, day + 1)
+    assert r.call("mark_generation", gen, day)
+    assert not r.call("cutover", gen)
+    r.call("replace_generation_rows", gen, day + 1, None)
+    # Even a previously verified chunk can be damaged before publication.
+    changed = good[0]._replace(record=good[0].record._replace(size=good[0].record.size + 1))
+    for bad in (good + good[:1], good[:1], (changed, good[1])):
+        r.call("replace_generation_rows", gen, day, bad)
+        assert not r.call("cutover", gen)
+    r.call("replace_generation_rows", gen, day, good)
+    # A deletion after mark hides the row but cannot purge this pending
+    # target. Its legitimate retained copy is allowed; a stray copy of
+    # that now-hidden row must still prevent publication.
+    r.call("delete", 1, "alice")
+    assert not r.call("purge", 1, "alice")
+    r.call("replace_generation_rows", gen, day + 1, good[:1])
+    assert not r.call("cutover", gen)
+    r.call("replace_generation_rows", gen, day + 1, None)
+    assert r.m.generated[gen, day] == good
+    assert r.call("cutover", gen)
+    assert r.call("purge", 1, "alice")
+    assert len(r.m.visible("events")) == 1
+
+
 def expiry_coverage_affected_chunk(r):
     r.call("register", "a")
     now = r.m.now
@@ -760,6 +799,7 @@ CASES = {
     "heartbeat-records-frontier-after-registry-refresh": (snapshot_refresh, 8),
     "snapshot-refresh-cannot-downgrade-an-implicit-pin": (snapshot_downgrade, 8),
     "generation-mark-requires-exact-membership-and-multiplicity": (generation_mark_membership, 8),
+    "generation-cutover-requires-exact-physical-target": (generation_cutover_membership, 8),
     "expiry-coverage-must-match-affected-day-chunk": (expiry_coverage_affected_chunk, 8),
     "partition-probe-must-check-membership": (partial_membership, 8),
     "global-ordinals-and-project-scoped-batches": (shards, 8),
@@ -768,37 +808,39 @@ CASES = {
 }
 
 # Each control runs an actual named schedule with exactly one safeguard disabled.
-# The expected invariant and diagnostic prefix distinguish the intended violation
-# from an unrelated failure of the same invariant.
+# The tuple is (case, invariant, diagnostic prefix, exact checkpoint).
+# All four identify the intended violation rather than an unrelated failure.
 CONTROLS = {
-    "idle-means-ended": ("out-of-order-stream-and-late-put-after-idle", 4, "watermark overshot in-flight PUT"),
-    "expire-batch-owner": ("retry-discovered-after-batch-owner-expiry", 1, "duplicate log record"),
-    "no-admission-fence": ("paused-holder-resumes-after-token-expiry", 1, "duplicate log record"),
-    "no-predecessor-drain": ("old-server-write-completes-during-takeover", 1, "duplicate log record"),
-    "any-row-is-part": ("partition-probe-must-check-membership", 1, "missing committed log"),
-    "repin-on-replay": ("crash-then-new-snapshot-and-skipped-version", 1, "unexpected or changed visible log"),
-    "bill-skipped": ("delete-during-in-flight-insert", 3, "meter differs from first eligible finish"),
-    "delete-only-physical": ("delete-during-in-flight-insert", 6, "deleted row visible"),
-    "append-backfill-retry": ("backfill-live-late-strict-and-expired-source", 2, "hidden generation fill differs from pinned membership"),
-    "supersede-by-time": ("backfill-live-late-strict-and-expired-source", 2, "missing committed event"),
-    "clean-cutover": ("reparse-1000-and-drain-rollups", 5, "rollup differs from base"),
-    "stale-rollup": ("dirty-rollup-cannot-lose-newer-invalidation", 5, "rollup differs from base"),
-    "open-restore": ("restore-older-clickhouse-with-deletion-and-cutover", 6, "restore exposed a partial target"),
-    "keep-restore-marks": ("restore-older-clickhouse-with-deletion-and-cutover", 1, "missing committed log"),
-    "rebill-on-restore": ("restore-older-clickhouse-with-deletion-and-cutover", 3, "meter differs from first eligible finish"),
-    "forget-restore-generation": ("restore-older-clickhouse-with-deletion-and-cutover", 2, "missing committed event"),
-    "omit-ack-input": ("r2-down-or-gateway-crash-before-ack", 1, "acknowledgement differs from landed input"),
-    "ignore-log-expiry": ("logs-expire-during-pending-backfill", 1, "unexpected or changed visible log"),
-    "reselect-expired-input": ("logs-expire-during-pending-backfill", 2, "hidden generation fill differs from pinned membership"),
-    "show-pending-generation": ("logs-expire-during-pending-backfill", 2, "duplicate visible event"),
-    "change-event-payload": ("crash-between-logs-and-events", 2, "unexpected or changed visible event payload"),
-    "late-rollup-maturity": ("independent-rollup-maturity-at-drain", 5, "dirty mature bucket at drain"),
-    "wrong-retention-pin": ("event-time-bounds-and-retention-pin", 1, "incorrect claim policy pin"),
-    "expire-only-finished": ("expiry-of-visible-unfinished-late-write", 5, "rollup differs from base"),
-    "late-dirty-intent": ("expiry-of-visible-unfinished-late-write", 5, "admitted write lacks dirty intent"),
-    "install-with-unsettled-write": ("expiry-of-visible-unfinished-late-write", 5, "rollup installed with unresolved write"),
-    "downgrade-snapshot-pin": ("snapshot-refresh-cannot-downgrade-an-implicit-pin", 2, "invalid snapshot refresh receipt"),
-    "subset-generation-mark": ("generation-mark-requires-exact-membership-and-multiplicity", 2, "generation mark lacks exact pinned membership"),
+    "idle-means-ended": ("out-of-order-stream-and-late-put-after-idle", 4, "watermark overshot in-flight PUT", 24),
+    "expire-batch-owner": ("retry-discovered-after-batch-owner-expiry", 1, "duplicate log record", 35),
+    "no-admission-fence": ("paused-holder-resumes-after-token-expiry", 1, "duplicate log record", 25),
+    "no-predecessor-drain": ("old-server-write-completes-during-takeover", 1, "duplicate log record", 17),
+    "any-row-is-part": ("partition-probe-must-check-membership", 1, "missing committed log", 22),
+    "repin-on-replay": ("crash-then-new-snapshot-and-skipped-version", 1, "unexpected or changed visible log", 16),
+    "bill-skipped": ("delete-during-in-flight-insert", 3, "meter differs from first eligible finish", 22),
+    "delete-only-physical": ("delete-during-in-flight-insert", 6, "deleted row visible", 14),
+    "append-backfill-retry": ("backfill-live-late-strict-and-expired-source", 2, "hidden generation fill differs from pinned membership", 64),
+    "supersede-by-time": ("backfill-live-late-strict-and-expired-source", 2, "missing committed event", 66),
+    "clean-cutover": ("reparse-1000-and-drain-rollups", 5, "rollup differs from base", 39),
+    "stale-rollup": ("dirty-rollup-cannot-lose-newer-invalidation", 5, "rollup differs from base", 34),
+    "open-restore": ("restore-older-clickhouse-with-deletion-and-cutover", 6, "restore exposed a partial target", 47),
+    "keep-restore-marks": ("restore-older-clickhouse-with-deletion-and-cutover", 1, "missing committed log", 51),
+    "rebill-on-restore": ("restore-older-clickhouse-with-deletion-and-cutover", 3, "meter differs from first eligible finish", 59),
+    "forget-restore-generation": ("restore-older-clickhouse-with-deletion-and-cutover", 2, "missing committed event", 61),
+    "omit-ack-input": ("r2-down-or-gateway-crash-before-ack", 1, "acknowledgement differs from landed input", 8),
+    "ignore-log-expiry": ("logs-expire-during-pending-backfill", 1, "unexpected or changed visible log", 26),
+    "reselect-expired-input": ("logs-expire-during-pending-backfill", 2, "hidden generation fill differs from pinned membership", 39),
+    "show-pending-generation": ("logs-expire-during-pending-backfill", 2, "duplicate visible event", 39),
+    "change-event-payload": ("crash-between-logs-and-events", 2, "unexpected or changed visible event payload", 17),
+    "late-rollup-maturity": ("independent-rollup-maturity-at-drain", 5, "dirty mature bucket at drain", 34),
+    "wrong-retention-pin": ("event-time-bounds-and-retention-pin", 1, "incorrect claim policy pin", 6),
+    "expire-only-finished": ("expiry-of-visible-unfinished-late-write", 5, "rollup differs from base", 37),
+    "late-dirty-intent": ("expiry-of-visible-unfinished-late-write", 5, "admitted write lacks dirty intent", 30),
+    "install-with-unsettled-write": ("expiry-of-visible-unfinished-late-write", 5, "rollup installed with unresolved write", 32),
+    "downgrade-snapshot-pin": ("snapshot-refresh-cannot-downgrade-an-implicit-pin", 2, "invalid snapshot refresh receipt", 22),
+    "subset-generation-mark": ("generation-mark-requires-exact-membership-and-multiplicity", 2, "generation mark lacks exact pinned membership", 42),
+    "marks-only-generation-cutover": ("generation-cutover-requires-exact-physical-target", 2, "generation cutover lacks exact physical target membership", 36),
+    "set-generation-cutover": ("generation-cutover-requires-exact-physical-target", 2, "generation cutover lacks exact physical target membership", 39),
 }
 
 

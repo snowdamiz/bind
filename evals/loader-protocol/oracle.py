@@ -73,12 +73,15 @@ class Oracle:
         self.coverage = set()
         self.filled_chunks = set()
         self.ever_filled_chunks = set()
-        self.marked_chunks = set()
+        # Per-target physical expectations derived from the independent
+        # pinned inputs and journal at each successful completion mark.
+        self.marked_chunks = {}
         self.pending_writes = {}
         self.previous_logs = ()
         self.previous_clean_rollups = set()
         self.expiry_keys = set()
         self.generation_probe = None
+        self.cutover_probe = None
         self.fresh_rollup_packet = None
 
     def hidden(self, project, record):
@@ -99,6 +102,7 @@ class Oracle:
         # snapshot, owner index, or TTL floor to compute expected rows.
         self.expiry_keys.clear()
         self.generation_probe = None
+        self.cutover_probe = None
         fresh_rollup_packet = self.fresh_rollup_packet
         self.fresh_rollup_packet = None
         if action == "advance":
@@ -334,12 +338,20 @@ class Oracle:
                 self.filled_chunks.add(chunk)
                 self.ever_filled_chunks.add(chunk)
             elif action == "mark_generation" and result:
-                self.marked_chunks.add(chunk)
+                generation, day = chunk
+                self.marked_chunks[chunk] = tuple(
+                    row for row in self.pinned_chunks[generation].get(day, ())
+                    if not self.hidden(row[1], row[4])
+                )
         elif action == "cutover" and result:
             generation = args[0]
             require(all((generation, day) in self.marked_chunks
                         for day in self.pinned_chunks[generation]), 2,
                     "generation cutover lacks verified chunk marks")
+            self.cutover_probe = generation, {
+                day: self.marked_chunks.pop((generation, day))
+                for day in self.pinned_chunks[generation]
+            }
             version, identities = self.pending_corrections.pop(args[0])
             del self.pinned_chunks[args[0]]
             expired = self.expired_pins.pop(args[0], set())
@@ -364,6 +376,20 @@ class Oracle:
 
     def check(self, m, *, settled=False):
         self.observed += 1
+        if self.cutover_probe:
+            generation, expected = self.cutover_probe
+            # Inspect the whole physical target, independently of the
+            # model's plan, mark evidence, journal filter and visible rows.
+            # Compare day as well as payload, preserving multiplicity.
+            days = set()
+            physical = Counter()
+            for (gen, day), rows in m.generated.items():
+                if gen == generation:
+                    days.add(day)
+                    physical.update((day, tuple(row)) for row in rows)
+            require(days == expected.keys() and physical == Counter(
+                (day, row) for day, rows in expected.items() for row in rows
+            ), 2, "generation cutover lacks exact physical target membership")
         logs = m.visible("logs")
         events = m.visible("events")
 
