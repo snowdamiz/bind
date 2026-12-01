@@ -126,9 +126,9 @@ jobs:
             test "$(cat mesh-pin.txt)" = "$MESH_PIN"
             bin/meshc --version | tee "$RUNNER_TEMP/meshc-version.txt"
             cmp meshc-version.txt "$RUNNER_TEMP/meshc-version.txt"
-            if ! grep -Fq "$MESH_PIN" meshc-version.txt; then
-              echo '::warning::meshc --version omits the Git pin. The artifact records the verified source commit in mesh-pin.txt.'
-            fi
+            # The D19 toolchain pin has native Git version reporting. Refuse a
+            # stale cache or binary that does not identify that exact source.
+            grep -Fq "(git $MESH_PIN)" meshc-version.txt
           )
           .build/toolchain/bin/meshc build vendor/mesh/tests/e2e/hello.mpl --output "$RUNNER_TEMP/mesh-hello"
           test "$("$RUNNER_TEMP/mesh-hello")" = 'Hello, World!'

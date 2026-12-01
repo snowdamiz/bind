@@ -50,8 +50,9 @@ cargo +1.99.0 build --locked -p meshc -p mesh-rt -p mesh-test-rt
 
 The debug build puts `meshc`, `libmesh_rt.a`, and `libmesh_test_rt.a` in
 `vendor/mesh/target/debug`.
-`meshc --version` prints the compiler package version; check the exact source SHA with `git submodule status vendor/mesh`
-from the Bind checkout.
+Current Mesh `meshc --version` includes its source Git SHA. CI compares that
+SHA with the gitlink. Check the exact source from the Bind checkout with
+`git submodule status vendor/mesh`.
 
 To build the newest `main` before the bump job moves the submodule, replace
 the first command with `git submodule update --init --remote vendor/mesh`.
