@@ -342,6 +342,7 @@ test("traces cover every non-whitespace byte in order in both mask modes") do
             assert_eq(plain.text, traced.text)
             assert(plain.space_before == traced.space_before)
           end
+          ()
         None -> assert(false)
       end
     end
