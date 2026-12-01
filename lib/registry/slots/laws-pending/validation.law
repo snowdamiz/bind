@@ -1,0 +1,27 @@
+from Slots import private nonblank
+from Slots import private valid_id
+from Slots import private same_unit
+
+law nonblank(text :: String) -> Bool do
+  String.length(text) > 0 && text == String.trim(text) && !String.contains(text, "\0")
+end
+
+law valid_id(id :: String) -> Bool do
+  let controls = List.filter(Bytes.to_list(Bytes.from_utf8(id)), fn byte -> byte <= 32 || byte == 127 end)
+  String.starts_with(id, "fld_") && String.length(id) > 4 && List.length(controls) == 0
+end
+
+law same_unit(first :: Option<String>, second :: Option<String>) -> Bool do
+  case first do
+    None ->
+      case second do
+        None -> true
+        _ -> false
+      end
+    Some(unit) ->
+      case second do
+        Some(other) -> unit == other
+        _ -> false
+      end
+  end
+end
