@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""Apply the versioned PostgreSQL and ClickHouse SQL files."""
+
+import argparse
+import base64
+from dataclasses import dataclass
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from urllib.parse import urlencode, urlsplit
+from uuid import uuid4
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FILENAME_STEM = r"[0-9]{14}_[a-z0-9]+(?:_[a-z0-9]+)*"
+POSTGRES_FILENAME = re.compile(FILENAME_STEM + r"\.(up|down)\.sql")
+CLICKHOUSE_FILENAME = re.compile(FILENAME_STEM + r"\.sql")
+HISTORY = "bind_schema_migrations"
+CLICKHOUSE_LOCK = "bind_schema_migration_lock"
+
+
+class MigrationError(Exception):
+    pass
+
+
+class ClickHouseRejected(MigrationError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+class ClickHouseUncertain(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Migration:
+    filename: str
+    sha256: str
+    sql: bytes
+
+
+def read_migrations(engine, filename_pattern):
+    migrations = []
+    directory = ROOT / "db" / "migrations" / engine
+    for path in sorted(directory.iterdir()):
+        if path.suffix != ".sql":
+            continue
+        if not filename_pattern.fullmatch(path.name) or not path.is_file() or path.is_symlink():
+            raise MigrationError(f"Invalid migration file {path}. See scripts/migrate.md for naming")
+        sql = path.read_bytes()
+        try:
+            decoded = sql.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise MigrationError(f"Expected UTF-8 SQL in {path}") from error
+        if not decoded.strip() or "\0" in decoded:
+            raise MigrationError(f"Expected nonempty UTF-8 SQL in {path}")
+        migrations.append(Migration(path.name, hashlib.sha256(sql).hexdigest(), sql))
+    return migrations
+
+
+def postgres_pairs():
+    files = {m.filename: m for m in read_migrations("postgres", POSTGRES_FILENAME)}
+    pairs = []
+    for filename, migration in files.items():
+        stem, direction, _ = filename.rsplit(".", 2)
+        other_direction = "down" if direction == "up" else "up"
+        other_filename = f"{stem}.{other_direction}.sql"
+        if other_filename not in files:
+            raise MigrationError(f"PostgreSQL migration {filename} requires a matching {other_filename}")
+        if direction == "up":
+            pairs.append((migration, files[other_filename]))
+    return pairs
+
+
+def migrate_postgres(url, pairs):
+    files = json.dumps([
+        {"filename": up.filename, "sha256": up.sha256, "down_sha256": down.sha256,
+         "sql": base64.b64encode(up.sql).decode("ascii")}
+        for up, down in pairs
+    ])
+    script = f"""
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SET LOCAL search_path TO public;
+SELECT pg_advisory_xact_lock(hashtextextended('bind.schema_migrations', 0)) AS bind_lock
+\\gset
+DO $bind_migrate$
+DECLARE
+    files jsonb := $bind_files${files}$bind_files$;
+    recorded record;
+    migration record;
+BEGIN
+    IF pg_catalog.to_regclass('public.{HISTORY}') IS NULL THEN
+        CREATE TABLE public.{HISTORY} (
+            filename text PRIMARY KEY,
+            sha256 text NOT NULL,
+            down_sha256 text NOT NULL,
+            applied_at timestamptz NOT NULL DEFAULT clock_timestamp()
+        );
+    END IF;
+
+    FOR recorded IN
+        SELECT h.filename, f.filename IS NULL AS missing,
+               h.sha256 <> f.sha256 AS up_changed, h.down_sha256 <> f.down_sha256 AS down_changed
+        FROM public.{HISTORY} h
+        LEFT JOIN jsonb_to_recordset(files) AS f(filename text, sha256 text, down_sha256 text) USING (filename)
+    LOOP
+        IF recorded.missing THEN
+            RAISE EXCEPTION 'PostgreSQL migration % is missing from this checkout', recorded.filename;
+        ELSIF recorded.up_changed THEN
+            RAISE EXCEPTION 'PostgreSQL checksum mismatch for %', recorded.filename;
+        ELSIF recorded.down_changed THEN
+            RAISE EXCEPTION 'PostgreSQL down checksum mismatch for %',
+                replace(recorded.filename, '.up.sql', '.down.sql');
+        END IF;
+    END LOOP;
+
+    FOR migration IN
+        SELECT f.* FROM jsonb_to_recordset(files) AS f(filename text, sha256 text, down_sha256 text, sql text)
+        WHERE NOT EXISTS (SELECT 1 FROM public.{HISTORY} h WHERE h.filename = f.filename)
+        ORDER BY f.filename COLLATE "C"
+    LOOP
+        RAISE NOTICE 'Applying PostgreSQL migration %', migration.filename;
+        EXECUTE convert_from(decode(migration.sql, 'base64'), 'UTF8');
+        INSERT INTO public.{HISTORY} (filename, sha256, down_sha256)
+        VALUES (migration.filename, migration.sha256, migration.down_sha256);
+    END LOOP;
+END;
+$bind_migrate$;
+COMMIT;
+"""
+    result = subprocess.run(
+        ["psql", "-X", "-w", "-q", "-v", "ON_ERROR_STOP=1", "-d", url, "-f", "-"],
+        input=script, text=True,
+    )
+    if result.returncode:
+        raise MigrationError(f"PostgreSQL migration phase failed (psql exit {result.returncode})")
+    print("PostgreSQL migrations up to date", flush=True)
+
+
+class ClickHouse:
+    def __init__(self, url, database, user, password):
+        self.endpoint = urlsplit(url)
+        if (self.endpoint.scheme not in {"http", "https"} or not self.endpoint.hostname
+                or self.endpoint.username is not None or self.endpoint.query or self.endpoint.fragment):
+            raise MigrationError("CLICKHOUSE_URL must be a HTTP(S) endpoint without credentials, query or fragment")
+        self.port = self.endpoint.port
+        if ":" in user:
+            raise MigrationError("CLICKHOUSE_USER must not contain a colon")
+        credentials = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
+        self.headers = {"Authorization": f"Basic {credentials}", "Content-Type": "text/plain; charset=utf-8"}
+        self.database = database
+        self.run_id = uuid4().hex
+
+    def query(self, sql, operation, *, returns_rows=False):
+        query_id = f"bind-migrate-{self.run_id}-{uuid4().hex}"
+        params = urlencode({
+            "database": self.database, "query_id": query_id, "wait_end_of_query": 1,
+            "send_progress_in_http_headers": 0, "async_insert": 0,
+        })
+        connection_type = http.client.HTTPSConnection if self.endpoint.scheme == "https" else http.client.HTTPConnection
+        connection = connection_type(self.endpoint.hostname, self.port, timeout=120)
+        try:
+            body = sql.encode("utf-8") if isinstance(sql, str) else sql
+            connection.request("POST", f"{self.endpoint.path or '/'}?{params}", body, self.headers)
+            response = connection.getresponse()
+            result = response.read()
+        except (OSError, http.client.HTTPException) as error:
+            raise ClickHouseUncertain(f"{operation}: {error} (query {query_id})") from error
+        finally:
+            connection.close()
+
+        prefix = f"{operation} (query {query_id})"
+        if response.getheader("X-ClickHouse-Query-Id") != query_id:
+            raise ClickHouseUncertain(f"{prefix}: unexpected HTTP response ({response.status})")
+        code = response.getheader("X-ClickHouse-Exception-Code")
+        if code and code != "0":
+            raise ClickHouseRejected(code, f"{prefix}: {result.decode('utf-8', 'replace').strip()}")
+        if response.status != 200 or (not returns_rows and result.strip()):
+            raise ClickHouseUncertain(f"{prefix}: unexpected HTTP status or response body ({response.status})")
+        return result
+
+
+def clickhouse_plan(db, migrations):
+    raw = db.query(f"SELECT filename, sha256, phase FROM {HISTORY} ORDER BY filename, phase FORMAT JSONEachRow",
+                   "Reading ClickHouse migration history", returns_rows=True)
+    by_name = {migration.filename: migration for migration in migrations}
+    history = {}
+    try:
+        for line in raw.splitlines():
+            row = json.loads(line)
+            filename = row["filename"]
+            if filename not in by_name:
+                raise MigrationError(f"ClickHouse migration {filename} is missing from this checkout")
+            if by_name[filename].sha256 != row["sha256"]:
+                raise MigrationError(f"ClickHouse checksum mismatch for {filename}")
+            phase = row["phase"]
+            if (history.get(filename), phase) not in {(None, "started"), ("started", "applied")}:
+                raise MigrationError(f"Invalid ClickHouse migration history for {filename}")
+            history[filename] = phase
+    except (KeyError, TypeError, ValueError) as error:
+        raise MigrationError("Invalid ClickHouse migration history response") from error
+
+    started = [m for m in migrations if history.get(m.filename) == "started"]
+    if len(started) > 1:
+        raise MigrationError("ClickHouse history has more than one unfinished migration")
+    pending = [m for m in migrations if m.filename not in history]
+    return started, pending
+
+
+def record_clickhouse(db, migration, phase):
+    # File names and digests use a validated alphabet, and phase is a fixed literal.
+    db.query(f"INSERT INTO {HISTORY} (filename, sha256, phase) "
+             f"VALUES ('{migration.filename}', '{migration.sha256}', '{phase}')",
+             f"Recording {migration.filename} as {phase}")
+
+
+def apply_clickhouse(db, migrations):
+    db.query(f"""
+        CREATE TABLE IF NOT EXISTS {HISTORY} (
+            filename String,
+            sha256 String,
+            phase Enum8('started' = 1, 'applied' = 2),
+            recorded_at DateTime64(3, 'UTC') DEFAULT now64(3)
+        ) ENGINE = MergeTree ORDER BY (filename, phase)
+        """, "Initializing ClickHouse migration history")
+    started, pending = clickhouse_plan(db, migrations)
+    for migration in started + pending:
+        if migration not in started:
+            record_clickhouse(db, migration, "started")
+        print(f"Applying ClickHouse migration {migration.filename}", flush=True)
+        db.query(migration.sql, f"Applying ClickHouse migration {migration.filename}")
+        record_clickhouse(db, migration, "applied")
+
+
+def migrate_clickhouse(db, migrations):
+    engine = db.query("SELECT engine FROM system.databases WHERE name = currentDatabase() FORMAT TSVRaw",
+                      "Checking the ClickHouse database engine", returns_rows=True)
+    if engine.strip() != b"Atomic":
+        raise MigrationError("ClickHouse migrations require an existing database using ENGINE = Atomic")
+
+    try:
+        db.query(f"CREATE TABLE {CLICKHOUSE_LOCK} (unused UInt8) ENGINE = Null COMMENT '{db.run_id}'",
+                 "Acquiring the ClickHouse migration lock")
+    except ClickHouseRejected as error:
+        if error.code == "57":  # TABLE_ALREADY_EXISTS
+            raise MigrationError(f"ClickHouse migration lock {CLICKHOUSE_LOCK} is held. "
+                                 "Retry after the owner exits or see scripts/migrate.md for recovery") from error
+        raise
+
+    try:
+        apply_clickhouse(db, migrations)
+    except MigrationError:
+        db.query(f"DROP TABLE {CLICKHOUSE_LOCK} SYNC", "Releasing the ClickHouse migration lock")
+        raise
+    # An uncertain response or interruption leaves the lock for recovery. The server may still be executing.
+    db.query(f"DROP TABLE {CLICKHOUSE_LOCK} SYNC", "Releasing the ClickHouse migration lock")
+    print("ClickHouse migrations up to date", flush=True)
+
+
+def required_env(name):
+    value = os.environ.get(name)
+    if not value:
+        raise MigrationError(f"Set {name}. See scripts/migrate.md")
+    return value
+
+
+def main():
+    argparse.ArgumentParser(description=__doc__, epilog="See scripts/migrate.md for configuration.").parse_args()
+    try:
+        postgres_url = required_env("DATABASE_URL")
+        if not postgres_url.startswith(("postgres://", "postgresql://")):
+            raise MigrationError("DATABASE_URL must be a PostgreSQL connection URI")
+        clickhouse = ClickHouse(required_env("CLICKHOUSE_URL"), os.environ.get("CLICKHOUSE_DATABASE", "default"),
+                                os.environ.get("CLICKHOUSE_USER", "default"), os.environ.get("CLICKHOUSE_PASSWORD", ""))
+        pairs = postgres_pairs()
+        clickhouse_files = read_migrations("clickhouse", CLICKHOUSE_FILENAME)
+        migrate_postgres(postgres_url, pairs)
+        migrate_clickhouse(clickhouse, clickhouse_files)
+    except ClickHouseUncertain as error:
+        print(f"Migration failed: {error}. A ClickHouse lock may remain. See scripts/migrate.md", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Migration interrupted. See scripts/migrate.md for ClickHouse lock recovery", file=sys.stderr)
+        return 130
+    except (MigrationError, OSError, ValueError) as error:
+        print(f"Migration failed: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
