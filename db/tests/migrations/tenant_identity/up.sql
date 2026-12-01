@@ -125,7 +125,9 @@ BEGIN
     BEGIN
         DELETE FROM organizations WHERE slug = 'one';
         RAISE EXCEPTION 'API organization deletion erased audit history';
-    EXCEPTION WHEN foreign_key_violation THEN
+    -- PostgreSQL 18 reports RESTRICT as SQLSTATE 23001; older versions
+    -- report the same constraint as foreign_key_violation (23503).
+    EXCEPTION WHEN foreign_key_violation OR SQLSTATE '23001' THEN
         GET STACKED DIAGNOSTICS failed_constraint = CONSTRAINT_NAME;
         IF failed_constraint IS DISTINCT FROM 'audit_log_org_id_fkey' THEN
             RAISE;
@@ -204,7 +206,9 @@ BEGIN
     BEGIN
         DELETE FROM organizations WHERE slug = 'one';
         RAISE EXCEPTION 'worker organization deletion erased audit receipts';
-    EXCEPTION WHEN foreign_key_violation THEN
+    -- PostgreSQL 18 reports RESTRICT as SQLSTATE 23001; older versions
+    -- report the same constraint as foreign_key_violation (23503).
+    EXCEPTION WHEN foreign_key_violation OR SQLSTATE '23001' THEN
         GET STACKED DIAGNOSTICS failed_constraint = CONSTRAINT_NAME;
         IF failed_constraint IS DISTINCT FROM 'audit_log_org_id_fkey' THEN
             RAISE;
