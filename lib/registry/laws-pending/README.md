@@ -5,7 +5,10 @@ they are outside the active `law_roots = ["laws"]` because their domains
 require the checker extensions tracked by
 [Bind M17 issue #41](https://github.com/snowdamiz/bind/issues/41).
 No verifier run was possible locally, so these are unqualified obligations,
-not newly observed verifier diagnostics.
+not newly observed verifier diagnostics. The new `compare_projection`,
+`compare_sql` and `read_draft` candidates remain in
+[`laws/`](../laws/README.md) until a checker run classifies them; a missing
+compiler is not an unsupported-law verdict.
 
 - `typed_results.law`: exact decimal normalization, confidence range,
   structural JSON equality, typed embedded expectations and SQL value

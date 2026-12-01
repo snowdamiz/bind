@@ -105,7 +105,7 @@ Historical bundles published before this format can contain only `specs`.
 
 ## Verify with disposable databases
 
-The hermetic compiled tests and primitive-domain law root do not require
+The hermetic compiled tests and active publication law root do not require
 databases:
 
 ```sh
@@ -113,17 +113,20 @@ meshc test lib/registry
 (cd lib/registry && meshc verify . --json)
 ```
 
-Additional result/collection/String-domain obligations are in
+The [active law candidates](laws/README.md) require a recorded-toolchain
+verdict. Additional result/collection/String-domain obligations are in
 [`laws-pending/`](laws-pending/README.md).
 
 Run the fixture with the pinned Mesh compiler, local PostgreSQL tools, and
-Docker. It starts both databases and stops them on exit. The native integration
+Docker, with the digest-pinned ClickHouse image already cached. The explicit
+`--allow-local-run` flag authorizes these disposable local databases; the
+fixture starts both and stops them on exit. The native integration
 driver is a separate package at `tests/publish`; it is not a recursive
 `.test.mpl` database test.
 
 ```sh
 MESHC_BIN=/path/to/meshc PG_BINDIR=/path/to/postgres/bin \
-  python3 -B lib/registry/tests/verify.py
+  python3 -B lib/registry/tests/verify.py --allow-local-run
 ```
 
 The fixture uses `bind_worker` to publish and `bind_loader` to read pinned

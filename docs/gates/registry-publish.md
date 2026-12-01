@@ -45,8 +45,51 @@ Restored migration SHA-256 receipts:
 
 The recorded Mesh compiler and ClickHouse/Docker are not available in this
 checkout. No native build, compiled regression, law verification, real SQL
-agreement run, or full suite was attempted. Do not mark T2.4.2's check
+agreement run, or full suite completed. Do not mark T2.4.2's check
 passed on the basis of the SQL-only mode.
+
+### R1 pure-decision law follow-up (#59, 2026-12-01)
+
+Added concrete result laws in `lib/registry/laws/projection.law`
+(`compare_projection`, `compare_sql`) and `lib/registry/laws/draft.law`
+(`read_draft`). The compiled regressions in
+`lib/registry/tests/publication.test.mpl` use a real compiled object parser,
+a Mesh result with eleven fields (all seven types and five statuses), and
+synthetic SQL row JSON. Only one field is asserted by the embedded test;
+every projected field must match. They exercise wrong type/value, signed
+zero, exact Int64 and timestamp encodings, structural JSON decimal equality,
+status-specific details, match flag, missing, extra and duplicate columns,
+and Mesh field cardinality/order. Draft cases check accepted source,
+identity, match and tests, and rejection for invalid identity, source,
+match, field, transform, duplicate members/IDs/names and test shape.
+
+Static fixture inspection with Python passed: 11 distinct fields, 34
+projected columns, seven value types, five statuses, and 24 individually
+changed, syntactically valid JSON draft fixtures. The distinct duplicate-ID
+and duplicate-name mutations and three named law declarations were also
+inspected. This is not a compiled behavior test or a verifier result.
+
+The targeted hermetic check commands were attempted from this checkout:
+
+```text
+$ (cd lib/registry && meshc verify . --json)
+/bin/bash: line 7: meshc: command not found
+exit 127
+
+$ meshc test lib/registry
+/bin/bash: line 10: meshc: command not found
+exit 127
+```
+
+`meshc` was not on PATH and `vendor/mesh/target/debug/meshc` did not
+exist. The three new laws remain in the active root as unclassified
+candidates. No actual checker-reported unsupported domain, verified law,
+or compiled regression pass is claimed. Obtain the recorded-toolchain
+checker output before classifying any new law under M17 (#41); if it
+actually reports an unsupported domain, retain that exact reason and
+source location with the law in `laws-pending/`. A missing compiler is
+not an unsupported verdict. No SQL fixture, database connection or live
+infrastructure access was attempted in this follow-up.
 
 Run with the recorded Mesh compiler and disposable databases:
 
