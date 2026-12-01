@@ -9,6 +9,7 @@ from Transition import cutover_allowed
 from Transition import generation_visible
 from Transition import source_live
 from Transition import read_allowed
+from Transition import snapshot_refresh_allowed
 from Transition import rollup_install_allowed
 
 test("stream_can_end agrees with simulator transition vectors") do
@@ -201,17 +202,59 @@ test("read_allowed agrees with simulator transition vectors") do
   assert_eq(read_allowed(true, true), false)
 end
 
+test("snapshot_refresh_allowed agrees with simulator transition vectors") do
+  assert_eq(snapshot_refresh_allowed(1, 1, 1), true)
+  assert_eq(snapshot_refresh_allowed(1, 1, 2), true)
+  assert_eq(snapshot_refresh_allowed(1, 1, 3), true)
+  assert_eq(snapshot_refresh_allowed(1, 2, 1), false)
+  assert_eq(snapshot_refresh_allowed(1, 2, 2), true)
+  assert_eq(snapshot_refresh_allowed(1, 2, 3), true)
+  assert_eq(snapshot_refresh_allowed(1, 3, 1), false)
+  assert_eq(snapshot_refresh_allowed(1, 3, 2), false)
+  assert_eq(snapshot_refresh_allowed(1, 3, 3), true)
+  assert_eq(snapshot_refresh_allowed(2, 1, 1), false)
+  assert_eq(snapshot_refresh_allowed(2, 1, 2), false)
+  assert_eq(snapshot_refresh_allowed(2, 1, 3), false)
+  assert_eq(snapshot_refresh_allowed(2, 2, 1), false)
+  assert_eq(snapshot_refresh_allowed(2, 2, 2), true)
+  assert_eq(snapshot_refresh_allowed(2, 2, 3), true)
+  assert_eq(snapshot_refresh_allowed(2, 3, 1), false)
+  assert_eq(snapshot_refresh_allowed(2, 3, 2), false)
+  assert_eq(snapshot_refresh_allowed(2, 3, 3), true)
+  assert_eq(snapshot_refresh_allowed(3, 1, 1), false)
+  assert_eq(snapshot_refresh_allowed(3, 1, 2), false)
+  assert_eq(snapshot_refresh_allowed(3, 1, 3), false)
+  assert_eq(snapshot_refresh_allowed(3, 2, 1), false)
+  assert_eq(snapshot_refresh_allowed(3, 2, 2), false)
+  assert_eq(snapshot_refresh_allowed(3, 2, 3), false)
+  assert_eq(snapshot_refresh_allowed(3, 3, 1), false)
+  assert_eq(snapshot_refresh_allowed(3, 3, 2), false)
+  assert_eq(snapshot_refresh_allowed(3, 3, 3), true)
+end
+
 test("rollup_install_allowed agrees with simulator transition vectors") do
-  assert_eq(rollup_install_allowed(false, false, 1, 2), false)
-  assert_eq(rollup_install_allowed(false, false, 2, 2), false)
-  assert_eq(rollup_install_allowed(false, false, 3, 2), false)
-  assert_eq(rollup_install_allowed(false, true, 1, 2), false)
-  assert_eq(rollup_install_allowed(false, true, 2, 2), true)
-  assert_eq(rollup_install_allowed(false, true, 3, 2), false)
-  assert_eq(rollup_install_allowed(true, false, 1, 2), false)
-  assert_eq(rollup_install_allowed(true, false, 2, 2), false)
-  assert_eq(rollup_install_allowed(true, false, 3, 2), false)
-  assert_eq(rollup_install_allowed(true, true, 1, 2), false)
-  assert_eq(rollup_install_allowed(true, true, 2, 2), false)
-  assert_eq(rollup_install_allowed(true, true, 3, 2), false)
+  assert_eq(rollup_install_allowed(false, false, 1, 2, false), false)
+  assert_eq(rollup_install_allowed(false, false, 1, 2, true), false)
+  assert_eq(rollup_install_allowed(false, false, 2, 2, false), false)
+  assert_eq(rollup_install_allowed(false, false, 2, 2, true), false)
+  assert_eq(rollup_install_allowed(false, false, 3, 2, false), false)
+  assert_eq(rollup_install_allowed(false, false, 3, 2, true), false)
+  assert_eq(rollup_install_allowed(false, true, 1, 2, false), false)
+  assert_eq(rollup_install_allowed(false, true, 1, 2, true), false)
+  assert_eq(rollup_install_allowed(false, true, 2, 2, false), true)
+  assert_eq(rollup_install_allowed(false, true, 2, 2, true), false)
+  assert_eq(rollup_install_allowed(false, true, 3, 2, false), false)
+  assert_eq(rollup_install_allowed(false, true, 3, 2, true), false)
+  assert_eq(rollup_install_allowed(true, false, 1, 2, false), false)
+  assert_eq(rollup_install_allowed(true, false, 1, 2, true), false)
+  assert_eq(rollup_install_allowed(true, false, 2, 2, false), false)
+  assert_eq(rollup_install_allowed(true, false, 2, 2, true), false)
+  assert_eq(rollup_install_allowed(true, false, 3, 2, false), false)
+  assert_eq(rollup_install_allowed(true, false, 3, 2, true), false)
+  assert_eq(rollup_install_allowed(true, true, 1, 2, false), false)
+  assert_eq(rollup_install_allowed(true, true, 1, 2, true), false)
+  assert_eq(rollup_install_allowed(true, true, 2, 2, false), false)
+  assert_eq(rollup_install_allowed(true, true, 2, 2, true), false)
+  assert_eq(rollup_install_allowed(true, true, 3, 2, false), false)
+  assert_eq(rollup_install_allowed(true, true, 3, 2, true), false)
 end

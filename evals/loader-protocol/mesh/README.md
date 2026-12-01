@@ -16,14 +16,20 @@ conditions), not values computed from those functions.
 | `writer_fenced`, `finish_allowed` | fenced (inspect/submit/mark/finish), finish | I1–I4 no stale epoch, undrained predecessor or premature finish under stated facts |
 | `first_charge` | finish | I3 already billed or deleted never admits a charge |
 | `source_live`, `generation_member`, `cutover_allowed`, `generation_visible` | visible, begin_generation, cutover | I1/I2 TTL/start/frontier boundaries, edge/template/project exclusion, completeness gate, selection of one generation number per identity |
+| `snapshot_refresh_allowed` | refresh_snapshot | I2 new refresh cannot fall below the prior claimed or fetched pin, or exceed the published version |
 | `read_allowed` | visible | I6 journal match or restoring target forbids read |
-| `rollup_install_allowed` | install_rollups | I5 stale revision/restore forbids install |
+| `rollup_install_allowed` | install_rollups | I5 stale revision, restore, missing packet or an unresolved write affecting a packet key forbids install |
 
 These are scalar universal law obligations for transition functions,
 **not proofs of the six global invariants**. In particular, comparing
 two generation IDs cannot establish uniqueness of stored rows; the
-simulator checks multiplicity and the [pending structural theorems](laws-pending/README.md)
-state the stronger obligations. The checker must qualify these active
+simulator checks exact payload membership and multiplicity of each
+hidden chunk against pinned inputs at fill and mark. Likewise the
+scalar guards cannot prove that the snapshot floor includes the last
+implicit claim, dirty intent was committed before admission, or the
+unresolved-write fact actually describes all affected buckets. The
+[pending structural theorems](laws-pending/README.md) state those
+stronger obligations. The checker must qualify these 12 active
 laws against the D19 compiler before any proof claim.
 
 Run from the repository root with the pinned toolchain:
@@ -36,9 +42,9 @@ meshc test evals/loader-protocol/mesh
 # Replay emitted proofs using the same pinned meshc and its --project option.
 ```
 
-The checked-in Mesh regression test covers every combination of Boolean
-inputs and sampled integer relations (less, equal, greater) at the
-epoch, revision, TTL, start and strict frontier boundaries. Regenerate
+The checked-in Mesh regression test covers 211 vectors: every combination
+of Boolean inputs and sampled integer relations (less, equal, greater) at
+the epoch, revision, TTL, start, snapshot and strict frontier boundaries. Regenerate
 only after intentional transition changes. Vector agreement alone is
 not proof; the independent oracle and full relational schedule checks
 remain necessary. In this recovery checkout only the Python artifact

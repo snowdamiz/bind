@@ -46,5 +46,9 @@ def read_allowed(restoring, deleted):
     return not restoring and not deleted
 
 
-def rollup_install_allowed(restoring, packet_present, revision, current_revision):
-    return not restoring and packet_present and revision == current_revision
+def snapshot_refresh_allowed(previous, version, published):
+    return previous <= version <= published
+
+
+def rollup_install_allowed(restoring, packet_present, revision, current_revision, writes_pending):
+    return not restoring and packet_present and revision == current_revision and not writes_pending

@@ -364,6 +364,53 @@ def late_rollup(r):
     assert sorted(value[0] for value in r.m.rollups.values()) == [2, 2]
 
 
+def expire_unfinished_late_write(r):
+    """R2's original unmutated I5 counterexample, plus the admission fence."""
+    r.call("register", "a")
+    t = r.m.now - 10
+    r.put("a", r.batch("first"))
+    r.load()
+    r.put("a", r.batch("late", Record(t)))
+    unit = r.ready()
+    write = r.write(unit, next(iter(unit.plan)), settle=False)
+    packet = r.call("read_rollups")
+    assert packet and not r.call("install_rollups", packet)
+    r.call("settle_write", write)
+    assert not r.call("install_rollups", packet)
+    r.drain_rollups()
+    assert not unit.done
+    assert ("logs", 1, 1, t) in r.m.rollups
+    r.call("expire_logs", t + 1)
+    assert not unit.done
+    assert "unfinished-log-expiry-after-clean-rollup" in r.oracle.coverage
+    r.load()
+
+
+def random_late_write_expiry(r):
+    rng, m = r.rng, r.m
+    t = m.now - rng.randrange(5, 30)
+    r.put("a", r.batch("late-expiry", Record(t, "late")))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    write = r.write(unit, part, settle=False)
+    if rng.randrange(2):
+        r.call("lose_lease", crash=bool(rng.randrange(2)))
+    packet = r.call("read_rollups")
+    assert packet and not r.call("install_rollups", packet)
+    if rng.randrange(3) == 0:
+        r.call("settle_write", write, False)
+        write = r.write(unit, part, settle=False)
+    expire_early = rng.randrange(3) == 0
+    if expire_early:
+        r.call("expire_logs", t + 1)
+    r.call("settle_write", write)
+    assert not r.call("install_rollups", packet)
+    r.drain_rollups()
+    if not expire_early:
+        r.call("expire_logs", t + 1)
+    r.load(fuzz=True)
+
+
 def backfill(r):
     r.call("register", "a")
     now = r.m.now
@@ -499,6 +546,83 @@ def snapshot_refresh(r):
     assert r.m.frontiers[0, version - 1] == r.m.frontiers[0, version]
     r.generation(version=version)
 
+
+def snapshot_downgrade(r):
+    r.call("register", "a")
+    version = r.call("publish", 2)
+    r.put("a", r.batch("new-pin"))
+    r.load()
+    # The first version was pinned implicitly (no explicit refresh).
+    assert not r.call("refresh_snapshot", 0, 1)
+    r.put("a", r.batch("cannot-revert"))
+    r.load()
+    assert [u.snapshot for u in r.m.units.values()] == [version, version]
+    assert r.call("refresh_snapshot", 0, version)
+    assert not r.call("refresh_snapshot", 0, version - 1)
+    assert not r.call("refresh_snapshot", 0, version + 1)
+    assert r.call("publish") == version + 1
+    assert r.call("refresh_snapshot", 0, version + 1)
+    r.put("a")
+    r.load()
+    assert list(r.m.units.values())[-1].snapshot == version + 1
+
+
+def generation_mark_membership(r):
+    r.call("register", "a")
+    now = r.m.now
+    r.put("a", r.batch("history", Record(now - DAY, "alice"),
+                       Record(now - DAY, "bob"), Record(now, "carol")))
+    r.load()
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+    gen = r.call("begin_generation", 1, 0, version, 0)
+    day, other = sorted(r.m.generations[gen].chunks)
+    assert not r.call("mark_generation", gen, day)
+    assert r.call("fill_generation", gen, day)
+    assert r.call("fill_generation", gen, other)
+    assert r.call("mark_generation", gen, other)
+    good = r.m.generated[gen, day]
+    misplaced = r.m.generated[gen, other][0]
+    changed = good[0]._replace(record=good[0].record._replace(size=good[0].record.size + 1))
+    for bad in (good + good[:1], good + (misplaced,), good[:1],
+                good[:1] + (misplaced,), good[:1] * len(good), (changed, good[1])):
+        r.call("replace_generation_rows", gen, day, bad)
+        assert not r.call("mark_generation", gen, day)
+        assert not r.call("cutover", gen)
+    assert r.call("fill_generation", gen, day)
+    # A new journal match also changes exact expected membership at mark.
+    r.call("delete", 1, "alice")
+    assert not r.call("mark_generation", gen, day)
+    assert r.call("fill_generation", gen, day)
+    assert r.call("mark_generation", gen, day)
+    assert r.call("cutover", gen)
+
+
+def expiry_coverage_affected_chunk(r):
+    r.call("register", "a")
+    now = r.m.now
+    r.put("a", r.batch("history", Record(now - DAY), Record(now)))
+    r.load()
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+    gen = r.call("begin_generation", 1, 0, version, 0)
+    early, late = sorted(r.m.generations[gen].chunks)
+    r.call("fill_generation", gen, late)
+    r.call("mark_generation", gen, late)
+    # Reproduces seed 74's false positive: only a different day is marked.
+    r.call("expire_logs", now)
+    assert "pinned-expiry-before-first-fill" in r.oracle.coverage
+    assert "pinned-expiry-after-fill" not in r.oracle.coverage
+    assert "pinned-expiry-after-mark" not in r.oracle.coverage
+    r.call("fill_generation", gen, early)
+    r.call("mark_generation", gen, early)
+    r.call("expire_logs", now + 1)
+    assert "pinned-expiry-after-mark" in r.oracle.coverage
+    assert "pinned-expiry-after-fill" in r.oracle.coverage
+    assert r.call("cutover", gen)
+
 def partial_membership(r):
     r.call("register", "a")
     r.put("a", r.batch("two", Record(r.m.now), Record(r.m.now)))
@@ -592,6 +716,11 @@ def expiry_interleaving(r):
             r.call("fill_generation", gen, day)
             if rng.randrange(2):
                 r.call("fill_generation", gen, day)
+            current = m.generated[gen, day]
+            if current and rng.randrange(2):
+                r.call("replace_generation_rows", gen, day, current + current[:1])
+                assert not r.call("mark_generation", gen, day)
+                r.call("fill_generation", gen, day)
             r.call("mark_generation", gen, day)
     assert r.call("cutover", gen)
     if rng.randrange(2):
@@ -621,6 +750,7 @@ CASES = {
     "delete-during-in-flight-insert": (deleted_during_writes, 8),
     "delete-during-hidden-generation-retry": (backfill_deletion, 8),
     "late-record-invalidates-closed-rollup-bucket": (late_rollup, 8),
+    "expiry-of-visible-unfinished-late-write": (expire_unfinished_late_write, 8),
     "dirty-rollup-cannot-lose-newer-invalidation": (stale_rollup, 8),
     "backfill-live-late-strict-and-expired-source": (backfill, 8),
     "logs-expire-during-pending-backfill": (backfill_ttl, 8),
@@ -628,6 +758,9 @@ CASES = {
     "restore-older-clickhouse-with-deletion-and-cutover": (restore, 8),
     "restore-drains-old-writes-and-resets-pending-backfill": (restore_pending, 8),
     "heartbeat-records-frontier-after-registry-refresh": (snapshot_refresh, 8),
+    "snapshot-refresh-cannot-downgrade-an-implicit-pin": (snapshot_downgrade, 8),
+    "generation-mark-requires-exact-membership-and-multiplicity": (generation_mark_membership, 8),
+    "expiry-coverage-must-match-affected-day-chunk": (expiry_coverage_affected_chunk, 8),
     "partition-probe-must-check-membership": (partial_membership, 8),
     "global-ordinals-and-project-scoped-batches": (shards, 8),
     "event-time-bounds-and-retention-pin": (window_and_pinned_policy, 8),
@@ -646,7 +779,7 @@ CONTROLS = {
     "repin-on-replay": ("crash-then-new-snapshot-and-skipped-version", 1, "unexpected or changed visible log"),
     "bill-skipped": ("delete-during-in-flight-insert", 3, "meter differs from first eligible finish"),
     "delete-only-physical": ("delete-during-in-flight-insert", 6, "deleted row visible"),
-    "append-backfill-retry": ("backfill-live-late-strict-and-expired-source", 2, "duplicate visible event"),
+    "append-backfill-retry": ("backfill-live-late-strict-and-expired-source", 2, "hidden generation fill differs from pinned membership"),
     "supersede-by-time": ("backfill-live-late-strict-and-expired-source", 2, "missing committed event"),
     "clean-cutover": ("reparse-1000-and-drain-rollups", 5, "rollup differs from base"),
     "stale-rollup": ("dirty-rollup-cannot-lose-newer-invalidation", 5, "rollup differs from base"),
@@ -656,11 +789,16 @@ CONTROLS = {
     "forget-restore-generation": ("restore-older-clickhouse-with-deletion-and-cutover", 2, "missing committed event"),
     "omit-ack-input": ("r2-down-or-gateway-crash-before-ack", 1, "acknowledgement differs from landed input"),
     "ignore-log-expiry": ("logs-expire-during-pending-backfill", 1, "unexpected or changed visible log"),
-    "reselect-expired-input": ("logs-expire-during-pending-backfill", 2, "incorrect visible event version or generation"),
+    "reselect-expired-input": ("logs-expire-during-pending-backfill", 2, "hidden generation fill differs from pinned membership"),
     "show-pending-generation": ("logs-expire-during-pending-backfill", 2, "duplicate visible event"),
     "change-event-payload": ("crash-between-logs-and-events", 2, "unexpected or changed visible event payload"),
     "late-rollup-maturity": ("independent-rollup-maturity-at-drain", 5, "dirty mature bucket at drain"),
     "wrong-retention-pin": ("event-time-bounds-and-retention-pin", 1, "incorrect claim policy pin"),
+    "expire-only-finished": ("expiry-of-visible-unfinished-late-write", 5, "rollup differs from base"),
+    "late-dirty-intent": ("expiry-of-visible-unfinished-late-write", 5, "admitted write lacks dirty intent"),
+    "install-with-unsettled-write": ("expiry-of-visible-unfinished-late-write", 5, "rollup installed with unresolved write"),
+    "downgrade-snapshot-pin": ("snapshot-refresh-cannot-downgrade-an-implicit-pin", 2, "invalid snapshot refresh receipt"),
+    "subset-generation-mark": ("generation-mark-requires-exact-membership-and-multiplicity", 2, "generation mark lacks exact pinned membership"),
 }
 
 
@@ -715,6 +853,8 @@ def random_schedule(r):
             if not m.restore:
                 r.call("delete", 1, rng.choice((None, "alice", "bob")))
         r.load(fuzz=True)
+        if profile == 0:
+            random_late_write_expiry(r)
         if profile == 4:
             r.call("advance", rng.choice((WEEK - 1, TOKEN_AGE + 1)))
             r.call("janitor")
@@ -734,6 +874,10 @@ def random_schedule(r):
                 r.restore_from(backup, fuzz=True)
             else:
                 r.load(fuzz=True)
+                if profile == 5:
+                    assert not r.call("refresh_snapshot", 0, version - 1)
+                    assert not r.call("refresh_snapshot", 0, version + 1)
+                    assert r.call("refresh_snapshot", 0, version)
                 if rng.randrange(2):
                     r.drain_rollups()
                 r.generation(retry=bool(rng.randrange(2)), version=version)

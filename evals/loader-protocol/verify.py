@@ -3,10 +3,53 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
+import hashlib
+import json
+from pathlib import Path
 import sys
 
 from oracle import Violation
 from scenarios import CASES, CONTROLS, Run, random_schedule
+
+
+CRITICAL_COVERAGE = frozenset({
+    "committed-log-expiry",
+    "delete-pinned-generation-input",
+    "expired-before-generation-open",
+    "expired-pinned-input-published",
+    "generation-chunk-refilled",
+    "invalid-generation-membership-rejected",
+    "live-finish-while-generation-pending",
+    "mature-write-admitted",
+    "nonempty-generation",
+    "pinned-expiry-after-fill",
+    "pinned-expiry-after-mark",
+    "pinned-expiry-before-first-fill",
+    "pinned-input-expires-while-pending",
+    "restore-with-pending-generation",
+    "rollup-install-fenced-unsettled-write",
+    "snapshot-downgrade-after-implicit-pin-rejected",
+    "snapshot-downgrade-rejected",
+    "successive-correction-of-same-record",
+    "unfinished-log-expiry",
+    "unfinished-log-expiry-after-clean-rollup",
+    "unpublished-snapshot-rejected",
+})
+REQUIRED_PROFILES = frozenset(range(9))
+SOURCE_FILES = ("decisions.py", "model.py", "oracle.py", "scenarios.py", "verify.py")
+
+
+def receipt(kind, **fields):
+    # One deterministic, parseable line in the human-readable output. Hash
+    # actual executed source bytes (also valid for an uncommitted checkout).
+    # Neither git HEAD nor a Mesh pin implies these Python bytes were tested.
+    root = Path(__file__).resolve().parent
+    source = {name: hashlib.sha256((root / name).read_bytes()).hexdigest()
+              for name in SOURCE_FILES}
+    print("RECEIPT " + json.dumps({
+        "schema_version": 1, "kind": kind, "python": sys.version.split()[0],
+        "source_sha256": source, **fields,
+    }, sort_keys=True, separators=(",", ":")))
 
 
 def show_trace(run):
@@ -67,8 +110,22 @@ def campaign(start, count, jobs):
             coverage.update(exercised)
             if profiles.total() % 100_000 == 0:
                 print(f"{profiles.total():,} schedules checked", flush=True)
-    if profiles.total() != count:
-        raise AssertionError("seed campaign did not cover the requested interval")
+    missing_coverage = sorted(CRITICAL_COVERAGE - coverage.keys())
+    missing_profiles = sorted(REQUIRED_PROFILES - profiles.keys())
+    passed = profiles.total() == count and not missing_coverage and not missing_profiles
+    receipt("campaign", status="pass" if passed else "fail",
+            start=start, stop=start + count, schedules=profiles.total(),
+            checkpoints=checks, profiles=dict(profiles), coverage=dict(coverage),
+            critical_coverage=sorted(CRITICAL_COVERAGE), missing_coverage=missing_coverage,
+            required_profiles=sorted(REQUIRED_PROFILES), missing_profiles=missing_profiles,
+            actions=sorted(actions),
+            interruptions=[{"boundary": boundary, "fault": fault, "schedules": total}
+                           for (boundary, fault), total in sorted(interruptions.items())])
+    if not passed:
+        raise AssertionError(
+            f"campaign did not meet interval/coverage gate: checked={profiles.total()}/{count}, "
+            f"missing profiles={missing_profiles}, missing critical coverage={missing_coverage}"
+        )
     print(f"PASS {count:,} schedules, seeds [{start}, {start + count}), {checks:,} invariant checkpoints")
     print(f"Profiles: {dict(sorted(profiles.items()))}")
     print(f"Coverage (schedule count by observed condition): {dict(sorted(coverage.items()))}")
@@ -78,6 +135,7 @@ def campaign(start, count, jobs):
 
 def named(name=None, trace=False):
     cases = [name] if name else CASES
+    results = []
     for case in cases:
         scenario, size = CASES[case]
         run = Run(chunk_size=size, trace=trace)
@@ -88,11 +146,16 @@ def named(name=None, trace=False):
             if trace:
                 show_trace(run)
         print(f"PASS {case} ({run.oracle.observed} invariant checkpoints)")
+        results.append({"case": case, "checkpoints": run.oracle.observed,
+                        "coverage": sorted(run.oracle.coverage)})
+    receipt("named", status="pass", schedules=len(cases), cases=results,
+            checkpoints=sum(result["checkpoints"] for result in results))
     print(f"PASS {len(cases)} named schedules")
 
 
 def controls():
     baselines = set()
+    results = []
     for defect, (case, expected, detail) in CONTROLS.items():
         scenario, size = CASES[case]
         if case not in baselines:
@@ -108,8 +171,13 @@ def controls():
             if violation.invariant != expected or not violation.detail.startswith(detail):
                 raise
             print(f"DETECTED {defect} at checkpoint {run.checkpoint}: {violation}")
+            results.append({"defect": defect, "case": case, "invariant": violation.invariant,
+                            "detail": violation.detail, "checkpoint": run.checkpoint,
+                            "expected_invariant": expected, "expected_detail_prefix": detail})
         else:
             raise AssertionError(f"{case} did not detect {defect}")
+    receipt("controls", status="pass", controls=len(results), detections=results,
+            baseline_schedules=sorted(baselines))
     print(f"PASS {len(CONTROLS)} negative controls ({len(baselines)} passing baseline schedules)")
 
 
@@ -128,6 +196,8 @@ def main():
         parser.error("expected a nonnegative start seed and positive job and schedule counts")
     if args.seed is not None:
         profile, run = replay(args.seed, args.trace)
+        receipt("seed", status="pass", seed=args.seed, profile=profile,
+                checkpoints=run.oracle.observed, coverage=sorted(run.oracle.coverage))
         print(f"PASS seed={args.seed} profile={profile} ({run.oracle.observed} invariant checkpoints)")
     elif args.named:
         named(None if args.named is True else args.named, args.trace)

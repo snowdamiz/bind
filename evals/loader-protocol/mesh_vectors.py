@@ -33,7 +33,8 @@ def vectors():
     yield d.generation_visible, product((0, 1, 2), repeat=2)
     yield d.source_live, ((143999, 144000), (144000, 144000), (144001, 144000))
     yield d.read_allowed, product(BOOL, repeat=2)
-    yield d.rollup_install_allowed, flatten(product(BOOL, BOOL, REL))
+    yield d.snapshot_refresh_allowed, product((1, 2, 3), repeat=3)
+    yield d.rollup_install_allowed, flatten(product(BOOL, BOOL, REL, BOOL))
 
 
 def literal(value):

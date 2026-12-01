@@ -46,6 +46,10 @@ pub fn read_allowed(restoring :: Bool, deleted :: Bool) -> Bool do
   !restoring && !deleted
 end
 
-pub fn rollup_install_allowed(restoring :: Bool, packet_present :: Bool, revision :: Int, current_revision :: Int) -> Bool do
-  !restoring && packet_present && revision == current_revision
+pub fn snapshot_refresh_allowed(previous :: Int, version :: Int, published :: Int) -> Bool do
+  previous <= version && version <= published
+end
+
+pub fn rollup_install_allowed(restoring :: Bool, packet_present :: Bool, revision :: Int, current_revision :: Int, writes_pending :: Bool) -> Bool do
+  !restoring && packet_present && revision == current_revision && !writes_pending
 end

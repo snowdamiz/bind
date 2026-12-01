@@ -8,6 +8,7 @@ from Transition import cutover_allowed
 from Transition import generation_visible
 from Transition import source_live
 from Transition import read_allowed
+from Transition import snapshot_refresh_allowed
 from Transition import rollup_install_allowed
 
 # I4: stream closure is permitted only when no late PUT can land and
@@ -107,10 +108,20 @@ law read_allowed(restoring :: Bool, deleted :: Bool) -> Bool do
   end
 end
 
+# I2: a refresh cannot go below the newest known or previously pinned
+# snapshot, nor can it pin a snapshot not yet published.
+law snapshot_refresh_allowed(previous :: Int, version :: Int, published :: Int) -> Bool do
+  if version < previous || version > published do
+    false
+  else
+    true
+  end
+end
+
 # I5: a stale snapshot cannot consume newer rollup invalidations; a restore
-# target or absent packet cannot install one at all.
-law rollup_install_allowed(restoring :: Bool, packet_present :: Bool, revision :: Int, current_revision :: Int) -> Bool do
-  if restoring || !packet_present || revision < current_revision || revision > current_revision do
+# target, absent packet or unresolved write affecting the packet prevents install.
+law rollup_install_allowed(restoring :: Bool, packet_present :: Bool, revision :: Int, current_revision :: Int, writes_pending :: Bool) -> Bool do
+  if restoring || !packet_present || revision < current_revision || revision > current_revision || writes_pending do
     false
   else
     true

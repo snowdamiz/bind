@@ -141,6 +141,7 @@ class Model:
         self.next_ordinal = 1
         self.snapshot = 1
         self.loader_snapshot = {}
+        self.last_pin = {}
         self.retention = 30
         self.watermarks = {}
         self.frontiers = {}
@@ -249,6 +250,7 @@ class Model:
             segment.ordinal = self.next_ordinal
             self.next_ordinal += 1
         snapshot = self.loader_snapshot.get(shard, self.snapshot)
+        self.last_pin[shard] = snapshot
         unit = Unit(shard, segments, snapshot,
                     self.retention - 1 if self.defect == "wrong-retention-pin" else self.retention)
         self.units[unit.id] = self.active[shard] = unit
@@ -258,8 +260,12 @@ class Model:
 
     def refresh_snapshot(self, shard, version):
         previous = self.loader_snapshot.get(shard, 1)
-        assert previous <= version <= self.snapshot
+        if self.defect != "downgrade-snapshot-pin":
+            previous = max(previous, self.last_pin.get(shard, 1))
+        if not d.snapshot_refresh_allowed(previous, version, self.snapshot):
+            return False
         self.loader_snapshot[shard] = version
+        return True
 
     def publish(self, versions=1):
         self.snapshot += versions
@@ -385,6 +391,13 @@ class Model:
             return False
         if write in self.writes:
             return False
+        # Admission and dirty intent share a linearization point. A rebuild
+        # must not clear these ranges while the external write is unresolved.
+        intent_rows = write.rows
+        if self.defect == "late-dirty-intent":
+            intent_rows = tuple(row for row in write.rows
+                                if not self.mature(self.bucket(write.part.table, row)))
+        self.touch(write.part.table, intent_rows)
         self.writes.add(write)
         return True
 
@@ -487,17 +500,25 @@ class Model:
     def expire_logs(self, before):
         if self.defect == "ignore-log-expiry":
             return
-        self.log_ttl_cut = max(self.log_ttl_cut, before)
+        previous = self.log_ttl_cut
+        self.log_ttl_cut = max(previous, before)
         if self.defect == "reselect-expired-input":
             for job in self.generations.values():
                 if job.pending:
                     job.chunks = {day: tuple(row for row in rows if row.record.ts >= before)
                                   for day, rows in job.chunks.items()}
         for (unit_id, part), rows in self.parts.items():
-            if part.table == "logs" and self.units[unit_id].done:
-                expired = tuple(row for row in rows if row.record.ts < before)
-                self.touch("logs", expired)
-                self.parts[unit_id, part] = tuple(row for row in rows if row.record.ts >= before)
+            if part.table == "logs":
+                # The TTL floor changes visibility even for an unfinished
+                # unit. Keep its physical manifest intact until it settles,
+                # but invalidate every logically expired visible bucket now.
+                expired = tuple(row for row in rows if previous <= row.record.ts < self.log_ttl_cut)
+                if self.units[unit_id].done or self.defect != "expire-only-finished":
+                    self.touch("logs", expired)
+                if self.units[unit_id].done:
+                    self.parts[unit_id, part] = tuple(
+                        row for row in rows if row.record.ts >= self.log_ttl_cut
+                    )
 
     def begin_generation(self, project, shard, version, start):
         frontier = self.frontiers.get((shard, version))
@@ -536,12 +557,23 @@ class Model:
         job = self.generations[generation]
         assert job.pending and not self.restore
         exists = self.generated.get((generation, day), ())
-        if (generation, day) not in self.generated:
+        if day not in job.chunks or (generation, day) not in self.generated:
             return False
-        present = set(exists)
-        assert all(row in present for row in job.chunks[day] if not self.deleted(row))
+        wanted = tuple(row for row in job.chunks[day] if not self.deleted(row))
+        if self.defect == "subset-generation-mark":
+            if not set(wanted) <= set(exists):
+                return False
+        elif Counter(exists) != Counter(wanted):
+            return False
         job.marks.add(day)
         return True
+
+    def replace_generation_rows(self, generation, day, rows):
+        # Explicit fault injection, analogous to remove_part_row: pending
+        # hidden storage may be damaged before the completion probe.
+        job = self.generations[generation]
+        assert job.pending and day not in job.marks and not self.restore
+        self.generated[generation, day] = tuple(rows)
 
     def cutover(self, generation):
         job = self.generations[generation]
@@ -625,9 +657,14 @@ class Model:
 
     def install_rollups(self, packet):
         version = packet[0] if packet else 0
+        writes_pending = bool(packet) and any(
+            self.bucket(write.part.table, row) in packet[1]
+            for write in self.writes for row in write.rows
+        )
         if not d.rollup_install_allowed(
             bool(self.restore), bool(packet),
-            self.revision if self.defect == "stale-rollup" else version, self.revision
+            self.revision if self.defect == "stale-rollup" else version, self.revision,
+            writes_pending and self.defect != "install-with-unsettled-write"
         ):
             return False
         _, result = packet
