@@ -96,7 +96,7 @@ requires the ordinary durable append path, not an acknowledgement
 from this cache. A gateway hit suppresses an unnecessary repeat write
 locally; it does not establish global physical exactly-once writes.
 
-Under corrected section 6 the loader selects one durable
+Under the proposed [section 6 contract correction (Bind #55)](https://github.com/snowdamiz/bind/pull/55) the loader selects one durable
 `batches_seen` owner for each `(project_id, batch_id)`, recording the
 selected segment ordinal and batch position for the project's lifetime.
 A seven-day hot index is an optimization only: on a miss, consult the
@@ -104,7 +104,7 @@ durable owner. Other copies are skipped whole and not billed, including
 copies delayed in the buffer past that hot window and copies re-read on
 recovery. The cache does not create, refresh, replace or expire this
 durable owner. Loader migrations, fenced selection, billing and replay
-checks remain their separate tasks.
+checks remain their separate tasks. The currently published base still describes seven-day expiration; the lifetime owner is a pending plan reconciliation, not a claim that the base contract or durable loader has already changed.
 
 ## Added laws and regression vectors
 
@@ -141,11 +141,12 @@ source inspection were performed, with the following results:
 | Finite scalar source comparison | PASS; 1,471 comparisons of the actual scalar production expressions and independent arithmetic/Boolean expectations, including the signed Int64 extremes, TTL, project and capacity boundaries. Python integer evaluation is not a Mesh execution or a proof-checker verdict. |
 | Regression inventory and focused file hygiene | PASS; nine compiled-test definitions present, final newlines and no trailing whitespace. Tests have not run. |
 
-The checkout records Mesh gitlink
+The local recovery checkout recorded the historical Mesh gitlink
 `61f423a8a32eff8ab929df84c10411b17e5ff088`, with an empty submodule
 directory and no `meshc` on PATH. No install, build, full suite, staging,
 remote mutation, gateway run, external request or infrastructure access
-was performed.
+was performed. The published candidate instead records
+`f8050490b4c5729505fa6028deaa2dd2607fb789`; the hosted tests and actual pending-law classification must run there. Callers must provide globally nondecreasing monotonic time to both lookup and settlement. A timestamp before its confirmation misses, but this pure lookup does not mutate a global clock high-water mark; an injected clock regression within an old confirmation window is outside the production clock precondition.
 
 ## Current-pin acceptance still required
 
