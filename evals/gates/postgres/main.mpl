@@ -33,8 +33,8 @@ actor transact(pool :: PoolHandle, id :: Int, coordinator :: Pid<TransactionEven
 end
 
 fn await_observation(markers :: String, total :: Int) -> Unit!String do
-  // The host's independent psql transaction must see all writes in flight
-  // before it allows any actor to commit.
+  # The host's independent psql transaction must see all writes in flight
+  # before it allows any actor to commit.
   let _ = File.write(markers <> "/ready.tmp", "#{total}")?
   let _ = File.rename(markers <> "/ready.tmp", markers <> "/ready")?
   let started = Monotonic.now_nanos()
