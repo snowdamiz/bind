@@ -171,7 +171,7 @@ Two counters use the one function `billable_bytes(RawRecord)`. They have differe
 | Enforcement counter | In memory in each `gateway` node, per project and per key | No | Rate limits, the daily quota and hard caps. Each node counts alone and reads the ledger a few seconds late, so a cap can be passed by what all nodes accept in that gap. Usage above a hard cap is never billed. |
 | Usage ledger | Postgres table `usage_ledger`, keyed by `(segment_id, project_id)` | Yes | Billing, the usage page, spend alerts. |
 
-`loader` writes the ledger rows for a segment in the same fenced finish transaction that marks the segment `done` and advances the watermark. Only records of the durable selected project/batch copy that passed the pinned drop rules and do not match the deletion journal at first finish are billable, subject to the hard cap. Skip duplicate copies and quarantined records. A replay or restore preserves the original ledger charges; later deletion or expiry changes visibility, not those charges (section 6). `gateway` reads the ledger totals with each key-cache refresh, so its enforcement counter never drifts far from the ledger. A daily durable job compares the ledger's record counts per project with eligible clean `template_counts_1m` over the matching scope, accounting for recorded drops, deletion, expiry and repairs, and alerts on an unexplained gap above 0.1%.
+`loader` writes the ledger rows for a segment in the same fenced finish transaction that marks the segment `done` and advances the watermark. Only records of the durable selected project/batch copy that passed the pinned drop rules and do not match the deletion journal at first finish are billable, subject to the hard cap. Skip duplicate copies and quarantined records. Qualified replay or restore preserves the original ledger charges; later deletion or expiry changes visibility, not those charges. Stop meter close, reconciliation and delivery for affected scope if owner/ledger/watermark completeness is uncertain across Postgres failover (section 6). `gateway` reads the ledger totals with each key-cache refresh, so its enforcement counter never drifts far from the ledger. A daily durable job compares the ledger's record counts per project with eligible clean `template_counts_1m` over the matching scope, accounting for recorded drops, deletion, expiry and repairs, and alerts on an unexplained gap above 0.1%.
 
 ### From the ledger to Stripe
 
@@ -240,14 +240,14 @@ Constraints from the Solid 2 ecosystem (research: solid2-frontend.md):
 | Project setting | Values | Takes effect |
 | --- | --- | --- |
 | Retention | Days for `logs` (default 30) and for `events` (default 396). Longer values need the paid add-on. | Newly pinned units and generations. A longer value can also extend stored rows through the coordinated lightweight update in section 6; unfinished work keeps its pins. |
-| Redaction rules | Which detectors the pre-durable scrubber runs, and PII class overrides per field (section 14). | Pre-durable scrubber: new records within the key-cache refresh. Loader and generation preparation: newly pinned policy; historical repairs follow section 6. |
+| Redaction rules | Which detectors the pre-durable scrubber runs, and PII class overrides per field (section 14). | Pre-durable scrubber: new records within the key-cache refresh. Loader and generation preparation: newly pinned policy. Historical PII scope and remedy still need founder approval and qualification (section 14); restrict unverified affected reads and replay rather than treating older pins as safe. |
 | Edge mode | `off`, `on` or `strict`. The policy for unmatched records is `send scrubbed` or `send shape and count` (section 5). | When each SDK next fetches `GET /v1/config`. |
 | Repos and service mapping | Connected repos, and for each service a repo and path globs. Detected values can be overridden. Custom logging sinks for wrappers that discovery misses (section 4). | The next index run. |
 | Agent autonomy | `automatic`, `suggest_only` or `off` for the dashboard agent (section 8). | The next agent run. |
 | Notification channels | Email addresses, Slack and signed webhooks (section 12). | At once. |
 | Ingest limits | The daily quota, and the per-key limits for public keys. | Within the key-cache refresh. |
 | Project access | `org` or `restricted`, and the grants. | At once. |
-| Delete project | Owner only. The name must be typed. | The journal commit hides the project's data and invalidates caches and affected rollups at once. Sections 6 and 14 settle in-flight work and remove data from disk within 30 days. |
+| Delete project | Owner only. The name must be typed. | The durably recoverable journal commit hides the project's data and invalidates caches and affected rollups at once; if journal completeness is uncertain, visibility stays frozen (section 6). Sections 6 and 14 settle in-flight work and remove data from disk within 30 days. |
 
 | Organization setting | Contents |
 | --- | --- |

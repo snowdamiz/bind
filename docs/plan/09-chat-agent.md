@@ -52,7 +52,7 @@ WHERE ts >= now() - INTERVAL 30 DAY
 GROUP BY day ORDER BY day
 ```
 
-Code writes the `project_id` and `event_id` predicates and the visibility predicates of section 6. The small literal sets above illustrate exact membership, not an implementation limit or a time/version-wide exclusion. The predicates hide pending generations and only the older parses in published replacement membership, apply the live deletion journal (including stable filters) and enforce retention; the `logs` view applies the journal and retention too. The model writes only the part after the prelude.
+Code writes the `project_id` and `event_id` predicates and the visibility predicates of section 6. The small literal sets above illustrate exact membership, not an implementation limit or a time/version-wide exclusion. The predicates hide pending generations and only the older parses in published replacement membership, apply the live deletion journal (including stable filters), privacy restrictions and retention; the `logs` view applies the same deletion, privacy and retention rules. Withhold affected reads on uncertain metadata completeness (sections 6 and 14). The model writes only the part after the prelude.
 
 ### Layer 2. A static check with `EXPLAIN AST`
 
@@ -166,7 +166,7 @@ The stable parts come first, so a provider's implicit prompt cache covers them (
 | Prompt prefix, at the provider | `session_id` set to the thread ID pins the thread to one endpoint. The documentation gives 10 minutes in one place and 60 in another (research: openrouter-deepseek.md). | Provider-controlled |
 | Result rows and code snippets | Result ID with the visibility context of section 7, or repo, blob SHA and line range | 24 hours; rows also subject to visibility and retention |
 
-A thread stores its queries with absolute time bounds, the answer text and the substituted values. Rows from `rows` and `logs` queries and code snippets expire after 24 hours and are fetched again when the thread is opened, if the data is still inside retention. A stored thread never holds a log line longer than `logs` does. Before serving or replaying cached results or stored frames, apply current visibility and retention and withhold invalidated data. Answer text can hold entity IDs from result cells, so the deletion journal hides matching stored thread content at once and the per-person deletion job in section 6 removes it.
+A thread stores its queries with absolute time bounds, the answer text and the substituted values. Rows from `rows` and `logs` queries and code snippets expire after 24 hours and are fetched again when the thread is opened, if the data is still inside retention. A stored thread never holds a log line longer than `logs` does. Before serving or replaying cached results or stored frames, establish current, complete visibility metadata, apply deletion, retention and privacy restrictions and withhold invalidated or unverified data (sections 6 and 14). Answer text can hold entity IDs from result cells, so the deletion journal hides matching stored thread content at once and the per-person deletion job in section 6 removes it.
 
 ## Latency targets
 

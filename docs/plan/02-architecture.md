@@ -141,9 +141,9 @@ sequenceDiagram
   participant C as ClickHouse
   S->>G: POST batch with ingest key
   G->>G: check key and rate limit, decode, scrub secrets
-  G->>P: register stream before first append
+  G->>P: establish durable stream registration before first append
   G->>R: conditional PUT of stream slot, grouped flush
-  G-->>S: 200 after durable confirmation
+  G-->>S: 200 after qualified registration and append confirmation
   L->>P: claim load unit, pin snapshot and policy
   L->>R: read claimed segments
   L->>P: select durable batch owners
@@ -155,9 +155,9 @@ sequenceDiagram
 
 1. The client sends a batch. The gateway checks the ingest key against a cached copy of the key table and applies the project's rate limit.
 2. The gateway decodes the batch into `RawRecord` values and runs the pre-durable scrubber, which masks secrets and common PII patterns.
-3. The gateway groups requests for up to 500 ms, 8 MB or 350 held requests on the node, writes a stream slot conditionally to R2, and answers 200 only after confirming its durable append. An unconfirmed append after retry answers 503 with `Retry-After`; the SDK retries and the loader settles the old stream as in section 6.
+3. The gateway groups requests for up to 500 ms, 8 MB or 350 held requests on the node, writes a stream slot conditionally to R2, and answers 200 only after confirming its durable append and qualified stream registration and authority (section 6). An unconfirmed append after retry answers 503 with `Retry-After`; the SDK retries and the loader settles the old stream as in section 6.
 4. The loader for that shard claims the segment, gives it an ordinal from the shared Postgres sequence, and reads it with its neighbors as one load unit. It pins the snapshot, per-project load policy and target incarnation, and loads only the durable selected copy of each project and batch ID, even after the hot cache expires. For each eligible record it finds the template. A record with an SDK call-site key or template hash resolves by table lookup. Any other record goes through the prefix-tree matcher.
-5. The loader runs the template's parser spec, applies field-level redaction, and inserts into `logs` and `events`. It persists prepared outputs and exact chunk membership before fenced admission. Recovery drains earlier attempts and verifies membership before repairing missing identities; insert tokens are only a second guard. Finish records the ledger and watermark transactionally. Rollups follow the visible base rows and dirty-range protocol of section 6.
+5. The loader runs the template's parser spec, applies field-level redaction, and inserts into `logs` and `events`. It persists prepared outputs and exact chunk membership before fenced admission. Recovery checks completeness of the current metadata across failover, drains earlier attempts and verifies membership before repairing missing identities; insert tokens are only a second guard. Finish records the ledger and watermark transactionally. Rollups follow the visible base rows and dirty-range protocol of section 6.
 
 ## Flow 2. An unfamiliar log shape
 
