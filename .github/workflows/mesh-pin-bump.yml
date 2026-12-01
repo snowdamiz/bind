@@ -1,0 +1,172 @@
+name: Hourly Mesh pin
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/mesh-pin-bump.yml
+      - scripts/ci/mesh-pin-bump.py
+      - scripts/ci/test-mesh-pin-bump.py
+  schedule:
+    - cron: '13 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hourly-mesh-pin
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Exercise Gitlink-only invariants
+        run: python3 -B scripts/ci/test-mesh-pin-bump.py
+
+  prepare:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      needed: ${{ steps.pin.outputs.needed }}
+      base: ${{ steps.pin.outputs.base }}
+      upstream: ${{ steps.pin.outputs.upstream }}
+      head: ${{ steps.pin.outputs.head }}
+      branch: ${{ steps.pin.outputs.branch }}
+      pr: ${{ steps.pin.outputs.pr }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Open or reuse the exact bump PR
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=$(git rev-parse HEAD)
+          old=$(git rev-parse HEAD:vendor/mesh)
+          upstream=$(git ls-remote https://github.com/snowdamiz/mesh-lang.git refs/heads/main | cut -f1)
+          [[ "$upstream" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$old" == "$upstream" ]]; then
+            echo 'needed=false' >> "$GITHUB_OUTPUT"
+            echo 'Mesh gitlink is already current.'
+            exit 0
+          fi
+          # Unique per tested base and upstream SHA. No force pushes and no
+          # rewriting a failed PR when new source appears upstream.
+          branch="automation/mesh-pin/$upstream-$base"
+          printf 'base=%s\nupstream=%s\nbranch=%s\n' "$base" "$upstream" "$branch" >> "$GITHUB_OUTPUT"
+          remote_head=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+          if [[ -n "$remote_head" ]]; then
+            git fetch origin "refs/heads/$branch"
+            head=$(git rev-parse FETCH_HEAD)
+            python3 scripts/ci/mesh-pin-bump.py validate "$base" "$head" "$upstream"
+          else
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            head=$(python3 scripts/ci/mesh-pin-bump.py candidate "$base" "$upstream")
+            git push origin "$head:refs/heads/$branch"
+          fi
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          prs=$(gh pr list --base main --head "$branch" --state all --json number,state,url)
+          [[ $(jq length <<< "$prs") -le 1 ]]
+          if [[ $(jq length <<< "$prs") -eq 1 ]]; then
+            state=$(jq -r '.[0].state' <<< "$prs")
+            if [[ "$state" != OPEN ]]; then
+              echo 'needed=false' >> "$GITHUB_OUTPUT"
+              echo "The exact prior bump PR was $state; not reopening it."
+              exit 0
+            fi
+            pr=$(jq -r '.[0].number' <<< "$prs")
+          else
+            gh pr create --base main --head "$branch" \
+              --title "Bump Mesh to ${upstream:0:12}" \
+              --body "D19 automatic gitlink-only bump. Previous Mesh: \`$old\`. Candidate: \`$upstream\`. Tested Bind base: \`$base\`. The hourly workflow runs the source build, Bind regressions, trusted law preservation, and parser conformance before integration."
+            pr=$(gh pr list --base main --head "$branch" --state open --json number --jq '.[0].number')
+          fi
+          [[ "$pr" =~ ^[0-9]+$ ]]
+          printf 'needed=true\npr=%s\n' "$pr" >> "$GITHUB_OUTPUT"
+
+  qualify:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/mesh-laws.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+      baseline_ref: ${{ needs.prepare.outputs.base }}
+
+  integrate:
+    needs: [prepare, qualify]
+    if: needs.prepare.outputs.needed == 'true' && needs.qualify.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      BASE: ${{ needs.prepare.outputs.base }}
+      HEAD_SHA: ${{ needs.prepare.outputs.head }}
+      UPSTREAM: ${{ needs.prepare.outputs.upstream }}
+      BRANCH: ${{ needs.prepare.outputs.branch }}
+      PR: ${{ needs.prepare.outputs.pr }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.prepare.outputs.base }}
+          fetch-depth: 0
+      - name: Fast-forward only the tested main revision
+        run: |
+          set -euo pipefail
+          git fetch origin "refs/heads/$BRANCH"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          python3 scripts/ci/mesh-pin-bump.py validate "$BASE" "$HEAD_SHA" "$UPSTREAM"
+          test "$(gh pr view "$PR" --json state,headRefOid --jq '.state+":"+ .headRefOid')" = "OPEN:$HEAD_SHA"
+          current=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [[ "$current" != "$BASE" ]]; then
+            echo 'Main moved during qualification. Leave this PR open; next hour tests a fresh base.'
+            exit 0
+          fi
+          # A non-force fast-forward is atomic: if main advances meanwhile the
+          # push is rejected; an untested merge commit is never synthesized.
+          # GitHub records an open PR whose head is integrated as merged.
+          git push origin "$HEAD_SHA:refs/heads/main"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$HEAD_SHA"
+
+  track-failure:
+    needs: [prepare, qualify]
+    if: ${{ always() && needs.prepare.outputs.needed == 'true' && needs.qualify.result == 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      UPSTREAM: ${{ needs.prepare.outputs.upstream }}
+      BASE: ${{ needs.prepare.outputs.base }}
+      PR: ${{ needs.prepare.outputs.pr }}
+    steps:
+      - name: Record a Mesh track issue without merging the failing PR
+        run: |
+          set -euo pipefail
+          title="Mesh track: $UPSTREAM failed Bind qualification"
+          existing=$(gh issue list --state open --search "$title in:title" --json title,number | jq -r --arg title "$title" '.[] | select(.title==$title) | .number' | head -1)
+          if [[ -n "$existing" ]]; then
+            echo "Existing Mesh track issue #$existing"
+            exit 0
+          fi
+          gh issue create --title "$title" \
+            --body "D19: the Mesh bump remains open at #$PR. Bind base: $BASE. Failing job and complete logs: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Reproduce and fix forward in Mesh or Bind according to section 18 rather than bypassing the pin."
