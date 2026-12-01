@@ -1,0 +1,29 @@
+from RegistryCluster import private encode_kind
+from RegistryCluster import private decode_kind
+from MinerTokens import TokenKind
+
+# The persisted tag vocabulary is a fixed bijection, including the legacy
+# spelling "json" rather than the variant name JsonValue.
+law encode_kind(kind :: TokenKind) -> String do
+  let vocabulary = [
+    (TokenKind.Literal, "literal"), (TokenKind.Number, "number"), (TokenKind.Uuid, "uuid"),
+    (TokenKind.Hex, "hex"), (TokenKind.Identifier, "identifier"), (TokenKind.Ip, "ip"),
+    (TokenKind.Time, "time"), (TokenKind.Quoted, "quoted"), (TokenKind.JsonValue, "json"),
+    (TokenKind.Wildcard, "wildcard"), (TokenKind.Span, "span")
+  ]
+  let named = List.filter(vocabulary, fn pair -> Tuple.first(pair) == kind end)
+  Tuple.second(List.head(named))
+end
+
+law decode_kind(name :: String) -> TokenKind!String do
+  let vocabulary = [
+    ("literal", TokenKind.Literal), ("number", TokenKind.Number), ("uuid", TokenKind.Uuid),
+    ("hex", TokenKind.Hex), ("identifier", TokenKind.Identifier), ("ip", TokenKind.Ip),
+    ("time", TokenKind.Time), ("quoted", TokenKind.Quoted), ("json", TokenKind.JsonValue),
+    ("wildcard", TokenKind.Wildcard), ("span", TokenKind.Span)
+  ]
+  case List.filter(vocabulary, fn pair -> Tuple.first(pair) == name end) do
+    [] -> Err("unknown registry Drain token")
+    pair :: rest -> Ok(Tuple.second(pair))
+  end
+end

@@ -1,0 +1,28 @@
+from RegistryCluster import shape_job_spec
+
+# The request digest covers the three ordered named JSON argument values.
+# The independent reference assembles the serialized identity from member
+# pairs, keeping JSON escaping and the numeric project ID unambiguous.
+law shape_job_spec(project_id :: Int, service_name :: String, signature :: String) -> String do
+  let members = [
+    ("project_id", "#{project_id}"),
+    ("service_name", Json.encode_string(service_name)),
+    ("signature", Json.encode_string(signature))
+  ]
+  let encoded = for (name, value) in members do
+    Json.encode_string(name) <> ":" <> value
+  end
+  let canonical = "{" <> String.join(encoded, ",") <> "}"
+  let request_key = "shape:" <> Crypto.sha256_hex(Bytes.from_utf8(canonical))
+  let args = json { project_id: project_id, service_name: service_name, signature: signature }
+  let unique = json {
+    fields: ["worker", "args"],
+    keys: ["project_id", "service_name", "signature"],
+    states: "incomplete",
+    period_ms: "infinity"
+  }
+  Json.encode(json {
+    worker: "structure.new-shape", queue: "structure", args: args,
+    request_key: request_key, unique: unique, timeout_ms: 150000, max_attempts: 4
+  })
+end
