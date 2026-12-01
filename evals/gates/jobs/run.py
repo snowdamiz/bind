@@ -11,22 +11,16 @@ import subprocess
 import tempfile
 import time
 
+from features import FeatureGate
+from gate_support import require_equal, run
+
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-MESH_REVISION = "61f423a8a32eff8ab929df84c10411b17e5ff088"
+HISTORICAL_MESH_REVISION = "61f423a8a32eff8ab929df84c10411b17e5ff088"
+MESH_REVISION = "f8050490b4c5729505fa6028deaa2dd2607fb789"
 SOAK_JOBS = 100_000
 FAULT_QUEUES = {1: "owner_a", 2: "owner_b", 3: "child"}
-
-
-def run(command, *, env=None, timeout=30):
-    return subprocess.run(command, env=env, timeout=timeout, check=True,
-                          text=True, stdout=subprocess.PIPE).stdout.strip()
-
-
-def require_equal(label, actual, expected):
-    if actual != expected:
-        raise RuntimeError(f"{label}: expected {expected!r}, got {actual!r}")
 
 
 def interrupt(_signum, _frame):
@@ -38,6 +32,7 @@ class Soak:
         self.args = args
         self.directory = directory
         self.binary = directory / "jobs"
+        self.feature_binary = directory / "jobs-features"
         self.data = directory / "postgres"
         self.rdbms = args.pg_bin.resolve()
         self.started = time.monotonic()
@@ -47,7 +42,7 @@ class Soak:
         self.schema_ready = False
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("PG", "MESH_"))}
         self.env.update(MESH_SCHEDULER_MIN_WORKERS="1", MESH_SCHEDULER_MAX_WORKERS="2")
-        self.proof = dict(mesh_revision=MESH_REVISION, mesh_profile=args.profile,
+        self.proof = dict(mesh_revision=args.mesh_revision, mesh_profile=args.profile, lane=args.lane,
                           platform=platform.platform(), machine=platform.machine(),
                           requested_jobs=args.jobs, concurrency=args.concurrency,
                           timeout_s=args.timeout, signals=[])
@@ -66,18 +61,27 @@ class Soak:
 
     def build(self):
         source = self.args.mesh_source.resolve()
-        require_equal("Mesh revision", run(["git", "-C", source, "rev-parse", "HEAD"]), MESH_REVISION)
+        require_equal("Mesh revision", run(["git", "-C", source, "rev-parse", "HEAD"]), self.args.mesh_revision)
         require_equal("Mesh tracked source edits", run([
             "git", "--no-optional-locks", "-C", source, "status", "--porcelain", "--untracked-files=no"
         ]), "")
         build = source / "target" / self.args.profile
         compiler, runtime = build / "meshc", build / "libmesh_rt.a"
         self.proof["meshc"] = run([compiler, "--version"], env=self.env)
+        if self.args.mesh_revision != HISTORICAL_MESH_REVISION:
+            require_equal("compiler built from requested Mesh revision",
+                          self.args.mesh_revision in self.proof["meshc"], True)
         env = dict(self.env, MESH_RT_LIB_PATH=str(runtime))
         if not runtime.is_file():
             raise FileNotFoundError(runtime)
-        print(run([compiler, "build", HERE / "mesh", "--output", self.binary],
-                  env=env, timeout=min(120, self.remaining())), flush=True)
+        programs = []
+        if self.args.lane != "features":
+            programs.append((HERE / "mesh", self.binary))
+        if self.args.lane != "soak":
+            programs.append((HERE / "feature_mesh", self.feature_binary))
+        for project, binary in programs:
+            print(run([compiler, "build", project, "--output", binary],
+                      env=env, timeout=min(120, self.remaining())), flush=True)
 
     def start_postgres(self):
         self.proof["postgres"] = self.pg("postgres", "--version")
@@ -241,12 +245,22 @@ class Soak:
         try:
             self.build()
             self.start_postgres()
-            self.seed()
-            child_runner = self.inject_kills()
-            self.drain(child_runner)
-            self.verify()
-            self.proof["result"] = "PASS" if self.args.jobs == SOAK_JOBS else "PASS (partial workload)"
-        except (KeyboardInterrupt, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            if self.args.lane != "features":
+                self.seed()
+                child_runner = self.inject_kills()
+                self.drain(child_runner)
+                self.verify()
+            if self.args.lane != "soak":
+                FeatureGate(self).execute()
+            self.remaining()
+            if self.args.lane == "features":
+                self.proof["result"] = "PASS (features only)"
+            elif self.args.lane == "soak":
+                self.proof["result"] = "PASS (soak only)" if self.args.jobs == SOAK_JOBS else "PASS (soak only, partial workload)"
+            else:
+                self.proof["result"] = "PASS" if self.args.jobs == SOAK_JOBS else "PASS (partial workload)"
+        except (KeyboardInterrupt, OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError,
+                subprocess.SubprocessError) as error:
             self.proof.update(result="FAIL", error=str(error) or type(error).__name__)
             if self.schema_ready and "verify" not in self.proof:
                 try:
@@ -266,8 +280,12 @@ class Soak:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run the Bind durable Jobs soak in a new local cluster.")
+    parser = argparse.ArgumentParser(description="Run the Bind durable Jobs soak and D22 feature gate in a new local cluster.")
     parser.add_argument("--mesh-source", required=True, type=Path)
+    parser.add_argument("--mesh-revision", default=MESH_REVISION,
+                        help="exact clean Mesh source SHA (default: reviewed upstream main)")
+    parser.add_argument("--lane", choices=("all", "soak", "features"), default="all",
+                        help="all is required for a full gate PASS; soak replays historical evidence")
     parser.add_argument("--profile", choices=("debug", "release"), default="release")
     parser.add_argument("--pg-bin", required=True, type=Path)
     parser.add_argument("--jobs", type=int, default=SOAK_JOBS)
@@ -278,6 +296,8 @@ def main():
         parser.error(f"--jobs must be between 4 and {SOAK_JOBS}")
     if not 1 <= args.concurrency <= 16 or args.timeout <= 0:
         parser.error("--concurrency must be between 1 and 16 and --timeout must be positive")
+    if args.mesh_revision == HISTORICAL_MESH_REVISION and args.lane != "soak":
+        parser.error("the historical revision is supported only for --lane soak")
     base = ROOT / ".build" / "jobs"
     base.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="soak-", dir=base))
