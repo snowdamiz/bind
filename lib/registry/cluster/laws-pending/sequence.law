@@ -1,0 +1,27 @@
+from RegistryCluster import valid_rec_seq
+
+# Reference uses two at-most-ten-digit limbs instead of lexicographic
+# comparison to the unsigned limit, so no signed parsing overflow.
+law valid_rec_seq(rec_seq :: String) -> Bool do
+  let bytes = Bytes.to_list(Bytes.from_utf8(rec_seq))
+  let size = List.length(bytes)
+  if size < 1 || size > 20 do
+    return false
+  end
+  let all_digits = List.filter(bytes, fn b -> b >= 48 && b <= 57 end)
+  if List.length(all_digits) != size || List.head(bytes) == 48 do
+    return false
+  end
+  if size < 20 do
+    return true
+  end
+  let high_digits = for i in 0..10 do
+    List.get(bytes, i)
+  end
+  let low_digits = for i in 10..20 do
+    List.get(bytes, i)
+  end
+  let hi = List.reduce(high_digits, 0, fn n, b -> n * 10 + b - 48 end)
+  let lo = List.reduce(low_digits, 0, fn n, b -> n * 10 + b - 48 end)
+  hi < 1844674407 || (hi == 1844674407 && lo <= 3709551615)
+end
