@@ -1,0 +1,5 @@
+**
+!vendor/mesh/LICENSE
+!infra/build/verify-image
+# The actual toolchain is supplied via the mesh-artifact named context.
+# No Bind source, credentials, or Git metadata are needed in the image.
