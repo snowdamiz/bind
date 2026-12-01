@@ -23,5 +23,9 @@ for suite in "${files[@]}"; do
 done
 echo "Mesh parser passed ${#files[@]} golden suites."
 if [[ ${4:-} != --mesh-only ]]; then
-  python3 lib/parser_sql/tests/clickhouse/verify.py --meshc "$meshc" --url "$clickhouse" "${files[@]}"
+  # The shared hosted runner can queue four heavyweight single-row expression
+  # evaluations behind one another. Give the isolated correctness fixture a
+  # sequential lane and bounded server/client deadlines, not production limits.
+  python3 lib/parser_sql/tests/clickhouse/verify.py --meshc "$meshc" --url "$clickhouse" \
+    --workers 1 --query-timeout 60 "${files[@]}"
 fi
