@@ -1,5 +1,5 @@
 # Bind local development dependencies (T0.2.1).
-# Runs ClickHouse 26.3.72.6, PostgreSQL 18.7, Chainguard MinIO + private bucket init, and Envoy.
+# Runs ClickHouse 26.3.72.6, PostgreSQL 18.7, and Chainguard MinIO + private bucket init.
 # All published ports bind strictly to 127.0.0.1 and are configurable via BIND_* environment variables.
 # Native Mesh services (gateway 8081, api 8082, loader 8083, worker 8084) run on the host via parent scripts/dev-services.
 
@@ -7,7 +7,7 @@ name: ${COMPOSE_PROJECT_NAME:-bind-local}
 
 services:
   postgres:
-    image: postgres:18.7
+    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-bind}
@@ -19,7 +19,9 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"${POSTGRES_USER:-bind}\" -d \"${POSTGRES_DB:-bind}\""]
+      # The bootstrap server is socket-only. Require an authenticated TCP query
+      # against the final server rather than merely accepting connections.
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -w -qAt -c 'SELECT 1' | grep -qx 1"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -28,7 +30,7 @@ services:
       - bind-local
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.3.72.6
+    image: clickhouse/clickhouse-server:26.3.72.6@sha256:19e2bfe7b6509662a1e92d53d6e5bd818525dab1211cb9717f1fd822134d96b7
     restart: unless-stopped
     ulimits:
       nofile:
@@ -47,9 +49,11 @@ services:
       - ./clickhouse/config.d/bind-local.xml:/etc/clickhouse-server/config.d/bind-local.xml:ro
       - ./clickhouse/users.d/bind-local.xml:/etc/clickhouse-server/users.d/bind-local.xml:ro
     healthcheck:
+      # Wait until entrypoint.sh has exec'd the main clickhouse-server (PID 1), avoiding
+      # the temporary init-server restart race on fresh volumes before migrations run.
       test:
         - "CMD-SHELL"
-        - "clickhouse-client --host 127.0.0.1 --user \"${CLICKHOUSE_USER:-bind}\" --password \"${CLICKHOUSE_PASSWORD:-bind_local_dev}\" --database \"${CLICKHOUSE_DB:-bind}\" --query 'SELECT 1' >/dev/null"
+        - "tr '\\0' ' ' </proc/1/cmdline | grep -Eq '^(/usr/bin/)?clickhouse(-server| server)( |$)' && wget -qO- http://127.0.0.1:8123/ping | grep -q Ok && clickhouse-client --host 127.0.0.1 --user \"$$CLICKHOUSE_USER\" --password \"$$CLICKHOUSE_PASSWORD\" --database \"$$CLICKHOUSE_DB\" --query \"SELECT count() FROM system.zookeeper WHERE path = '/'\" >/dev/null"
       interval: 5s
       timeout: 5s
       retries: 24
@@ -87,6 +91,7 @@ services:
       - bind-local
 
   minio-init:
+    profiles: [init]
     # Pinned official multi-arch Chainguard minio-client (latest-dev: includes /bin/sh + /usr/bin/mc).
     image: cgr.dev/chainguard/minio-client@sha256:9d4172a650318e8eadbb8b5e00e8d2e8df6c261ead0ddb44d2d782d9309ae735
     restart: "no"
@@ -103,36 +108,6 @@ services:
       S3_EXPORTS_BUCKET: ${S3_EXPORTS_BUCKET:-exports}
     volumes:
       - ./minio/init-buckets.sh:/init-buckets.sh:ro
-    networks:
-      - bind-local
-
-  envoy:
-    image: envoyproxy/envoy:v1.39.6@sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed
-    restart: unless-stopped
-    command:
-      - -c
-      - /etc/envoy/envoy.yaml
-      - --service-cluster
-      - bind-local
-      - --service-node
-      - bind-local-envoy
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    ports:
-      - "127.0.0.1:${BIND_ENVOY_PORT:-8080}:8080"
-      - "127.0.0.1:${BIND_ENVOY_ADMIN_PORT:-9901}:9901"
-    volumes:
-      - ./envoy/envoy.yaml:/etc/envoy/envoy.yaml:ro
-    healthcheck:
-      test:
-        - "CMD"
-        - "/usr/bin/bash"
-        - "-ec"
-        - "exec 3<>/dev/tcp/127.0.0.1/9901 && printf 'GET /ready HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q 'LIVE' <&3"
-      interval: 5s
-      timeout: 3s
-      retries: 20
-      start_period: 3s
     networks:
       - bind-local
 

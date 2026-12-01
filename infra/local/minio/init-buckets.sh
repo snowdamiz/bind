@@ -2,6 +2,10 @@
 set -eu
 
 MINIO_INTERNAL_URL="${MINIO_INTERNAL_URL:-http://minio:9000}"
+test "${MINIO_INTERNAL_URL}" = http://minio:9000 || {
+    echo "Bucket initialization only supports the local MinIO Compose service." >&2
+    exit 1
+}
 MINIO_ROOT_USER="${MINIO_ROOT_USER:?MINIO_ROOT_USER must be set}"
 MINIO_ROOT_PASSWORD="${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set}"
 

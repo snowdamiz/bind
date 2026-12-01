@@ -1,11 +1,50 @@
 #!/bin/sh
+# Executed in the local Compose minio-init image, not against an external S3 endpoint.
 set -eu
 
-mc alias set bind "$MINIO_INTERNAL_URL" "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null
-object="bind/$S3_SEGMENTS_BUCKET/_smoke/$(hostname).json"
-record='{"body":"Bind local storage smoke"}'
+test "${MINIO_INTERNAL_URL:?}" = http://minio:9000 || {
+    printf '%s\n' 'Storage smoke only supports the local MinIO Compose service.' >&2
+    exit 1
+}
+: "${MINIO_ROOT_USER:?}" "${MINIO_ROOT_PASSWORD:?}" "${S3_SEGMENTS_BUCKET:?}"
 
-trap 'mc rm "$object" >/dev/null 2>&1 || true' EXIT
-printf '%s\n' "$record" | mc pipe "$object"
-test "$(mc cat "$object")" = "$record"
-printf '%s\n' 'MinIO returned the stored fixture record.'
+# mc runs as non-root. Keep its alias and both fixture files isolated and writable.
+tmp=$(mktemp -d /tmp/bind-smoke.XXXXXXXX)
+MC_CONFIG_DIR="$tmp/.mc"
+export MC_CONFIG_DIR
+object=
+
+cleanup() {
+    status=$?
+    trap - EXIT
+    if [ -n "$object" ]; then
+        if ! mc rm "$object" >/dev/null; then
+            printf '%s\n' "Failed to remove smoke object: $object" >&2
+            status=1
+        fi
+    fi
+    rm -rf "$tmp"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' HUP TERM
+
+mc alias set bind "$MINIO_INTERNAL_URL" "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null
+# A unique key avoids overwriting somebody else's fixture, even during concurrent smokes.
+uuid=$(cat /proc/sys/kernel/random/uuid)
+prefix="bind/$S3_SEGMENTS_BUCKET/_smoke"
+object="$prefix/$uuid.json"
+printf '%s\n' '{"body":"Bind local storage smoke"}' >"$tmp/record.json"
+mc pipe "$object" <"$tmp/record.json"
+mc cat "$object" >"$tmp/readback.json"
+cmp "$tmp/record.json" "$tmp/readback.json"
+
+# Deletion is part of success, not a best-effort cleanup. Confirm using an
+# authenticated listing so a transport error cannot masquerade as absence.
+mc rm "$object"
+object=
+remaining=$(mc find "$prefix/" --name "$uuid.json")
+test -z "$remaining"
+
+printf '%s\n' 'MinIO returned the exact stored fixture record; removed the smoke object.'
