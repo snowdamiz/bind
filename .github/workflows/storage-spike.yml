@@ -50,7 +50,17 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:bind-disposable@localhost:${{ job.services.postgres.ports[5432] }}/postgres
         run: |
-          bash evals/storage/run_spike.sh --execute --canonical-migrate --raw-gb 0.01 --map-max-gb 0.01 --workers 2 --batch-rows 10000 --out-dir "$RUNNER_TEMP/storage-receipt"
+          bash evals/storage/run_spike.sh --execute --canonical-migrate --raw-gb 0.01 --map-max-gb 0.002 --workers 2 --batch-rows 10000 --out-dir "$RUNNER_TEMP/storage-receipt"
+      - name: Require the bound comparator cap and exact matched rowset
+        run: |
+          python3 -B - "$RUNNER_TEMP/storage-receipt/bench_0.01gb.json" <<'PYTHON'
+          import json, sys
+          result = json.load(open(sys.argv[1], encoding="utf-8"))["slot_vs_map_on_loaded"]
+          assert result["project_1001_events_rows"] > result["row_cap"] > 0, result
+          assert result["slot_table_rows"] == result["map_table_rows"] == result["row_cap"], result
+          assert result["exact_same_rowset"] is True and result["exact_result_match"] is True, result
+          print("Binding cap and exact slot/map equivalence verified")
+          PYTHON
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
