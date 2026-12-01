@@ -77,7 +77,7 @@ Four Mesh programs make up the backend. Each one is a native Linux binary.
 | `gateway` | Ingest endpoints, ingest key checks, per-project rate limits, the pre-durable scrubber, segment writes. | R2, Postgres (read-only, for the key table and usage totals). |
 | `loader` | Segment reads, the matcher, parser execution, field redaction, ClickHouse inserts, new-shape detection. | R2, ClickHouse, Postgres. |
 | `api` | The JSON API for the web app, CLI and SDK configuration. Sign-in and sessions. The query module. Chat sessions over WebSocket. Stripe and GitHub webhooks. | Postgres, ClickHouse, OpenRouter, Stripe, and GitHub for sign-in and the installation check only. |
-| `worker` | Durable jobs: repo sync, call-site indexing, the structuring agent, the dashboard agent, drift analysis, backfills, alert evaluation, notifications, usage metering, retention. | Postgres, ClickHouse, OpenRouter, GitHub, notification channels. |
+| `worker` | Mesh durable `Jobs` runners (D22): repo sync, call-site indexing, the structuring agent, the dashboard agent, drift analysis, backfills, alert evaluation, notifications, usage metering, rollups, retention. | Postgres, ClickHouse, OpenRouter, GitHub, notification channels. |
 
 Three shared modules are compiled into more than one process.
 
@@ -274,10 +274,10 @@ sequenceDiagram
   U->>P: acknowledge or silence in the web app
 ```
 
-1. A cron job in the worker loads the rules that are due and groups them by project.
+1. A `Jobs` cron schedule in the worker enqueues `alerts.evaluate`, which loads the rules that are due and groups them by project.
 2. The evaluator batches rules into as few queries as possible and prefers rollups.
 3. Each rule is a small state machine: `ok`, `pending`, `firing`, `resolved`. The evaluator steps it and persists the new state.
-4. Notifications go through an outbox with idempotency keys, so a retried evaluation never enqueues the same notification twice. Delivery to a channel is at least once (section 12).
+4. Each notification is a `notify.send` job, enqueued in the transaction that changes the state, with a uniqueness key, so a retried evaluation never enqueues the same notification twice. Delivery to a channel is at least once (section 12).
 5. Alert evaluation uses no model. A model only helps write a rule when a developer asks in chat.
 
 ## How versions tie to commits and deploys

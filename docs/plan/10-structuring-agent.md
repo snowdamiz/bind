@@ -274,7 +274,7 @@ Each limit is from the Mesh research (research: mesh-lang.md).
 | The HTTP client's total timeout tops out at 120 seconds. | The request timeout is 110 seconds. `max_tokens` is 4,000, a batch holds 8 shapes, and slow endpoints are off the allow list. |
 | A streaming callback runs on its own OS thread and has no error channel. | This agent does not stream. No user waits on it, and a whole response is easier to check. |
 | The HTTP client does not retry. | The job retries. A timeout counts as a failed attempt. |
-| A durable job handler times out at 60 seconds by default, with 20 attempts. | The `structure` queue sets 150 seconds and 4 attempts. One attempt makes one model call. If Mesh cannot set the timeout per queue, that is a task for the Mesh workstream. |
+| A durable job handler times out at 60 seconds by default, with 20 attempts. | Each `structure` job sets `timeout_ms` to 150 seconds and `max_attempts` to 4, which `Jobs` now accepts per job (M16). One attempt makes one model call. |
 | Each attempt is a fresh OS process. | Nothing is cached in memory between turns. Loop state lives in Postgres. |
 | A secret cannot cross an actor mailbox. | The attempt that makes the call loads the OpenRouter key itself. |
 | Durable `Jobs` exist on `main` only. | Bind builds on the newest `main`, which carries them, and section 17 runs the `structure` queue under a soak test. |

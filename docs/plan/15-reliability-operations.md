@@ -32,7 +32,7 @@ Mesh has no metrics exporter (research: mesh-lang.md), so the project writes one
 
 - Each process serves `GET /metrics` in the Prometheus text format, plus `/healthz` for liveness and `/readyz` for readiness. Each process serves these routes on a second listener bound to its private network address, so they cannot be reached from the internet.
 - One `metrics` actor per process owns the counters and histograms. Hot paths add up locally and send one message per batch or per segment, because a mailbox holds 1,024 messages and a full mailbox drops the send (research: mesh-lang.md).
-- A durable job attempt is a separate OS process (research: mesh-lang.md), so nothing can scrape it. An attempt writes its counts to Postgres, in `llm_calls` and the job tables. The `worker` parent exports queue depth, oldest job age and failures from those tables.
+- A durable job attempt is a separate OS process (research: mesh-lang.md), so nothing can scrape it. An attempt writes its model counts to `llm_calls` in Postgres. The `worker` parent exports queue depth, oldest job age and failures from `Jobs.control` with `queue_stats`, and attempt timings from the runner event stream of `Jobs.read_events`.
 - The module exports `Http.metrics()`, because a failed streaming callback shows up only there (research: mesh-lang.md).
 
 | Process | Metrics that carry an alert |
@@ -52,7 +52,7 @@ Grafana holds four boards: ingest, loader and ClickHouse, agents and model cost,
 
 One outside monitoring vendor, hosted on neither OVHcloud nor Cloudflare, provides four things: HTTP checks from US locations every minute, heartbeat monitors, phone-call paging, and the hosted status page. Choosing it and registering the phone number is a founder-only task of size S.
 
-The canary is a systemd timer on the operations host. It sends through the public hostname, so each run crosses Cloudflare, `gateway`, R2, `loader`, ClickHouse, `api` and the `query` module.
+The canary is a systemd timer on the operations host, outside `worker` and `Jobs`, so it still runs when they fail. It sends through the public hostname, so each run crosses Cloudflare, `gateway`, R2, `loader`, ClickHouse, `api` and the `query` module.
 
 1. Every minute it posts one record with a fresh nonce to a canary project. The record matches a known template.
 2. It polls an `api` route that looks the nonce up in `logs`. It records accept latency and time to queryable.
@@ -207,6 +207,8 @@ On SIGTERM the worker stops claiming jobs. Running attempts finish or are killed
 | R2 `segments` | The janitor keeps every segment for 7 days after it is loaded, which is the replay buffer (section 6) | Continuous | 7 days after load |
 | Infrastructure and configuration | Git | Every change | Forever |
 
+ClickHouse backups and the monthly restore drill run as `Jobs` cron schedules in `worker` (D22). pgBackRest runs from a systemd timer on the Postgres hosts, because it backs up the database that `Jobs` itself lives in.
+
 The research marks ClickHouse backups to R2 as "works after a test", not certified. R2 lacks tagging, versioning and object lock, and has limits on multipart uploads and checksums (research: us-hosting.md). The first-stage gate is a full backup, an incremental backup and a full restore of a multi-GB table. If the gate fails, backups go to OVHcloud US Object Storage at $8.11 per TB-month (research: us-hosting.md). The same gate applies to pgBackRest against R2.
 
 `events` matters most. `logs` keeps 30 days, so an event older than that cannot be parsed again from its source.
@@ -278,7 +280,7 @@ Section 13 defines the kill switches, their scopes and the admin console that fl
 | --- | --- |
 | `ingest_pause`, `key_revoke`, `llm_off`, `chat_off`, `dashboard_agent_off`, `backfill_pause`, `github_sync_off`, `signups_off` | Defined in section 13. |
 | `llm_off` scoped to one purpose, new | No model call for that purpose. The breaker uses it to stop background work while chat stays up. |
-| `notifications_off`, new | Notifications stay in the outbox of section 12. |
+| `notifications_off`, new | Pauses the `notify` queue with `Jobs.control`. Notification jobs wait and send when the queue resumes. |
 | `loader_pause` per shard, new | Segments wait in R2. |
 | `bundle_freeze`, new | The registry publishes no new SDK bundle. SDKs keep their cached one. |
 
