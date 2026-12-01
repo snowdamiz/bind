@@ -244,5 +244,5 @@ Verified against `bffd6ff` (`lib/parser` & `lib/parser_sql` at `--opt-level 0` o
 ## Open gates
 
 - **Nightly clean qualification is still open**: the 1-hour nightly differential fuzzing check (§17, `--cases 0 --max-seconds 3600`) has not qualified clean across all three runtimes. The historical 24 disagreements reproduced on `f131008`; rerun their exact seeds at the new revisions before claiming any are resolved. The new hosted TS golden-vector result alone does not prove private golden or generated parity.
-- **CI workflow integration**: no workflow files are modified in this recovery; the coordinator will wire the exact public pins into the PR (10-minute) and nightly (1-hour) workflow.
+- **CI qualification**: `.github/workflows/parser-differential.yml` wires the exact public pins into the PR (10-minute) and nightly (1-hour) workflows. Successful hosted receipts and the hourly Mesh bump integration are still required.
 - **Mesh compiler qualification**: Mesh binaries remain pinned to `--opt-level 0` per [lib/parser/README.md](../../lib/parser/README.md) until `--opt-level 2` and `MESH_GC_STRESS=1` pass compiler qualification.
