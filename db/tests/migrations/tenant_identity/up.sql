@@ -3,6 +3,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON organizations, memberships, projects, en
     TO bind_test_api;
 GRANT SELECT, INSERT ON audit_log TO bind_test_api;
 
+-- Also exercise the FK boundary with a worker that can delete organizations.
+CREATE ROLE bind_test_worker NOLOGIN;
+GRANT SELECT, DELETE ON organizations TO bind_test_worker;
+GRANT SELECT, INSERT ON audit_log TO bind_test_worker;
+
 CREATE ROLE bind_gateway NOLOGIN;
 GRANT SELECT (key_id, key_hash, project_id, key_type, env, service, daily_byte_cap)
     ON ingest_keys TO bind_gateway;
@@ -109,11 +114,26 @@ INSERT INTO audit_log (org_id, project_id, actor_type, actor_id, action, target_
     ('00000000-0000-0000-0000-000000000001', 1, 'user', '00000000-0000-0000-0000-000000000003',
      'create', 'project');
 DO $$
+DECLARE
+    failed_constraint text;
 BEGIN
     IF has_table_privilege('audit_log', 'UPDATE')
        OR has_table_privilege('audit_log', 'DELETE')
        OR has_table_privilege('audit_log', 'TRUNCATE') THEN
         RAISE EXCEPTION 'audit log grants allow mutation';
+    END IF;
+    BEGIN
+        DELETE FROM organizations WHERE slug = 'one';
+        RAISE EXCEPTION 'API organization deletion erased audit history';
+    EXCEPTION WHEN foreign_key_violation THEN
+        GET STACKED DIAGNOSTICS failed_constraint = CONSTRAINT_NAME;
+        IF failed_constraint IS DISTINCT FROM 'audit_log_org_id_fkey' THEN
+            RAISE;
+        END IF;
+    END;
+    IF (SELECT count(*) FROM organizations) <> 1 OR (SELECT count(*) FROM projects) <> 1
+       OR (SELECT count(*) FROM memberships) <> 1 OR (SELECT count(*) FROM audit_log) <> 1 THEN
+        RAISE EXCEPTION 'denied organization deletion lost tenant rows';
     END IF;
     BEGIN
         INSERT INTO audit_log (org_id, actor_type, action, target_type)
@@ -158,7 +178,7 @@ INSERT INTO audit_log (org_id, project_id, actor_type, action, target_type, meta
             'project', '{"rows": 42}');
 DO $$
 BEGIN
-    IF EXISTS (SELECT FROM environments) OR EXISTS (SELECT FROM ingest_keys) THEN
+    IF EXISTS (SELECT FROM projects) OR EXISTS (SELECT FROM environments) OR EXISTS (SELECT FROM ingest_keys) THEN
         RAISE EXCEPTION 'project purge left live rows';
     END IF;
     IF NOT EXISTS (
@@ -171,6 +191,32 @@ BEGIN
 END;
 $$;
 
+SET LOCAL ROLE bind_test_worker;
+DO $$
+DECLARE
+    failed_constraint text;
+BEGIN
+    IF has_table_privilege('audit_log', 'UPDATE')
+       OR has_table_privilege('audit_log', 'DELETE')
+       OR has_table_privilege('audit_log', 'TRUNCATE') THEN
+        RAISE EXCEPTION 'worker audit log grants allow mutation';
+    END IF;
+    BEGIN
+        DELETE FROM organizations WHERE slug = 'one';
+        RAISE EXCEPTION 'worker organization deletion erased audit receipts';
+    EXCEPTION WHEN foreign_key_violation THEN
+        GET STACKED DIAGNOSTICS failed_constraint = CONSTRAINT_NAME;
+        IF failed_constraint IS DISTINCT FROM 'audit_log_org_id_fkey' THEN
+            RAISE;
+        END IF;
+    END;
+    IF (SELECT count(*) FROM organizations) <> 1 OR (SELECT count(*) FROM audit_log) <> 2 THEN
+        RAISE EXCEPTION 'denied worker deletion lost audit receipts';
+    END IF;
+END;
+$$;
+
+SET LOCAL ROLE bind_test_api;
 SET LOCAL bind.org_id = '00000000-0000-0000-0000-000000000000';
 INSERT INTO audit_log (actor_type, action, target_type) VALUES ('system', 'login.failed', 'login');
 DO $$
@@ -191,12 +237,13 @@ $$;
 
 RESET ROLE;
 DELETE FROM users WHERE id = '00000000-0000-0000-0000-000000000003';
-DELETE FROM organizations WHERE id = '00000000-0000-0000-0000-000000000001';
 DO $$
 BEGIN
-    IF EXISTS (SELECT FROM sessions) OR EXISTS (SELECT FROM memberships)
-       OR EXISTS (SELECT FROM audit_log WHERE org_id IS NOT NULL) THEN
-        RAISE EXCEPTION 'account purge left dependent rows';
+    IF EXISTS (SELECT FROM sessions) OR EXISTS (SELECT FROM memberships) THEN
+        RAISE EXCEPTION 'user deletion left dependent rows';
+    END IF;
+    IF (SELECT count(*) FROM audit_log WHERE org_id = '00000000-0000-0000-0000-000000000001') <> 2 THEN
+        RAISE EXCEPTION 'user deletion lost organization audit history';
     END IF;
 END;
 $$;

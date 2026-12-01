@@ -38,6 +38,7 @@ migrations=(
     20261126193942_accounts
     20261126193943_projects_and_ingest
     20261126193944_audit_log
+    20261201184507_audit_log_account_retention
 )
 apply_up() {
     local migration
@@ -81,10 +82,12 @@ if ((writer_status)); then
     exit 1
 fi
 sql -1 -f "$test_dir/check_chain.sql"
+sql -1 -f "$test_dir/purge.sql"
+sql -1 -f "$test_dir/check_chain.sql"
 
 apply_down
 check_down
 apply_up
 apply_down
 check_down
-printf 'Tenant identity migrations passed up, behavior, concurrent append, down, and reapply checks.\n'
+printf 'Tenant identity migrations passed up, behavior, concurrent append, account purge, down, and reapply checks.\n'
