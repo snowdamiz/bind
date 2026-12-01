@@ -1,0 +1,40 @@
+from Listing import private percent_byte
+from Listing import private decode_key
+
+# An escape starts with exactly two ASCII hexadecimal digits.
+law percent_byte(part :: String) -> Bool do
+  let digits = "0123456789abcdefABCDEF"
+  let prefix = String.slice(part, 0, 2)
+  String.length(prefix) == 2
+    && String.contains(digits, String.slice(prefix, 0, 1))
+    && String.contains(digits, String.slice(prefix, 1, 2))
+end
+
+# Decode exactly once. Construct the reference hex stream from the leading
+# raw field and each escaped byte followed by its unescaped suffix. Keep the
+# native UTF-8 decoder's result, including its failure for an invalid scalar.
+law decode_key(encoded :: String) -> String!String do
+  let normalized = String.replace(encoded, "+", " ")
+  let invalid = "invalid URL encoding in ListObjectsV2 response"
+  if normalized == "" || String.contains(normalized, "<") || String.contains(normalized, "&") do
+    return Err(invalid)
+  end
+  case String.split(normalized, "%") do
+    first :: parts ->
+      let digits = "0123456789abcdefABCDEF"
+      let valid = List.all(parts, fn part do
+        let hi = String.slice(part, 0, 1)
+        let lo = String.slice(part, 1, 2)
+        hi != "" && lo != "" && String.contains(digits, hi) && String.contains(digits, lo)
+      end)
+      if !valid do
+        return Err(invalid)
+      end
+      let hex = List.reduce(parts, Bytes.to_hex(Bytes.from_utf8(first)), fn previous, part do
+        let suffix = String.slice(part, 2, String.length(part))
+        previous <> String.slice(part, 0, 2) <> Bytes.to_hex(Bytes.from_utf8(suffix))
+      end)
+      Bytes.to_utf8(Bytes.from_hex(hex)?)
+    _ -> Err(invalid)
+  end
+end

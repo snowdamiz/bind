@@ -1,16 +1,7 @@
-from Listing import ListPage
+from Listing import ListPage, acknowledged_key_visible
 from ObjectStore import ObjectStore, close_store, get_object, list_objects, open_store, put_object
 from SigV4 import signing_key
-
-fn ordinal(index :: Int) -> String do
-  let padded = "000000#{index}"
-  let length = String.length(padded)
-  String.slice(padded, length - 6, length)
-end
-
-fn object_key(prefix :: String, index :: Int) -> String do
-  "#{prefix}#{ordinal(index)}.bin"
-end
+from GateRules import ordinal, object_key, valid_gate_ordinal
 
 fn read_payload(path :: String, offset :: Int, size :: Int) -> Result<Bytes, String> do
   # Mesh reads binary file ranges in chunks of at most 64 KiB.
@@ -39,7 +30,7 @@ fn check_visible(store :: ObjectStore,
   let started = Monotonic.now_nanos()
   let page :: ListPage = list_objects(store, key, prefix, Some(previous), 1)?
   let elapsed = Monotonic.now_nanos() - started
-  if page.keys == [object_key(prefix, index)] do
+  if acknowledged_key_visible(page, object_key(prefix, index)) do
     Ok(elapsed)
   else
     Err("LIST did not return the just-acknowledged key first")
@@ -77,7 +68,7 @@ fn command(store :: ObjectStore,
     [operation, ordinal_text] ->
       case String.to_int(ordinal_text) do
         Some(index) ->
-          if index < 1 || index > 1000 do
+          if !valid_gate_ordinal(index) do
             return Err("invalid gate ordinal")
           end
           case operation do

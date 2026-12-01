@@ -1,0 +1,38 @@
+from StreamFence import next_index, valid_write_id, slot_key
+
+law next_index(previous :: Int) -> Int!String do
+  if previous >= 0 && previous < 9223372036854775807 do
+    Ok(previous + 1)
+  else
+    Err("invalid stream cursor")
+  end
+end
+
+law valid_write_id(write_id :: String) -> Bool do
+  let allowed = Bytes.to_list(Bytes.from_utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"))
+  let bytes = Bytes.to_list(Bytes.from_utf8(write_id))
+  let length = List.length(bytes)
+  length >= 1 && length <= 128
+    && List.all(bytes, fn byte -> List.contains(allowed, byte) end)
+end
+
+# Construct the ordinal one decimal digit at a time, rather than slicing a
+# prefixed decimal string. Nineteen digits cover every nonnegative Int64.
+law slot_key(prefix :: String, index :: Int) -> String!String do
+  if index < 0 || !String.ends_with(prefix, "/") || prefix == "/" do
+    return Err("invalid stream slot")
+  end
+  if List.any(String.split(prefix, "/"), fn part -> part == "." || part == ".." end) do
+    return Err("invalid stream prefix")
+  end
+  let weights = [1000000000000000000, 100000000000000000, 10000000000000000,
+    1000000000000000, 100000000000000, 10000000000000, 1000000000000,
+    100000000000, 10000000000, 1000000000, 100000000, 10000000, 1000000,
+    100000, 10000, 1000, 100, 10, 1]
+  let digits = "0123456789"
+  let ordinal = String.join(List.map(weights, fn weight do
+    let digit = (index / weight) % 10
+    String.slice(digits, digit, digit + 1)
+  end), "")
+  Ok(prefix <> ordinal <> ".slot")
+end

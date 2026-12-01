@@ -3,6 +3,17 @@ pub struct ListPage do
   truncated :: Bool
 end
 
+# A max-keys=1 page must contain exactly the acknowledged key. A further
+# page may already exist because the writer can proceed concurrently.
+pub fn acknowledged_key_visible(page :: ListPage, expected :: String) -> Bool do
+  page.keys == [expected]
+end
+
+# Unlike an ordinary visibility check, closure also requires no later key.
+pub fn terminal_page(page :: ListPage, expected :: String) -> Bool do
+  acknowledged_key_visible(page, expected) && !page.truncated
+end
+
 fn tag_value(xml :: String, name :: String) -> Result<String, String> do
   case String.split(xml, "<#{name}>") do
     [_, body] ->

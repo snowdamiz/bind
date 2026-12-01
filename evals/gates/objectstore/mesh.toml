@@ -4,3 +4,6 @@ version = "0.1.0"
 
 [dependencies]
 bind-objectstore = { path = "../../../lib/objectstore" }
+
+[verify]
+law_roots = ["laws"]

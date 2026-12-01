@@ -1,8 +1,11 @@
-from Listing import ListPage, parse_list_page
+from Listing import ListPage, parse_list_page, acknowledged_key_visible, terminal_page
+from ObjectStore import valid_key_length, valid_list_limit
+from StreamFence import slot_key, next_index, valid_slot_index, valid_stream_cursor, valid_retirement_index, valid_write_id
 from SigV4 import (
   QueryParameter,
   SigningScope,
   canonical_query,
+  is_unreserved,
   sign_request,
   signing_key,
   uri_encode
@@ -17,6 +20,92 @@ fn vector_query() -> List<QueryParameter> do
     QueryParameter { name: "é", value: "" },
     QueryParameter { name: "a", value: "" }
   ]
+end
+
+test("SigV4 unreserved set includes only the ASCII characters specified by its URI encoding") do
+  let alphabet = Bytes.to_list(Bytes.from_utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"))
+  for byte in 0..256 do
+    assert_eq(is_unreserved(byte), List.contains(alphabet, byte))
+  end
+  assert(!is_unreserved(-1))
+  assert(!is_unreserved(256))
+end
+
+test("Object key length uses byte bounds and a single list page accepts one to one thousand keys") do
+  let minimum = -9223372036854775807 - 1
+  for count in [minimum, -1, 0, 1025, 9223372036854775807] do
+    assert(!valid_key_length(count))
+  end
+  for count in [1, 2, 1023, 1024] do
+    assert(valid_key_length(count))
+  end
+  for count in [minimum, -1, 0, 1001, 9223372036854775807] do
+    assert(!valid_list_limit(count))
+  end
+  for count in [1, 2, 999, 1000] do
+    assert(valid_list_limit(count))
+  end
+end
+
+test("First listing is allowed to be truncated, but terminal listing must be an exact untruncated singleton") do
+  let expected = "prefix/000001.slot"
+  for keys in [[], ["prefix/000002.slot"], [expected, "prefix/000002.slot"], [expected, expected]] do
+    for truncated in [true, false] do
+      let page = ListPage { keys: keys, truncated: truncated }
+      assert(!acknowledged_key_visible(page, expected))
+      assert(!terminal_page(page, expected))
+    end
+  end
+  let concurrent = ListPage { keys: [expected], truncated: true }
+  let complete = ListPage { keys: [expected], truncated: false }
+  assert(acknowledged_key_visible(concurrent, expected))
+  assert(acknowledged_key_visible(complete, expected))
+  assert(!terminal_page(concurrent, expected))
+  assert(terminal_page(complete, expected))
+end
+
+test("Slot ordinal zero is an anchor, signed Int64 maximum has no successor, and retirement begins at one") do
+  let minimum = -9223372036854775807 - 1
+  let maximum = 9223372036854775807
+  for index in [minimum, -1] do
+    assert(!valid_slot_index(index))
+    assert(!valid_stream_cursor(index))
+    assert(!valid_retirement_index(index))
+    assert_eq(next_index(index), Err("invalid stream cursor"))
+  end
+  assert(valid_slot_index(0))
+  assert(valid_stream_cursor(0))
+  assert(!valid_retirement_index(0))
+  assert_eq(next_index(0), Ok(1))
+  assert(valid_slot_index(maximum))
+  assert(!valid_stream_cursor(maximum))
+  assert(valid_retirement_index(maximum))
+  assert(valid_stream_cursor(maximum - 1))
+  assert_eq(next_index(maximum - 1), Ok(maximum))
+  assert_eq(next_index(maximum), Err("invalid stream cursor"))
+end
+
+test("Slot keys use fixed-width consecutive ordered ordinals and reject invalid stream prefixes") do
+  assert_eq(slot_key("prefix/", 0), Ok("prefix/0000000000000000000.slot"))
+  assert_eq(slot_key("prefix/", 9), Ok("prefix/0000000000000000009.slot"))
+  assert_eq(slot_key("prefix/", 10), Ok("prefix/0000000000000000010.slot"))
+  assert_eq(slot_key("café/", 9223372036854775807), Ok("café/9223372036854775807.slot"))
+  assert_eq(slot_key("prefix/", -1), Err("invalid stream slot"))
+  assert_eq(slot_key("/", 1), Err("invalid stream slot"))
+  assert_eq(slot_key("prefix", 1), Err("invalid stream slot"))
+  assert_eq(slot_key("prefix/../", 1), Err("invalid stream prefix"))
+  assert_eq(slot_key("prefix/./", 1), Err("invalid stream prefix"))
+end
+
+test("Stable write IDs use nonempty unreserved ASCII and are limited to 128 bytes") do
+  let half = "0123456789012345678901234567890123456789012345678901234567890123"
+  let full = half <> half
+  assert_eq(String.length(full), 128)
+  assert(valid_write_id("abc-09._~"))
+  assert(valid_write_id(full))
+  for id in ["", "a+b", "a/b", "a b", "café", full <> "0"] do
+    assert(!valid_write_id(id))
+  end
 end
 
 test("SigV4 preserves path slashes and encodes UTF-8 bytes, literal percent, and reserved characters") do

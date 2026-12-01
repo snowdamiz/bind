@@ -16,7 +16,12 @@ pub struct SignedRequest do
   timestamp :: String
 end
 
-fn is_unreserved(byte :: Int) -> Bool do
+pub struct SigningHeader do
+  name :: String
+  value :: String
+end
+
+pub fn is_unreserved(byte :: Int) -> Bool do
   (byte >= 65 && byte <= 90)
     || (byte >= 97 && byte <= 122)
     || (byte >= 48 && byte <= 57)
@@ -102,12 +107,32 @@ pub fn sign_request(scope :: SigningScope,
   parameters :: List<QueryParameter>,
   payload :: Bytes,
   timestamp :: String) -> Result<SignedRequest, String> do
+  sign_request_with_headers(scope, key, method, path, parameters, payload, timestamp, [])
+end
+
+# Extra headers must be unique, lowercase and already in canonical form.
+pub fn sign_request_with_headers(scope :: SigningScope,
+  key :: borrow SecretBytes,
+  method :: String,
+  path :: String,
+  parameters :: List<QueryParameter>,
+  payload :: Bytes,
+  timestamp :: String,
+  extra_headers :: List<SigningHeader>) -> Result<SignedRequest, String> do
   let date = String.slice(timestamp, 0, 8)
   let uri = uri_encode(path, true)
   let query = canonical_query(parameters)
   let payload_hash = Crypto.sha256_hex(payload)
-  let signed_headers = "host;x-amz-content-sha256;x-amz-date"
-  let headers = "host:#{scope.host}\nx-amz-content-sha256:#{payload_hash}\nx-amz-date:#{timestamp}\n"
+  let headers = List.concat([
+      SigningHeader { name: "host", value: scope.host },
+      SigningHeader { name: "x-amz-content-sha256", value: payload_hash },
+      SigningHeader { name: "x-amz-date", value: timestamp }
+    ],
+    extra_headers)
+  let sorted = List.sort(headers, fn left, right -> compare_text(left.name, right.name) end)
+  let signed_headers = String.join(List.map(sorted, fn header -> header.name end), ";")
+  let headers = String.join(List.map(sorted, fn header -> "#{header.name}:#{header.value}\n" end),
+    "")
   let canonical = "#{method}\n#{uri}\n#{query}\n#{headers}\n#{signed_headers}\n#{payload_hash}"
   let credential_scope = "#{date}/#{scope.region}/s3/aws4_request"
   let canonical_hash = Crypto.sha256_hex(Bytes.from_utf8(canonical))

@@ -1,0 +1,85 @@
+# Object-store gate (T0.3.4)
+
+**Recovery status (2026-12-01): offline harness tests pass; current Mesh
+artifact, bounded hosted smoke and full US R2 acceptance remain
+unqualified.** No live service, cloud account or credential was accessed
+for this recovery. The plan task remains open.
+
+## Historical receipt
+
+The [archived gate summary at `6459afa`](https://github.com/snowdamiz/bind/blob/6459afa605a0cd822415079fd8a4e872e797e668/docs/gates/summary.md)
+reports a disposable MinIO smoke with 12 objects: the independent Mesh
+observer saw every object in its first LIST after PUT and GET verified
+every byte. It also records separate same-slot closure and delayed-PUT
+checks. That summary is historical local evidence, not proof on the
+current compiler or live R2. It does not give the machine, individual
+latency numbers or the exact command for the object-store run, so these
+are not reconstructed as measurements.
+
+Recovery source: `6459afa605a0cd822415079fd8a4e872e797e668`
+(five files in `lib/objectstore`, its named Mesh tests, and the gate
+adapter under `evals/gates/objectstore`). The source uses the SigV4
+path-style signed PUT/GET/ListObjectsV2 requests in Mesh, the reusable
+HTTP client, URL-encoded prefix and `start-after`, a separate writer and
+observer process, and exact GET payload comparison.
+
+## Focused recovery evidence
+
+- Machine: disposable Linux 6.1.190 x86_64.
+- Recorded Mesh gitlink at the recovery checkout's HEAD:
+  `61f423a8a32eff8ab929df84c10411b17e5ff088`. No compiler or
+  matching runtime artifact is present; `command -v meshc` returned no
+  path. The eventual candidate must use its own recorded pin, not this
+  historical pin as a requirement to hold back Mesh (D19).
+- Command, run UTC 2026-12-01:
+
+  ```sh
+  python3 -B -m unittest discover -s evals/gates/objectstore/tests -p 'test_run.py' -v
+  ```
+
+  Result: **PASS — 11 offline adapter tests, 0 errors**. Mock protocol
+  tests check separate workers, first LIST after acknowledged PUT, next
+  PUT overlapping LIST, no retry on visibility failure, failed PUT
+  handling, and GET mismatch rejection. Additional controls check
+  nearest-rank percentile calculations, source pin mismatch, hosted
+  refusal of cloud configuration and non-loopback ports, cleanup and
+  the fixed hosted count and the local-only pass label (including failure
+  if smoke-sized results are presented as a full run). Independent Python standard-library SHA-256,
+  HMAC and URI encoding match the fixed synthetic Mesh signature vector.
+  No actual HTTP requests were made; mock timings are not measured
+  storage latencies.
+- D20: active integer/Boolean laws for ASCII membership, object/list
+  bounds, cursor/retirement bounds and gate ordinal admission, with
+  named Mesh regressions. New pending String/Bytes/list/record/Result
+  obligations are documented under
+  [object-store M17 candidates](../../lib/objectstore/laws-pending/README.md)
+  and [gate key candidates](../../evals/gates/objectstore/laws-pending/README.md).
+  Neither active nor pending laws nor the compiled regression suites ran
+  here. The exact compiler is unavailable, not an observed unsupported
+  result. Reclassify against the candidate compiler in the hosted
+  qualification lane. No installs, whole-repository builds, or
+  substitute compiler were attempted.
+
+## Separate qualification lanes
+
+| Lane | Required workload | PUT P50/P99 | GET P50/P99 | LIST P50/P99 | Status |
+| --- | --- | --- | --- | --- | --- |
+| Historical local smoke | 12 objects, MinIO | Not reported | Not reported | Not reported | Historical local pass only |
+| Current bounded hosted smoke | 8 × 8,000,000 bytes, disposable loopback MinIO | — | — | — | Not run |
+| T0.3.4 target | 1,000 × 8,000,000 bytes, US-jurisdiction R2 | — | — | — | **Founder pending** |
+| Terminal stream-fence gate | Conditional writes, closure and durable cursor/evidence | n/a | n/a | n/a | Separate T1.4.0/loader integration qualification pending |
+
+The [bounded hosted fixture](../../evals/gates/objectstore/README.md#hosted-bounded-local-fixture-separate-from-acceptance)
+uses the production Mesh worker and a credential-isolated, digest-pinned
+disposable MinIO instance. The historical full R2 adapter retains the
+fixed 1,000-object workload and the US endpoint/region contract for the
+founder-owned test. Only the actual US gate with zero errors, measured
+P50/P99 for PUT and GET, first-response LIST visibility of all 1,000
+acknowledged objects from the independent process, and exact readback
+qualifies the task. The terminal stream-fence source and combined loader
+settlement test require their own evidence under
+[section 6](../plan/06-ingest-storage.md); an ordinary potentially
+truncated one-key listing does not prove the absence of later slots.
+
+**T0.3.4 acceptance: NOT PASSED (founder-owned US R2 measurement
+outstanding).**

@@ -21,9 +21,12 @@ import urllib.request
 
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
 OBJECT_BYTES = 8_000_000
 ORDINAL_BYTES = 6
 R2_COUNT = 1_000
+HOSTED_COUNT = 8
+MINIO_IMAGE = "cgr.dev/chainguard/minio@sha256:35c1d3c16b7c042cf841993813a59533ac5b05638bb0dde72ebef5af8c8104b0"
 OPERATIONS = ("PUT", "GET", "LIST")
 R2_ENV = {
     "BIND_R2_ACCOUNT_ID",
@@ -63,17 +66,85 @@ def stop_process(process):
             process.wait()
 
 
+def recorded_mesh_pin():
+    result = subprocess.run(
+        ["git", "ls-tree", "HEAD", "--", "vendor/mesh"], cwd=ROOT,
+        capture_output=True, text=True, check=True, timeout=10,
+    )
+    match = re.fullmatch(r"160000 commit ([0-9a-f]{40})\tvendor/mesh\n", result.stdout)
+    if not match:
+        raise GateError("missing recorded Mesh gitlink")
+    return match[1]
+
+
+def require_mesh_pin(meshc, pin, env):
+    result = subprocess.run(
+        [meshc, "--version"], cwd=ROOT, env=env,
+        capture_output=True, text=True, check=True, timeout=15,
+    )
+    if f"(git {pin})" not in result.stdout:
+        raise GateError("Mesh compiler source revision does not match the recorded gitlink")
+
+
+def await_minio(host, alive):
+    endpoint = f"http://{host}"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if not alive():
+            raise GateError("disposable MinIO exited during startup")
+        try:
+            with opener.open(f"{endpoint}/minio/health/ready", timeout=1) as response:
+                if response.status == 200:
+                    return
+        except (urllib.error.URLError, TimeoutError):
+            time.sleep(0.1)
+    raise GateError("disposable MinIO readiness timeout")
+
+
+def create_bucket(host, directory, access_key, secret):
+    # Explicit loopback endpoint, disposable credentials and no shared AWS
+    # configuration, proxy, account lookup or instance metadata access.
+    if not re.fullmatch(r"127\.0\.0\.1:[0-9]+", host):
+        raise GateError("disposable MinIO must bind IPv4 loopback")
+    bucket = "bind-objectstore-smoke"
+    aws_env = {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "HOME": str(directory),
+        "AWS_CONFIG_FILE": os.devnull,
+        "AWS_SHARED_CREDENTIALS_FILE": os.devnull,
+        "AWS_EC2_METADATA_DISABLED": "true",
+        "AWS_ACCESS_KEY_ID": access_key,
+        "AWS_SECRET_ACCESS_KEY": secret,
+        "AWS_MAX_ATTEMPTS": "1",
+    }
+    create = subprocess.run(
+        ["aws", "--endpoint-url", f"http://{host}", "--region", "us-east-1",
+         "--no-cli-pager", "s3api", "create-bucket", "--bucket", bucket],
+        env=aws_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+    )
+    if create.returncode:
+        raise GateError("failed to create the disposable MinIO bucket")
+    return {
+        "BIND_OBJECTSTORE_HOST": host,
+        "BIND_OBJECTSTORE_BUCKET": bucket,
+        "BIND_OBJECTSTORE_REGION": "us-east-1",
+        "BIND_OBJECTSTORE_ACCESS_KEY": access_key,
+        "BIND_OBJECTSTORE_SECRET": secret,
+        "BIND_OBJECTSTORE_TLS": "0",
+    }
+
+
 @contextmanager
 def minio_config(binary, directory):
     with socket.socket() as reserved:
         reserved.bind(("127.0.0.1", 0))
         host = f"127.0.0.1:{reserved.getsockname()[1]}"
-    endpoint = f"http://{host}"
     access_key, secret = secrets.token_hex(12), secrets.token_hex(24)
     store = directory / "minio"
     store.mkdir()
     env = {
-        "PATH": os.defpath,
+        "PATH": os.environ.get("PATH", os.defpath),
         "HOME": str(directory),
         "MINIO_ROOT_USER": access_key,
         "MINIO_ROOT_PASSWORD": secret,
@@ -84,46 +155,48 @@ def minio_config(binary, directory):
         env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     ) as server:
         try:
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            for _ in range(100):
-                if server.poll() is not None:
-                    raise GateError("disposable MinIO exited during startup")
-                try:
-                    with opener.open(f"{endpoint}/minio/health/ready", timeout=1) as response:
-                        if response.status == 200:
-                            break
-                except (urllib.error.URLError, TimeoutError):
-                    time.sleep(0.1)
-            else:
-                raise GateError("disposable MinIO readiness timeout")
-
-            bucket = "bind-objectstore-smoke"
-            aws_env = {
-                "PATH": os.environ.get("PATH", os.defpath),
-                "HOME": str(directory),
-                "AWS_CONFIG_FILE": os.devnull,
-                "AWS_SHARED_CREDENTIALS_FILE": os.devnull,
-                "AWS_EC2_METADATA_DISABLED": "true",
-                "AWS_ACCESS_KEY_ID": access_key,
-                "AWS_SECRET_ACCESS_KEY": secret,
-            }
-            create = subprocess.run(
-                ["aws", "--endpoint-url", endpoint, "--region", "us-east-1", "--no-cli-pager",
-                 "s3api", "create-bucket", "--bucket", bucket],
-                env=aws_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
-            )
-            if create.returncode:
-                raise GateError("failed to create the disposable MinIO bucket")
-            yield {
-                "BIND_OBJECTSTORE_HOST": host,
-                "BIND_OBJECTSTORE_BUCKET": bucket,
-                "BIND_OBJECTSTORE_REGION": "us-east-1",
-                "BIND_OBJECTSTORE_ACCESS_KEY": access_key,
-                "BIND_OBJECTSTORE_SECRET": secret,
-                "BIND_OBJECTSTORE_TLS": "0",
-            }
+            await_minio(host, lambda: server.poll() is None)
+            yield create_bucket(host, directory, access_key, secret)
         finally:
             stop_process(server)
+
+
+@contextmanager
+def hosted_minio_config(directory):
+    # The hosted runner has a pre-pulled, digest-pinned image and local
+    # Docker daemon. Never fetch images implicitly or reuse a bucket/volume.
+    name = "bind-objectstore-" + secrets.token_hex(12)
+    access_key, secret = secrets.token_hex(12), secrets.token_hex(24)
+    env = {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "HOME": str(directory),
+        "MINIO_ROOT_USER": access_key,
+        "MINIO_ROOT_PASSWORD": secret,
+        "MINIO_BROWSER": "off",
+    }
+    # Explicit local daemon (not a user's configured remote Docker context).
+    docker = ["docker", "--host", "unix:///var/run/docker.sock"]
+    try:
+        subprocess.run([
+            *docker, "run", "--pull=never", "--detach", "--rm", "--name", name,
+            "--publish", "127.0.0.1::9000", "--tmpfs", "/data:rw,mode=1777,size=2g",
+            "--env", "MINIO_ROOT_USER", "--env", "MINIO_ROOT_PASSWORD",
+            "--env", "MINIO_BROWSER", MINIO_IMAGE, "server", "/data",
+        ], env=env, check=True, stdout=subprocess.DEVNULL, timeout=30)
+        host = subprocess.check_output(
+            [*docker, "port", name, "9000/tcp"], env=env, text=True, timeout=10,
+        ).strip()
+        if not re.fullmatch(r"127\.0\.0\.1:[0-9]+", host):
+            raise GateError("disposable MinIO must bind IPv4 loopback")
+        await_minio(host, lambda: True)
+        yield create_bucket(host, directory, access_key, secret)
+    finally:
+        cleanup = subprocess.run(
+            [*docker, "rm", "--force", name], env=env, capture_output=True,
+            text=True, timeout=15,
+        )
+        if cleanup.returncode and "No such container" not in cleanup.stderr:
+            raise GateError("disposable MinIO cleanup failed")
 
 
 @contextmanager
@@ -206,15 +279,26 @@ def percentile(samples, percentile_rank):
     return f"{sorted(samples)[rank - 1] / 1_000_000:.3f} ms"
 
 
-def report(args, prefix, count, samples, errors):
+def report(args, prefix, count, samples, errors, pin, compiler_verified):
     complete = all(len(samples[op]) == count for op in OPERATIONS) and not errors
-    mode = "Cloudflare R2 (us jurisdiction)" if args.r2 else "Disposable loopback MinIO smoke"
+    if args.r2:
+        complete = complete and count == R2_COUNT
+    elif args.hosted_smoke:
+        complete = complete and count == HOSTED_COUNT
+    mode = (
+        "Cloudflare R2 (us jurisdiction)" if args.r2 else
+        "Hosted bounded loopback MinIO smoke" if args.hosted_smoke else
+        "Disposable loopback MinIO smoke"
+    )
+    complete = complete and compiler_verified
     outcome = ("PASS" if complete else "FAIL") + ("" if args.r2 else " (local smoke)")
     lines = [
         "# T0.3.4 signed object-store gate", "",
         f"- Run UTC: {datetime.now(timezone.utc).isoformat()}",
         f"- Target: {mode}",
         f"- Machine: {platform.system()} {platform.release()} {platform.machine()}",
+        f"- Recorded Mesh commit: `{pin or 'unavailable'}`",
+        f"- Compiler source identity matched: {'yes' if compiler_verified else 'no'}",
         f"- Command: `{shlex.join(['python3', *sys.argv])}`",
         f"- Run prefix: `{prefix}`",
         f"- Workload: {count:,} objects × {OBJECT_BYTES:,} bytes",
@@ -222,6 +306,8 @@ def report(args, prefix, count, samples, errors):
         f"- Result: **{outcome}**", "",
         "| Operation | Successful | P50 | P99 |", "| --- | ---: | ---: | ---: |",
     ]
+    if args.hosted_smoke:
+        lines.insert(5, f"- MinIO image: `{MINIO_IMAGE}`")
     for op in OPERATIONS:
         data = samples[op]
         lines.append(f"| {op} | {len(data):,} | {percentile(data, 50)} | {percentile(data, 99)} |")
@@ -242,29 +328,41 @@ def main():
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--r2", action="store_true", help="run all 1,000 objects against a disposable US R2 bucket")
     target.add_argument("--minio", metavar="BINARY", help="start a disposable loopback MinIO server")
-    parser.add_argument("--smoke-count", type=int, default=8, metavar="N", help="objects in the local MinIO smoke")
+    target.add_argument("--hosted-smoke", action="store_true",
+                        help="fixed eight-object fixture with a pre-pulled pinned local Docker MinIO image")
+    parser.add_argument("--smoke-count", type=int, metavar="N", help="objects in the --minio smoke (default 8)")
     parser.add_argument("--meshc", default="meshc", help="Mesh compiler executable")
     parser.add_argument("--report", type=Path, help="write the Markdown report to this path")
     args = parser.parse_args()
-    if not args.r2 and not 1 <= args.smoke_count < R2_COUNT:
+    if args.smoke_count is not None and not args.minio:
+        parser.error("--smoke-count is only valid with --minio")
+    if args.smoke_count is not None and not 1 <= args.smoke_count < R2_COUNT:
         parser.error("--smoke-count must be between 1 and 999")
 
-    count = R2_COUNT if args.r2 else args.smoke_count
+    count = R2_COUNT if args.r2 else (args.smoke_count or HOSTED_COUNT)
     prefix = f"bind-objectstore-gate/{secrets.token_hex(12)}/segments +%&?/café/"
     samples = {op: [] for op in OPERATIONS}
     errors = []
+    pin = None
+    compiler_verified = False
     try:
+        if args.hosted_smoke and any(name in os.environ for name in R2_ENV):
+            raise GateError("hosted smoke must not receive R2 credentials or account configuration")
         config = r2_config() if args.r2 else None
         with tempfile.TemporaryDirectory(prefix="bind-objectstore-") as directory, ExitStack() as stack:
             directory = Path(directory)
             binary = directory / "gate"
             build_env = {name: value for name, value in os.environ.items() if name not in R2_ENV}
+            pin = recorded_mesh_pin()
+            require_mesh_pin(args.meshc, pin, build_env)
+            compiler_verified = True
             subprocess.run(
                 [args.meshc, "build", str(HERE), "--opt-level", "2", "--output", str(binary)],
                 env=build_env, check=True, timeout=180,
             )
             if config is None:
-                config = stack.enter_context(minio_config(args.minio, directory))
+                fixture_store = hosted_minio_config(directory) if args.hosted_smoke else minio_config(args.minio, directory)
+                config = stack.enter_context(fixture_store)
             config["BIND_OBJECTSTORE_PREFIX"] = prefix
             fixture = directory / "payload"
             fixture.write_bytes(secrets.token_bytes(OBJECT_BYTES - ORDINAL_BYTES))
@@ -279,7 +377,7 @@ def main():
         errors.append(str(error))
     except (OSError, subprocess.SubprocessError):
         errors.append("gate subprocess or I/O failed")
-    return report(args, prefix, count, samples, errors)
+    return report(args, prefix, count, samples, errors, pin, compiler_verified)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,17 @@
+from Listing import ListPage, acknowledged_key_visible, terminal_page
+
+# A one-key page may be truncated for ordinary visibility, but only an
+# untruncated singleton containing the sentinel is terminal.
+law acknowledged_key_visible(page :: ListPage, expected :: String) -> Bool do
+  case page.keys do
+    [key] -> key == expected
+    _ -> false
+  end
+end
+
+law terminal_page(page :: ListPage, expected :: String) -> Bool do
+  case (page.truncated, page.keys) do
+    (false, [key]) -> key == expected
+    _ -> false
+  end
+end
