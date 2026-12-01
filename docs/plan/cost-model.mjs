@@ -108,8 +108,8 @@ const INPUTS = Object.freeze({
 		{ name: "Public launch", dataPairs: 1, smallNodes: 13, roles: "3 Keeper, 2 edge, 3 app, 1 sandbox, 2 Postgres, 1 operations, 1 recovery seed", r2LineUsd: 60, layout: "split", gatewayHosts: 2, loaderHosts: 3, shards: 2 },
 	],
 	// Assumption. Cores of a 6-core Rise-1 that each ingest process may use. On a shared core host the four Mesh
-	// processes and Envoy share the cores. On an edge host Envoy and the OS take 2. On an app host `api`, `worker`,
-	// Envoy and the OS take 3. No load figure exists for `api` or `worker`, so the model reserves cores for them
+	// processes share the cores. On an edge host TLS and the OS take 2. On an app host `api`, `worker`
+	// and the OS take 3. No load figure exists for `api` or `worker`, so the model reserves cores for them
 	// and does not size them.
 	HOST_CORES: { shared: { gateway: 2, loader: 2 }, split: { gateway: 4, loader: 3 } },
 
@@ -910,7 +910,7 @@ const fbPaid = fbm.perGb(p.PAID_PLAN);
 	const full = insertCores(pairGb);
 	note(`The data-node count comes from disk alone. A pair that is full in the planning case takes ${num((pairGb * m.linesPerGb) / m.secondsPerMonth)} lines per second on average. At the published ${num(p.CLICKHOUSE_ROWS_PER_CORE_SECOND)} rows per second per core, inserts take ${num(full, 1)} of a node's ${p.DATA_NODE_CORES} cores on average, ${num(full * m.loaderPeak, 1)} while the loader drains a burst at ${num(m.loaderPeak, 2)} times the average, and ${num(full * p.PEAK_TO_AVERAGE, 1)} at the ${p.PEAK_TO_AVERAGE}x burst itself. That rate is one server's inserts. It leaves out replicated writes, the two materialized views, merges, dashboard and chat queries, alert evaluation and backfills.`);
 	const c = p.HOST_CORES;
-	note(`\`gateway\` needs ${num(m.coresPerGb.gateway * 1000, 2)} cores per 1,000 GB of monthly ingest to accept the ${p.PEAK_TO_AVERAGE}x burst, and \`loader\` needs ${num(m.coresPerGb.loader * 1000, 2)} to drain it at ${num(m.loaderPeak, 2)} times the average. A shared core host gives \`gateway\` ${c.shared.gateway} cores and \`loader\` ${c.shared.loader}. An edge host gives \`gateway\` ${c.split.gateway}, and an app host gives \`loader\` ${c.split.loader} and keeps ${p.SMALL_NODE_CORES - c.split.loader} for \`api\`, \`worker\` and Envoy.`);
+	note(`\`gateway\` needs ${num(m.coresPerGb.gateway * 1000, 2)} cores per 1,000 GB of monthly ingest to accept the ${p.PEAK_TO_AVERAGE}x burst, and \`loader\` needs ${num(m.coresPerGb.loader * 1000, 2)} to drain it at ${num(m.loaderPeak, 2)} times the average. A shared core host gives \`gateway\` ${c.shared.gateway} cores and \`loader\` ${c.shared.loader}. An edge host gives \`gateway\` ${c.split.gateway}, and an app host gives \`loader\` ${c.split.loader} and keeps ${p.SMALL_NODE_CORES - c.split.loader} for \`api\`, \`worker\` and the OS.`);
 
 	const millions = (x) => `${num(x, 2)}M`;
 	table("T4b. R2 requests of the `segments` bucket per month", ["Stage", "Streams", "Segment writes at the maximum flush rate", "Segment writes when every stream is idle", "Stream listings", "Prefix listings", "Class A at the maximum", "Class B at the maximum", "Cost at the maximum", "Cost when every stream is idle"], p.STAGES.map((s) => {
