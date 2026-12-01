@@ -7,8 +7,14 @@ law nonblank(text :: String) -> Bool do
 end
 
 law valid_id(id :: String) -> Bool do
-  let controls = List.filter(Bytes.to_list(Bytes.from_utf8(id)), fn byte -> byte <= 32 || byte == 127 end)
-  String.starts_with(id, "fld_") && String.length(id) > 4 && List.length(controls) == 0
+  if String.starts_with(id, "fld_") do
+    let suffix = List.drop(Bytes.to_list(Bytes.from_utf8(id)), 4)
+    let alphabet = Bytes.to_list(Bytes.from_utf8("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"))
+    let invalid = List.filter(suffix, fn byte -> !List.contains(alphabet, byte) end)
+    List.length(suffix) >= 4 && List.length(suffix) <= 64 && List.length(invalid) == 0
+  else
+    false
+  end
 end
 
 law same_unit(first :: Option<String>, second :: Option<String>) -> Bool do

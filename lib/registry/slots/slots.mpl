@@ -31,12 +31,14 @@ fn nonblank(text :: String) -> Bool do
 end
 
 fn valid_id(id :: String) -> Bool do
-  if !String.starts_with(id, "fld_") || id == "fld_" do
+  let raw = Bytes.from_utf8(id)
+  # Public FieldId: the four-byte prefix followed by 4..64 ASCII alphanumerics.
+  let size = Bytes.length(raw)
+  if !String.starts_with(id, "fld_") || size < 8 || size > 68 do
     return false
   end
-  # The suffix is opaque to the allocator, but must be a single ID token.
-  for byte in Bytes.to_list(Bytes.from_utf8(id)) do
-    if byte <= 32 || byte == 127 do
+  for byte in List.drop(Bytes.to_list(raw), 4) do
+    if !((byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)) do
       return false
     end
   end
@@ -89,14 +91,14 @@ fn dedicated_column(entity_role :: String) -> Option<String> do
   end
 end
 
-fn string_like(field_type :: String) -> Bool do
-  field_type == "string" || field_type == "enum"
+fn dedicated_eligible(field_type :: String) -> Bool do
+  field_type == "string"
 end
 
 fn candidate_columns(field :: Field) -> List<String> do
   let typed = typed_columns(field.field_type)
-  # actor/account are String columns, never candidates for other types.
-  if string_like(field.field_type) do
+  # Only declared string fields can own actor/account; enums share s01..s24.
+  if dedicated_eligible(field.field_type) do
     case dedicated_column(field.entity_role) do
       Some(slot) -> [slot] ++ typed
       _ -> typed
@@ -119,7 +121,7 @@ end
 # may use their declared typed pools or extra.
 fn needs_primary_normalization(field_type :: String, entity_role :: String, occupied :: Set<String>) -> Bool do
   case dedicated_column(entity_role) do
-    Some(slot) -> !Set.contains(occupied, slot) && !string_like(field_type)
+    Some(slot) -> !Set.contains(occupied, slot) && !dedicated_eligible(field_type)
     None -> false
   end
 end
@@ -241,7 +243,7 @@ fn allocate_new(desired :: List<Field>, historical :: Map<String, Assignment>, o
         allocate_new(rest, historical, occupied, added)
       else
         if needs_primary_normalization(field.field_type, field.entity_role, occupied) do
-          return Err("primary " <> field.entity_role <> " field requires string or enum: " <> field.id)
+          return Err("primary " <> field.entity_role <> " field requires string: " <> field.id)
         end
         let slot = first_free(candidate_columns(field), occupied)
         let assignment = Assignment { field: field, slot: slot, live: true }

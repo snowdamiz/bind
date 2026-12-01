@@ -7,7 +7,7 @@ end
 
 fn numbered_fields(kind :: String, count :: Int) -> List<Field> do
   for index in 0..count do
-    field("#{kind}_#{index}", "#{kind}_#{index}", kind, "none")
+    field("#{kind}#{index}", "#{kind}_#{index}", kind, "none")
   end
 end
 
@@ -55,7 +55,7 @@ fn expect_error(history :: List<Assignment>, desired :: List<Field>, reason :: S
   end
 end
 
-test("section 5 example and first string-like entity fields use the reserved slots") do
+test("section 5 example and first string entity fields use the reserved slots") do
   verify(check_example())
 end
 
@@ -67,9 +67,9 @@ fn check_example() -> Unit!String do
     %{duration | unit: Some("ms")},
     field("user", "user_id", "string", "user"),
     field("account", "organization_id", "string", "account"),
-    field("other_user", "secondary_user", "string", "user"),
-    field("other_account", "secondary_account", "enum", "account"),
-    field("numeric_user", "numeric_user_id", "int", "user"),
+    field("otherUser", "secondary_user", "string", "user"),
+    field("otherAccount", "secondary_account", "enum", "account"),
+    field("numericUser", "numeric_user_id", "int", "user"),
     field("state", "state", "enum", "none"),
     field("json", "attributes", "json", "none")]
   let plan = Slots.assign_slots([], fields)?
@@ -109,53 +109,70 @@ fn check_capacities() -> Unit!String do
   let mixed = numbered_fields("string", 23) ++ numbered_fields("enum", 2) ++ [
     field("actor", "user_id", "string", "user"),
     field("account", "account_id", "string", "account"),
-    field("second_actor", "user_parent", "string", "user"),
-    field("second_account", "account_parent", "string", "account")]
+    field("secondActor", "user_parent", "string", "user"),
+    field("secondAccount", "account_parent", "string", "account"),
+    field("enumUser", "user_kind", "enum", "user"),
+    field("enumAccount", "account_kind", "enum", "account")]
   let plan = Slots.assign_slots([], mixed)?
-  assert_eq(find(plan.history, "fld_enum_0").slot, "s24")
-  assert_eq(find(plan.history, "fld_enum_1").slot, "extra")
+  assert_eq(find(plan.history, "fld_enum0").slot, "s24")
+  assert_eq(find(plan.history, "fld_enum1").slot, "extra")
   assert_eq(find(plan.history, "fld_actor").slot, "actor")
   assert_eq(find(plan.history, "fld_account").slot, "account")
-  assert_eq(plan.extra_field_ids, ["fld_enum_1", "fld_second_actor", "fld_second_account"])
+  assert_eq(plan.extra_field_ids, ["fld_enum1", "fld_secondActor", "fld_secondAccount",
+    "fld_enumUser", "fld_enumAccount"])
   Ok(())
 end
 
-test("first entity fields require string or enum while their dedicated slot is free") do
+test("first entity fields require string while their dedicated slot is free") do
   verify(check_primary_types())
 end
 
 fn check_primary_types() -> Unit!String do
   let user = field("user", "user_id", "int", "user")
   let account = field("account", "account_id", "float", "account")
-  let normalized = %{user | field_type: "string"}
-  let enumerated = %{account | field_type: "enum"}
-  for kind in ["int", "float", "bool", "timestamp", "json"] do
-    expect_error([], [%{user | field_type: kind}], "primary user field requires string or enum: fld_user")
-    expect_error([], [%{account | field_type: kind}], "primary account field requires string or enum: fld_account")
-  end
+  let normalized_user = %{user | field_type: "string"}
+  let normalized_account = %{account | field_type: "string"}
+  let later_user = field("laterUser", "later_user", "string", "user")
+  let later_account = field("laterAccount", "later_account", "string", "account")
+  let user_only = Slots.assign_slots([], [normalized_user])?
+  let account_only = Slots.assign_slots([], [normalized_account])?
   # A later eligible field does not excuse an invalid first primary, and
   # reserving one role's dedicated column does not reserve the other.
-  let later = field("later", "later_user", "string", "user")
-  expect_error([], [user, later], "primary user field requires string or enum: fld_user")
-  expect_error([], [normalized, account], "primary account field requires string or enum: fld_account")
-  expect_error([], [enumerated, user], "primary user field requires string or enum: fld_user")
-  let user_only = Slots.assign_slots([], [normalized])?
-  let account_only = Slots.assign_slots([], [enumerated])?
-  expect_error(user_only.history, [account], "primary account field requires string or enum: fld_account")
-  expect_error(account_only.history, [user], "primary user field requires string or enum: fld_user")
-  let numeric_user = field("secondary_user", "secondary_user_id", "int", "user")
-  let numeric_account = field("secondary_account", "secondary_account_id", "float", "account")
-  let first = Slots.assign_slots([], [normalized, enumerated, numeric_user, numeric_account])?
-  assert_eq(slots(first.history), ["actor", "account", "i01", "f01"])
+  for kind in ["enum", "int", "float", "bool", "timestamp", "json"] do
+    let invalid_user = %{user | field_type: kind}
+    let invalid_account = %{account | field_type: kind}
+    let user_error = "primary user field requires string: fld_user"
+    let account_error = "primary account field requires string: fld_account"
+    expect_error([], [invalid_user], user_error)
+    expect_error([], [invalid_account], account_error)
+    expect_error([], [invalid_user, later_user], user_error)
+    expect_error([], [invalid_account, later_account], account_error)
+    expect_error([], [normalized_account, invalid_user], user_error)
+    expect_error([], [normalized_user, invalid_account], account_error)
+    expect_error(account_only.history, [invalid_user], user_error)
+    expect_error(user_only.history, [invalid_account], account_error)
+  end
+  let numeric_user = field("secondaryUser", "secondary_user_id", "int", "user")
+  let numeric_account = field("secondaryAccount", "secondary_account_id", "float", "account")
+  let enum_user = field("enumUser", "user_kind", "enum", "user")
+  let enum_account = field("enumAccount", "account_kind", "enum", "account")
+  let primaries = [normalized_user, normalized_account]
+  let secondaries = [numeric_user, numeric_account, enum_user, enum_account]
+  let first = Slots.assign_slots([], primaries ++ secondaries)?
+  assert_eq(slots(first.history), ["actor", "account", "i01", "f01", "s01", "s02"])
   assert_eq(first.extra_field_ids, [])
-  let reversed_types = Slots.assign_slots([], [%{user | field_type: "enum"}, %{account | field_type: "string"}])?
-  assert_eq(slots(reversed_types.history), ["actor", "account"])
-  let retired = Slots.assign_slots(reversed_types.history, [])?
-  let later_numeric = Slots.assign_slots(retired.history, [numeric_user, numeric_account])?
-  assert_eq(snapshot(later_numeric.history), [("fld_user", "user_id", "actor", false),
+  # Retired dedicated owners still reserve the role; newly allocated enums
+  # and numeric fields are secondary even when no primary is still live.
+  let primary_plan = Slots.assign_slots([], primaries)?
+  let retired = Slots.assign_slots(primary_plan.history, [])?
+  let later = Slots.assign_slots(retired.history, secondaries)?
+  assert_eq(snapshot(later.history), [("fld_user", "user_id", "actor", false),
     ("fld_account", "account_id", "account", false),
-    ("fld_secondary_user", "secondary_user_id", "i01", true),
-    ("fld_secondary_account", "secondary_account_id", "f01", true)])
+    ("fld_secondaryUser", "secondary_user_id", "i01", true),
+    ("fld_secondaryAccount", "secondary_account_id", "f01", true),
+    ("fld_enumUser", "user_kind", "s01", true),
+    ("fld_enumAccount", "account_kind", "s02", true)])
+  assert_eq(later.extra_field_ids, [])
   Ok(())
 end
 
@@ -174,17 +191,19 @@ fn check_historical_primary() -> Unit!String do
       let first = Slots.assign_slots([], [ordinary])?
       let retired = Slots.assign_slots(first.history, [])?
       let promoted = %{ordinary | entity_role: role}
-      let primary = field("new_primary", "primary_id", "string", role)
+      let primary = field("newPrimary", "primary_id", "string", role)
       for history in [first.history, retired.history] do
         let error = "historical field cannot become primary " <> role <> ": fld_ordinary"
         expect_error(history, [promoted], error)
         expect_error(history, [promoted, primary], error)
         let result = Slots.assign_slots(history, [primary, promoted])?
         assert_eq(find(result.history, "fld_ordinary").slot, find(first.history, "fld_ordinary").slot)
+        assert_eq(find(result.history, "fld_ordinary").field.entity_role, "none")
         let expected = if role == "user" do "actor" else "account" end
-        assert_eq(find(result.history, "fld_new_primary").slot, expected)
+        assert_eq(find(result.history, "fld_newPrimary").slot, expected)
         let replayed = Slots.assign_slots(result.history, [promoted, primary])?
         assert_eq(snapshot(replayed.history), snapshot(result.history))
+        assert_eq(find(replayed.history, "fld_ordinary").field.entity_role, "none")
       end
     end
   end
@@ -193,10 +212,20 @@ end
 
 fn check_dedicated_roles() -> Unit!String do
   let user = field("user", "user_id", "string", "user")
-  let account = field("account", "account_id", "enum", "account")
+  let account = field("account", "account_id", "string", "account")
   let secondary = field("secondary", "secondary_user", "int", "user")
   let first = Slots.assign_slots([], [user, account, secondary])?
   let retired = Slots.assign_slots(first.history, [])?
+  # Even a correctly classified legacy enum on a dedicated column is
+  # incompatible with the public and persistent storage contracts.
+  let enum_user = %{user | field_type: "enum"}
+  let enum_account = %{account | field_type: "enum"}
+  for live in [true, false] do
+    expect_error([Assignment { field: enum_user, slot: "actor", live: live }],
+      [], "invalid historical slot for fld_user: actor")
+    expect_error([Assignment { field: enum_account, slot: "account", live: live }],
+      [], "invalid historical slot for fld_account: account")
+  end
   for history in [first.history, retired.history] do
     for role in ["none", "account"] do
       expect_error(history, [%{user | entity_role: role}, account], "entity role incompatible with historical slot actor: fld_user")
@@ -255,13 +284,13 @@ fn check_exhausted() -> Unit!String do
   let first = Slots.assign_slots([], numbered_fields("bool", 5))?
   let retired = Slots.assign_slots(first.history, [])?
   assert_eq(retired.extra_field_ids, [])
-  let overflowed = field("bool_4", "renamed_flag", "bool", "none")
+  let overflowed = field("bool4", "renamed_flag", "bool", "none")
   let replacement = field("replacement", "new_flag", "bool", "none")
   let final = Slots.assign_slots(retired.history, [replacement, overflowed])?
   assert_eq(find(final.history, "fld_replacement").slot, "extra")
-  assert_eq(find(final.history, "fld_bool_4").slot, "extra")
-  assert_eq(final.extra_field_ids, ["fld_bool_4", "fld_replacement"])
-  assert_eq(Slots.extra_key(find(final.history, "fld_bool_4")), Some("fld_bool_4"))
+  assert_eq(find(final.history, "fld_bool4").slot, "extra")
+  assert_eq(final.extra_field_ids, ["fld_bool4", "fld_replacement"])
+  assert_eq(Slots.extra_key(find(final.history, "fld_bool4")), Some("fld_bool4"))
   Ok(())
 end
 
@@ -281,23 +310,23 @@ fn check_evolution() -> Unit!String do
   end
   let retired = Slots.assign_slots(first.history, [])?
   expect_error(retired.history, [new_unit], "type or unit change requires a new field ID: fld_elapsed")
-  let updated = %{new_unit | id: "fld_elapsed_seconds"}
+  let updated = %{new_unit | id: "fld_elapsedSeconds"}
   let second = Slots.assign_slots(first.history, [updated])?
   assert_eq(snapshot(second.history), [("fld_elapsed", "duration_ms", "i01", false),
-    ("fld_elapsed_seconds", "duration_ms", "i02", true)])
+    ("fld_elapsedSeconds", "duration_ms", "i02", true)])
   # Overlapping old/new parser versions cannot expose two fields under one
   # event-type name. An explicit, stable historical alias keeps the old ID.
   expect_error(first.history, [old, updated], "duplicate requested field name: duration_ms")
   let aliased = %{old | name: "legacy_duration"}
-  let typed = %{new_type | id: "fld_elapsed_double", name: "duration_double"}
+  let typed = %{new_type | id: "fld_elapsedDouble", name: "duration_double"}
   let both = Slots.assign_slots(first.history, [aliased, updated, typed])?
   assert_eq(snapshot(both.history), [("fld_elapsed", "legacy_duration", "i01", true),
-    ("fld_elapsed_seconds", "duration_ms", "i02", true), ("fld_elapsed_double", "duration_double", "f01", true)])
+    ("fld_elapsedSeconds", "duration_ms", "i02", true), ("fld_elapsedDouble", "duration_double", "f01", true)])
   let replayed = Slots.assign_slots(both.history, [updated, typed, aliased])?
   assert_eq(snapshot(replayed.history), snapshot(both.history))
   let retired_old = Slots.assign_slots(both.history, [updated, typed])?
   assert_eq(snapshot(retired_old.history), [("fld_elapsed", "legacy_duration", "i01", false),
-    ("fld_elapsed_seconds", "duration_ms", "i02", true), ("fld_elapsed_double", "duration_double", "f01", true)])
+    ("fld_elapsedSeconds", "duration_ms", "i02", true), ("fld_elapsedDouble", "duration_double", "f01", true)])
   Ok(())
 end
 
@@ -306,40 +335,67 @@ test("malformed requests and corrupt history are rejected before any allocation"
 end
 
 fn check_validation() -> Unit!String do
-  let one = field("one", "first", "int", "none")
-  let two = field("two", "second", "int", "none")
+  let one = field("one1", "first", "int", "none")
+  let two = field("two2", "second", "int", "none")
   let initial = Slots.assign_slots([], [one, two])?
   let first = List.get(initial.history, 0)
   let second = List.get(initial.history, 1)
-  expect_error([], [one, one], "duplicate requested field ID: fld_one")
+  expect_error([], [one, one], "duplicate requested field ID: fld_one1")
   expect_error([], [one, %{two | name: "first"}], "duplicate requested field name: first")
-  expect_error([], [%{one | id: "one"}], "invalid field ID: one")
-  expect_error([], [%{one | id: "fld_"}], "invalid field ID: fld_")
-  expect_error([], [%{one | id: "fld_ one"}], "invalid field ID: fld_ one")
-  expect_error([], [%{one | id: "fld_\t"}], "invalid field ID: fld_\t")
-  expect_error([], [%{one | name: " "}], "invalid field name for fld_one")
-  expect_error([], [%{one | name: " x"}], "invalid field name for fld_one")
-  expect_error([], [%{one | name: "a\0b"}], "invalid field name for fld_one")
-  expect_error([], [%{one | field_type: "decimal"}], "invalid field type for fld_one")
-  expect_error([], [%{one | entity_role: "team"}], "invalid entity role for fld_one")
-  expect_error([], [%{one | unit: Some("")}], "invalid field unit for fld_one")
-  let unicode_field = %{one | id: "fld_é", name: "é"}
+  expect_error([], [%{one | name: " "}], "invalid field name for fld_one1")
+  expect_error([], [%{one | name: " x"}], "invalid field name for fld_one1")
+  expect_error([], [%{one | name: "a\0b"}], "invalid field name for fld_one1")
+  expect_error([], [%{one | field_type: "decimal"}], "invalid field type for fld_one1")
+  expect_error([], [%{one | entity_role: "team"}], "invalid entity role for fld_one1")
+  expect_error([], [%{one | unit: Some("")}], "invalid field unit for fld_one1")
+  let unicode_field = %{one | name: "é"}
   let unicode_plan = Slots.assign_slots([], [unicode_field])?
   assert_eq(slots(unicode_plan.history), ["i01"])
-  expect_error([first, %{first | live: false}], [], "duplicate historical field ID: fld_one")
+  expect_error([first, %{first | live: false}], [], "duplicate historical field ID: fld_one1")
   expect_error([first, %{second | slot: "i01", live: false}], [], "reused historical slot: i01")
   expect_error([%{first | live: false}, %{second | slot: "i01", live: false}], [], "reused historical slot: i01")
   let duplicate_name = %{two | name: "first"}
   expect_error([first, %{second | field: duplicate_name}], [], "duplicate live historical field name: first")
-  for invalid in ["i00", "i13", "f01", "I01", "actor", "account", "extra[fld_one]", "unknown"] do
-    expect_error([%{first | slot: invalid}], [], "invalid historical slot for fld_one: " <> invalid)
+  for invalid in ["i00", "i13", "f01", "I01", "actor", "account", "extra[fld_one1]", "unknown"] do
+    expect_error([%{first | slot: invalid}], [], "invalid historical slot for fld_one1: " <> invalid)
   end
   let unlinked = field("other", "other", "string", "none")
   expect_error([Assignment { field: unlinked, slot: "actor", live: false }], [], "invalid historical slot for fld_other: actor")
   let extra = [Assignment { field: one, slot: "extra", live: true }, Assignment { field: two, slot: "extra", live: true }]
   let plan = Slots.assign_slots(extra, [one, two])?
-  assert_eq(plan.extra_field_ids, ["fld_one", "fld_two"])
+  assert_eq(plan.extra_field_ids, ["fld_one1", "fld_two2"])
   assert_eq(slots(plan.history), ["extra", "extra"])
+  Ok(())
+end
+
+test("field IDs require the public prefix and 4 to 64 ASCII alphanumerics in requests and history") do
+  verify(check_field_ids())
+end
+
+fn check_field_ids() -> Unit!String do
+  let minimum = field("09AZ", "first", "int", "none")
+  let maximum = field(String.repeat("09AZazxY", 8), "second", "json", "none")
+  let max_id = maximum.id
+  let plan = Slots.assign_slots([], [minimum, maximum])?
+  assert_eq(slots(plan.history), ["i01", "extra"])
+  assert_eq(plan.extra_field_ids, [max_id])
+  assert_eq(Slots.extra_key(find(plan.history, max_id)), Some(max_id))
+  let replay = Slots.assign_slots(plan.history, [minimum, maximum])?
+  assert_eq(snapshot(replay.history), snapshot(plan.history))
+  # Reject out-of-range lengths, incorrect prefixes, and non-alphanumeric
+  # suffix bytes even when the suffix length alone would be valid.
+  let invalid_ids = ["09AZazxY", "FLD_09AZ", "fld-09AZ", "fld_", "fld_123",
+    "fld_" <> String.repeat("A", 65), "fld_09AZ\n"]
+    ++ List.map(["/", ":", "@", "[", "`", "{", "_", "-", ".", " ", "\t", "\n", "\0",
+      "é", "９", "🙂"], fn ch -> "fld_a0Z" <> ch end)
+  for id in invalid_ids do
+    let invalid = %{minimum | id: id}
+    let reason = "invalid field ID: " <> id
+    expect_error([], [invalid], reason)
+    for live in [true, false] do
+      expect_error([Assignment { field: invalid, slot: "i01", live: live }], [], reason)
+    end
+  end
   Ok(())
 end
 
@@ -348,16 +404,16 @@ test("allocation is deterministic in declaration order and idempotent on replay"
 end
 
 fn check_determinism() -> Unit!String do
-  let a = field("a", "a", "string", "user")
-  let b = field("b", "b", "string", "user")
-  let c = field("c", "c", "string", "none")
-  let d = field("d", "d", "string", "none")
+  let a = field("aaaa", "a", "string", "user")
+  let b = field("bbbb", "b", "string", "user")
+  let c = field("cccc", "c", "string", "none")
+  let d = field("dddd", "d", "string", "none")
   let first = Slots.assign_slots([], [b, a])?
   assert_eq(slots(first.history), ["actor", "s01"])
   let same = Slots.assign_slots([], [b, a])?
   assert_eq(snapshot(first.history), snapshot(same.history))
   let reversed = Slots.assign_slots([], [a, b])?
-  assert_eq(find(reversed.history, "fld_a").slot, "actor")
+  assert_eq(find(reversed.history, "fld_aaaa").slot, "actor")
   let second = Slots.assign_slots(first.history, [c, a, b, d])?
   let other_history = Slots.assign_slots(List.reverse(first.history), [c, a, b, d])?
   for entry in second.history do
@@ -379,7 +435,7 @@ fn generated_fields(seed :: Int, generation :: Int) -> List<Field> do
     # Seed both primaries in the initial publication, then exercise the
     # original mixed-type/role generator. Retirement never frees a primary.
     let kind = if generation == 0 && index < 2 do
-      List.get(kinds, (seed + index) % 2)
+      "string"
     else
       List.get(kinds, (ordinal * 13 + index / 3) % 7)
     end
@@ -388,7 +444,7 @@ fn generated_fields(seed :: Int, generation :: Int) -> List<Field> do
     else
       List.get(roles, (ordinal + index / 2) % 3)
     end
-    field("#{seed}_#{generation}_#{index}", "name_#{generation}_#{index}", kind, role)
+    field("g#{seed}v#{generation}i#{index}", "name_#{generation}_#{index}", kind, role)
   end
 end
 
@@ -401,6 +457,13 @@ fn check_unique_slots(history :: List<Assignment>) do
       # owner can ever share a physical column with another field either.
       let owners = List.filter(history, fn other -> other.slot == entry.slot end)
       assert_eq(List.length(owners), 1)
+      if entry.slot == "actor" do
+        assert_eq(entry.field.field_type, "string")
+        assert_eq(entry.field.entity_role, "user")
+      else if entry.slot == "account" do
+        assert_eq(entry.field.field_type, "string")
+        assert_eq(entry.field.entity_role, "account")
+      end
     else
       assert_eq(Slots.extra_key(entry), Some(entry.field.id))
     end
@@ -418,12 +481,13 @@ fn generated_publications(seed :: Int, generation :: Int, history :: List<Assign
   let desired = List.map(survivors, fn entry -> entry.field end) ++ generated_fields(seed, generation)
   let plan = Slots.assign_slots(history, desired)?
   assert_eq(List.length(plan.history), List.length(history) + 9 + seed % 13)
-  assert_eq(find(plan.history, "fld_#{seed}_0_0").slot, "actor")
-  assert_eq(find(plan.history, "fld_#{seed}_0_1").slot, "account")
+  assert_eq(find(plan.history, "fld_g#{seed}v0i0").slot, "actor")
+  assert_eq(find(plan.history, "fld_g#{seed}v0i1").slot, "account")
   check_unique_slots(plan.history)
   for previous in history do
     let updated = find(plan.history, previous.field.id)
     assert_eq(updated.slot, previous.slot)
+    assert_eq(updated.field.entity_role, previous.field.entity_role)
     assert_eq(Slots.extra_key(updated), Slots.extra_key(previous))
   end
   let desired_ids = List.map(desired, fn entry -> entry.id end)

@@ -1,5 +1,5 @@
 from Slots import private dedicated_column
-from Slots import private string_like
+from Slots import private dedicated_eligible
 from Slots import private compatible_role
 from Slots import private needs_primary_normalization
 
@@ -13,8 +13,8 @@ law dedicated_column(entity_role :: String) -> Option<String> do
   end
 end
 
-law string_like(field_type :: String) -> Bool do
-  List.contains(["string", "enum"], field_type)
+law dedicated_eligible(field_type :: String) -> Bool do
+  field_type == "string"
 end
 
 law compatible_role(slot :: String, entity_role :: String) -> Bool do
@@ -22,7 +22,7 @@ law compatible_role(slot :: String, entity_role :: String) -> Bool do
 end
 
 law needs_primary_normalization(field_type :: String, entity_role :: String, occupied :: Set<String>) -> Bool do
-  !List.contains(["string", "enum"], field_type) &&
+  field_type != "string" &&
     ((entity_role == "user" && !Set.contains(occupied, "actor")) ||
      (entity_role == "account" && !Set.contains(occupied, "account")))
 end

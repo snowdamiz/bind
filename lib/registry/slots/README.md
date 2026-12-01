@@ -45,14 +45,19 @@ stable field ID for an `extra` assignment (otherwise `None`).
 field name. It is one of `none`, `user`, or `account`. The first newly allocated
 `user`/`account` field must fill `actor`/`account` respectively if that
 dedicated column has never been reserved. Both columns are physically String:
-only a `string` or `enum` field is eligible. Publication fails if the first
-field for an unreserved dedicated column has any other type, even if a later
-field in the same publication would qualify. For a numeric primary ID, the
-caller must update the parser to emit a normalized string ID and declare that
-field as `string` before allocation; the allocator never coerces values or
+only a declared `string` field is eligible, as required by the public EventType
+schema and the Postgres registry field constraint. Publication fails if the
+first field for an unreserved dedicated column has any other type, even if a
+later field in the same publication would qualify. For an enum or numeric
+primary ID, the caller must update the parser to emit a normalized string ID
+and declare that field as `string` before allocation; the allocator never coerces values or
 silently skips the primary. Once the corresponding dedicated column is
 reserved, including by a retired field, secondary entities may use their
-ordinary typed pools (including numeric columns) or `extra`.
+ordinary typed pools (the shared `s01`–`s24` pool for enums, numeric columns
+for numeric fields, etc.) or `extra`. A historical enum assignment on `actor` or
+`account` is invalid, even if retired. When persisting a dedicated assignment,
+the caller must also supply a valid, non-null registry `entity_id` for that role;
+the allocator receives only the resolved role, not the entity's database ID.
 
 After passing the primary gate, if no eligible dedicated or ordinary column
 remains, the field goes to `extra`.
@@ -79,6 +84,9 @@ changes who is first; reordering already allocated fields cannot move them.
   become the first primary of either role: its storage slot is immutable. Supply
   a distinct eligible primary before that reclassification, or retain an already
   reserved primary in the ledger. Secondary promotions preserve ordinary slots.
+  The caller must persist and reconstruct the allocation-time role rather than
+  infer it from mutable entity names; ordinary-slot reclassification here does
+  not authorize changing the immutable database `entity_id`.
 - Removing a field from `desired` marks it retired; reinstating the same ID and
   type/unit restores its original assignment (including `extra`). A field still
   referenced by an older live parser version belongs in `desired`, regardless
@@ -99,10 +107,13 @@ changes who is first; reordering already allocated fields cannot move them.
   field IDs in the registry replacement note along with the new parser version.
   The allocator rejects duplicate requested names rather than guessing an
   alias or retiring an old field that is still live.
-- Field IDs have the `fld_` prefix and a nonempty opaque suffix with no ASCII
-  whitespace/control bytes; names and supplied units are nonempty, unpadded
-  strings without NUL. The complete schema validator still owns catalogs such
-  as semantics, PII and unit meaning. Duplicate IDs, duplicate live names,
+- Field IDs must match the public `FieldId` pattern
+  `^fld_[0-9A-Za-z]{4,64}$`: exactly the prefix followed by 4–64 ASCII
+  alphanumerics. This is stricter than the Postgres ID CHECK and applies to
+  both requests and all history, including retired entries. Names and supplied
+  units are nonempty, unpadded strings without NUL. The complete schema
+  validator still owns catalogs such as semantics, PII and unit meaning.
+  Duplicate IDs, duplicate live names,
   unknown field types or entity roles, invalid/incompatible historical columns,
   and multiple historic owners of a physical column fail the whole plan.
   Historical retired names may coincide with another field's name, but IDs and
@@ -120,16 +131,18 @@ meshc test lib/registry/slots
 ```
 
 The tests assert each capacity boundary, the shared string/enum family, required
-primary normalization, dedicated-role compatibility, secondary numeric fields,
+primary string normalization for both roles, dedicated-role compatibility,
+secondary enum/numeric fields, strict ID lengths and character boundaries in
+requests and history, historical enum rejection on dedicated columns,
 reserved columns, overflow reports and map keys, rename/retirement/reactivation,
 overlapping parser-version aliases, type/unit changes, invalid histories and
 requests, deterministic replay, and the no-reuse property across 24 fixed seeds
 of nine successive mixed-type publications (each seeded with valid primaries).
 The generated property test checks exclusive ownership over **all** historical
-assignments (stronger than checking just live fields).
+assignments (stronger than checking just live fields), dedicated-owner type
+and role, and preservation of the allocation-time role.
 
-Compiler qualification is pending. In the implementation environment `meshc`
-was not on PATH, `vendor/mesh` was empty, and the requested isolated
-`t3 fork-exec` runner reported that this cloud machine does not support forks.
-The Mesh tests and verifier have not been executed. See `laws-pending/README.md`
+This compatibility revision requires a fresh hosted native test and verifier
+run. The earlier native test pass predates these changes; static checks of the
+revision do not establish that its Mesh tests pass. See `laws-pending/README.md`
 for the pending result laws, unsupported domains and required checks.
