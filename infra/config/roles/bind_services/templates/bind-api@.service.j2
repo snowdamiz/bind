@@ -1,8 +1,9 @@
 [Unit]
 Description=Bind API (slot %i)
-After=network-online.target bind-firewall.service bind-encrypted-data-ready.service
+After=network-online.target bind-firewall.service bind-encrypted-data-ready.service bind-encrypted-credentials-ready.service
 Wants=network-online.target
-Requires=bind-firewall.service bind-encrypted-data-ready.service
+Requires=bind-firewall.service bind-encrypted-data-ready.service bind-encrypted-credentials-ready.service
+RequiresMountsFor=/etc/credstore.encrypted /var/lib/systemd
 BindsTo=bind-encrypted-data-ready.service
 AssertPathIsMountPoint=/srv/bind
 # T0.4.4/T0.4.5 must qualify the real runtime, not the placeholder binaries.

@@ -1,5 +1,6 @@
 ---
-- ansible.builtin.import_playbook: preflight.yml
+- name: Import preflight playbook
+  ansible.builtin.import_playbook: preflight.yml
 
 - name: Install direct Mesh origin service scaffolds without activating binaries
   hosts: staging

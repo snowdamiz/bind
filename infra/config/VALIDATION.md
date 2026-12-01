@@ -36,3 +36,45 @@ the complete pre-publication and CI checklist.
 
 **Gate status: source recovered; staging smoke and live network/security
 qualification remain open. Do not mark T0.4.3 passed or publish DNS.**
+
+## #25 R1 P1 — credential backing and hosted lint repair
+
+Inspected the exact [hosted run 46730582973](https://github.com/snowdamiz/bind/actions/runs/46730582973),
+job `142940513003` at `e32d8be1dc7635aaeda5b216e73888013c60f426`.
+Fixture audit, tool install, strict template rendering, synthetic inventory
+resolution and all six playbook syntax checks succeeded. The subsequent
+`ansible-lint --offline` failed (exit 2): 37 fatal violations (9 unnamed
+imports, 15 role-variable prefix findings, 8 line lengths, 2 comment
+findings, 1 document start, 1 read-only systemctl idiom and 1 handler idiom).
+Corrected these in source: named imports, folded expressions/argument
+lists, role-prefixed variables, quoted firewall task names, explicit
+immediate handler flush before network readback, and the JSON fixture
+extension (byte-for-byte unchanged content, inventory path updated).
+The read-only firewall state query has a targeted idiom exception rather
+than substituting a mutating service action. No lint profile, workflow,
+approval flags or firewall policy were loosened.
+
+The credential storage check verifies the approved LUKS2 mapping and
+requires both fixed paths and the host key's parent to have the mapper's
+actual filesystem device ID. Missing/unapproved paths fail; there is no
+create-directory or key-initialization fallback. A separate, non-latching
+systemd dependency checks storage before Bind unit credential loading.
+The storage role and service installer also check the contract.
+
+| Focused check | Result |
+| --- | --- |
+| `python3 -B infra/config/scripts/validate.py` | **PASS**, 15 tests (4 new credential-storage tests, with synthetic metadata, negative backing/permission/type/link/mount controls, mocked LUKS failure and actual findmnt parsing of an explicit synthetic mountinfo file). Actual rendered gateway/API service units and #24 generated drop-in audits both pass. |
+| Ruby Psych parse of YAML and lint configs | **PASS**, 37 files; all 35 `*.yml` files contain no lines over 160 characters. |
+| Python AST parse | **PASS**, 5 files. |
+| `sh -n infra/config/roles/disk_encryption/files/assert-encrypted-mount.sh` | **PASS**, syntax only. |
+| Regenerate fixture with `prepare_inventory.py --fixture` | **PASS**, byte-identical `hosts.json`, mode 0600; temporary output removed. |
+| Repeat hosted syntax/render/lint lane | **PENDING**; Ansible, ansible-lint, yamllint, PyYAML and Jinja2 unavailable locally. No installation or whole-repo build attempted. |
+
+This is source-only evidence, not proof of the eventual host filesystem,
+mount ordering, credential delivery or boot behavior. The #25 integration
+requires the matching #24 credential manifest, generated drop-ins and
+delivery contract as a stacked dependency, in addition to #48. The
+standalone #24 delivery script is unchanged; the config guard must pass
+before authorized delivery or rollback. No founder authorization has been
+obtained for live provisioning/qualification, and no live cloud, disk,
+key/secret access, service startup, or host change was attempted.

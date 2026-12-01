@@ -1,2 +1,2 @@
 ---
-bind_firewall_path: /etc/nftables.d/bind-staging.nft
+firewall_path: /etc/nftables.d/bind-staging.nft

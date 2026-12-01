@@ -9,8 +9,8 @@ Conflicts=shutdown.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/sbin/nft -f {{ bind_firewall_path }}
-ExecReload=/usr/sbin/nft -f {{ bind_firewall_path }}
+ExecStart=/usr/sbin/nft -f {{ firewall_path }}
+ExecReload=/usr/sbin/nft -f {{ firewall_path }}
 
 [Install]
 WantedBy=multi-user.target

@@ -5,7 +5,7 @@
 # no shared key-reader group and no private material returned to the controller.
 - name: Define dedicated certificate/key pairs on this host
   ansible.builtin.set_fact:
-    bind_tls_pairs: >-
+    tls_pairs: >-
       {{ [{'cert': tls_postgres_cert, 'key': tls_postgres_key, 'ca': tls_ca_cert,
            'group': 'bind-pg-tls', 'verify': '-verify_ip', 'identity': vrack_ip},
           {'cert': tls_clickhouse_cert, 'key': tls_clickhouse_key, 'ca': tls_ca_cert,
@@ -15,10 +15,10 @@
 - name: Assert every certificate and private key has its own path
   ansible.builtin.assert:
     that:
-      - (bind_tls_pairs | map(attribute='key') | list | unique | length) == (bind_tls_pairs | length)
-      - (bind_tls_pairs | map(attribute='cert') | list | unique | length) == (bind_tls_pairs | length)
-      - (bind_tls_pairs | map(attribute='key') | intersect(bind_tls_pairs | map(attribute='cert') | list) | length) == 0
-      - (bind_tls_pairs | map(attribute='key') | intersect([tls_ca_cert]) | length) == 0
+      - (tls_pairs | map(attribute='key') | list | unique | length) == (tls_pairs | length)
+      - (tls_pairs | map(attribute='cert') | list | unique | length) == (tls_pairs | length)
+      - (tls_pairs | map(attribute='key') | intersect(tls_pairs | map(attribute='cert') | list) | length) == 0
+      - (tls_pairs | map(attribute='key') | intersect([tls_ca_cert]) | length) == 0
   no_log: true
 
 - name: Create separate key-reader groups
@@ -26,7 +26,7 @@
     name: "{{ item.group }}"
     system: true
     state: present
-  loop: "{{ bind_tls_pairs }}"
+  loop: "{{ tls_pairs }}"
 
 - name: Ensure public certificate directory is root owned
   ansible.builtin.file:
@@ -43,7 +43,10 @@
     get_checksum: false
     get_mime: false
     get_attributes: false
-  loop: "{{ (bind_tls_pairs | map(attribute='cert') | list + bind_tls_pairs | map(attribute='key') | list + bind_tls_pairs | map(attribute='ca') | list + [tls_ca_cert]) | unique }}"
+  loop: >-
+    {{ (tls_pairs | map(attribute='cert') | list
+        + tls_pairs | map(attribute='key') | list
+        + tls_pairs | map(attribute='ca') | list + [tls_ca_cert]) | unique }}
   register: tls_file_stats
   no_log: true
 
@@ -64,7 +67,7 @@
     owner: root
     group: root
     mode: "0644"
-  loop: "{{ (bind_tls_pairs | map(attribute='cert') | list + bind_tls_pairs | map(attribute='ca') | list + [tls_ca_cert]) | unique }}"
+  loop: "{{ (tls_pairs | map(attribute='cert') | list + tls_pairs | map(attribute='ca') | list + [tls_ca_cert]) | unique }}"
 
 - name: Scope each private key to its one service identity
   ansible.builtin.file:
@@ -72,13 +75,13 @@
     owner: root
     group: "{{ item.group }}"
     mode: "0640"
-  loop: "{{ bind_tls_pairs }}"
+  loop: "{{ tls_pairs }}"
   no_log: true
 
 - name: Verify CA chain and address or hostname for each TLS endpoint
   ansible.builtin.command:
     argv: [openssl, verify, -purpose, sslserver, -CAfile, "{{ item.ca }}", "{{ item.verify }}", "{{ item.identity }}", "{{ item.cert }}"]
-  loop: "{{ bind_tls_pairs }}"
+  loop: "{{ tls_pairs }}"
   changed_when: false
 
 - name: Verify certificates match their keys without returning key data
@@ -89,6 +92,6 @@
       key_pub=$(openssl pkey -in {{ item.key | quote }} -pubout -outform DER | sha256sum)
       test "$cert_pub" = "$key_pub"
     executable: /bin/bash
-  loop: "{{ bind_tls_pairs }}"
+  loop: "{{ tls_pairs }}"
   no_log: true
   changed_when: false

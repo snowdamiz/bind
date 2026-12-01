@@ -1,5 +1,6 @@
 ---
-- ansible.builtin.import_playbook: preflight.yml
+- name: Import preflight playbook
+  ansible.builtin.import_playbook: preflight.yml
 
 - name: Configure reviewed private network, WireGuard and exact host firewall
   hosts: staging

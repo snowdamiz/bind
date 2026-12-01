@@ -1,5 +1,5 @@
 ---
-- name: Assert original reviewed #48 rules have not changed
+- name: "Assert original reviewed #48 rules have not changed"
   ansible.builtin.assert:
     that:
       - bind_nftables_rules | hash('sha256') == bind_nftables_sha256
@@ -21,10 +21,10 @@
     group: root
     mode: "0750"
 
-- name: Copy the exact rendered #48 firewall (no re-templating or extra rules)
+- name: "Copy the exact rendered #48 firewall (no re-templating or extra rules)"
   ansible.builtin.copy:
     content: "{{ bind_nftables_rules }}"
-    dest: "{{ bind_firewall_path }}"
+    dest: "{{ firewall_path }}"
     owner: root
     group: root
     mode: "0600"
@@ -35,14 +35,14 @@
 
 - name: Verify installed firewall SHA-256 against the exported output
   ansible.builtin.stat:
-    path: "{{ bind_firewall_path }}"
+    path: "{{ firewall_path }}"
     checksum_algorithm: sha256
-  register: installed_firewall
+  register: firewall_installed_digest
 
 - name: Refuse an altered firewall
   ansible.builtin.assert:
     that:
-      - installed_firewall.stat.checksum == bind_nftables_sha256
+      - firewall_installed_digest.stat.checksum == bind_nftables_sha256
   no_log: true
 
 - name: Install dedicated table loader without flushing other rules

@@ -61,12 +61,12 @@
 - name: Refuse an existing default cluster on unencrypted storage
   ansible.builtin.stat:
     path: "/var/lib/postgresql/{{ postgres_version }}/{{ postgres_cluster_name }}/PG_VERSION"
-  register: plaintext_cluster
+  register: postgres_plaintext_cluster
 
 - name: Stop rather than migrate an existing unencrypted cluster silently
   ansible.builtin.assert:
     that:
-      - not plaintext_cluster.stat.exists
+      - not postgres_plaintext_cluster.stat.exists
 
 - name: Install PostgreSQL 18 and pgBackRest packages
   ansible.builtin.apt:

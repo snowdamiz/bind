@@ -42,7 +42,7 @@ ClickHouse node; this is not a production HA configuration.
   installed digest, and loads them with a dedicated boot unit. It never
   adds listeners, opens a new port, or flushes unrelated tables.
 - [inventories/staging/tofu-output.fixture.json](inventories/staging/tofu-output.fixture.json)
-  and [inventories/staging/hosts.yml](inventories/staging/hosts.yml) are
+  and [inventories/staging/hosts.json](inventories/staging/hosts.json) are
   purely synthetic, including TEST-NET public CIDRs, RFC1918 links,
   documentation IPv6 and an invalid DNS zone. The synthetic fixture follows
   the #48 **example's missing peer ports** rather than pretending they
@@ -111,8 +111,40 @@ parallel plaintext slot and obsolete routing configurations were not recovered.
 
 The host role installs only the generated
 `../secrets/systemd/<placed-unit>.d/20-credentials.conf` for the service
-units on that host. The encrypted credential root
-`/etc/credstore.encrypted` is root:root 0700. Actual
+units on that host. This part of #25 depends on the matching T0.4.4
+manifest, delivery script and generated drop-ins from **Bind #24**;
+the #48 network handoff alone does not provide them.
+
+Before credential delivery or Bind unit installation, the founder must
+separately provision both fixed paths on the verified `bind-data` LUKS2
+filesystem (including persistent mount ordering):
+
+- `/etc/credstore.encrypted`: an existing root:root 0700 directory, with no
+  nested mounts. A directory on the ordinary OS filesystem is not sufficient.
+- `/var/lib/systemd/credential.secret`: an existing private, nonempty,
+  single-link root:root regular file (0400 or 0600). Its parent directory
+  `/var/lib/systemd` must also be on the approved mapper; a file-only bind
+  mount on an unencrypted parent would not protect future key replacement.
+
+The read-only `bind-assert-encrypted-credentials` helper runs the existing
+exact mount/device/LUKS UUID verifier, then compares the filesystem device
+IDs of both paths (and the key's parent) with the verified mapped block
+device. It rejects missing paths, symlinks, unsafe ownership/modes and
+nested mounts in the credstore. It never opens the key or reads credentials.
+The storage role installs and runs the guard; the Bind service role runs
+it again before installing drop-ins and never creates a fallback credstore.
+Each Bind unit requires and is ordered after the non-latching
+`bind-encrypted-credentials-ready.service`, which checks the paths in a
+separate root oneshot before systemd loads that unit's credentials. Both
+units require the credential path mounts. No role formats or migrates data,
+creates the host key, or generates a substitute encrypted-store layout.
+The operator must also run this guard successfully immediately before any
+#24 credential delivery or rollback; the standalone #24 writer is not
+wrapped or changed here. Never bypass the guard by invoking the writer
+directly onto unverified paths. No founder approval or real host qualification
+has been obtained for this layout.
+
+Actual
 `LoadCredentialEncrypted=` and origin TLS path assignments belong to
 those generated drop-ins:
 `BIND_TLS_CERT=%d/tls_certificate_pem` and
@@ -195,7 +227,10 @@ ansible-lint --offline
 
 The validator compares a regenerated inventory to the committed fixture,
 runs negative controls for invalid/changed #48 handoffs, WireGuard and
-Tang, checks service privileges and source credential hygiene, and renders
+Tang, checks credential-storage metadata against a synthetic mapper with
+negative controls for plaintext/wrong-mapper paths, missing/linked paths,
+unsafe permissions and nested mounts, checks service privileges and source
+credential hygiene, and renders
 the selected Mesh units using strict scalar substitution into disposable
 directories. It runs the actual T0.4.4 `audit-secrets.py --systemd-only
 --host gateway|api --systemd-dir <render-dir>` against the base units

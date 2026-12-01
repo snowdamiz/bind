@@ -12,40 +12,38 @@
     owner: root
     group: root
     mode: "0600"
-  register: vrack_config
+  notify: Activate reviewed vRack configuration
 
 - name: Validate persistent network configuration before activating it
   ansible.builtin.command: netplan generate
   changed_when: false
 
-- name: Activate reviewed network configuration (console recovery required)
-  ansible.builtin.command: netplan apply
-  when: vrack_config.changed
-  changed_when: true
+- name: Activate changed network configuration before readback (console recovery required)
+  ansible.builtin.meta: flush_handlers
 
 - name: Read back configured private IPv4 addresses
   ansible.builtin.command:
     argv: [ip, -j, -4, addr, show, dev, "{{ vrack_interface }}"]
-  register: vrack_addresses
+  register: private_network_addresses
   changed_when: false
 
 - name: Read routes on the private NIC
   ansible.builtin.command:
     argv: [ip, -j, route, show, dev, "{{ vrack_interface }}"]
-  register: vrack_routes
+  register: private_network_routes
   changed_when: false
 
 - name: Read IPv6 routes on the private NIC
   ansible.builtin.command:
     argv: [ip, -j, -6, route, show, dev, "{{ vrack_interface }}"]
-  register: vrack_v6_routes
+  register: private_network_v6_routes
   changed_when: false
 
 - name: Assert exact vRack IPv4 and no private default route
   ansible.builtin.assert:
     that:
-      - (vrack_addresses.stdout | from_json)[0].addr_info | length == 1
-      - (vrack_addresses.stdout | from_json)[0].addr_info[0].local == vrack_ip
-      - (vrack_addresses.stdout | from_json)[0].addr_info[0].prefixlen == 24
-      - "'default' not in (vrack_routes.stdout | from_json | map(attribute='dst') | list)"
-      - "'default' not in (vrack_v6_routes.stdout | from_json | map(attribute='dst') | list)"
+      - (private_network_addresses.stdout | from_json)[0].addr_info | length == 1
+      - (private_network_addresses.stdout | from_json)[0].addr_info[0].local == vrack_ip
+      - (private_network_addresses.stdout | from_json)[0].addr_info[0].prefixlen == 24
+      - "'default' not in (private_network_routes.stdout | from_json | map(attribute='dst') | list)"
+      - "'default' not in (private_network_v6_routes.stdout | from_json | map(attribute='dst') | list)"

@@ -16,12 +16,15 @@ import itertools
 import json
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from check_admin_network import validate as check_admin
 from prepare_inventory import ROOT, ROLES, handoff_gaps, prepare, reference_firewall
@@ -35,12 +38,16 @@ HOST_UNITS = {
 }
 SECRET_ROOT = ROOT.parent / "secrets"
 DOC = json.loads((FIXTURE / "tofu-output.fixture.json").read_text())
-INVENTORY = json.loads((FIXTURE / "hosts.yml").read_text())
+INVENTORY = json.loads((FIXTURE / "hosts.json").read_text())
 GROUPS = INVENTORY["all"]["children"]["staging"]["children"]
 TANG = importlib.util.spec_from_file_location(
     "tang_binding", ROLES_DIR / "disk_encryption/files/check-tang-binding.py")
 tang = importlib.util.module_from_spec(TANG)
 TANG.loader.exec_module(tang)
+CREDENTIAL_STORAGE = importlib.util.spec_from_file_location(
+    "credential_storage", ROLES_DIR / "disk_encryption/files/assert-encrypted-credentials.py")
+credential_storage = importlib.util.module_from_spec(CREDENTIAL_STORAGE)
+CREDENTIAL_STORAGE.loader.exec_module(credential_storage)
 
 
 def host_vars(role):
@@ -81,6 +88,9 @@ def assert_mesh_unit(name, text, role):
     assert "bind-encrypted-data-ready.service" in unit["Requires"]
     assert "bind-firewall.service" in unit["Requires"]
     assert "bind-encrypted-data-ready.service" in unit["BindsTo"]
+    assert "bind-encrypted-credentials-ready.service" in unit["Requires"].split()
+    assert "bind-encrypted-credentials-ready.service" in unit["After"].split()
+    assert set(unit["RequiresMountsFor"].split()) == {"/etc/credstore.encrypted", "/var/lib/systemd"}
     assert "AssertPathIsMountPoint=/srv/bind" in text
     assert "AssertPathExists=/etc/bind/service-runtime-qualified" in text
     env = dict(line.removeprefix("Environment=").split("=", 1)
@@ -212,6 +222,134 @@ class ContractTests(unittest.TestCase):
                     row.replace(url, url+"-wrong"), "1: tang " + json.dumps({"url": url})):
             self.assertFalse(tang.valid(bad, url, thp))
 
+    def test_credential_storage_requires_both_paths_on_approved_mapper(self):
+        # Model metadata only; no device nodes, mounts, host key, or host
+        # filesystem reads. The exact credential paths are production constants.
+        guard = credential_storage
+        mapper_dev = 253 * 256 + 1
+        os_dev = 8 * 256 + 1
+        def directory(dev=os_dev, mode=0o755, uid=0, gid=0):
+            return SimpleNamespace(st_dev=dev, st_mode=stat.S_IFDIR | mode, st_uid=uid, st_gid=gid)
+        def key(dev=mapper_dev, mode=0o400, uid=0, gid=0, nlink=1, size=64, kind=stat.S_IFREG):
+            return SimpleNamespace(st_dev=dev, st_mode=kind | mode, st_uid=uid, st_gid=gid,
+                                   st_nlink=nlink, st_size=size)
+        paths = {p: directory() for p in (Path("/"), Path("/srv"), Path("/etc"), Path("/var"), Path("/var/lib"))}
+        paths.update({guard.DATA: directory(mapper_dev), guard.STORE: directory(mapper_dev, 0o700),
+                      guard.HOST_KEY.parent: directory(mapper_dev), guard.HOST_KEY: key()})
+        mounts = ["/", "/srv/bind", str(guard.STORE), str(guard.HOST_KEY.parent)]
+        def verify(overrides=None, targets=mounts):
+            fixture = {**paths, **(overrides or {})}
+            def lstat(path):
+                if fixture[path] is None:
+                    raise FileNotFoundError(str(path))
+                return fixture[path]
+            guard.verify_paths(mapper_dev, targets, lstat=lstat)
+        verify()
+        verify({guard.HOST_KEY: key(mode=0o600)})
+        cases = [
+            ("plaintext data mount", guard.DATA, directory(os_dev)),
+            ("plaintext credential store", guard.STORE, directory(os_dev, 0o700)),
+            ("wrong mapper credential store", guard.STORE, directory(mapper_dev + 1, 0o700)),
+            ("public credential store", guard.STORE, directory(mapper_dev, 0o755)),
+            ("non-root credential store", guard.STORE, directory(mapper_dev, 0o700, uid=1000)),
+            ("wrong credential store group", guard.STORE, directory(mapper_dev, 0o700, gid=1000)),
+            ("missing credential store", guard.STORE, None),
+            ("symlink credential store", guard.STORE, key(kind=stat.S_IFLNK)),
+            ("plaintext host key", guard.HOST_KEY, key(os_dev)),
+            ("wrong mapper host key", guard.HOST_KEY, key(mapper_dev + 1)),
+            ("key-only bind on plaintext parent", guard.HOST_KEY.parent, directory(os_dev)),
+            ("symlink ancestor", Path("/var/lib"), key(os_dev, kind=stat.S_IFLNK)),
+            ("writable ancestor", Path("/var/lib"), directory(mode=0o775)),
+            ("non-root ancestor", Path("/etc"), directory(uid=1000)),
+            ("missing host key", guard.HOST_KEY, None),
+            ("symlink host key", guard.HOST_KEY, key(kind=stat.S_IFLNK)),
+            ("directory host key", guard.HOST_KEY, directory(mapper_dev)),
+            ("public host key", guard.HOST_KEY, key(mode=0o644)),
+            ("non-root host key", guard.HOST_KEY, key(uid=1000)),
+            ("wrong host key group", guard.HOST_KEY, key(gid=1000)),
+            ("hardlinked host key", guard.HOST_KEY, key(nlink=2)),
+            ("empty host key", guard.HOST_KEY, key(size=0)),
+        ]
+        for label, path, metadata in cases:
+            with self.subTest(label=label), self.assertRaises((ValueError, FileNotFoundError)):
+                verify({path: metadata})
+        for targets in ([], ["/"], mounts + [str(guard.STORE / ".bind-generations")],
+                        mounts + [str(guard.STORE / ".bind-generations/generation-test/unit/key.cred")]):
+            with self.subTest(targets=targets), self.assertRaises(ValueError):
+                verify(targets=targets)
+
+    def test_credential_storage_requires_exact_luks_check_first(self):
+        guard = credential_storage
+        with patch.object(guard.subprocess, "run") as run:
+            for device, uuid in (("/dev/sda", "00000000-0000-0000-0000-000000000002"),
+                                 ("/dev/disk/by-id/SYNTHETIC", "")):
+                with self.assertRaises(ValueError):
+                    guard.verify(device, uuid)
+            run.assert_not_called()
+        with patch.object(guard.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "synthetic")) as run, \
+                patch.object(guard.subprocess, "check_output") as findmnt, \
+                patch.object(guard, "verify_paths") as paths:
+            with self.assertRaises(subprocess.CalledProcessError):
+                guard.verify("/dev/disk/by-id/SYNTHETIC", "00000000-0000-0000-0000-000000000002")
+            run.assert_called_once_with(
+                ["/usr/local/sbin/bind-assert-encrypted-mount", "/srv/bind", "bind-data",
+                 "/dev/disk/by-id/SYNTHETIC", "00000000-0000-0000-0000-000000000002"], check=True, env=guard.ENV)
+            findmnt.assert_not_called()
+            paths.assert_not_called()
+        with patch.object(guard.subprocess, "run"), \
+                patch.object(Path, "stat", return_value=SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=253)), \
+                patch.object(guard.subprocess, "check_output", return_value="/\n/srv/bind\n") as findmnt, \
+                patch.object(guard, "verify_paths") as paths:
+            guard.verify("/dev/disk/by-id/SYNTHETIC", "00000000-0000-0000-0000-000000000002")
+            findmnt.assert_called_once_with(
+                ["findmnt", "--kernel", "--all", "--raw", "--noheadings", "--output", "TARGET"],
+                text=True, env=guard.ENV)
+            paths.assert_called_once_with(253, ["/", "/srv/bind"])
+
+    @unittest.skipUnless(shutil.which("findmnt", path=credential_storage.ENV["PATH"]),
+                         "findmnt unavailable for synthetic mount-table check")
+    def test_credential_storage_mount_table_command_on_fixture(self):
+        guard = credential_storage
+        # Exercise the real util-linux argument/parser contract with an
+        # explicit synthetic mount table, never the machine's mount state.
+        with tempfile.TemporaryDirectory(prefix="bind-config-mountinfo-") as temp:
+            table = Path(temp) / "mountinfo"
+            table.write_text(
+                "24 1 8:1 / / rw - ext4 /dev/synthetic rw\n"
+                "25 24 253:1 / /srv/bind rw - ext4 /dev/mapper/bind-data rw\n"
+                "26 24 253:1 /creds /etc/credstore.encrypted rw - ext4 /dev/mapper/bind-data rw\n"
+                "27 24 253:1 /systemd /var/lib/systemd rw - ext4 /dev/mapper/bind-data rw\n"
+                "28 26 0:42 / /etc/credstore.encrypted/.bind-generations rw - tmpfs tmpfs rw\n")
+            targets = subprocess.check_output(
+                [*guard.FINDMNT_ARGS, "--tab-file", str(table)], text=True, env=guard.ENV).splitlines()
+            self.assertEqual(set(targets), {"/", "/srv/bind", str(guard.STORE), str(guard.HOST_KEY.parent),
+                                            str(guard.STORE / ".bind-generations")})
+
+    def test_credential_storage_is_a_required_fresh_start_gate(self):
+        disk = (ROLES_DIR / "disk_encryption/tasks/main.yml").read_text()
+        self.assertIn("src: assert-encrypted-credentials.py", disk)
+        self.assertIn("bind-encrypted-credentials-ready.service]", disk)
+        self.assertLess(disk.index("Start encrypted data mount"),
+                        disk.index("Verify both pre-provisioned credential paths"))
+        tpl = ROLES_DIR / "disk_encryption/templates/bind-encrypted-credentials-ready.service.j2"
+        for host in ROLES:
+            vals = host_vars(host)
+            gate = unit_config(scalar_render(tpl.read_text(), vals))
+            self.assertEqual(gate["Unit"]["Requires"], "bind-encrypted-data-ready.service")
+            self.assertEqual(gate["Unit"]["After"], "bind-encrypted-data-ready.service")
+            self.assertEqual(gate["Unit"]["RequiresMountsFor"], "/etc/credstore.encrypted /var/lib/systemd")
+            self.assertEqual(gate["Service"]["Type"], "oneshot")
+            self.assertNotIn("RemainAfterExit", gate["Service"])
+            self.assertNotIn("LoadCredentialEncrypted", gate["Service"])
+            self.assertEqual(gate["Service"]["ExecStart"],
+                             f"/usr/local/sbin/bind-assert-encrypted-credentials {vals['disk_encryption_data_device']} "
+                             f"{vals['disk_encryption_luks_uuid']}")
+        services = (ROLES_DIR / "bind_services/tasks/main.yml").read_text()
+        self.assertLess(services.index("/usr/local/sbin/bind-assert-encrypted-credentials"),
+                        services.index("Create dedicated Unix groups"))
+        self.assertNotIn('path: "{{ bind_credstore_dir }}"', services)
+        self.assertNotIn("systemd-creds setup", disk + services)
+
     def test_no_destructive_storage_or_origin_key_distribution(self):
         disk = (ROLES_DIR / "disk_encryption/tasks/main.yml").read_text()
         for command in ("luksFormat", "mkfs", "luks bind", "wipefs"):
@@ -233,7 +371,7 @@ class ContractTests(unittest.TestCase):
         firewall = (ROLES_DIR / "firewall/tasks/main.yml").read_text()
         self.assertIn('content: "{{ bind_nftables_rules }}"', firewall)
         self.assertIn("nft -c -f %s", firewall)
-        self.assertIn("installed_firewall.stat.checksum == bind_nftables_sha256", firewall)
+        self.assertIn("firewall_installed_digest.stat.checksum == bind_nftables_sha256", firewall)
 
     def test_source_secret_hygiene(self):
         private_begin = "-----BEGIN " + r"[A-Z0-9 ]*PRIVATE KEY-----"

@@ -1,5 +1,6 @@
 ---
-- ansible.builtin.import_playbook: preflight.yml
+- name: Import preflight playbook
+  ansible.builtin.import_playbook: preflight.yml
 
 - name: Verify the peer Tang firewall handoff before any storage work
   hosts: staging

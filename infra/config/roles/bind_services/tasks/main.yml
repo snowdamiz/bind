@@ -5,15 +5,21 @@
       - bind_credstore_dir == '/etc/credstore.encrypted'
       - bind_host_role in ['gateway', 'api']
 
-- name: Require the verified encrypted filesystem
+- name: Require both pre-provisioned credential paths on the verified encrypted filesystem
   ansible.builtin.command:
-    argv: [/usr/local/sbin/bind-assert-encrypted-mount, /srv/bind, bind-data, "{{ disk_encryption_data_device }}", "{{ disk_encryption_luks_uuid }}"]
+    argv:
+      - /usr/local/sbin/bind-assert-encrypted-credentials
+      - "{{ disk_encryption_data_device }}"
+      - "{{ disk_encryption_luks_uuid }}"
   changed_when: false
+  check_mode: false
 
 - name: Choose only this host's dedicated service identities and units
   ansible.builtin.set_fact:
     bind_services_users: "{{ bind_services_gateway_users if bind_host_role == 'gateway' else bind_services_api_users }}"
-    bind_services_units: "{{ ['bind-gateway@.service', 'bind-loader@.service'] if bind_host_role == 'gateway' else ['bind-api@.service', 'bind-worker.service', 'bind-worker-sandbox.service'] }}"
+    bind_services_units: >-
+      {{ ['bind-gateway@.service', 'bind-loader@.service'] if bind_host_role == 'gateway'
+         else ['bind-api@.service', 'bind-worker.service', 'bind-worker-sandbox.service'] }}
 
 - name: Create dedicated Unix groups for each local Bind process
   ansible.builtin.group:
@@ -42,14 +48,6 @@
     group: bind-worker-sandbox
     mode: "0700"
   when: bind_host_role == 'api'
-
-- name: Keep the encrypted credential root inaccessible to service users
-  ansible.builtin.file:
-    path: "{{ bind_credstore_dir }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0700"
 
 - name: Create systemd drop-in directories for T0.4.4 encrypted credentials
   ansible.builtin.file:

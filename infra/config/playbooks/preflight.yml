@@ -32,7 +32,9 @@
         argv:
           - "{{ ansible_playbook_python }}"
           - "{{ playbook_dir }}/../scripts/check_admin_network.py"
-        stdin: "{{ {'address': wireguard_address, 'ip': wireguard_ip, 'peers': wireguard_peers, 'private': bind_vrack_cidr, 'other_address': hostvars[vrack_peer_role].wireguard_address} | to_json }}"
+        stdin: >-
+          {{ {'address': wireguard_address, 'ip': wireguard_ip, 'peers': wireguard_peers,
+              'private': bind_vrack_cidr, 'other_address': hostvars[vrack_peer_role].wireguard_address} | to_json }}
       vars:
         vrack_peer_role: "{{ 'api' if bind_host_role == 'gateway' else 'gateway' }}"
       delegate_to: localhost
