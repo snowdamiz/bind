@@ -33,7 +33,7 @@ explicit integer-unit `parse_time` rejecting out-of-Int64 inputs **before**
 dividing to milliseconds. Once the transform runs, its integer-conversion
 failure code is `invalid_time`; earlier hole validation, ordinary integer
 casts and implicit timestamp conversion paths are unchanged. The
-[open public domain decisions](https://github.com/snowdamiz/bind-oss/blob/6cbbba645ff5016dd17e0faa7598b697ccf20eea/spec/vectors/README.md#open-cross-runtime-domain-decisions-p2-follow-up)
+[open public domain decisions](https://github.com/snowdamiz/bind-oss/blob/ed0782a03ed46844b7904807c7d56a2e4a4caa05/spec/vectors/README.md#open-cross-runtime-domain-decisions-p2-follow-up)
 are not new validation rules: safe-integer `scale` factors, exact Int64
 timestamp results versus the reference's safe-integer range, and structured
 JSON number precision still require agreement. The fuzzer does not round,
@@ -68,11 +68,11 @@ ClickHouse server (e.g. `clickhouse/clickhouse-server:26.3.72.6` on
 
 | Input | Revision |
 | --- | --- |
-| Public corpus, [PR #5](https://github.com/snowdamiz/bind-oss/pull/5) | `6cbbba645ff5016dd17e0faa7598b697ccf20eea` |
-| Packed TypeScript CLI, [PR #6](https://github.com/snowdamiz/bind-oss/pull/6) | `746a80cf12a8b861419c8a0626db287ab8a95075` |
+| Public corpus, [PR #5](https://github.com/snowdamiz/bind-oss/pull/5) | `ed0782a03ed46844b7904807c7d56a2e4a4caa05` |
+| Packed TypeScript CLI, [PR #6](https://github.com/snowdamiz/bind-oss/pull/6) | `526f0affccc48b2c8a720d116229cfef6526afd3` |
 
 The default report provenance tag is the concatenation
-`corpus:6cbbba645ff5016dd17e0faa7598b697ccf20eea+pr6:746a80cf12a8b861419c8a0626db287ab8a95075`.
+`corpus:ed0782a03ed46844b7904807c7d56a2e4a4caa05+pr6:526f0affccc48b2c8a720d116229cfef6526afd3`.
 The caller is responsible for supplying artifacts from these revisions; the
 tag does not authenticate arbitrary binary paths. Override it with
 `--bind-oss-ref` or `BIND_OSS_REF` for historical replay.
@@ -140,6 +140,14 @@ python3 evals/parser-diff/cli.py replay \
 
 ## Verification results
 
+### December 1 — 747-vector conformance candidate
+
+The earlier exact 535-vector hosted run [46719766673](https://github.com/snowdamiz/bind/actions/runs/46719766673/job/142917841660) recorded **535/535 strict golden parity** (507 SQL evaluations and 28 documented refusals), **4/4 seeded cases caught and replayed**, and **24/500 historical generated disagreements**. The 610-second current run recorded 2,050 cases, 1,950 passing and 100 strict disagreements (30 diagnostic-code differences). These are actual baseline measurements; they are not a clean fuzz qualification.
+
+This revision pins public corpus `ed0782a03ed46844b7904807c7d56a2e4a4caa05` and runtime `526f0affccc48b2c8a720d116229cfef6526afd3` (747 vectors in 8 suites; 719 SQL-supported, 28 documented refusals). Correct settled boolean-to-float, quoted-escape, scale/unit strict numeric string, trailing-decimal and leading-dot Unix seconds semantics across the applicable runtimes. Retain exact structured Int64 source tokens through the TypeScript/reference fixture boundary without changing public direct-number/BigInt semantics or recovering precision after a binary64 transform. The three pending parser laws remain under M17 #41. The new corpus regenerates byte-for-byte and the actual Python transport loads all 747 cases. Raw duplicate-member inputs also have direct Mesh and SQL fixtures.
+
+Full current hosted strict corpus, regression, self-check and fuzz qualification remain pending. General lossless JSON numbers (including known remaining as_json discrepancies), scale operand and timestamp result domains remain unresolved under #45. No disagreement is excluded or relabeled as a success.
+
 ### December 1 recovery — current inputs, hosted full parity pending
 
 Recovered the seven harness files using
@@ -193,7 +201,7 @@ into a temporary directory and exercised `load_golden_suites`,
 Static pinned corpus check: 535 vectors / 7 suites; 507 SQL supported / 28 documented refusals; all manifest hashes, field shapes, SQL declarations and input roundtrips agree.
 ```
 
-For hosted qualification, run `meshc test lib/parser`, build the pinned
+For hosted qualification at the original 535-vector baseline, run `meshc test lib/parser`, build its pinned
 runners, run `golden --strict-error-codes` and `self-check` over all 535
 vectors with the arguments above, rerun the three historical deterministic
 seeds (200/100/200 cases with `--minimize`), then run the 10-minute PR and

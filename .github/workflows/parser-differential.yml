@@ -51,7 +51,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: snowdamiz/bind-oss
-          ref: 746a80cf12a8b861419c8a0626db287ab8a95075
+          ref: 526f0affccc48b2c8a720d116229cfef6526afd3
           path: .build/oss-runtime
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -75,8 +75,8 @@ jobs:
           export MESH_RT_LIB_PATH="$compiler/lib/libmesh_rt.a"
           "$compiler/bin/meshc" build lib/parser --opt-level 0 --output .build/parser-diff-bin/mesh
           "$compiler/bin/meshc" build lib/parser_sql/tests/clickhouse --opt-level 0 --output .build/parser-diff-bin/sql
-          test "$(git -C .build/oss-runtime rev-parse HEAD)" = 746a80cf12a8b861419c8a0626db287ab8a95075
-          git -C .build/oss-runtime fetch --depth 1 origin 6cbbba645ff5016dd17e0faa7598b697ccf20eea
+          test "$(git -C .build/oss-runtime rev-parse HEAD)" = 526f0affccc48b2c8a720d116229cfef6526afd3
+          git -C .build/oss-runtime fetch --depth 1 origin ed0782a03ed46844b7904807c7d56a2e4a4caa05
           test "$(git -C .build/oss-runtime rev-parse FETCH_HEAD:spec/vectors)" = "$(git -C .build/oss-runtime rev-parse HEAD:spec/vectors)"
           npm --prefix .build/oss-runtime/runtime-ts ci --ignore-scripts
           npm --prefix .build/oss-runtime/runtime-ts run build
@@ -108,7 +108,7 @@ jobs:
           for entry in bind-t216-v1:200 bind-t216-v2:100 bind-t216-v3:200; do
             seed=${entry%:*}
             count=${entry#*:}
-            python3 -B evals/parser-diff/cli.py fuzz --sql-workers 1 --seed "$seed" --cases "$count" \
+            python3 -B evals/parser-diff/cli.py fuzz --sql-workers 1 --strict-error-codes --seed "$seed" --cases "$count" \
               --minimize --out-dir ".build/parser-diff/$seed" || failed=1
           done
           exit "$failed"
@@ -124,7 +124,7 @@ jobs:
         with:
           name: parser-differential-receipts
           path: .build/parser-diff/
-          if-no-files-found: warn
+          if-no-files-found: error
       - name: Fail if any actual comparison or negative control failed
         if: always()
         env:
@@ -132,4 +132,9 @@ jobs:
           SELFCHECK: ${{ steps.selfcheck.outcome }}
           HISTORICAL: ${{ steps.historical.outcome }}
           FUZZ: ${{ steps.fuzz.outcome }}
-        run: test "$GOLDEN:$SELFCHECK:$HISTORICAL:$FUZZ" = 'success:success:success:success'
+        run: |
+          set -euo pipefail
+          test "$GOLDEN:$SELFCHECK:$HISTORICAL:$FUZZ" = 'success:success:success:success'
+          for lane in golden self-check bind-t216-v1 bind-t216-v2 bind-t216-v3 fuzz; do
+            test -s ".build/parser-diff/$lane/report.json"
+          done

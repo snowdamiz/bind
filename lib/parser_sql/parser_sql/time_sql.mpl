@@ -28,7 +28,7 @@ pub fn time_sql() -> String do
       format_ = 'syslog', coalesce(bps_iso(s),bps_syslog(s,y)),
       format_ = 'apache', bps_apache(s),
       coalesce(bps_iso(s),bps_syslog(s,y),bps_apache(s))), [bps_arg0],[bps_arg1],[bps_arg2])[1]) AS bps_calendar,
-  (bps_arg0 -> arrayMap(s -> if(match(s, '\\\\A[+-]?[0-9]+(?:[.][0-9]+)?(?:[eE][+-]?[0-9]+)?\\\\z'),
+  (bps_arg0 -> arrayMap(s -> if(bps_is_float(s),
       bps_decimal_int(bps_decimal_parts(s),3,true),bps_error('type_mismatch')), [bps_arg0])[1]) AS bps_unix_decimal,
   (bps_arg0 -> arrayMap(v -> multiIf(
       v.1 = 'float', bps_unix_decimal(toString(reinterpretAsFloat64(v.2))),

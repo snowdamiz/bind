@@ -21,3 +21,29 @@ The new `meshc test lib/parser` regression cases exercise the compiled
 parser's explicit integer-unit formats, before-division overflow and
 underflow, successful negative truncation and ordinary int/implicit
 timestamp error behavior. They are not universal proofs.
+
+## Numeric cursor (D20 / M17)
+
+`number_end.law` independently specifies the longest grammar-valid integer or
+float prefix inside the scanner's byte bound, including the required digit
+after a decimal point. Its domain is a source built by `scan_input` with valid
+byte bounds. It requires `ScanInput` (Bytes and List<Int>) and String/Regex
+support, tracked by the same [M17 issue #41](https://github.com/snowdamiz/bind/issues/41).
+The pending law is unqualified here; the compiler is unavailable. The cursor
+and parser regressions in `tests/section5.test.mpl` cover the historical
+`bind-t216-v3` index 88 case, bounded and adjacent holes, exponent and leading-dot
+acceptance, and numeric conversion diagnostics. No active law has been moved.
+
+## Exact Unix seconds (D20 / M17)
+
+`seconds_milliseconds.law` states the exact-decimal grammar and leading-dot
+normalization contract: malformed input is rejected, and inserting a zero
+before a valid leading decimal point (after an optional sign) must not alter
+the truncating Int64 result or overflow diagnostic. Its reference reuses
+the unchanged whole-part arithmetic, rather than proving that arithmetic.
+The obligation needs String, Regex and String-error Result support under the
+same [M17 issue #41](https://github.com/snowdamiz/bind/issues/41).
+It is unqualified here because the compiler is unavailable. The compiled
+helper and parser regressions in `tests/section5.test.mpl` cover exact
+sub-millisecond truncation, leading-dot exponent notation, malformed input,
+and both Int64 endpoints and their overflows. No active law was moved.
