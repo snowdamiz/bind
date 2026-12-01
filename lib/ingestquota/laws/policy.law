@@ -1,0 +1,110 @@
+from IngestQuota import utc_day
+from IngestQuota import valid_reply_timeout
+from IngestQuota import valid_project_limits
+from IngestQuota import valid_quota_time
+from IngestQuota import max_value
+from IngestQuota import round_up
+from IngestQuota import reserve_budget
+from IngestQuota import quota_admitted
+from IngestQuota import refill_credit
+from IngestQuota import daily_usage
+
+# The service admits only representable limits and deadlines. The fixed-point
+# bucket needs room for burst * 10^9 in a signed Int.
+law valid_reply_timeout(timeout_ms :: Int) -> Bool do
+  if timeout_ms < 1 || timeout_ms > 9223372036854 do
+    false
+  else
+    true
+  end
+end
+
+law valid_project_limits(rate :: Int, burst :: Int, daily :: Int) -> Bool do
+  if rate <= 0 || burst < 1 || burst > 9223372036 || daily < 0 do
+    false
+  else
+    true
+  end
+end
+
+law valid_quota_time(unix_ms :: Int, monotonic_ns :: Int) -> Bool do
+  if unix_ms < 0 || unix_ms > 9223372036768375807 || monotonic_ns < 0 do
+    false
+  else
+    true
+  end
+end
+
+law utc_day(unix_ms :: Int) -> Int do
+  unix_ms / 86400000
+end
+
+# Both clocks and the two Retry-After constraints are combined by the later
+# value. Observations in the past never mint credit or clear daily usage.
+law max_value(a :: Int, b :: Int) -> Int do
+  if b > a do
+    b
+  else
+    a
+  end
+end
+
+law daily_usage(previous_day :: Int, observed_day :: Int, used :: Int) -> Int do
+  if observed_day <= previous_day do
+    used
+  else
+    0
+  end
+end
+
+# Nonnegative requests within both budgets are the only possible admits.
+# On success the new total is the precise old total + request, at most limit.
+# Checking the remaining budget first avoids overflow at Int64 boundaries.
+# The actor uses this same primitive for daily bytes, burst size, and the
+# consumed portion of the refilled fixed-point token bucket.
+law reserve_budget(limit :: Int, used :: Int, bytes :: Int) -> Int do
+  if limit < 0 || used < 0 || bytes < 0 || used > limit do
+    -1
+  else if bytes > limit - used do
+    -1
+  else
+    used + bytes
+  end
+end
+
+# A failed reservation of EITHER budget prevents admission. A fitting
+# fixed-point reservation cannot legalize a request larger than the burst.
+law quota_admitted(fits_burst :: Bool, reserved_daily :: Int, reserved_tokens :: Int) -> Bool do
+  if !fits_burst || reserved_daily < 0 || reserved_tokens < 0 do
+    false
+  else
+    true
+  end
+end
+
+# Calculate the least whole unit that covers the nonnegative wait, without
+# adding unit - 1 to a potentially maximal Int. Inputs with no positive
+# wait/denominator are outside admission's division path.
+law round_up(value :: Int, unit :: Int) -> Int do
+  if value <= 0 || unit <= 0 do
+    0
+  else if value % unit == 0 do
+    value / unit
+  else
+    value / unit + 1
+  end
+end
+
+# Reference saturation uses the number of entire refill intervals that fit
+# the missing credit, rather than the implementation's ceiling-to-full.
+# Multiplication is safe precisely in the branch where it cannot exceed
+# remaining capacity; even a very large elapsed interval saturates.
+law refill_credit(capacity :: Int, credit :: Int, elapsed :: Int, rate :: Int) -> Int do
+  if capacity < 0 || credit < 0 || credit > capacity || elapsed < 0 || rate <= 0 do
+    0
+  else if elapsed <= (capacity - credit) / rate do
+    credit + elapsed * rate
+  else
+    capacity
+  end
+end
