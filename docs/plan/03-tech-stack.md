@@ -6,7 +6,7 @@ This section lists every technology choice, the decision or evidence behind it, 
 
 | Layer | Choice | Why | Cost of the choice |
 | --- | --- | --- | --- |
-| Service language | Mesh, pinned to a commit of `main`, built from source with Rust and LLVM 21 | D2 and D2b. The founder built Mesh and dogfoods it here. Actors, supervision trees and Postgres-backed durable jobs fit the four processes. | Mesh calls itself not production-stable. Durable `Jobs` landed days ago and exists on `main` only (`mesh-lang.md`). Section 20 lists the mitigations. |
+| Service language | Mesh at the newest upstream `main`, built from source with Rust and LLVM 21 | D2 and D2b. The founder built Mesh and dogfoods it here. Actors, supervision trees and Postgres-backed durable jobs fit the four processes. | Mesh calls itself not production-stable. Durable `Jobs` landed days ago and exists on `main` only (`mesh-lang.md`). Section 20 lists the mitigations. |
 | Native packages | Rust crates linked as static archives through `@native`: `mesh-codec`, `mesh-treesitter`, `mesh-rs256`, `mesh-archive`, and `mesh-logkernel` only if needed | A3. Each wraps an existing C or Rust library that no language would rewrite. `packages/mesh-borsh` in the Mesh repo is a working precedent. | The FFI passes only scalars, `String` and `Bytes`. A fault in native code kills the process, so risky native work runs inside durable job attempts, which are separate OS processes. |
 | Front proxy | Envoy | The Mesh HTTP server has no keep-alive, no HTTP/2 and no gRPC (`mesh-lang.md`). Envoy pools connections, bridges OTLP/gRPC to HTTP/1.1, decompresses, and rejects overload with proper status codes. | One more component to configure. Caddy is simpler but has no gRPC-to-HTTP/1.1 bridge. |
 | Control-plane database | PostgreSQL, self-managed, primary and one replica | Mesh ships a Postgres driver with TLS, pooling, transactions and migrations, and its durable jobs run on Postgres (`mesh-lang.md`). | No public `LISTEN` and `NOTIFY` in the Mesh driver, so change propagation uses short polling. Failover is a runbook at first. |
@@ -59,7 +59,7 @@ This section lists every technology choice, the decision or evidence behind it, 
 | --- | --- | --- |
 | `bind` | Private | `services/` (the four Mesh programs), `lib/` (Mesh modules), `native/` (Rust crates), `web/`, `infra/`, `evals/`, `docs/`, and `vendor/mesh` as a submodule |
 | `bind-oss` | Public | `sdk-node/`, `sdk-swift/`, `cli/`, `spec/` (JSON Schema and conformance vectors), `runtime-ts/`, `examples/` |
-| `mesh-lang` | Public, existing | Fixes go here by pull request from the submodule. `bind` then moves its pin. |
+| `mesh-lang` | Public, existing | Fixes go here by pull request from the submodule. `bind` picks each one up with the next hourly bump. |
 
 ## Choices considered and rejected
 
