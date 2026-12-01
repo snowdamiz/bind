@@ -1,28 +1,43 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
+import json
 import math
 import os
+import platform
 import re
 import secrets
+import shlex
 import signal
+import socket
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
 
 
 TRANSACTIONS = 200
+MESH_REVISION = "f8050490b4c5729505fa6028deaa2dd2607fb789"
+POSTGRES_VERSION_NUM = 180007
+HISTORICAL_SOURCE = "865650238bf84c3f2a3121736ce8f568a7a74314"
 GATE = Path(__file__).resolve().parent
-
-START_POSTGRES = """
-install -o postgres -g postgres -m 600 /bind-gate/server.key /tmp/server.key
-install -m 644 /bind-gate/server.crt /tmp/server.crt
-install -m 644 /bind-gate/pg_hba.conf /tmp/pg_hba.conf
-exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/server.crt \
-  -c ssl_key_file=/tmp/server.key -c hba_file=/tmp/pg_hba.conf \
-  -c max_connections=210 -c password_encryption=scram-sha-256
+ARTIFACT_FILES = {
+    "bin/meshc", "lib/libmesh_rt.a", "lib/libmesh_test_rt.a",
+    "mesh-pin.txt", "meshc-version.txt", "build-toolchain.txt",
+}
+OBSERVATION_SQL = """
+SELECT count(*) AS backends,
+    count(*) FILTER (WHERE a.state = 'idle in transaction') AS transactions,
+    count(*) FILTER (WHERE s.ssl) AS tls,
+    count(DISTINCT a.backend_xid::text) AS write_xids,
+    (SELECT count(*) FROM gate_writes) AS visible_rows
+FROM pg_stat_activity a JOIN pg_stat_ssl s USING (pid)
+WHERE a.datname = current_database() AND a.usename = 'bind_gate'
+  AND a.pid <> pg_backend_pid();
 """
+OPEN_FIELDS = ("backends", "transactions", "tls", "write_xids", "visible_rows")
 
 
 def command(*args, timeout=30, env=None, input_text=None):
@@ -36,6 +51,48 @@ def checked(*args, **kwargs):
     if result.returncode:
         raise RuntimeError(f"{args[0]} exited {result.returncode}\n{result.stdout}{result.stderr}")
     return result.stdout.strip()
+
+
+def clean_env():
+    return {key: value for key, value in os.environ.items()
+            if not key.startswith(("PG", "MESH_", "BIND_POSTGRES_GATE_"))}
+
+
+def sha256(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def verify_artifact(artifact, revision):
+    """Use the exact extracted Mesh CI artifact, never a PATH compiler/runtime."""
+    artifact = artifact.resolve(strict=True)
+    manifest = artifact / "SHA256SUMS"
+    hashes = {}
+    for line in manifest.read_text().splitlines():
+        match = re.fullmatch(r"([0-9a-f]{64}) [ *](.+)", line)
+        if not match or match[2] not in ARTIFACT_FILES or match[2] in hashes:
+            raise RuntimeError(f"unexpected toolchain manifest entry: {line!r}")
+        hashes[match[2]] = match[1]
+    if hashes.keys() != ARTIFACT_FILES:
+        raise RuntimeError("incomplete Mesh toolchain checksum manifest")
+    for name, digest in hashes.items():
+        if sha256(artifact / name) != digest:
+            raise RuntimeError(f"Mesh artifact checksum mismatch: {name}")
+    if (artifact / "mesh-pin.txt").read_text().strip() != revision:
+        raise RuntimeError(f"Mesh artifact does not record requested revision {revision}")
+    meshc = artifact / "bin/meshc"
+    version = checked(meshc, "--version", env=clean_env())
+    if (version != (artifact / "meshc-version.txt").read_text().strip()
+            or f"(git {revision})" not in version):
+        raise RuntimeError(f"Mesh compiler does not identify requested revision {revision}: {version}")
+    return {
+        "path": str(artifact),
+        "revision": revision,
+        "meshc_version": version,
+        "build_toolchain": (artifact / "build-toolchain.txt").read_text().strip(),
+        "sha256sums": hashes,
+        "manifest_sha256": sha256(manifest),
+    }
 
 
 def make_certificates(work):
@@ -66,62 +123,91 @@ def make_certificates(work):
         "-CA", work / "gate-ca.crt", "-CAkey", work / "gate-ca.key",
         "-in", work / "server.csr", "-extfile", extensions, "-out", server / "server.crt",
     )
+    (server / "server.key").chmod(0o600)
     return server
 
 
-def start_postgres(container, image, server):
-    (server / "password").write_text(secrets.token_hex(24))
-    (server / "pg_hba.conf").write_text(
-        "local   all        postgres   peer\n"
-        "hostssl bind_gate  bind_gate  all   scram-sha-256\n"
-        "hostnossl all      all        all   reject\n"
-    )
-    checked(
-        "docker", "create", "--pull=never", "--name", container,
-        "--publish", "127.0.0.1::5432", "--env", "POSTGRES_PASSWORD_FILE=/bind-gate/password",
-        "--entrypoint", "/bin/bash", image, "-ec", START_POSTGRES,
-    )
-    checked("docker", "cp", server, f"{container}:/bind-gate")
-    checked("docker", "start", container)
-    deadline = time.monotonic() + 90
-    while time.monotonic() < deadline:
-        # The image starts a temporary server during initdb. Wait for the final server.
-        ready = command(
-            "docker", "exec", "--user", "postgres", container, "sh", "-ec",
-            'test "$(cat /proc/1/comm)" = postgres; exec "$@"', "sh",
-            "psql", "-XAtw", "-d", "postgres", "-c", "SHOW server_version_num",
-            timeout=10,
-        )
-        if ready.returncode == 0:
-            version = int(ready.stdout.strip())
-            if version // 10_000 != 18:
-                raise RuntimeError(f"expected PostgreSQL 18, got server_version_num={version}")
-            break
-        if checked("docker", "inspect", "--format", "{{.State.Running}}", container) != "true":
-            raise RuntimeError(f"PostgreSQL exited during startup\n{checked('docker', 'logs', container)}")
-        time.sleep(0.25)
-    else:
-        raise RuntimeError("PostgreSQL did not become ready within 90 seconds")
-
-    published = checked("docker", "port", container, "5432/tcp")
-    match = re.fullmatch(r"127\.0\.0\.1:(\d+)", published)
-    if not match:
-        raise RuntimeError(f"expected one loopback port, got {published!r}")
-    return match[1]
+def pg(pg_bin, *args, **kwargs):
+    return checked(pg_bin / args[0], *args[1:], env=clean_env(), **kwargs)
 
 
-def psql(container, db, sql):
-    return checked(
-        "docker", "exec", "--interactive", "--user", "postgres", container,
-        "psql", "-XAtw", "--set", "ON_ERROR_STOP=1", "--dbname", db, input_text=sql,
+def psql(pg_bin, work, port, db, sql):
+    return pg(
+        pg_bin, "psql", "-XAtw", "--set", "ON_ERROR_STOP=1",
+        "--host", work / "socket", "--port", str(port), "--username", "bind_gate_admin",
+        "--dbname", db, input_text=sql,
     )
 
 
-def mesh(binary, url, *, probe=False):
-    return command(
-        binary, timeout=180,
-        env={**os.environ, "BIND_POSTGRES_GATE_URL": url, "BIND_POSTGRES_GATE_PROBE": str(int(probe))},
+@contextmanager
+def postgres_cluster(pg_bin, work, server, *, expected_version=POSTGRES_VERSION_NUM):
+    """Fresh unprivileged native cluster; only the private admin socket trusts local callers."""
+    data = work / "postgres"
+    sockets = work / "socket"
+    sockets.mkdir(mode=0o700)
+    # Reserve an ephemeral loopback port. A lost bind race is a startup failure,
+    # not a reason to connect to a pre-existing PostgreSQL instance.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    pg(
+        pg_bin, "initdb", "-D", data, "--username=bind_gate_admin",
+        "--auth-local=trust", "--auth-host=scram-sha-256",
+        "--no-locale", "--encoding=UTF8", timeout=90,
     )
+    (data / "pg_hba.conf").write_text(
+        "local   all        bind_gate_admin             trust\n"
+        "local   all        all                         reject\n"
+        "hostssl bind_gate  bind_gate       127.0.0.1/32 scram-sha-256\n"
+        "hostnossl all      all             127.0.0.1/32 reject\n"
+    )
+    options = shlex.join([
+        "-h", "127.0.0.1", "-p", str(port), "-k", str(sockets),
+        "-c", "unix_socket_permissions=0700",
+        "-c", "ssl=on", "-c", f"ssl_cert_file={server / 'server.crt'}",
+        "-c", f"ssl_key_file={server / 'server.key'}",
+        "-c", "max_connections=210", "-c", "shared_buffers=64MB",
+        "-c", "password_encryption=scram-sha-256",
+        "-c", "fsync=on", "-c", "synchronous_commit=on",
+    ])
+    try:
+        pg(pg_bin, "pg_ctl", "-D", data, "-l", work / "postgres.log",
+           "-o", options, "-w", "-t", "45", "start", timeout=60)
+        version = int(psql(pg_bin, work, port, "postgres", "SHOW server_version_num;"))
+        if version != expected_version:
+            raise RuntimeError(f"expected server_version_num={expected_version}, got {version}")
+        yield port
+    finally:
+        if (data / "postmaster.pid").exists():
+            pg(pg_bin, "pg_ctl", "-D", data, "-m", "fast", "-w", "-t", "30", "stop", timeout=45)
+
+
+def setup_database(pg_bin, work, port, password):
+    psql(pg_bin, work, port, "postgres", f"""
+        CREATE ROLE bind_gate LOGIN PASSWORD '{password}';
+        CREATE DATABASE bind_gate OWNER bind_gate;
+    """)
+    psql(pg_bin, work, port, "bind_gate", """
+        SET ROLE bind_gate;
+        CREATE TABLE gate_writes (id integer PRIMARY KEY);
+    """)
+    settings = psql(pg_bin, work, port, "postgres", """
+        SELECT current_setting('ssl'), current_setting('password_encryption'),
+               current_setting('max_connections'), current_setting('fsync'),
+               current_setting('synchronous_commit'),
+               (SELECT rolpassword LIKE 'SCRAM-SHA-256$%' FROM pg_authid WHERE rolname = 'bind_gate');
+    """)
+    if settings != "on|scram-sha-256|210|on|on|t":
+        raise RuntimeError(f"unexpected PostgreSQL settings: {settings!r}")
+    return dict(ssl=True, password_encryption="scram-sha-256", max_connections=210,
+                fsync=True, synchronous_commit=True, scram_verifier=True)
+
+
+def mesh_env(url, *, probe=False, markers=None):
+    env = dict(clean_env(), BIND_POSTGRES_GATE_URL=url, BIND_POSTGRES_GATE_PROBE=str(int(probe)))
+    if markers is not None:
+        env["BIND_POSTGRES_GATE_MARKERS"] = str(markers)
+    return env
 
 
 def url_for(host, port, password, ca=None):
@@ -131,41 +217,59 @@ def url_for(host, port, password, ca=None):
     return f"{base}?sslmode=verify-full&sslrootcert={quote(str(ca), safe='')}"
 
 
-def verify_tls_controls(binary, work, port, password):
+def verify_tls_controls(binary, work, port, password, receipts):
     ca = work / "gate-ca.crt"
     controls = (
         ("untrusted CA", url_for("127.0.0.1", port, password, work / "unrelated-ca.crt"),
-         "UnknownIssuer"),
+         ("UnknownIssuer", "unknown issuer")),
         ("wrong server name", url_for("localhost", port, password, ca),
-         'certificate not valid for name "localhost"'),
+         ('certificate not valid for name "localhost"', "NotValidForName")),
         ("wrong SCRAM password", url_for("127.0.0.1", port, secrets.token_hex(24), ca),
-         "password authentication failed"),
-        ("plaintext", url_for("127.0.0.1", port, password), "pg_hba.conf rejects connection"),
+         ("password authentication failed",)),
+        ("plaintext", url_for("127.0.0.1", port, password), ("pg_hba.conf rejects connection",)),
     )
+    # A working positive probe prevents a broken pool/runtime from passing the four
+    # controls merely by refusing every connection.
+    positive_url = url_for("127.0.0.1", port, password, ca)
+    result = command(binary, env=mesh_env(positive_url, probe=True), timeout=30)
+    if result.returncode or result.stdout or result.stderr:
+        detail = (result.stdout + result.stderr).replace(positive_url, "[redacted URL]")
+        raise RuntimeError(f"valid TLS pool probe failed (exit {result.returncode})\n{detail}")
+    receipts["valid TLS"] = {"exit_code": 0}
     for label, url, expected in controls:
-        result = mesh(binary, url, probe=True)
+        result = command(binary, env=mesh_env(url, probe=True), timeout=30)
         if (
             result.returncode != 1
-            or not result.stdout.startswith("FAIL pool open: ")
-            or expected not in result.stdout
+            or not result.stdout.startswith("FAIL pool probe: ")
+            or not any(reason in result.stdout for reason in expected)
         ):
-            raise RuntimeError(
-                f"{label} control did not fail as expected\n{result.stdout}{result.stderr}"
-            )
+            detail = (result.stdout + result.stderr).replace(url, "[redacted URL]")
+            # The wrong-password control uses a separate random secret.
+            detail = re.sub(r"\b[0-9a-f]{48}\b", "[redacted]", detail)
+            raise RuntimeError(f"{label} control did not fail as expected (exit {result.returncode})\n{detail}")
+        matched = next(reason for reason in expected if reason in result.stdout)
+        receipts[label] = {"exit_code": result.returncode, "matched_reason": matched}
         print(f"PASS rejected {label}", flush=True)
 
 
-def verify_receipts(output):
-    expected = (
-        f"OPEN backends={TRANSACTIONS} transactions={TRANSACTIONS} tls={TRANSACTIONS} "
-        f"write_xids={TRANSACTIONS} visible_rows=0"
-    )
-    lines = output.splitlines()
-    if lines[:1] != [expected]:
-        raise RuntimeError(f"expected {expected!r}, got {lines[:1]}")
+def observe_open(pg_bin, work, port):
+    raw = psql(pg_bin, work, port, "bind_gate", OBSERVATION_SQL)
+    values = raw.split("|")
+    if len(values) != len(OPEN_FIELDS) or not all(value.isdecimal() for value in values):
+        raise RuntimeError(f"unexpected PostgreSQL observation: {raw!r}")
+    return dict(zip(OPEN_FIELDS, map(int, values)))
 
+
+def verify_open(observed):
+    expected = dict(backends=TRANSACTIONS, transactions=TRANSACTIONS, tls=TRANSACTIONS,
+                    write_xids=TRANSACTIONS, visible_rows=0)
+    if observed != expected:
+        raise RuntimeError(f"expected PostgreSQL observation {expected}, got {observed}")
+
+
+def verify_receipts(output):
     timings = {}
-    for line in lines[1:]:
+    for line in output.splitlines():
         commit = re.fullmatch(r"COMMIT (\d+) (\d+) (\d+)", line)
         if not commit:
             raise RuntimeError(f"unexpected Mesh output: {line!r}")
@@ -177,60 +281,111 @@ def verify_receipts(output):
         raise RuntimeError(
             f"expected commit receipts for IDs 1 through {TRANSACTIONS}, got {len(timings)} receipts"
         )
-    print(lines[0])
-    return timings.values()
+    return timings
 
 
-def print_latency(label, samples):
+def latency(samples):
     ordered = sorted(samples)
-    percentiles = []
+    percentiles = {}
     for percentile in (50, 95, 99):
         rank = math.ceil(percentile * len(ordered) / 100)
-        percentiles.append(f"p{percentile}={ordered[rank - 1] / 1_000_000:.3f}ms")
-    print(f"{label} {' '.join(percentiles)} max={ordered[-1] / 1_000_000:.3f}ms")
+        percentiles[f"p{percentile}"] = ordered[rank - 1] / 1_000_000
+    return dict(percentiles, max=ordered[-1] / 1_000_000)
 
 
-def run_gate(meshc, image, work):
+def observe_persisted(pg_bin, work, port):
+    raw = psql(pg_bin, work, port, "bind_gate", f"""
+        SELECT count(*), coalesce(array_agg(id ORDER BY id) =
+            ARRAY(SELECT generate_series(1, {TRANSACTIONS})), false)
+        FROM gate_writes;
+    """)
+    count, exact_ids = raw.split("|")
+    return dict(count=int(count), exact_ids=exact_ids == "t")
+
+
+def run_transactions(binary, pg_bin, work, port, password, receipt):
+    markers = work / "markers"
+    markers.mkdir()
+    stdout, stderr = work / "mesh.stdout", work / "mesh.stderr"
+    url = url_for("127.0.0.1", port, password, work / "gate-ca.crt")
+    with stdout.open("w") as output, stderr.open("w") as errors:
+        child = subprocess.Popen(
+            [binary], env=mesh_env(url, markers=markers), stdout=output, stderr=errors,
+        )
+        try:
+            deadline = time.monotonic() + 90
+            while not (markers / "ready").exists():
+                if child.poll() is not None:
+                    raise RuntimeError(f"Mesh exited {child.returncode} before observation\n{stdout.read_text()}{stderr.read_text()}")
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("timed out waiting for all 200 open transactions")
+                time.sleep(0.05)
+            if (markers / "ready").read_text() != str(TRANSACTIONS):
+                raise RuntimeError("unexpected Mesh ready marker")
+            # A separate native PostgreSQL connection—not a client counting its
+            # own receipts—observes the held transactions before any release.
+            observed = observe_open(pg_bin, work, port)
+            receipt["before_commit"] = observed
+            verify_open(observed)
+            print("OPEN " + " ".join(f"{key}={value}" for key, value in observed.items()), flush=True)
+            (markers / "release").touch()
+            child.wait(timeout=90)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+    if child.returncode or stderr.read_text():
+        raise RuntimeError(f"Mesh exited {child.returncode}\n{stdout.read_text()}{stderr.read_text()}")
+    timings = verify_receipts(stdout.read_text())
+    receipt["commit_receipts"] = [
+        dict(id=worker, elapsed_ns=times[0], excluding_barrier_ns=times[1])
+        for worker, times in sorted(timings.items())
+    ]
+    persisted = observe_persisted(pg_bin, work, port)
+    receipt["after_commit"] = persisted
+    if persisted != dict(count=TRANSACTIONS, exact_ids=True):
+        raise RuntimeError(f"expected exactly rows 1 through {TRANSACTIONS}, got {persisted}")
+
+    elapsed, excluding_barrier = zip(*timings.values())
+    receipt["latency_ms"] = {
+        "including_barrier": latency(elapsed), "excluding_barrier": latency(excluding_barrier),
+    }
+    for label, samples in receipt["latency_ms"].items():
+        print(f"Transaction latency {label}: " + " ".join(
+            f"{key}={value:.3f}ms" for key, value in samples.items()
+        ), flush=True)
+
+
+def run_gate(artifact, revision, pg_bin, work, receipt):
+    pg_bin = pg_bin.resolve(strict=True)
+    receipt["mesh_artifact"] = verify_artifact(artifact, revision)
+    artifact = Path(receipt["mesh_artifact"]["path"])
+    receipt["postgres_bin"] = str(pg_bin)
+    receipt["postgres_executable_version"] = pg(pg_bin, "postgres", "--version")
+    if not re.match(r"^postgres \(PostgreSQL\) 18\.7(?:\s|$)", receipt["postgres_executable_version"]):
+        raise RuntimeError("qualification requires native PostgreSQL 18.7 binaries")
+    print(receipt["mesh_artifact"]["meshc_version"], flush=True)
     binary = work / "postgres-gate"
-    print(checked(meshc, "--version"), flush=True)
-    checked(meshc, "build", GATE, "--opt-level", "2", "--output", binary, timeout=180)
+    checked(artifact / "bin/meshc", "build", GATE, "--opt-level", "2", "--output", binary,
+            env=dict(clean_env(), MESH_RT_LIB_PATH=str(artifact / "lib/libmesh_rt.a")), timeout=180)
+    receipt["gate_binary_sha256"] = sha256(binary)
     server = make_certificates(work)
-    container = f"bind-postgres-gate-{secrets.token_hex(8)}"
-    try:
-        port = start_postgres(container, image, server)
-        print(psql(container, "postgres", "SHOW server_version;"), flush=True)
+    with postgres_cluster(pg_bin, work, server) as port:
+        receipt["postgres_server_version"] = psql(pg_bin, work, port, "postgres", "SHOW server_version;")
+        receipt["postgres_server_version_num"] = int(
+            psql(pg_bin, work, port, "postgres", "SHOW server_version_num;")
+        )
+        print(receipt["postgres_server_version"], flush=True)
         password = secrets.token_hex(24)
-        psql(container, "postgres", f"""
-            CREATE ROLE bind_gate LOGIN PASSWORD '{password}';
-            CREATE DATABASE bind_gate OWNER bind_gate;
-        """)
-        psql(container, "bind_gate", """
-            SET ROLE bind_gate;
-            CREATE TABLE gate_writes (id integer PRIMARY KEY);
-        """)
-
-        verify_tls_controls(binary, work, port, password)
-        result = mesh(binary, url_for("127.0.0.1", port, password, work / "gate-ca.crt"))
-        if result.returncode or result.stderr:
-            raise RuntimeError(f"Mesh exited {result.returncode}\n{result.stdout}{result.stderr}")
-        timings = verify_receipts(result.stdout)
-        persisted = psql(container, "bind_gate", f"""
-            SELECT count(*), coalesce(array_agg(id ORDER BY id) =
-                ARRAY(SELECT generate_series(1, {TRANSACTIONS})), false)
-            FROM gate_writes;
-        """)
-        if persisted != f"{TRANSACTIONS}|t":
-            raise RuntimeError(f"expected exactly rows 1 through {TRANSACTIONS}, got {persisted!r}")
-
-        elapsed, excluding_barrier = zip(*timings)
-        print_latency("Transaction latency including barrier", elapsed)
-        print_latency("Transaction latency excluding barrier", excluding_barrier)
-    finally:
-        removed = command("docker", "rm", "--force", "--volumes", container)
-        if removed.returncode and "No such container" not in removed.stderr:
-            raise RuntimeError(f"could not remove {container}\n{removed.stderr}")
-
-    print(f"PASS attempted={TRANSACTIONS} committed={len(elapsed)} persisted={TRANSACTIONS} errors=0")
+        try:
+            receipt["postgres_settings"] = setup_database(pg_bin, work, port, password)
+            receipt["tls_controls"] = {}
+            verify_tls_controls(binary, work, port, password, receipt["tls_controls"])
+            run_transactions(binary, pg_bin, work, port, password, receipt)
+        except RuntimeError as error:
+            # Mesh diagnostics can contain a connection URL. Never retain its password.
+            raise RuntimeError(str(error).replace(password, "[redacted]")) from None
+    receipt.update(attempted=TRANSACTIONS, committed=TRANSACTIONS, persisted=TRANSACTIONS, errors=0)
 
 
 def interrupt(_signum, _frame):
@@ -238,18 +393,46 @@ def interrupt(_signum, _frame):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run the isolated Bind PostgreSQL 18 gate.")
-    parser.add_argument("--meshc", default="meshc", help="path to the pinned Mesh compiler")
-    parser.add_argument("--image", default="postgres:18", help="locally available PostgreSQL 18 Docker image")
+    parser = argparse.ArgumentParser(description="Run the isolated native Bind PostgreSQL 18.7 gate.")
+    parser.add_argument("--mesh-artifact", required=True, type=Path,
+                        help="extracted, checksummed Mesh CI artifact directory")
+    parser.add_argument("--mesh-revision", default=MESH_REVISION,
+                        help="exact 40-character source SHA expected in Mesh artifact")
+    parser.add_argument("--pg-bin", required=True, type=Path, help="native PostgreSQL 18.7 bin directory")
+    parser.add_argument("--receipt", required=True, type=Path, help="new JSON output receipt path")
     args = parser.parse_args()
+    if not re.fullmatch(r"[0-9a-f]{40}", args.mesh_revision):
+        parser.error("--mesh-revision must be the exact lowercase 40-character source SHA")
 
     os.umask(0o077)
     signal.signal(signal.SIGTERM, interrupt)
+    receipt = dict(status="FAIL", historical_source=HISTORICAL_SOURCE,
+                   mesh_revision=args.mesh_revision, requested_transactions=TRANSACTIONS,
+                   requested_mesh_artifact=str(args.mesh_artifact.resolve()),
+                   requested_postgres_bin=str(args.pg_bin.resolve()),
+                   platform=platform.platform(), machine=platform.machine(),
+                   source_sha256={name: sha256(GATE / name) for name in ("main.mpl", "run.py")})
+    started = time.monotonic()
     try:
-        with tempfile.TemporaryDirectory(prefix="bind-postgres-gate-") as work:
-            run_gate(args.meshc, args.image, Path(work))
-    except (RuntimeError, OSError, subprocess.TimeoutExpired, KeyboardInterrupt) as error:
-        parser.exit(1, f"FAIL {error or 'interrupted'}\n")
+        args.receipt.parent.mkdir(parents=True, exist_ok=True)
+        with args.receipt.open("x") as result:
+            try:
+                with tempfile.TemporaryDirectory(prefix="bind-pg-gate-") as work:
+                    run_gate(args.mesh_artifact, args.mesh_revision, args.pg_bin, Path(work), receipt)
+                receipt["status"] = "PASS"
+            except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired, KeyboardInterrupt) as error:
+                receipt["error"] = str(error or "interrupted")
+            finally:
+                receipt["duration_s"] = time.monotonic() - started
+                json.dump(receipt, result, indent=2, sort_keys=True)
+                result.write("\n")
+    except OSError as error:
+        parser.exit(1, f"FAIL receipt: {error}\n")
+
+    print(f"Receipt: {args.receipt.resolve()}", flush=True)
+    if receipt["status"] != "PASS":
+        parser.exit(1, f"FAIL {receipt['error']}\n")
+    print(f"PASS attempted={TRANSACTIONS} committed={TRANSACTIONS} persisted={TRANSACTIONS} errors=0")
 
 
 if __name__ == "__main__":

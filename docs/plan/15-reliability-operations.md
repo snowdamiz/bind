@@ -8,8 +8,8 @@ Each objective is measured over a rolling 30 days. The numbers are internal targ
 
 | Objective | Target | Measured by |
 | --- | --- | --- |
-| Ingest availability | 99.9% of valid ingest requests get a 200, or a 429 for a project over its limit. That allows 43 minutes of failure per 30 days. | Envoy response counts on ingest routes, and the canary |
-| Accept latency | P99 under 1 second and P50 under 400 ms, from request to 200 | Envoy histogram on ingest routes |
+| Ingest availability | 99.9% of valid ingest requests get a 200, or a 429 for a project over its limit. That allows 43 minutes of failure per 30 days. | `gateway` response counts on ingest routes, Cloudflare's count of origin errors, and the canary |
+| Accept latency | P99 under 1 second and P50 under 400 ms, from request to 200 | `gateway` latency histogram on ingest routes, checked against Cloudflare's origin response time |
 | Time to queryable | P95 under 30 seconds and P99 under 120 seconds, from accept to a row in ClickHouse | A loader histogram of insert time minus `observed_ts`, and the canary |
 | Dashboard query latency | P50 under 300 ms and P95 under 2 seconds per item query. P95 under 3 seconds for a page's first six items. The hard stop is 5 seconds (section 7). | A `query` module histogram per entry point |
 | Chat latency | A complete simple answer at P90 under 14 seconds. A complete multi-step answer at P90 under 45 seconds. These are the targets of section 9. | `api` histograms per thread turn |
@@ -30,9 +30,9 @@ Notes on the targets:
 
 Mesh has no metrics exporter (research: mesh-lang.md), so the project writes one small module.
 
-- Each process serves `GET /metrics` in the Prometheus text format, plus `/healthz` for liveness and `/readyz` for readiness. Envoy routes only the public path prefixes, so these routes are reachable only on the private network.
+- Each process serves `GET /metrics` in the Prometheus text format, plus `/healthz` for liveness and `/readyz` for readiness. Each process serves these routes on a second listener bound to its private network address, so they cannot be reached from the internet.
 - One `metrics` actor per process owns the counters and histograms. Hot paths add up locally and send one message per batch or per segment, because a mailbox holds 1,024 messages and a full mailbox drops the send (research: mesh-lang.md).
-- A durable job attempt is a separate OS process (research: mesh-lang.md), so nothing can scrape it. An attempt writes its counts to Postgres, in `llm_calls` and the job tables. The `worker` parent exports queue depth, oldest job age and failures from those tables.
+- A durable job attempt is a separate OS process (research: mesh-lang.md), so nothing can scrape it. An attempt writes its model counts to `llm_calls` in Postgres. The `worker` parent exports queue depth, oldest job age and failures from `Jobs.control` with `queue_stats`, and attempt timings from the runner event stream of `Jobs.read_events`.
 - The module exports `Http.metrics()`, because a failed streaming callback shows up only there (research: mesh-lang.md).
 
 | Process | Metrics that carry an alert |
@@ -44,7 +44,7 @@ Mesh has no metrics exporter (research: mesh-lang.md), so the project writes one
 
 ### The metrics store, dashboards and alert routing
 
-Prometheus runs as a single node on the operations host with 30 days of local retention, next to Alertmanager and Grafana. It scrapes every 15 seconds over the private network. ClickHouse exports metrics to Prometheus from its own configuration (https://clickhouse.com/docs/operations/monitoring). Envoy serves `/stats/prometheus` (https://www.envoyproxy.io/docs/envoy/latest/operations/admin). Patroni serves `/metrics` (https://patroni.readthedocs.io/en/latest/rest_api.html). A node exporter covers each host.
+Prometheus runs as a single node on the operations host with 30 days of local retention, next to Alertmanager and Grafana. It scrapes every 15 seconds over the private network. ClickHouse exports metrics to Prometheus from its own configuration (https://clickhouse.com/docs/operations/monitoring). Patroni serves `/metrics` (https://patroni.readthedocs.io/en/latest/rest_api.html). A node exporter covers each host.
 
 Grafana holds four boards: ingest, loader and ClickHouse, agents and model cost, and hosts. Alert rules live in the infrastructure repo next to the runbooks they name.
 
@@ -52,7 +52,7 @@ Grafana holds four boards: ingest, loader and ClickHouse, agents and model cost,
 
 One outside monitoring vendor, hosted on neither OVHcloud nor Cloudflare, provides four things: HTTP checks from US locations every minute, heartbeat monitors, phone-call paging, and the hosted status page. Choosing it and registering the phone number is a founder-only task of size S.
 
-The canary is a systemd timer on the operations host. It sends through the public hostname, so each run crosses Cloudflare, Envoy, `gateway`, R2, `loader`, ClickHouse, `api` and the `query` module.
+The canary is a systemd timer on the operations host, outside `worker` and `Jobs`, so it still runs when they fail. It sends through the public hostname, so each run crosses Cloudflare, `gateway`, R2, `loader`, ClickHouse, `api` and the `query` module.
 
 1. Every minute it posts one record with a fresh nonce to a canary project. The record matches a known template.
 2. It polls an `api` route that looks the nonce up in `logs`. It records accept latency and time to queryable.
@@ -92,7 +92,7 @@ An operations agent receives each alert with its runbook. It logs in as the `ops
 
 | Tier | Who acts | Actions |
 | --- | --- | --- |
-| 0 | No one. The system acts. | systemd restart, Envoy ejection of an unhealthy instance, Patroni failover, loader lease takeover, deploy rollback |
+| 0 | No one. The system acts. | systemd restart, Cloudflare load balancer ejection of an unhealthy host, Patroni failover, loader lease takeover, deploy rollback |
 | 1 | The agent alone | Restart a unit. Roll back to the previous release. Patroni switchover. Pause or resume a loader shard. Quarantine a segment. Open a model circuit breaker. Pause backfills. Pause the segment janitor. Post a templated status update. |
 | 2 | The agent, after the founder approves on the phone | Restore from a backup. Any delete. Secret rotation. A DNS or Cloudflare rule change. A `shard_count` change. Closing a breaker or kill switch that guards cost or privacy. |
 | Never | No runbook exists | Read customer rows. Change a redaction rule, the model allow list, or auth configuration. Deploy an unreviewed build. |
@@ -123,9 +123,9 @@ All servers are OVHcloud US Rise models. A Rise-1 has 6 cores, 32 GB and 2 x 512
 | --- | --- | --- | --- |
 | ClickHouse replicas, Rise-5 | 2 | 2 | 2 |
 | Keeper and etcd, Rise-1 | Shared with core | 3 | 3 |
-| Core hosts running Envoy and all four Mesh processes, Rise-1 | 3 | 3 | None |
-| Edge hosts running Envoy and `gateway`, Rise-1 | Shared with core | Shared with core | 2 |
-| App hosts running Envoy, `api`, `loader` and `worker`, Rise-1 | Shared with core | Shared with core | 3 |
+| Core hosts running all four Mesh processes, Rise-1 | 3 | 3 | None |
+| Edge hosts running `gateway`, Rise-1 | Shared with core | Shared with core | 2 |
+| App hosts running `api`, `loader` and `worker`, Rise-1 | Shared with core | Shared with core | 3 |
 | Sandbox host for `bind-worker-sandbox` (section 14), Rise-1 | Shared with core | Shared with core | 1 |
 | Postgres primary and standby, Rise-1 | 2 | 2 | 2 |
 | Operations host, Rise-1 | Shared with the Postgres standby | 1 | 1 |
@@ -135,7 +135,7 @@ All servers are OVHcloud US Rise models. A Rise-1 has 6 cores, 32 GB and 2 x 512
 | **Monthly total** | **$874** | **$1,154** | **$1,464** |
 
 - **Design partners.** The research priced this consolidated build at $874, which is 494 + 5 x 70 + 30.
-- **Private beta.** This is the research's full build at $1,154. The host that the research assigns to a proxy becomes the operations host, because Envoy runs on every host that serves traffic.
+- **Private beta.** This is the research's full build at $1,154. The host that the research assigns to a proxy becomes the operations host, because Bind runs no proxy (D21).
 - **Public launch.** The sum is 494 + 13 x 70 + 60. Two data nodes are enough on launch day, because `events` take 13 months to reach full retention.
 - **The R2 line is a base, not the R2 bill.** It covers stored segments and backups at a starting size. R2 requests are extra. Section 16 computes $104 per month for segment writes and listings at the maximum flush rate in the first two stages, $142 at public launch, and $33 to $46 when ingest is idle. Section 16's whole-service tables include those requests and price R2 storage per GB ingested.
 - **Loader shards.** `shard_count` is 1 for design partners and private beta and 2 at public launch. Section 16 uses the same values.
@@ -149,21 +149,21 @@ All servers are OVHcloud US Rise models. A Rise-1 has 6 cores, 32 GB and 2 x 512
 
 - **OpenTofu** creates servers, the vRack, DNS records, R2 buckets with their jurisdiction and lifecycle rules, and Cloudflare rules. The OVHcloud provider is `ovh/ovh` 2.26.0 (research: us-hosting.md). OpenTofu encrypts state and plan files at rest (https://opentofu.org/docs/language/state/encryption/).
 - **Ansible** is the configuration tool. It installs packages, writes configuration and systemd units, and delivers secrets as systemd credentials (section 14). Hosts run Ubuntu 24.04, the base image the Mesh starters use (research: mesh-lang.md).
-- **Envoy runs on every host that runs a Mesh process.** It reaches `gateway` and `api` over loopback. No plaintext crosses the network, and no proxy host is a single point of failure. Cloudflare reaches the hosts through a load balancer pool with health monitors. gRPC through Cloudflare needs the origin on port 443 with TLS and HTTP/2 offered through ALPN (https://developers.cloudflare.com/network/grpc-connections/), and Envoy provides both.
+- **TLS ends in the Mesh processes.** `gateway` and `api` terminate TLS from Cloudflare themselves (D21), so no proxy host is a single point of failure and no plaintext crosses the network. Cloudflare reaches the hosts through a load balancer pool with health monitors. gRPC through Cloudflare needs the origin on port 443 with TLS and HTTP/2 offered through ALPN (https://developers.cloudflare.com/network/grpc-connections/), so OTLP/gRPC waits until the Mesh server offers both (M28).
 - **A release** is four binaries for `x86_64-unknown-linux-gnu`, a SHA-256 for each, and the Mesh commit that built them. CI builds it from a release tag.
 
 ### Rolling out `gateway` and `api`
 
-Each host runs two instances of a process on two ports, as the units `bind-gateway@a` and `bind-gateway@b`. Only one serves at a time.
+Each host runs two instances of a process, as the units `bind-gateway@a` and `bind-gateway@b`. Both listen on the same port once the Mesh server can share one (M30). Only one serves at a time.
 
 1. Ansible copies the release to `/opt/bind/releases/<sha>/` and verifies the hashes.
 2. It runs database migrations. Every migration must work with the previous binary, so a rollback never needs a down migration.
-3. It starts the idle instance on the new release. Envoy's active health check calls `/readyz` and expects a 200 (https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/health_checking).
+3. It starts the idle instance on the new release and waits until its `/readyz` returns 200. Until M30 lands, the host instead leaves Cloudflare's load balancer pool first: the old instance's `/readyz` returns 503, the health monitor drains the host, and the host rejoins once the new instance answers 200.
 4. When the new instance is healthy, Ansible sends SIGTERM to the old one. The Mesh server stops accepting and drains. The drain has no deadline of its own (research: mesh-lang.md), so the unit sets `TimeoutStopSec=30`.
 5. Ansible watches the host for 5 minutes: error rate, accept latency and restarts. A failed watch switches back to the old instance and stops the rollout.
 6. The next host follows. One host is always the first, as the production test of the build.
 
-Envoy retries an ingest request once on a connection failure before any response byte. The retry is safe because the gateway drops a repeated `batch_id` (section 6). A WebSocket client reconnects after a drain, and a chat thread resumes from Postgres.
+No proxy retries a request. An SDK retries a failed batch with the same `batch_id`, which is safe because the loader loads each `batch_id` once (section 6). A WebSocket client reconnects after a drain, and a chat thread resumes from Postgres.
 
 ### Draining a `loader`
 
@@ -192,7 +192,7 @@ On SIGTERM the worker stops claiming jobs. Running attempts finish or are killed
 
 - **Version.** Postgres 18. Mesh tests its driver against 17.11, 18.7 and 19.0 (research: mesh-lang.md).
 - **Replication and failover.** Patroni manages a primary and one synchronous standby, with pgBackRest for backups, the pair the research priced (research: us-hosting.md). Patroni needs a consensus store of 3 or 5 nodes (https://patroni.readthedocs.io/en/latest/README.html), so etcd runs on the three Keeper hosts. With `synchronous_mode` on, a failover promotes only a synchronous standby, so it loses no commit. When no standby is available the primary keeps accepting writes without that guarantee (https://patroni.readthedocs.io/en/latest/replication_modes.html). The alert for a missing standby pages after 30 minutes.
-- **Finding the leader.** The Mesh pool takes one URL. Envoy on each host listens on a loopback port as a TCP proxy and follows the leader by calling `GET /primary` on Patroni's REST API, which returns 200 on the primary only (https://patroni.readthedocs.io/en/latest/rest_api.html). TLS passes through, so the driver still verifies the server certificate. The first failover drill confirms this setup.
+- **Finding the leader.** The Mesh pool takes one URL today. Bind adds multi-host URLs with `target_session_attrs=read-write` to the Mesh driver, so the pool follows the Patroni leader by itself (M32). Until then, failover is a runbook: point the URL at the new primary and restart the units. The first failover drill tests both paths.
 - **What survives a Postgres outage.** `gateway` serves from its cached key table for up to 15 minutes, a starting value, so ingest continues. `loader` stalls, and segments wait in R2. `api` and `worker` are down.
 - **Connection limits.** `max_connections` is 200. The public-launch budget is 174: `api` 96, `gateway` 8, `loader` 16, the `worker` runner 8, job attempts 32, the sandbox unit 4, and 10 for replication and monitoring. Each job attempt is its own OS process with its own connections, so worker concurrency is the number to cap. An alert fires at 140 connections. PgBouncer waits until then, and the job runner would still need direct connections, because it uses LISTEN and NOTIFY (research: mesh-lang.md).
 - **Timeouts.** The Mesh driver has no client statement timeout and blocks a scheduler worker while it waits (research: mesh-lang.md). Each role sets `statement_timeout` on the server: 5 seconds for `api`, 30 seconds for `worker`. `idle_in_transaction_session_timeout` is 10 seconds.
@@ -206,6 +206,8 @@ On SIGTERM the worker stops claiming jobs. Running attempts finish or are killed
 | Postgres | pgBackRest to the `backups` bucket through its S3 repository type, with client-side encryption (https://pgbackrest.org/configuration.html) | Weekly full, daily differential, continuous WAL archive | 14 days of point-in-time recovery |
 | R2 `segments` | The janitor keeps every segment for 7 days after it is loaded, which is the replay buffer (section 6) | Continuous | 7 days after load |
 | Infrastructure and configuration | Git | Every change | Forever |
+
+ClickHouse backups and the monthly restore drill run as `Jobs` cron schedules in `worker` (D22). pgBackRest runs from a systemd timer on the Postgres hosts, because it backs up the database that `Jobs` itself lives in.
 
 The research marks ClickHouse backups to R2 as "works after a test", not certified. R2 lacks tagging, versioning and object lock, and has limits on multipart uploads and checksums (research: us-hosting.md). The first-stage gate is a full backup, an incremental backup and a full restore of a multi-GB table. If the gate fails, backups go to OVHcloud US Object Storage at $8.11 per TB-month (research: us-hosting.md). The same gate applies to pgBackRest against R2.
 
@@ -228,7 +230,7 @@ Drills produce the evidence that section 14 lists. A monthly job restores Postgr
 
 The plan rebuilds the service from three things: the infrastructure repo, the `backups` bucket and the `segments` bucket. All three live outside OVHcloud.
 
-1. **Restore ingest first.** Start Envoy and `gateway` on the recovery seed with the last key table snapshot from the `backups` bucket. Point Cloudflare at it. Clients stop losing data from this moment.
+1. **Restore ingest first.** Start `gateway` on the recovery seed with the last key table snapshot from the `backups` bucket. Point Cloudflare at it. Clients stop losing data from this moment.
 2. **Hold the replay buffer.** Pause the janitor job that deletes loaded segments, so the rebuild is not a race. The bucket has no lifecycle rule.
 3. **Provision** the stack in Hillsboro with OpenTofu and Ansible.
 4. **Restore Postgres** with pgBackRest to the latest archived WAL. At public launch the recovery seed already holds an asynchronous replica, and promoting it is faster. Whether the vRack spans both US sites is not in the research. If it does not, the replica connects over TLS on a firewalled public address.
@@ -244,8 +246,8 @@ Steps 6 and 7 rely on `rec_seq` and on the load-unit rows, which section 6 defin
 
 ## Mesh-specific operations
 
-- **Pinned toolchain.** `vendor/mesh` is pinned to a commit of `main`, because durable `Jobs` exist only there (D2b). CI builds `meshc` from source with Rust and LLVM 21 once per pin and caches the toolchain with its hash (research: mesh-lang.md). Every release records the pin.
-- **Upgrading the compiler.** A bump moves the pin on a branch. It must pass the full test suite, the conformance suite of section 5 and both Mesh throughput gates of section 17. It then runs for 24 hours on the first host of each role before the rest follow. A patch the project carries, such as a higher body cap, has an upstream pull request, and the pin may point at a fork commit until it merges. Merging upstream is a founder-only task, because the founder maintains Mesh.
+- **The newest toolchain.** `vendor/mesh` follows upstream `main`, and each Bind commit records the exact Mesh commit it built with (D19). CI builds `meshc` from source with Rust and LLVM 21 once per Mesh commit and caches the toolchain by that commit's hash (research: mesh-lang.md). Every release records the Mesh commit.
+- **Moving to the newest compiler.** A CI job checks upstream `main` every hour. When `main` has moved, the job opens a pull request that moves `vendor/mesh`. The pull request must pass the full test suite, `meshc verify` with the preserve check, and the conformance suite of section 5, and then it merges with no human step. Both Mesh throughput gates of section 17 run nightly on the newest `main`. A release that changes the Mesh commit runs for 24 hours on the first host of each role before the rest follow. A bump that fails is fixed forward by the Mesh track rules in section 18. A fix that Bind needs before it merges upstream, such as a higher body cap, follows the same rules. Merging upstream is a founder-only task, because the founder maintains Mesh.
 - **What kills a process.** An actor panic ends one actor, and a supervisor restarts it. Three things end the whole process: a stack overflow from deep recursion, any fault in native code, and a panic in `main` (research: mesh-lang.md).
 - **Crash loops.** Every unit sets `Restart=always`, a 2-second delay, and a start limit of 10 in 5 minutes. A unit that hits the limit stays down and pages.
 
@@ -278,7 +280,7 @@ Section 13 defines the kill switches, their scopes and the admin console that fl
 | --- | --- |
 | `ingest_pause`, `key_revoke`, `llm_off`, `chat_off`, `dashboard_agent_off`, `backfill_pause`, `github_sync_off`, `signups_off` | Defined in section 13. |
 | `llm_off` scoped to one purpose, new | No model call for that purpose. The breaker uses it to stop background work while chat stays up. |
-| `notifications_off`, new | Notifications stay in the outbox of section 12. |
+| `notifications_off`, new | Pauses the `notify` queue with `Jobs.control`. Notification jobs wait and send when the queue resumes. |
 | `loader_pause` per shard, new | Segments wait in R2. |
 | `bundle_freeze`, new | The registry publishes no new SDK bundle. SDKs keep their cached one. |
 

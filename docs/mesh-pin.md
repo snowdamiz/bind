@@ -1,21 +1,37 @@
-# Mesh development pin
+# Mesh version
 
-Bind pins `snowdamiz/mesh-lang` at `61f423a8a32eff8ab929df84c10411b17e5ff088`
-in `vendor/mesh`. This was upstream `main` on 2026-11-26, two commits ahead of
-the plan's research revision, `9fc9031`. The newer revision includes durable
-Jobs throughput changes and fixes for supervised recovery. Those changes landed
-after the research review and passed upstream's database compatibility checks.
-Bind uses the default fresh process for each attempt so native failures stay
-isolated from the worker. [Upstream commit](https://github.com/snowdamiz/mesh-lang/commit/61f423a8a32eff8ab929df84c10411b17e5ff088) · [Changes since the research revision](https://github.com/snowdamiz/mesh-lang/compare/9fc9031...61f423a8a32eff8ab929df84c10411b17e5ff088)
+Bind builds against the newest upstream `main` of `snowdamiz/mesh-lang` (D19 in
+the [decisions log](plan.md#decisions)). The language keeps getting improvements
+and fixes, and Bind dogfoods it, so Bind takes each change as soon as it lands.
+Bind never stays on an old commit to avoid a change. When the newest `main`
+breaks Bind, the fix goes into Mesh or into Bind, whichever is wrong.
+[Mesh track rules](plan/18-roadmap.md#the-mesh-track)
 
-Upstream core verification and PostgreSQL 17.11 compatibility passed at this
-SHA with Rust 1.100.0, including durable Jobs on Linux and macOS. The Windows installer asset
-check and the Cloudflare registry deploy failed in separate workflows.
-[Core verification and PostgreSQL compatibility](https://github.com/snowdamiz/mesh-lang/actions/runs/45875238718) · [Release assets](https://github.com/snowdamiz/mesh-lang/actions/runs/45875238879/job/140116896265) · [Registry deploy](https://github.com/snowdamiz/mesh-lang/actions/runs/45875238805/job/140100973788)
+`vendor/mesh` is a submodule, so each Bind commit still records the exact Mesh
+commit it built with. The hourly bump job (T0.1.8) moves it to the newest
+`main`. [Task breakdown](plan/21-task-breakdown.md)
 
-This development pin is pending founder confirmation and Bind's P0 gates,
-including the 100,000-job soak. Bind's Linux x86_64 toolchain build and cache
-are tracked in T0.1.3. [Task breakdown](plan/21-task-breakdown.md) · [Mesh track](plan/18-roadmap.md#the-mesh-track)
+## How to check the recorded commit
+
+From the Bind checkout, run:
+
+```sh
+git ls-tree HEAD -- vendor/mesh
+git ls-remote https://github.com/snowdamiz/mesh-lang.git refs/heads/main
+```
+
+The first command reports the exact gitlink for that Bind revision. The second
+reports current upstream `main`; it may have changed since that revision was
+built. The Mesh toolchain workflow validates the checkout, records its source
+SHA beside the binary and runs the Bind Mesh unit suites. A bump is not
+qualified just because the checkout or version command succeeds.
+
+The initial source revision was
+`61f423a8a32eff8ab929df84c10411b17e5ff088` (2026-11-26). The first D19
+candidate moves past the upstream by-value sum alignment fix for M18, and the
+law-inventory improvements D20 needs. The parser's GC stress and optimized
+build qualification are still separate checks; see
+[the parser README](../lib/parser/README.md#compiler-qualification).
 
 ## Build locally on Apple Silicon
 
@@ -34,10 +50,14 @@ cargo +1.99.0 build --locked -p meshc -p mesh-rt -p mesh-test-rt
 
 The debug build puts `meshc`, `libmesh_rt.a`, and `libmesh_test_rt.a` in
 `vendor/mesh/target/debug`.
-`meshc --version` prints the package version, `meshc 0.1.8`. Check the source
-SHA with `git submodule status vendor/mesh` from the Bind checkout.
+Current Mesh `meshc --version` includes its source Git SHA. CI compares that
+SHA with the gitlink. Check the exact source from the Bind checkout with
+`git submodule status vendor/mesh`.
 
-On Apple Silicon with LLVM 21.1.8, this build compiled and ran the upstream
-durable Jobs fixture against disposable PostgreSQL 17.11. The smoke check
-verified migration replay, transactional rollback, enqueue replay, and one
-completed job with one recorded effect.
+To build the newest `main` before the bump job moves the submodule, replace
+the first command with `git submodule update --init --remote vendor/mesh`.
+
+At the initial November 26 commit on Apple Silicon with LLVM 21.1.8, this build compiled
+and ran the upstream durable Jobs fixture against disposable PostgreSQL 17.11.
+The smoke check verified migration replay, transactional rollback, enqueue
+replay, and one completed job with one recorded effect.

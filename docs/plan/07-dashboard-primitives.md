@@ -208,7 +208,8 @@ The saved item stores the validation result: executed SQL, row count, duration a
 ## Rendering
 
 - **Stack.** SolidJS 2 components in a Vite single-page app with `@solidjs/router` (A2).
-- **Charts.** Apache ECharts core behind one thin wrapper component. It has no Solid dependency, so the nine-day-old Solid 2 ecosystem is not a risk for charts (`.audit/research/solid2-frontend.md`). It covers lines, areas, bars, funnels, heatmaps and histograms. The wrapper owns theme, number formats, resize and accessibility labels.
+- **Charts.** Apache ECharts core behind one thin wrapper component. It has no Solid dependency, so the nine-day-old Solid 2 ecosystem is not a risk for charts (`.audit/research/solid2-frontend.md`). It covers lines, areas, bars, funnels and heatmaps, and draws a histogram as bars over the buckets that a `distribution` query returns. The wrapper owns theme, number formats, resize and accessibility labels. The dashboard agent never writes an ECharts option. It emits an `ItemSpec`, and the wrapper maps each primitive to an option (`.audit/research/charts.md`).
+- **Keyboard access to charts.** ECharts has no keyboard navigation, so the wrapper adds one shared layer for every chart. The chart container takes focus, arrow keys step through points with `dispatchAction`, Enter opens the drill-down, and a visually hidden table holds the same data for screen readers.
 - **Tables and log lists.** Plain components over `virtua` for virtual scrolling, which has a stable Solid 2 release.
 - **Edit mode.** Drag and resize use `gridstack`, which is framework-free. View mode is CSS grid.
 - **Data loading.** Each item fetches through one client function keyed by the item's query hash, the page filters and the time bucket. Solid 2's built-in async handles loading states. The page limits concurrent queries to six and loads items in viewport order.

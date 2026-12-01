@@ -10,7 +10,7 @@ end
 actor transact(pool :: PoolHandle, id :: Int, coordinator :: Pid<TransactionEvent>) do
   let worker = self()
   let started = Monotonic.now_nanos()
-  let result = Repo.transaction(pool,
+  let result :: Result<Int, String> = Repo.transaction(pool,
     fn(conn :: borrow PgConn) do
       let affected = Pg.execute(conn, "INSERT INTO gate_writes (id) VALUES ($1)", ["#{id}"])?
       if affected != 1 do
@@ -32,42 +32,22 @@ actor transact(pool :: PoolHandle, id :: Int, coordinator :: Pid<TransactionEven
   ()
 end
 
-fn observe(conn :: borrow PgConn, total :: Int) -> Unit!String do
-  let sql = "SELECT count(*) AS backends, "
-    <> "count(*) FILTER (WHERE a.state = 'idle in transaction') AS open_transactions, "
-    <> "count(*) FILTER (WHERE s.ssl) AS tls, count(DISTINCT a.backend_xid::text) AS write_xids, "
-    <> "(SELECT count(*) FROM gate_writes) AS visible_rows "
-    <> "FROM pg_stat_activity a JOIN pg_stat_ssl s USING (pid) "
-    <> "WHERE a.datname = current_database() AND a.usename = current_user AND a.pid <> pg_backend_pid()"
-  let rows = Pg.query(conn, sql, [])?
-  let row = List.head(rows)
-  let backends = Map.get(row, "backends")
-  let transactions = Map.get(row, "open_transactions")
-  let tls = Map.get(row, "tls")
-  let write_xids = Map.get(row, "write_xids")
-  let visible = Map.get(row, "visible_rows")
-  let observed = "OPEN backends=#{backends} transactions=#{transactions} tls=#{tls} write_xids=#{write_xids} visible_rows=#{visible}"
-  println(observed)
-  let expected = "#{total}"
-  if backends == expected
-    && transactions == expected
-    && tls == expected
-    && write_xids == expected
-    && visible == "0" do
-    Ok(())
-  else
-    Err("expected #{total} open TLS write transactions and zero visible rows")
+fn await_observation(markers :: String, total :: Int) -> Unit!String do
+  // The host's independent psql transaction must see all writes in flight
+  // before it allows any actor to commit.
+  let _ = File.write(markers <> "/ready.tmp", "#{total}")?
+  let _ = File.rename(markers <> "/ready.tmp", markers <> "/ready")?
+  let started = Monotonic.now_nanos()
+  while !File.exists(markers <> "/release") do
+    if Monotonic.now_nanos() - started > 30_000_000_000 do
+      return Err("timed out waiting for PostgreSQL observation")
+    end
+    Timer.sleep(10)
   end
+  Ok(())
 end
 
-fn verify_concurrency(url :: String, total :: Int) -> Unit!String do
-  let observer = Pg.connect(url)?
-  let result = observe(observer, total)
-  Pg.close(observer)
-  result
-end
-
-actor coordinate(pool :: PoolHandle, url :: String, total :: Int) do
+actor coordinate(pool :: PoolHandle, markers :: String, total :: Int) do
   let coordinator = self()
   let run = fn() do
     for id in 1..(total + 1) do
@@ -82,7 +62,7 @@ actor coordinate(pool :: PoolHandle, url :: String, total :: Int) do
       end
       ready?
     end
-    let _ = verify_concurrency(url, total)?
+    let _ = await_observation(markers, total)?
     for worker in workers do
       let release = if send(worker, Commit) == 0 do
         Ok(())
@@ -111,15 +91,22 @@ end
 
 fn run_gate(url :: String) -> Unit!String do
   let total = 200
+  let markers = Env.get("BIND_POSTGRES_GATE_MARKERS", "")
+  if markers == "" do
+    return Err("missing PostgreSQL observation directory")
+  end
   let pool = Pool.open(url, total, total, 10_000)?
-  let _ = spawn(coordinate, pool, url, total)
+  let _ = spawn(coordinate, pool, markers, total)
   Ok(())
 end
 
 fn probe_pool(url :: String) -> Unit!String do
-  let pool = Pool.open(url, 1, 1, 10_000)?
-  Pool.close(pool)
-  Ok(())
+  case Pool.open(url, 1, 1, 10_000) do
+    Ok(pool) ->
+      Pool.close(pool)
+      Ok(())
+    Err(error) -> Err("pool probe: " <> error)
+  end
 end
 
 fn report_result(result :: Unit!String) do
