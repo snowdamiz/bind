@@ -1,0 +1,28 @@
+.page {
+  display: grid;
+  min-height: 100dvh;
+  padding: var(--space-6) var(--space-4);
+  place-items: start center;
+  background:
+    radial-gradient(60rem 30rem at 50% -10%, var(--color-info-surface), transparent 70%),
+    var(--color-bg);
+}
+
+.column {
+  display: grid;
+  width: min(100%, 24.5rem);
+  gap: var(--space-6);
+  justify-items: center;
+  margin-top: max(var(--space-8), 12dvh);
+}
+
+.card {
+  display: grid;
+  width: 100%;
+  gap: var(--space-5);
+  padding: var(--space-8) var(--space-6);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
