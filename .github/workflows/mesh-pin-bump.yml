@@ -46,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - name: Open or reuse the exact bump PR
         id: pin
@@ -55,6 +55,13 @@ jobs:
         run: |
           set -euo pipefail
           base=$(git rev-parse HEAD)
+          # Local reusable workflows are resolved at the run's triggering SHA.
+          # Never qualify newer main code with an older CI definition.
+          if [[ $(git ls-remote origin refs/heads/main | cut -f1) != "$base" ]]; then
+            echo 'needed=false' >> "$GITHUB_OUTPUT"
+            echo 'Main moved since this workflow was triggered; next hour uses the new definition.'
+            exit 0
+          fi
           old=$(git rev-parse HEAD:vendor/mesh)
           upstream=$(git ls-remote https://github.com/snowdamiz/mesh-lang.git refs/heads/main | cut -f1)
           [[ "$upstream" =~ ^[0-9a-f]{40}$ ]]
@@ -142,7 +149,8 @@ jobs:
           # push is rejected; an untested merge commit is never synthesized.
           # GitHub records an open PR whose head is integrated as merged.
           git push origin "$HEAD_SHA:refs/heads/main"
-          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$HEAD_SHA"
+          git fetch origin refs/heads/main
+          git merge-base --is-ancestor "$HEAD_SHA" FETCH_HEAD
 
   track-failure:
     needs: [prepare, qualify]
@@ -163,10 +171,15 @@ jobs:
         run: |
           set -euo pipefail
           title="Mesh track: $UPSTREAM failed Bind qualification"
+          marker="<!-- mesh-bump-pr:$PR base:$BASE -->"
+          message="$marker\nD19: the Mesh bump remains open at #$PR. Bind base: $BASE. Failing job and complete logs: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Reproduce and fix forward in Mesh or Bind according to section 18 rather than bypassing the pin."
           existing=$(gh issue list --state open --search "$title in:title" --json title,number | jq -r --arg title "$title" '.[] | select(.title==$title) | .number' | head -1)
           if [[ -n "$existing" ]]; then
             echo "Existing Mesh track issue #$existing"
+            recorded=$(gh issue view "$existing" --json body,comments --jq '[.body,.comments[].body] | join("\n")')
+            if ! grep -Fq "$marker" <<< "$recorded"; then
+              printf '%b\n' "$message" | gh issue comment "$existing" --body-file -
+            fi
             exit 0
           fi
-          gh issue create --title "$title" \
-            --body "D19: the Mesh bump remains open at #$PR. Bind base: $BASE. Failing job and complete logs: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Reproduce and fix forward in Mesh or Bind according to section 18 rather than bypassing the pin."
+          printf '%b\n' "$message" | gh issue create --title "$title" --body-file -
