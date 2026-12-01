@@ -1,0 +1,76 @@
+$ python3 --version
+Python 3.13.16
+$ python3 -B evals/loader-protocol/verify.py --named
+PASS clickhouse-postgres-or-disk-unavailable (25 invariant checkpoints)
+PASS r2-down-or-gateway-crash-before-ack (27 invariant checkpoints)
+PASS timed-out-put-lost-response-and-retry (34 invariant checkpoints)
+PASS out-of-order-stream-and-late-put-after-idle (46 invariant checkpoints)
+PASS crash-inside-insert-across-20-partitions (265 invariant checkpoints)
+PASS crash-between-logs-and-events (23 invariant checkpoints)
+PASS paused-holder-resumes-after-token-expiry (29 invariant checkpoints)
+PASS old-server-write-completes-during-takeover (25 invariant checkpoints)
+PASS retry-discovered-after-batch-owner-expiry (36 invariant checkpoints)
+PASS unmarked-part-after-dedup-window (26 invariant checkpoints)
+PASS crash-then-new-snapshot-and-skipped-version (40 invariant checkpoints)
+PASS corrupt-object-and-one-bad-record-among-1000 (28 invariant checkpoints)
+PASS isolate-record-after-three-crashes (32 invariant checkpoints)
+PASS delete-during-in-flight-insert (26 invariant checkpoints)
+PASS delete-during-hidden-generation-retry (41 invariant checkpoints)
+PASS late-record-invalidates-closed-rollup-bucket (56 invariant checkpoints)
+PASS dirty-rollup-cannot-lose-newer-invalidation (37 invariant checkpoints)
+PASS backfill-live-late-strict-and-expired-source (69 invariant checkpoints)
+PASS logs-expire-during-pending-backfill (46 invariant checkpoints)
+PASS reparse-1000-and-drain-rollups (44 invariant checkpoints)
+PASS restore-older-clickhouse-with-deletion-and-cutover (73 invariant checkpoints)
+PASS restore-drains-old-writes-and-resets-pending-backfill (72 invariant checkpoints)
+PASS heartbeat-records-frontier-after-registry-refresh (40 invariant checkpoints)
+PASS partition-probe-must-check-membership (28 invariant checkpoints)
+PASS global-ordinals-and-project-scoped-batches (43 invariant checkpoints)
+PASS event-time-bounds-and-retention-pin (35 invariant checkpoints)
+PASS independent-rollup-maturity-at-drain (34 invariant checkpoints)
+PASS 27 named schedules
+$ python3 -B evals/loader-protocol/verify.py --controls
+DETECTED idle-means-ended at checkpoint 24: I4 watermark overshot in-flight PUT ('a', 1)
+DETECTED expire-batch-owner at checkpoint 35: I1 duplicate log record
+DETECTED no-admission-fence at checkpoint 25: I1 duplicate log record
+DETECTED no-predecessor-drain at checkpoint 17: I1 duplicate log record
+DETECTED any-row-is-part at checkpoint 22: I1 missing committed log 16777217
+DETECTED repin-on-replay at checkpoint 16: I1 unexpected or changed visible log 16777216
+DETECTED bill-skipped at checkpoint 22: I3 meter differs from first eligible finish
+DETECTED delete-only-physical at checkpoint 14: I6 deleted row visible (1, 'one', 0)
+DETECTED append-backfill-retry at checkpoint 66: I2 duplicate visible event
+DETECTED supersede-by-time at checkpoint 66: I2 missing committed event 16777216
+DETECTED clean-cutover at checkpoint 39: I5 rollup differs from base ('events', 1, (1, 1), 144000)
+DETECTED stale-rollup at checkpoint 34: I5 rollup differs from base ('events', 1, (1, 1), 144000)
+DETECTED open-restore at checkpoint 47: I6 restore exposed a partial target
+DETECTED keep-restore-marks at checkpoint 51: I1 missing committed log 33554432
+DETECTED rebill-on-restore at checkpoint 59: I3 meter differs from first eligible finish
+DETECTED forget-restore-generation at checkpoint 61: I2 missing committed event 16777217
+DETECTED omit-ack-input at checkpoint 8: I1 acknowledgement differs from landed input
+DETECTED ignore-log-expiry at checkpoint 26: I1 unexpected or changed visible log 16777216
+DETECTED reselect-expired-input at checkpoint 43: I2 incorrect visible event version or generation 16777217
+DETECTED show-pending-generation at checkpoint 39: I2 duplicate visible event
+DETECTED change-event-payload at checkpoint 17: I2 unexpected or changed visible event payload 16777216
+DETECTED late-rollup-maturity at checkpoint 34: I5 dirty mature bucket at drain ('events', 1, (1, 1), 144000)
+DETECTED wrong-retention-pin at checkpoint 6: I1 incorrect claim policy pin
+PASS 23 negative controls (16 passing baseline schedules)
+$ python3 -B evals/loader-protocol/verify.py --schedules 2000 --start 0 --jobs 4
+PASS 2,000 schedules, seeds [0, 2000), 136,598 invariant checkpoints
+Profiles: {0: 233, 1: 227, 2: 214, 3: 222, 4: 209, 5: 220, 6: 207, 7: 242, 8: 226}
+Coverage (schedule count by observed condition): {'committed-log-expiry': 226, 'delete-pinned-generation-input': 51, 'expired-before-generation-open': 226, 'expired-pinned-input-published': 224, 'generation-chunk-refilled': 425, 'live-finish-while-generation-pending': 226, 'nonempty-generation': 661, 'pinned-expiry-after-fill': 132, 'pinned-expiry-after-mark': 87, 'pinned-expiry-before-first-fill': 94, 'pinned-input-expires-while-pending': 226, 'restore-with-pending-generation': 123, 'successive-correction-of-same-record': 102}
+Actions: ack, advance, backup, begin_generation, begin_put, begin_restore, claim, close_stream, cutover, delete, discover, expire_logs, fill_generation, finish, inspect, install_restore, install_rollups, janitor, lose_lease, mark, mark_generation, prepare, publish, read, read_rollups, register, reopen, restore_generations, select, settle_put, settle_write, submit, token_eviction
+Interruptions (run count by boundary and fault): {('claim', 'crash'): 153, ('claim', 'pause'): 175, ('claim', 'token-eviction'): 163, ('discover', 'crash'): 183, ('discover', 'pause'): 150, ('discover', 'token-eviction'): 172, ('finish', 'crash'): 156, ('finish', 'pause'): 148, ('finish', 'token-eviction'): 148, ('mark', 'crash'): 301, ('mark', 'pause'): 297, ('mark', 'token-eviction'): 292, ('prepare', 'crash'): 143, ('prepare', 'pause'): 162, ('prepare', 'token-eviction'): 161, ('read', 'crash'): 161, ('read', 'pause'): 184, ('read', 'token-eviction'): 170, ('select', 'crash'): 162, ('select', 'pause'): 172, ('select', 'token-eviction'): 179, ('settle_write', 'crash'): 316, ('settle_write', 'pause'): 361, ('settle_write', 'token-eviction'): 342, ('submit', 'crash'): 292, ('submit', 'pause'): 257, ('submit', 'token-eviction'): 275, ('submit', 'write-lost'): 260}
+$ python3 -B evals/loader-protocol/mesh_vectors.py --check
+PASS 172 transition vectors match simulator decisions (artifact check only)
+$ python3 -B (subprocess.check_output comparison of --schedules 256 --jobs 1 and --jobs 4)
+PASS both runs exited 0, identical complete stdout for [0, 256) on one and four workers
+PASS 256 schedules, seeds [0, 256), 17,735 invariant checkpoints
+$ python3 -B evals/loader-protocol/verify.py --seed 17
+PASS seed=17 profile=8 (164 invariant checkpoints)
+$ command -v meshc
+exit 1 (not found)
+$ git submodule status -- vendor/mesh
+-61f423a8a32eff8ab929df84c10411b17e5ff088 vendor/mesh
+$ t3 fork-exec -- python3 -B evals/loader-protocol/verify.py --schedules 1000000 --start 0 --jobs 4
+[t3] No copy of this machine could start: t3_fork_run requires an E2B or Modal chat with a forkable disk. Namespace and AWS ECS Fargate chats do not support forks.
+fork-exec exit 75

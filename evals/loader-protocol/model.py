@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from itertools import chain
 from typing import NamedTuple
 
+import decisions as d
+
 DAY = 24 * 60
 WEEK = 7 * DAY
 TOKEN_AGE = 8 * DAY
@@ -205,16 +207,16 @@ class Model:
         return segment.key
 
     def ack(self, key):
-        return self.objects[key].batches
+        return () if self.defect == "omit-ack-input" else self.objects[key].batches
 
     def close_stream(self, name):
         stream = self.streams[name]
         stream.closing = True
         if self.defect != "idle-means-ended":
-            if stream.pending or any(
+            if not d.stream_can_end(stream.pending is not None, any(
                 segment.done is None
                 for segment in self.objects.values() if segment.stream == name
-            ):
+            )):
                 return False
         stream.ended = True
         self.publish_watermark(stream.shard)
@@ -247,7 +249,8 @@ class Model:
             segment.ordinal = self.next_ordinal
             self.next_ordinal += 1
         snapshot = self.loader_snapshot.get(shard, self.snapshot)
-        unit = Unit(shard, segments, snapshot, self.retention)
+        unit = Unit(shard, segments, snapshot,
+                    self.retention - 1 if self.defect == "wrong-retention-pin" else self.retention)
         self.units[unit.id] = self.active[shard] = unit
         for version in range(1, snapshot + 1):
             self.frontiers.setdefault((shard, version), unit.id << INDEX_BITS)
@@ -353,14 +356,12 @@ class Model:
         return {(part.table, part.chunk) for part in unit.plan}
 
     def fenced(self, unit, epoch):
-        if epoch != self.epochs[unit.shard] or (self.restore and not self.installed):
-            return True
-        if self.defect == "no-predecessor-drain":
-            return False
-        return any(
+        predecessor_writes = self.defect != "no-predecessor-drain" and any(
             self.units[write.unit].shard == unit.shard and write.epoch != epoch
             for write in self.writes
         )
+        return d.writer_fenced(epoch, self.epochs[unit.shard],
+                               bool(self.restore) and not self.installed, predecessor_writes)
 
     def inspect(self, unit_id, part, epoch):
         unit = self.units[unit_id]
@@ -415,19 +416,20 @@ class Model:
 
     def finish(self, unit_id, epoch):
         unit = self.units[unit_id]
-        if self.fenced(unit, epoch) or unit.done or unit.phase != "write" or any(
-            write.unit == unit.id for write in self.writes
+        if not d.finish_allowed(
+            self.fenced(unit, epoch), unit.done, unit.phase == "write",
+            any(write.unit == unit.id for write in self.writes),
+            unit.marks == self.groups(unit)
         ):
             return False
-        if unit.marks != self.groups(unit):
-            return False
-        if not unit.billed or self.defect == "rebill-on-restore":
+        already_billed = unit.billed and self.defect != "rebill-on-restore"
+        if d.first_charge(already_billed, False):
             charges = defaultdict(Counter)
             for part, rows in unit.plan.items():
                 if part.table != "logs":
                     continue
                 for row in rows:
-                    if not self.deleted(row) or self.defect == "bill-skipped":
+                    if d.first_charge(already_billed, self.deleted(row) and self.defect != "bill-skipped"):
                         charges[row.seq >> INDEX_BITS, row.project][row.batch] += row.record.size
             for key, amounts in charges.items():
                 if key in self.ledger:
@@ -449,11 +451,10 @@ class Model:
         return True
 
     def publish_watermark(self, shard):
-        if self.restore:
-            return
         bounds = [s.loaded for s in self.streams.values() if s.shard == shard and not s.ended]
-        if bounds:
-            self.watermarks[shard] = max(self.watermarks[shard], min(bounds))
+        self.watermarks[shard] = d.watermark_after(
+            self.watermarks[shard], min(bounds, default=0), bool(bounds), bool(self.restore)
+        )
 
     def janitor(self):
         if self.restore:
@@ -484,7 +485,14 @@ class Model:
         return True
 
     def expire_logs(self, before):
+        if self.defect == "ignore-log-expiry":
+            return
         self.log_ttl_cut = max(self.log_ttl_cut, before)
+        if self.defect == "reselect-expired-input":
+            for job in self.generations.values():
+                if job.pending:
+                    job.chunks = {day: tuple(row for row in rows if row.record.ts >= before)
+                                  for day, rows in job.chunks.items()}
         for (unit_id, part), rows in self.parts.items():
             if part.table == "logs" and self.units[unit_id].done:
                 expired = tuple(row for row in rows if row.record.ts < before)
@@ -504,8 +512,8 @@ class Model:
         generation = len(self.generations) + 1
         chunks = defaultdict(list)
         for row in self.visible("logs"):
-            if (row.project == project and row.record.template == 1 and not row.record.edge
-                    and row.record.ts >= start and row.seq < frontier):
+            if d.generation_member(row.project == project, row.record.template == 1,
+                                   row.record.edge, row.record.ts, start, row.seq, frontier):
                 chunks[row.record.ts // DAY].append(
                     row._replace(version=version, generation=generation)
                 )
@@ -537,7 +545,7 @@ class Model:
 
     def cutover(self, generation):
         job = self.generations[generation]
-        if self.restore or not job.pending or job.marks != job.chunks.keys():
+        if not d.cutover_allowed(bool(self.restore), job.pending, job.marks == job.chunks.keys()):
             return False
         if self.defect != "clean-cutover":
             rewritten = {row.seq for row in chain.from_iterable(job.chunks.values())}
@@ -547,11 +555,11 @@ class Model:
         return True
 
     def visible(self, table):
-        if self.restore and self.defect != "open-restore":
+        if not d.read_allowed(bool(self.restore) and self.defect != "open-restore", False):
             return []
         rows = [
             row for (_, part), values in self.parts.items() if part.table == table for row in values
-            if table != "logs" or row.record.ts >= self.log_ttl_cut
+            if table != "logs" or d.source_live(row.record.ts, self.log_ttl_cut)
         ]
         if table == "events" and self.generations:
             replacement = {}
@@ -562,7 +570,10 @@ class Model:
                     for row in planned:
                         replacement[row.seq] = gen
                     rows.extend(self.generated.get((gen, day), ()))
-            rows = [row for row in rows if row.generation == replacement.get(row.seq, 0)]
+            rows = [row for row in rows if d.generation_visible(row.generation, replacement.get(row.seq, 0))]
+            if self.defect == "show-pending-generation":
+                rows.extend(row for (gen, _), values in self.generated.items()
+                            if self.generations[gen].pending for row in values)
             if self.defect == "supersede-by-time":
                 rows = [
                     row for row in rows
@@ -573,7 +584,9 @@ class Model:
                     )
                 ]
         if self.defect != "delete-only-physical":
-            rows = [row for row in rows if not self.deleted(row)]
+            rows = [row for row in rows if d.read_allowed(False, self.deleted(row))]
+        if table == "events" and self.defect == "change-event-payload":
+            rows = [row._replace(record=row.record._replace(size=row.record.size + 1)) for row in rows]
         return rows
 
     @staticmethod
@@ -588,7 +601,7 @@ class Model:
             self.revision += 1
 
     def mature(self, key):
-        return key[-1] + 3 < self.watermarks[self.project_shards[key[1]]]
+        return key[-1] + (30 if self.defect == "late-rollup-maturity" else 3) < self.watermarks[self.project_shards[key[1]]]
 
     def read_rollups(self):
         if self.restore:
@@ -611,11 +624,13 @@ class Model:
         return self.revision, result
 
     def install_rollups(self, packet):
-        if self.restore or not packet:
+        version = packet[0] if packet else 0
+        if not d.rollup_install_allowed(
+            bool(self.restore), bool(packet),
+            self.revision if self.defect == "stale-rollup" else version, self.revision
+        ):
             return False
-        version, result = packet
-        if version != self.revision and self.defect != "stale-rollup":
-            return False
+        _, result = packet
         for key, value in result.items():
             if value is None:
                 self.rollups.pop(key, None)

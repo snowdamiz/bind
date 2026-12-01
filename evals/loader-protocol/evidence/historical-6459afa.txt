@@ -1,0 +1,13 @@
+Historical receipt from git object 6459afa605a0cd822415079fd8a4e872e797e668 (not a recovery-run output).
+$ git ls-tree 6459afa evals/loader-protocol/
+100644 blob 777ccddb75ee0e8aa48108c6ec5b238529e66c96	evals/loader-protocol/README.md
+100644 blob 0d2a6b9e92391fd9642a6b0824c7416c83a91c74	evals/loader-protocol/model.py
+100644 blob c0e1ae594bb7e8b7a9bf2d59d5ec0981760b9755	evals/loader-protocol/oracle.py
+100644 blob 20d29549b5a0c2aa067ee845f4bd68308c2ee082	evals/loader-protocol/scenarios.py
+100755 blob 8c2f6d2868de6709acf85f064e118486eace2488	evals/loader-protocol/verify.py
+
+$ git show 6459afa:evals/loader-protocol/README.md (Verification result excerpt, verbatim)
+## Verification result
+
+On Python 3.14.8, all 1,000,000 schedules in `[0, 1000000)` passed with 56,192,774 invariant checkpoints. All 26 named schedules passed. Each of the 16 negative controls failed at its expected invariant. Before the oracle fix, `logs-expire-during-pending-backfill` failed I2 at cutover with event `16777217`. With the fix it passes in 46 checkpoints.
+

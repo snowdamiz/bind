@@ -13,13 +13,15 @@ class Run:
         self.trace = [] if trace else None
         self.boundaries = set()
         self.interruptions = set()
+        self.checkpoint = 0
 
     def call(self, action, *args, **kwargs):
+        self.checkpoint += 1
         if self.trace is not None:
             self.trace.append((action, args, kwargs))
         self.boundaries.add(action)
         result = getattr(self.m, action)(*args, **kwargs)
-        self.oracle.observe(self.m, action, args, result)
+        self.oracle.observe(action, args, kwargs, result)
         self.oracle.check(self.m)
         return result
 
@@ -146,6 +148,7 @@ class Run:
 
     def done(self):
         self.drain_rollups()
+        self.checkpoint += 1
         self.oracle.check(self.m, settled=True)
 
 
@@ -395,6 +398,30 @@ def backfill_deletion(r):
     r.call("purge", 1, "alice")
 
 
+def backfill_ttl(r):
+    r.call("register", "a")
+    now = r.m.now
+    r.put("a", r.batch("history", Record(now - DAY), Record(now - 1), Record(now)))
+    r.load()
+    r.call("expire_logs", now - 1)
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+
+    generation = r.call("begin_generation", 1, 0, version, 0)
+    assert generation is not None
+    r.call("expire_logs", now)
+    for day in r.m.generations[generation].chunks:
+        r.call("fill_generation", generation, day)
+        r.call("mark_generation", generation, day)
+    assert r.call("cutover", generation)
+    assert {row.index: row.version for row in r.m.visible("events")} == {
+        0: 1,
+        1: version,
+        2: version,
+    }
+
+
 def restore(r):
     r.call("register", "a")
     older = r.batch("older", Record(r.m.now), Record(r.m.now, "bob"))
@@ -506,6 +533,77 @@ def window_and_pinned_policy(r):
     assert len(r.m.visible("logs")) == 2
 
 
+def rollup_maturity(r):
+    r.call("register", "a")
+    r.put("a", r.batch("one"))
+    r.load()
+    r.mature()
+    # No assertion on the implementation's maturity or dirty flag: the
+    # oracle's independent maturity calculation must reject a missed bucket.
+
+
+def expiry_interleaving(r):
+    """Randomly interleave live load, TTL, hidden fills, deletion and restore.
+
+    A deliberate fixture guarantees eligible records on both sides of the
+    expiry boundary; chance alone would mostly sample empty generations.
+    """
+    rng, m = r.rng, r.m
+    now = m.now
+    r.put("a", r.batch("ttl-history",
+        Record(now - 2 * DAY, "alice"),
+        Record(now - DAY, "bob"),
+        Record(now - 1, "carol"),
+        Record(now, "dave"),
+        Record(now, "edge", edge=True),
+        Record(now, "other", template=2),
+        *(Record(now - rng.randrange(2 * DAY), "extra", rng.randrange(200, 250))
+          for _ in range(rng.randrange(4)))))
+    r.load(fuzz=True)
+    backup = r.call("backup")
+    r.call("expire_logs", now - DAY)
+    version = r.call("publish", rng.randrange(1, 4))
+    r.call("advance", rng.randrange(1, 10))
+    r.put("a")
+    r.load(fuzz=True)
+    start = rng.choice((0, now - 3 * DAY))
+    gen = r.call("begin_generation", 1, 0, version, start)
+    assert gen is not None
+    days = list(m.generations[gen].chunks)
+    rng.shuffle(days)
+    # Some fills/marks may precede the TTL advance, others must follow it.
+    split = rng.randrange(len(days) + 1)
+    for day in days[:split]:
+        r.call("fill_generation", gen, day)
+        if rng.randrange(2):
+            r.call("mark_generation", gen, day)
+    r.call("expire_logs", rng.choice((now - 1, now)))
+    # A lower cutoff is a no-op, not resurrection.
+    if rng.randrange(2):
+        r.call("expire_logs", now - 2 * DAY)
+    r.put("a", r.batch("ttl-late", Record(now, "late"), Record(now - DAY, "late")))
+    r.load(fuzz=True)
+    if rng.randrange(2):
+        r.call("delete", 1, rng.choice(("alice", "bob", "carol", "extra", "late")))
+    if rng.randrange(2):
+        r.restore_from(backup, fuzz=True)
+    for day in days:
+        if day not in m.generations[gen].marks:
+            r.call("fill_generation", gen, day)
+            if rng.randrange(2):
+                r.call("fill_generation", gen, day)
+            r.call("mark_generation", gen, day)
+    assert r.call("cutover", gen)
+    if rng.randrange(2):
+        version = r.call("publish")
+        r.put("a")
+        r.load(fuzz=True)
+        r.generation(version=version, retry=bool(rng.randrange(2)))
+    if rng.randrange(2):
+        r.restore_from(backup, fuzz=True)
+    r.mature()
+
+
 CASES = {
     "clickhouse-postgres-or-disk-unavailable": (outage, 8),
     "r2-down-or-gateway-crash-before-ack": (gateway_failures, 8),
@@ -525,6 +623,7 @@ CASES = {
     "late-record-invalidates-closed-rollup-bucket": (late_rollup, 8),
     "dirty-rollup-cannot-lose-newer-invalidation": (stale_rollup, 8),
     "backfill-live-late-strict-and-expired-source": (backfill, 8),
+    "logs-expire-during-pending-backfill": (backfill_ttl, 8),
     "reparse-1000-and-drain-rollups": (backfill_rollups, 50_000),
     "restore-older-clickhouse-with-deletion-and-cutover": (restore, 8),
     "restore-drains-old-writes-and-resets-pending-backfill": (restore_pending, 8),
@@ -532,33 +631,47 @@ CASES = {
     "partition-probe-must-check-membership": (partial_membership, 8),
     "global-ordinals-and-project-scoped-batches": (shards, 8),
     "event-time-bounds-and-retention-pin": (window_and_pinned_policy, 8),
+    "independent-rollup-maturity-at-drain": (rollup_maturity, 8),
 }
 
 # Each control runs an actual named schedule with exactly one safeguard disabled.
+# The expected invariant and diagnostic prefix distinguish the intended violation
+# from an unrelated failure of the same invariant.
 CONTROLS = {
-    "idle-means-ended": ("out-of-order-stream-and-late-put-after-idle", 4),
-    "expire-batch-owner": ("retry-discovered-after-batch-owner-expiry", 1),
-    "no-admission-fence": ("paused-holder-resumes-after-token-expiry", 1),
-    "no-predecessor-drain": ("old-server-write-completes-during-takeover", 1),
-    "any-row-is-part": ("partition-probe-must-check-membership", 1),
-    "repin-on-replay": ("crash-then-new-snapshot-and-skipped-version", 1),
-    "bill-skipped": ("delete-during-in-flight-insert", 3),
-    "delete-only-physical": ("delete-during-in-flight-insert", 6),
-    "append-backfill-retry": ("backfill-live-late-strict-and-expired-source", 2),
-    "supersede-by-time": ("backfill-live-late-strict-and-expired-source", 2),
-    "clean-cutover": ("reparse-1000-and-drain-rollups", 5),
-    "stale-rollup": ("dirty-rollup-cannot-lose-newer-invalidation", 5),
-    "open-restore": ("restore-older-clickhouse-with-deletion-and-cutover", 6),
-    "keep-restore-marks": ("restore-older-clickhouse-with-deletion-and-cutover", 1),
-    "rebill-on-restore": ("restore-older-clickhouse-with-deletion-and-cutover", 3),
-    "forget-restore-generation": ("restore-older-clickhouse-with-deletion-and-cutover", 2),
+    "idle-means-ended": ("out-of-order-stream-and-late-put-after-idle", 4, "watermark overshot in-flight PUT"),
+    "expire-batch-owner": ("retry-discovered-after-batch-owner-expiry", 1, "duplicate log record"),
+    "no-admission-fence": ("paused-holder-resumes-after-token-expiry", 1, "duplicate log record"),
+    "no-predecessor-drain": ("old-server-write-completes-during-takeover", 1, "duplicate log record"),
+    "any-row-is-part": ("partition-probe-must-check-membership", 1, "missing committed log"),
+    "repin-on-replay": ("crash-then-new-snapshot-and-skipped-version", 1, "unexpected or changed visible log"),
+    "bill-skipped": ("delete-during-in-flight-insert", 3, "meter differs from first eligible finish"),
+    "delete-only-physical": ("delete-during-in-flight-insert", 6, "deleted row visible"),
+    "append-backfill-retry": ("backfill-live-late-strict-and-expired-source", 2, "duplicate visible event"),
+    "supersede-by-time": ("backfill-live-late-strict-and-expired-source", 2, "missing committed event"),
+    "clean-cutover": ("reparse-1000-and-drain-rollups", 5, "rollup differs from base"),
+    "stale-rollup": ("dirty-rollup-cannot-lose-newer-invalidation", 5, "rollup differs from base"),
+    "open-restore": ("restore-older-clickhouse-with-deletion-and-cutover", 6, "restore exposed a partial target"),
+    "keep-restore-marks": ("restore-older-clickhouse-with-deletion-and-cutover", 1, "missing committed log"),
+    "rebill-on-restore": ("restore-older-clickhouse-with-deletion-and-cutover", 3, "meter differs from first eligible finish"),
+    "forget-restore-generation": ("restore-older-clickhouse-with-deletion-and-cutover", 2, "missing committed event"),
+    "omit-ack-input": ("r2-down-or-gateway-crash-before-ack", 1, "acknowledgement differs from landed input"),
+    "ignore-log-expiry": ("logs-expire-during-pending-backfill", 1, "unexpected or changed visible log"),
+    "reselect-expired-input": ("logs-expire-during-pending-backfill", 2, "incorrect visible event version or generation"),
+    "show-pending-generation": ("logs-expire-during-pending-backfill", 2, "duplicate visible event"),
+    "change-event-payload": ("crash-between-logs-and-events", 2, "unexpected or changed visible event payload"),
+    "late-rollup-maturity": ("independent-rollup-maturity-at-drain", 5, "dirty mature bucket at drain"),
+    "wrong-retention-pin": ("event-time-bounds-and-retention-pin", 1, "incorrect claim policy pin"),
 }
 
 
 def random_schedule(r):
     rng, m = r.rng, r.m
-    profile = rng.randrange(8)
+    profile = rng.randrange(9)
     r.call("register", "a")
+    if profile == 8:
+        expiry_interleaving(r)
+        r.done()
+        return profile
     if profile in (1, 2):
         r.call("register", "b")
 

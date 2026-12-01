@@ -35,6 +35,7 @@ def seed_range(bounds):
     profiles = Counter()
     interruptions = Counter()
     actions = set()
+    coverage = Counter()
     checks = 0
     for seed in range(start, stop):
         profile, run = replay(seed)
@@ -42,7 +43,8 @@ def seed_range(bounds):
         actions.update(run.boundaries)
         interruptions.update(run.interruptions)
         checks += run.oracle.observed
-    return profiles, interruptions, actions, checks
+        coverage.update(run.oracle.coverage)
+    return profiles, interruptions, actions, coverage, checks
 
 
 def campaign(start, count, jobs):
@@ -53,18 +55,23 @@ def campaign(start, count, jobs):
     profiles = Counter()
     interruptions = Counter()
     actions = set()
+    coverage = Counter()
     checks = 0
     with ProcessPoolExecutor(max_workers=jobs) as pool:
         results = pool.map(seed_range, ranges) if jobs > 1 else map(seed_range, ranges)
-        for distribution, faults, boundaries, observed in results:
+        for distribution, faults, boundaries, exercised, observed in results:
             profiles.update(distribution)
             interruptions.update(faults)
             actions.update(boundaries)
             checks += observed
+            coverage.update(exercised)
             if profiles.total() % 100_000 == 0:
                 print(f"{profiles.total():,} schedules checked", flush=True)
+    if profiles.total() != count:
+        raise AssertionError("seed campaign did not cover the requested interval")
     print(f"PASS {count:,} schedules, seeds [{start}, {start + count}), {checks:,} invariant checkpoints")
     print(f"Profiles: {dict(sorted(profiles.items()))}")
+    print(f"Coverage (schedule count by observed condition): {dict(sorted(coverage.items()))}")
     print(f"Actions: {', '.join(sorted(actions))}")
     print(f"Interruptions (run count by boundary and fault): {dict(sorted(interruptions.items()))}")
 
@@ -85,19 +92,25 @@ def named(name=None, trace=False):
 
 
 def controls():
-    for defect, (case, expected) in CONTROLS.items():
+    baselines = set()
+    for defect, (case, expected, detail) in CONTROLS.items():
         scenario, size = CASES[case]
+        if case not in baselines:
+            baseline = Run(chunk_size=size)
+            scenario(baseline)
+            baseline.done()
+            baselines.add(case)
         run = Run(chunk_size=size, defect=defect)
         try:
             scenario(run)
             run.done()
         except Violation as violation:
-            if violation.invariant != expected:
+            if violation.invariant != expected or not violation.detail.startswith(detail):
                 raise
-            print(f"DETECTED {defect} at step {run.oracle.observed}: {violation}")
+            print(f"DETECTED {defect} at checkpoint {run.checkpoint}: {violation}")
         else:
             raise AssertionError(f"{case} did not detect {defect}")
-    print(f"PASS {len(CONTROLS)} negative controls")
+    print(f"PASS {len(CONTROLS)} negative controls ({len(baselines)} passing baseline schedules)")
 
 
 def main():
