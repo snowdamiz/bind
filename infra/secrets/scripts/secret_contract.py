@@ -255,17 +255,36 @@ def validate_sops(doc, manifest):
 
 def select_host(doc, manifest, host):
     require(host in HOSTS, "unknown host profile")
-    # The complete source is validated before any output (including failures on other hosts).
-    verify_shape(doc, shape(manifest), validate_value)
-    payload = {}
-    for unit in HOSTS[host]:
-        payload[unit] = {}
-        for cred in manifest["units"][unit]["credentials"]:
+    # Validate the exact source shape, then project and validate every consumer's
+    # values before partitioning. One shared source leaf feeds all its consumers.
+    verify_shape(doc, shape(manifest), lambda *_: None)
+    units = {}
+    for unit, spec in manifest["units"].items():
+        units[unit] = {}
+        for cred in spec["credentials"]:
             value = doc
             for part in cred["sops_path"].split("."):
                 value = value[part]
-            payload[unit][cred["name"]] = value
-    return {"schema_version": 2, "manifest_sha256": fingerprint(manifest), "host": host, "units": payload}
+            units[unit][cred["name"]] = value
+    validate_unit_values(units, manifest)
+    return {"schema_version": 2, "manifest_sha256": fingerprint(manifest), "host": host,
+            "units": {unit: units[unit] for unit in HOSTS[host]}}
+
+
+def validate_unit_values(units, manifest):
+    by_path = {}
+    for unit, values in units.items():
+        specs = {c["name"]: c for c in manifest["units"][unit]["credentials"]}
+        exact_keys(values, specs, f"unexpected or missing credentials for {unit}")
+        for name, value in values.items():
+            cred = specs[name]
+            validate_value(value, cred, f"{unit}/{name}")
+            path = cred["sops_path"]
+            # Shared source paths must have identical values on the wire. Do not
+            # confuse independent credentials that happen to have the same name.
+            require(path not in by_path or by_path[path] == value,
+                    f"inconsistent shared credential: {path}")
+            by_path[path] = value
 
 
 def validate_payload(payload, manifest, host):
@@ -275,9 +294,5 @@ def validate_payload(payload, manifest, host):
             "host payload identity or manifest mismatch")
     require(host in HOSTS, "unknown host profile")
     exact_keys(payload["units"], HOSTS[host], "unexpected or missing host units")
-    for unit, values in payload["units"].items():
-        specs = {c["name"]: c for c in manifest["units"][unit]["credentials"]}
-        exact_keys(values, specs, f"unexpected or missing credentials for {unit}")
-        for name, value in values.items():
-            validate_value(value, specs[name], f"{unit}/{name}")
+    validate_unit_values(payload["units"], manifest)
     return payload["units"]

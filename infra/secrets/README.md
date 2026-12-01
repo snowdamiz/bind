@@ -31,6 +31,7 @@ is independent work. Do not start public traffic based on this check.
 | `scripts/render-dropins.py` | Deterministic generation and parity check. |
 | `scripts/audit-secrets.py` | Structural SOPS audit and strict audit of rendered service units/drop-ins. |
 | `tests/test_contract.py` | Focused synthetic tests, no keys or network. |
+| `tests/systemd_roundtrip*.py` | Disposable VM fixtures and non-root service probes for generated drop-ins. |
 | `scripts/roundtrip-test.sh` | Opt-in real SOPS/name-bound encryption/systemd test, on a fresh disposable VM only. |
 
 The historical YAML examples and direct full-document SSH pipe are superseded.
@@ -62,8 +63,13 @@ two-host schema is not a production inventory.
 | api | `bind-worker.service` | separate app-profile, field-stats, dashboard-runs, GitHub-redelivery and notifications DB DSNs (including appropriate queue DSNs), dashboard/field-stats ClickHouse reader passwords, worker OpenRouter/email keys, GitHub App private key |
 | api | `bind-worker-sandbox.service` | **only** `postgres_password` for the restricted sandbox role |
 
-The single explicitly shared value is the authenticated stream registration
-token; the loader receives no ClickHouse write credential because the recovered
+The single explicitly shared source path is the authenticated stream registration
+token, `shared.stream_register_token`. Both gateway and loader must receive the
+same value in each host generation. The controller validates the complete source
+against every consumer before partitioning, and the receiver rejects conflicting
+copies before creating or switching any generation. Identically named credentials
+with different source paths are not treated as shared. The loader receives no
+ClickHouse write credential because the recovered
 loader delegates write authority to a separately qualified dispatcher. The logs
 reader in the recovered API uses `clickhouse_password` for `bind_dash`, not an
 admin/writer role. API GitHub user OAuth and App connect secrets are distinct;
@@ -159,8 +165,22 @@ and authority are controlled separately by explicit public runtime config.
 The following is the **operator interface** (no SSH or deployment is performed
 by the implementation/tests). Set the shell to fail on any broken pipe, never
 enable shell tracing or log stdin/stdout, use authenticated SSH with a pinned
-host identity and no port-forwarding or agent forwarding. Verify the
-controller's profile-to-host mapping before sending. Example only:
+host identity and no port-forwarding or agent forwarding. Follow #25's SSH
+contract: connect only over the approved WireGuard admin path, as the configured
+non-root `base_admin_user` with a short-lived SSH certificate. Root login,
+password authentication and public SSH remain disabled. Verify the controller's
+profile-to-host mapping before sending.
+
+Delivery requires a separately reviewed and approved scoped sudo policy for
+the admin account, permitting only the exact receive and rollback commands for
+that host's profile and the installed root-owned scripts/manifest. Do not grant
+arbitrary Python execution, unrestricted arguments, alternate credential store
+or manifest paths, unsanitized environment overrides, or a root shell. The
+approval must also ensure the payload pipe is not recorded by SSH or sudo I/O
+logging, while preserving command and
+authorization audit records. If noninteractive scoped sudo is not approved or
+available, stop delivery; do not change the SSH restrictions or fall back to
+root SSH. Example only, after that approval:
 
 ```sh
 set -o pipefail
@@ -168,15 +188,16 @@ python3 infra/secrets/scripts/deliver-credentials.py --host gateway --prepare \
   --sops-file infra/secrets/environments/staging.sops.json \
   --sops-age-key-file /secure/controller/staging.agekey \
 | ssh -T -o StrictHostKeyChecking=yes -o ForwardAgent=no -o ClearAllForwardings=yes \
-    root@<approved-gateway-ssh-alias> \
-    python3 /opt/bind/secrets/scripts/deliver-credentials.py \
+    <approved-admin-user>@<approved-gateway-ssh-alias> \
+    sudo -n -- /usr/bin/python3 -E -s /opt/bind/secrets/scripts/deliver-credentials.py \
       --host gateway --from-stdin-json
 ```
 
 Repeat with the reviewed API host alias and `--host api` on both ends. Never
 pipe raw `sops --decrypt` to SSH. The receive path rejects the full document,
-wrong profile/digest, missing/extra unit or credential, malformed types and
-scope mismatch before writing anything. Plaintext stdout/stdin is restricted to
+wrong profile/digest, missing/extra unit or credential, malformed types,
+scope mismatch and conflicting copies of the shared token before writing
+anything. Plaintext stdout/stdin is restricted to
 a pipe/socket, never a regular file or a terminal. That cannot protect a
 malicious receiver or a misdirected SSH connection: authentication and mapping
 verification are mandatory. Plaintext is in controller/receiver process
@@ -202,8 +223,10 @@ switch. Existing processes keep their already-loaded credentials.
 
 Restart/roll each service with the new snapshot and perform the corresponding
 auth/provider/TLS health checks before revoking the prior external credential.
-If any check fails, while drained, root can restore the previous snapshot with
-`deliver-credentials.py --host <profile> --rollback` and restart the affected
+If any check fails, while drained, the approved admin account can restore the
+previous snapshot through the same scoped sudo contract with
+`sudo -n -- /usr/bin/python3 -E -s /opt/bind/secrets/scripts/deliver-credentials.py --host <profile> --rollback`
+and restart the affected
 units. The previous snapshot is immutable, encrypted and host-specific.
 Rollback validates both generations' layout and manifest digest; schema
 updates need a separate coordinated migration. Retain old encrypted
@@ -243,8 +266,14 @@ The later **disposable Ubuntu 24.04 systemd VM** gate is
 `scripts/roundtrip-test.sh --disposable-host` (root; tools already installed).
 It generates fresh synthetic age keys/values, checks authorized and
 unauthorized SOPS decryption, stages two host generations, rolls back, and
-verifies name binding and credential visibility through real transient
-systemd services. Do not run it on the actual staging or production hosts.
+checks each revision and the rollback using the generated drop-ins themselves
+with a disposable credstore root. Temporary synthetic base units and distinct
+dedicated non-root users/groups exercise every declared instance, the actual
+credential filenames and bytes, name binding, expanded credential-file
+environment paths and cross-unit isolation while the units are active. It
+refuses preexisting Bind identities or units and removes its temporary units
+and identities after each check. It does not read repository environment
+documents. Do not run it on the actual staging or production hosts.
 After that, verify actual rendered units with `systemd-analyze verify`,
 `systemctl cat/show` and actual unit users, sandbox absence of trusted/runtime
 keys, direct Mesh TLS with the correct origin cert, DB and R2 role restrictions,
