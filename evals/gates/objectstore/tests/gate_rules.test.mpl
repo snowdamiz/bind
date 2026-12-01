@@ -9,6 +9,17 @@ test("The bulk gate accepts exactly ordinals one to one thousand, excluding the 
   end
 end
 
+test("Ordinal text remains the last six characters outside the measured gate domain") do
+  # These are pure formatting cases, not ordinals admitted for requests.
+  assert_eq(ordinal(-1), "0000-1")
+  assert_eq(ordinal(1000000), "000000")
+  assert_eq(ordinal(-9223372036854775807 - 1), "775808")
+  assert_eq(ordinal(9223372036854775807), "775807")
+  assert_eq(object_key("fixture/", -1), "fixture/0000-1.bin")
+  assert(!valid_gate_ordinal(-1))
+  assert(!valid_gate_ordinal(1000000))
+end
+
 test("Six-digit gate ordinals sort by increasing index and preserve the prefix") do
   assert_eq(ordinal(0), "000000")
   assert_eq(ordinal(1), "000001")

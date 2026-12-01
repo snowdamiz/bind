@@ -26,7 +26,7 @@ pub type Retirement do
   MarkerRetained
 end
 
-struct SlotMetadata do
+pub struct SlotMetadata do
   kind :: String
   write_id :: String
   digest :: String
@@ -68,7 +68,7 @@ pub fn valid_write_id(write_id :: String) -> Bool do
   write_id != "" && String.length(write_id) <= 128 && uri_encode(write_id, false) == write_id
 end
 
-fn signed_metadata(kind :: String, write_id :: String, digest :: String) -> List<SigningHeader> do
+pub fn signed_metadata(kind :: String, write_id :: String, digest :: String) -> List<SigningHeader> do
   [
     SigningHeader { name: "x-amz-meta-bind-slot", value: kind },
     SigningHeader { name: "x-amz-meta-write-id", value: write_id },
@@ -76,17 +76,18 @@ fn signed_metadata(kind :: String, write_id :: String, digest :: String) -> List
   ]
 end
 
-fn required_header(response :: HttpResponse, name :: String) -> Result<String, String> do
-  if !Map.has_key(response.headers, name) do
+fn required_header(headers :: Map<String, String>, name :: String) -> Result<String, String> do
+  if !Map.has_key(headers, name) do
     return Err("missing slot header #{name}")
   end
-  Ok(Map.get(response.headers, name))
+  Ok(Map.get(headers, name))
 end
 
-fn slot_metadata(response :: HttpResponse) -> Result<SlotMetadata, String> do
-  let kind = required_header(response, "x-amz-meta-bind-slot")?
-  let write_id = required_header(response, "x-amz-meta-write-id")?
-  let digest = required_header(response, "x-amz-meta-bind-sha256")?
+# Decode the slot identity from an already obtained response; no I/O here.
+pub fn slot_metadata(headers :: Map<String, String>) -> Result<SlotMetadata, String> do
+  let kind = required_header(headers, "x-amz-meta-bind-slot")?
+  let write_id = required_header(headers, "x-amz-meta-write-id")?
+  let digest = required_header(headers, "x-amz-meta-bind-sha256")?
   if !valid_write_id(write_id) || String.length(digest) != 64 do
     return Err("invalid slot identity")
   end
@@ -98,7 +99,7 @@ fn slot_metadata(response :: HttpResponse) -> Result<SlotMetadata, String> do
     "data" -> ()
     "closed" | "retired" ->
       if digest != Crypto.sha256_hex(Bytes.empty())
-        || required_header(response, "content-length")? != "0" do
+        || required_header(headers, "content-length")? != "0" do
         return Err("invalid stream marker")
       end
     _ -> return Err("invalid slot kind")
@@ -135,7 +136,7 @@ pub fn append_next(store :: ObjectStore,
       case get_object_if_present(store, signing_key, key, Bytes.length(body) + 65536)? do
         None -> Err("slot disappeared after conditional PUT conflict")
         Some(response) ->
-          let actual = slot_metadata(response)?
+          let actual = slot_metadata(response.headers)?
           if actual.kind != "data" || actual.write_id != write_id || actual.digest != digest do
             return Ok(AppendOutcome.SlotOccupied)
           end
@@ -172,7 +173,7 @@ pub fn close_next(store :: ObjectStore,
       case head_object_if_present(store, signing_key, key)? do
         None -> return Err("slot disappeared after close conflict")
         Some(response) ->
-          case slot_metadata(response)?.kind do
+          case slot_metadata(response.headers)?.kind do
             "data" -> return Ok(CloseOutcome.DataBeforeClose(key))
             "closed" -> ()
             _ -> return Err("retired slot ahead of durable loader cursor")
@@ -200,11 +201,11 @@ pub fn retire_settled_slot(store :: ObjectStore,
   case head_object_if_present(store, signing_key, key)? do
     None -> Err("settled slot missing during retirement")
     Some(response) ->
-      let actual = slot_metadata(response)?
+      let actual = slot_metadata(response.headers)?
       if actual.kind != "data" do
         return Ok(Retirement.MarkerRetained)
       end
-      replace_payload(store, signing_key, key, actual, required_header(response, "etag")?)
+      replace_payload(store, signing_key, key, actual, required_header(response.headers, "etag")?)
   end
 end
 
@@ -238,7 +239,7 @@ pub fn retire_verified_settled_slot(store :: ObjectStore,
     || Bytes.length(expected_response.body_bytes) == 0 do
     return Err("retirement requires a successful data GET")
   end
-  let actual = slot_metadata(expected_response)?
+  let actual = slot_metadata(expected_response.headers)?
   if actual.kind != "data" || actual.digest != Crypto.sha256_hex(expected_response.body_bytes) do
     return Err("retirement GET does not match its data identity")
   end
@@ -246,5 +247,5 @@ pub fn retire_verified_settled_slot(store :: ObjectStore,
     signing_key,
     slot_key(prefix, index)?,
     actual,
-    required_header(expected_response, "etag")?)
+    required_header(expected_response.headers, "etag")?)
 end

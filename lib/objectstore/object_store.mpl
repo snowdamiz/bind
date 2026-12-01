@@ -26,11 +26,13 @@ pub type ConditionalPut do
   PreconditionFailed
 end
 
-pub fn open_store(host :: String,
+# Validate the request configuration before allocating an HTTP client.
+# This is the existing signing alphabet/transport contract, not DNS validation.
+pub fn validate_store_configuration(host :: String,
   bucket :: String,
   region :: String,
   access_key :: String,
-  use_tls :: Bool) -> Result<ObjectStore, String> do
+  use_tls :: Bool) -> Result<(), String> do
   let host_characters = String.replace(host, ":", "")
   if host_characters == ""
     || String.to_lower(host) != host
@@ -49,6 +51,15 @@ pub fn open_store(host :: String,
     || uri_encode(access_key, false) != access_key do
     return Err("invalid object store signing configuration")
   end
+  Ok(())
+end
+
+pub fn open_store(host :: String,
+  bucket :: String,
+  region :: String,
+  access_key :: String,
+  use_tls :: Bool) -> Result<ObjectStore, String> do
+  let _ = validate_store_configuration(host, bucket, region, access_key, use_tls)?
   let scheme = if use_tls do
     "https"
   else
@@ -75,7 +86,7 @@ pub fn valid_list_limit(max_keys :: Int) -> Bool do
   max_keys >= 1 && max_keys <= 1000
 end
 
-fn object_path(store :: ObjectStore, key :: String) -> Result<String, String> do
+pub fn object_path(store :: ObjectStore, key :: String) -> Result<String, String> do
   if !valid_key_length(Bytes.length(Bytes.from_utf8(key))) do
     return Err("invalid object key length")
   end
@@ -134,7 +145,8 @@ pub fn put_object(store :: ObjectStore,
   Ok(())
 end
 
-fn valid_metadata(headers :: List<SigningHeader>, names :: List<String>) -> Bool do
+# A name already present in the carried set cannot be signed a second time.
+pub fn valid_metadata(headers :: List<SigningHeader>, names :: List<String>) -> Bool do
   case headers do
     [] -> true
     header :: rest ->
@@ -149,14 +161,9 @@ fn valid_metadata(headers :: List<SigningHeader>, names :: List<String>) -> Bool
   end
 end
 
-pub fn put_object_conditionally(store :: ObjectStore,
-  signing_key :: borrow SecretBytes,
-  key :: String,
-  body :: Bytes,
-  condition :: WriteCondition,
-  metadata :: List<SigningHeader>) -> Result<ConditionalPut, String> do
-  let conditional = case condition do
-    WriteCondition.CreateOnly -> SigningHeader { name: "if-none-match", value: "*" }
+pub fn conditional_header(condition :: WriteCondition) -> Result<SigningHeader, String> do
+  case condition do
+    WriteCondition.CreateOnly -> Ok(SigningHeader { name: "if-none-match", value: "*" })
     WriteCondition.MatchETag(tag) ->
       let length = String.length(tag)
       if length < 3 || !String.starts_with(tag, "\"") || !String.ends_with(tag, "\"") do
@@ -166,8 +173,17 @@ pub fn put_object_conditionally(store :: ObjectStore,
       if uri_encode(value, false) != value do
         return Err("invalid object ETag")
       end
-      SigningHeader { name: "if-match", value: tag }
+      Ok(SigningHeader { name: "if-match", value: tag })
   end
+end
+
+pub fn put_object_conditionally(store :: ObjectStore,
+  signing_key :: borrow SecretBytes,
+  key :: String,
+  body :: Bytes,
+  condition :: WriteCondition,
+  metadata :: List<SigningHeader>) -> Result<ConditionalPut, String> do
+  let conditional = conditional_header(condition)?
   if !valid_metadata(metadata, []) do
     return Err("invalid object write metadata")
   end

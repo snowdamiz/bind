@@ -30,14 +30,18 @@ observer process, and exact GET payload comparison.
   `61f423a8a32eff8ab929df84c10411b17e5ff088`. No compiler or
   matching runtime artifact is present; `command -v meshc` returned no
   path. The eventual candidate must use its own recorded pin, not this
-  historical pin as a requirement to hold back Mesh (D19).
+  historical pin as a requirement to hold back Mesh (D19). The R1 P2
+  follow-up base `88959c24070c7950d516503b2c228d997cd07ab8` records
+  `f8050490b4c5729505fa6028deaa2dd2607fb789`; no compiler for that pin
+  was available either.
 - Command, run UTC 2026-12-01:
 
   ```sh
   python3 -B -m unittest discover -s evals/gates/objectstore/tests -p 'test_run.py' -v
   ```
 
-  Result: **PASS — 11 offline adapter tests, 0 errors**. Mock protocol
+  Result: **PASS — 11 offline adapter tests, 0 errors** (re-run for
+  the R1 P2 follow-up, UTC 2026-12-01). Mock protocol
   tests check separate workers, first LIST after acknowledged PUT, next
   PUT overlapping LIST, no retry on visibility failure, failed PUT
   handling, and GET mismatch rejection. Additional controls check
@@ -48,17 +52,35 @@ observer process, and exact GET payload comparison.
   HMAC and URI encoding match the fixed synthetic Mesh signature vector.
   No actual HTTP requests were made; mock timings are not measured
   storage latencies.
-- D20: active integer/Boolean laws for ASCII membership, object/list
-  bounds, cursor/retirement bounds and gate ordinal admission, with
-  named Mesh regressions. New pending String/Bytes/list/record/Result
-  obligations are documented under
+- D20 (R1 P2): 12 new executable law candidates for the previously
+  prose-only decisions, including `valid_metadata` and
+  `parse_list_page`, `encode_byte`, parser helpers, request preconditions,
+  object paths, conditional headers and stream identity/marker checks.
+  Ten new named Mesh regression cases in
+  [pure decisions](../../lib/objectstore/tests/pure_decisions.test.mpl)
+  cover accepted synthetic values, ordinary malformed inputs and error
+  precedence; one additional [gate test](../../evals/gates/objectstore/tests/gate_rules.test.mpl)
+  covers ordinal formatting outside the admitted workload. Existing
+  integer/Boolean laws for ASCII membership, object/list bounds,
+  cursor/retirement bounds and gate ordinal admission remain active and
+  unchanged. The executable String/Bytes/list/map/record/Result candidates
+  are documented under
   [object-store M17 candidates](../../lib/objectstore/laws-pending/README.md)
   and [gate key candidates](../../evals/gates/objectstore/laws-pending/README.md).
-  Neither active nor pending laws nor the compiled regression suites ran
+  Neither active nor candidate laws nor the Mesh regression suites ran
   here. The exact compiler is unavailable, not an observed unsupported
-  result. Reclassify against the candidate compiler in the hosted
-  qualification lane. No installs, whole-repository builds, or
-  substitute compiler were attempted.
+  result. Pending placement is provisional; run the candidate's hosted
+  law qualification on its exact Mesh pin, activate supported laws, and
+  retain pending laws only with genuine unsupported diagnostics. Run
+  `meshc test lib/objectstore/tests/objectstore.test.mpl`,
+  `meshc test lib/objectstore/tests/pure_decisions.test.mpl` and
+  `meshc test evals/gates/objectstore/tests/gate_rules.test.mpl`
+  using that same toolchain. A read-only source inventory against
+  `88959c2` confirmed all 12 new law targets, no removed law target,
+  unchanged active laws, and unchanged listing/signing code, gate worker
+  and original object-store regression file; this is not a compiler check.
+  No installs, whole-repository builds,
+  substitute compiler, or live endpoint operations were attempted.
 
 ## Separate qualification lanes
 

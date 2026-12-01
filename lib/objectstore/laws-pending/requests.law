@@ -1,0 +1,82 @@
+from ObjectStore import ObjectStore, WriteCondition, validate_store_configuration, object_path, valid_metadata, conditional_header
+from SigV4 import SigningHeader
+
+# Check the existing request-construction alphabet directly, independently of
+# the implementation's URI encoder. This is not a general DNS validator.
+law validate_store_configuration(host :: String, bucket :: String, region :: String, access_key :: String, use_tls :: Bool) -> Unit!String do
+  let lower = "abcdefghijklmnopqrstuvwxyz0123456789-._~"
+  let host_alphabet = Bytes.to_list(Bytes.from_utf8(lower <> ":"))
+  let alphabet = Bytes.to_list(Bytes.from_utf8(lower <> "ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+  let host_bytes = Bytes.to_list(Bytes.from_utf8(host))
+  if !List.any(host_bytes, fn byte -> byte != 58 end)
+    || !List.all(host_bytes, fn byte -> List.contains(host_alphabet, byte) end) do
+    return Err("invalid object store host")
+  end
+  if !use_tls && !String.starts_with(host, "127.0.0.1:") do
+    return Err("plaintext object store requires a loopback endpoint")
+  end
+  if bucket == "" || bucket == "." || bucket == ".."
+    || !List.all(Bytes.to_list(Bytes.from_utf8(bucket)), fn byte -> List.contains(alphabet, byte) end) do
+    return Err("invalid object store bucket")
+  end
+  if region == "" || access_key == ""
+    || !List.all(Bytes.to_list(Bytes.from_utf8(region <> access_key)), fn byte -> List.contains(alphabet, byte) end) do
+    return Err("invalid object store signing configuration")
+  end
+  Ok(())
+end
+
+# A key is not a URI yet: count bytes, reject whole dot components, and
+# retain the supplied key verbatim for exactly one later encoding pass.
+law object_path(store :: ObjectStore, key :: String) -> String!String do
+  let size = List.length(Bytes.to_list(Bytes.from_utf8(key)))
+  if size == 0 || size > 1024 do
+    return Err("invalid object key length")
+  end
+  let dots = List.filter(String.split(key, "/"), fn component -> component == "." || component == ".." end)
+  if List.length(dots) != 0 do
+    Err("object key contains a dot segment")
+  else
+    Ok(store.bucket_path <> "/" <> key)
+  end
+end
+
+# Nonrecursive reference: each new name must occur exactly once among the
+# proposed headers, and zero times among the already accepted names.
+# Values and names are checked against literal byte alphabets rather than
+# relying on uri_encode or on the validator's recursive accumulator.
+law valid_metadata(headers :: List<SigningHeader>, names :: List<String>) -> Bool do
+  let lower = "abcdefghijklmnopqrstuvwxyz0123456789-._~"
+  let name_bytes = Bytes.to_list(Bytes.from_utf8(lower))
+  let value_bytes = Bytes.to_list(Bytes.from_utf8(lower <> "ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+  let proposed = List.map(headers, fn header -> header.name end)
+  List.all(headers, fn header do
+    let duplicates = List.filter(proposed, fn name -> name == header.name end)
+    !List.contains(names, header.name)
+      && List.length(duplicates) == 1
+      && String.starts_with(header.name, "x-amz-meta-")
+      && String.length(header.name) > 11
+      && List.all(Bytes.to_list(Bytes.from_utf8(header.name)), fn byte -> List.contains(name_bytes, byte) end)
+      && header.value != ""
+      && List.all(Bytes.to_list(Bytes.from_utf8(header.value)), fn byte -> List.contains(value_bytes, byte) end)
+  end)
+end
+
+# Conditional writes preserve the exact header value, including the quotes
+# of a matching ETag. Splitting on quotes describes the grammar directly.
+law conditional_header(condition :: WriteCondition) -> SigningHeader!String do
+  case condition do
+    WriteCondition.CreateOnly -> Ok(SigningHeader { name: "if-none-match", value: "*" })
+    WriteCondition.MatchETag(tag) ->
+      let alphabet = Bytes.to_list(Bytes.from_utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"))
+      case String.split(tag, "\"") do
+        ["", value, ""] ->
+          if value != "" && List.all(Bytes.to_list(Bytes.from_utf8(value)), fn byte -> List.contains(alphabet, byte) end) do
+            Ok(SigningHeader { name: "if-match", value: tag })
+          else
+            Err("invalid object ETag")
+          end
+        _ -> Err("invalid object ETag")
+      end
+  end
+end

@@ -1,6 +1,32 @@
 from SigV4 import QueryParameter, uri_encode, canonical_query
 from SigV4 import private compare_text
 from SigV4 import private compare_parameters
+from SigV4 import private encode_byte
+
+# For every reachable UTF-8 byte, choose from the literal pass-through
+# alphabet or write one uppercase escape. The fallback also specifies the
+# slice calculation on Int inputs outside the byte domain (which uri_encode
+# never produces).
+law encode_byte(byte :: Int, preserve_slash :: Bool) -> String do
+  let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+  let allowed = if preserve_slash do
+    alphabet <> "/"
+  else
+    alphabet
+  end
+  let values = Bytes.to_list(Bytes.from_utf8(allowed))
+  let offsets = for i in 0..List.length(values) when List.get(values, i) == byte do
+    i
+  end
+  case offsets do
+    i :: rest -> String.slice(allowed, i, i + 1)
+    [] ->
+      let digits = "0123456789ABCDEF"
+      let high = byte / 16
+      let low = byte % 16
+      "%" <> String.slice(digits, high, high + 1) <> String.slice(digits, low, low + 1)
+  end
+end
 
 # The literal alphabet independently fixes which bytes may pass unchanged.
 # Every other byte emits one uppercase percent escape of exactly two digits.

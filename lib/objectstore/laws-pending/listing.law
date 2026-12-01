@@ -1,5 +1,25 @@
 from Listing import private percent_byte
 from Listing import private decode_key
+from Listing import private tag_value
+from Listing import private decoded_hex
+from Listing import private parse_parts
+from Listing import ListPage, parse_list_page
+
+# In the supported unprefixed S3 result dialect there must be one opening
+# tag and one matching closing tag *after* it. Do not claim that this
+# delimiter extractor validates arbitrary XML.
+law tag_value(xml :: String, name :: String) -> String!String do
+  let opening = String.split(xml, "<" <> name <> ">")
+  if List.length(opening) != 2 do
+    return Err("invalid ListObjectsV2 response")
+  end
+  let closing = String.split(List.get(opening, 1), "</" <> name <> ">")
+  if List.length(closing) == 2 do
+    Ok(List.get(closing, 0))
+  else
+    Err("invalid ListObjectsV2 response")
+  end
+end
 
 # An escape starts with exactly two ASCII hexadecimal digits.
 law percent_byte(part :: String) -> Bool do
@@ -8,6 +28,13 @@ law percent_byte(part :: String) -> Bool do
   String.length(prefix) == 2
     && String.contains(digits, String.slice(prefix, 0, 1))
     && String.contains(digits, String.slice(prefix, 1, 2))
+end
+
+# The input segment starts just after a percent sign. Preserve its first
+# two characters verbatim; represent the remaining raw UTF-8 bytes in hex.
+law decoded_hex(part :: String) -> String do
+  let suffix = String.slice(part, 2, String.length(part))
+  String.slice(part, 0, 2) <> Bytes.to_hex(Bytes.from_utf8(suffix))
 end
 
 # Decode exactly once. Construct the reference hex stream from the leading
@@ -36,5 +63,78 @@ law decode_key(encoded :: String) -> String!String do
       end)
       Bytes.to_utf8(Bytes.from_hex(hex)?)
     _ -> Err(invalid)
+  end
+end
+
+# Fold in input order instead of recursing into the remaining Contents.
+# Preserve the caller's accumulator, duplicate keys, and the first error.
+law parse_parts(parts :: List<String>, keys :: List<String>) -> List<String>!String do
+  let initial :: Result<List<String>, String> = Ok(keys)
+  List.reduce(parts, initial, fn accumulated, part do
+    case accumulated do
+      Err(reason) -> Err(reason)
+      Ok(previous) ->
+        let fields = String.split(part, "</Contents>")
+        if List.length(fields) != 2 do
+          Err("invalid ListObjectsV2 response")
+        else
+          case tag_value(List.get(fields, 0), "Key") do
+            Err(reason) -> Err(reason)
+            Ok(encoded) ->
+              case decode_key(encoded) do
+                Err(reason) -> Err(reason)
+                Ok(key) -> Ok(previous ++ [key])
+              end
+          end
+        end
+    end
+  end)
+end
+
+# Compositional page contract: the lexical envelope and required tags
+# determine the page admission. Map each Contents to its own decoding
+# result, then collect in order with the first error retained; do not call
+# the production parse_parts. Count the returned keys, not raw tags or
+# distinct names. True truncation is preserved, not rejected.
+law parse_list_page(xml :: String) -> ListPage!String do
+  let text = String.trim(xml)
+  let invalid = "invalid ListObjectsV2 response"
+  if !String.ends_with(text, "</ListBucketResult>") || !String.contains(text, "<ListBucketResult") do
+    return Err(invalid)
+  end
+  let encoding = tag_value(text, "EncodingType")?
+  if encoding != "url" do
+    return Err(invalid)
+  end
+  let truncation = tag_value(text, "IsTruncated")?
+  if !List.contains(["true", "false"], truncation) do
+    return Err(invalid)
+  end
+  let entries = List.map(List.tail(String.split(text, "<Contents>")), fn part do
+    case String.split(part, "</Contents>") do
+      [object, _] ->
+        case tag_value(object, "Key") do
+          Ok(encoded) -> decode_key(encoded)
+          Err(reason) -> Err(reason)
+        end
+      _ -> Err(invalid)
+    end
+  end)
+  let initial :: Result<List<String>, String> = Ok([])
+  let keys = List.reduce(entries, initial, fn accumulated, entry do
+    case (accumulated, entry) do
+      (Err(reason), _) -> Err(reason)
+      (_, Err(reason)) -> Err(reason)
+      (Ok(previous), Ok(key)) -> Ok(previous ++ [key])
+    end
+  end)?
+  case String.to_int(tag_value(text, "KeyCount")?) do
+    Some(count) ->
+      if count == List.length(keys) do
+        Ok(ListPage { keys: keys, truncated: truncation == "true" })
+      else
+        Err(invalid)
+      end
+    None -> Err(invalid)
   end
 end
