@@ -1,0 +1,21 @@
+from Redact import private valid_prefixes
+
+# M17: quantification over a List<String>, byte conversion and membership.
+# Domain: 0 <= index <= List.length(prefixes). Specify every suffix entry
+# independently using literal ASCII sets, rather than the production lexer.
+law valid_prefixes(prefixes :: List<String>, index :: Int) -> Bool do
+  let initial = Bytes.to_list(Bytes.from_utf8("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"))
+  let allowed = Bytes.to_list(Bytes.from_utf8("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-"))
+  let valid = for i in index..List.length(prefixes) do
+    let chars = Bytes.to_list(Bytes.from_utf8(List.get(prefixes, i)))
+    if List.length(chars) == 0 do
+      false
+    else
+      List.contains(initial, List.get(chars, 0))
+        && List.length(List.filter(chars, fn(c) do
+          !List.contains(allowed, c)
+        end)) == 0
+    end
+  end
+  !List.contains(valid, false)
+end

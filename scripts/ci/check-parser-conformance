@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Usage: check-parser-conformance <meshc> <vector-suite-dir> <clickhouse-url> [--mesh-only]
+meshc=$(realpath "$1")
+suites=$(realpath "$2")
+clickhouse=$3
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+cd "$root"
+temp=$(mktemp -d)
+trap 'python3 -c "import shutil, sys; shutil.rmtree(sys.argv[1])" "$temp"' EXIT
+shopt -s nullglob
+files=("$suites/"*.json)
+if (( ${#files[@]} == 0 )); then
+  echo "No golden vectors: $suites" >&2
+  exit 1
+fi
+"$meshc" build lib/parser --opt-level 0 --output "$temp/parser"
+for suite in "${files[@]}"; do
+  "$temp/parser" "$suite" "$temp/parser-results.json"
+  jq -S '{schema_version, suite, results: [.vectors[] | {id, result: .expected}]}' "$suite" > "$temp/expected.json"
+  jq -S . "$temp/parser-results.json" > "$temp/actual.json"
+  diff -u "$temp/expected.json" "$temp/actual.json"
+done
+echo "Mesh parser passed ${#files[@]} golden suites."
+if [[ ${4:-} != --mesh-only ]]; then
+  # The shared hosted runner can queue four heavyweight single-row expression
+  # evaluations behind one another. Give the isolated correctness fixture a
+  # sequential lane and bounded server/client deadlines, not production limits.
+  python3 lib/parser_sql/tests/clickhouse/verify.py --meshc "$meshc" --url "$clickhouse" \
+    --workers 1 --query-timeout 60 "${files[@]}"
+fi

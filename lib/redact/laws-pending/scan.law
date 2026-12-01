@@ -1,0 +1,28 @@
+from Redact.Lexer import Input
+from Redact.Heuristics import long_digits
+
+# M17: a nominal Input carrying Bytes and List<Int>, and a bounded collection
+# comprehension. Domain: Input constructed by input (or a bounded view), and
+# 0 <= at <= source.size. Compute the first non-digit offset independently
+# rather than call run or the production digit predicate.
+law long_digits(source :: Input, at :: Int) -> Int do
+  let digits = Bytes.to_list(Bytes.from_utf8("0123456789"))
+  if at >= source.size do
+    return at
+  end
+  if at > 0 && List.contains(digits, List.get(source.bytes, at - 1)) do
+    return at
+  end
+  let boundaries = for i in at..source.size when !List.contains(digits, List.get(source.bytes, i)) do
+    i
+  end
+  let stop = case boundaries do
+    [] -> source.size
+    first :: rest -> first
+  end
+  if stop - at < 9 do
+    at
+  else
+    stop
+  end
+end
