@@ -1,0 +1,54 @@
+# Drain pending laws (D20 / M17)
+
+The scalar UTF-8 whitespace decision has an active law. These obligations
+use String/Bytes, custom token and fit types, Options and Lists, domains
+tracked by [M17 issue #41](https://github.com/snowdamiz/bind/issues/41).
+They are new obligations, not formerly passing laws. The exact verifier is
+unavailable in the implementation workspace: the pending status reflects
+the documented domain gap, not a new observed checker result. Parent
+integration must classify the concrete candidate laws against the actual
+recorded Mesh compiler and move supported ones into the active root. A
+checker crash or falsification on valid inputs is not a reason to leave a
+law pending. No active law has been moved.
+
+## Concrete pending result laws
+
+| File | Actual function(s) and required result |
+| --- | --- |
+| [patterns.law](patterns.law) | `same_token`, `first_route`, `prefer`, `fit`, `apply_fit`, `routes_for`: token/route identity, lexicographic tie-break, fit precedence and monotonic pattern generalization. `apply_fit` assumes a candidate returned by `fit` for those same inputs, not an arbitrary forged Fit. |
+| [patterns.law](patterns.law) | `tokenize_with_masking`: on a UTF-8 String, either mask setting, and a successful `tokenize_spanned`, the untraced result is exactly the ordered token projection; every span must satisfy `0 <= start < stop <= byte_length(body)` and every consecutive pair `previous.stop <= next.start`. Both slices and gaps must decode as UTF-8. Each gap (including leading, trailing and the empty-trace case) consists only of White_Space scalars, so every non-whitespace byte is covered exactly once. Literal text equals the original slice, mask-off emits only literals, and adjacency matches the observed byte gaps. The reference returns None on any invalid range/gap, so a successful projection of an invalid trace violates the law. Rejected traces are covered by the separate scanner obligation below. |
+| [timestamps.law](timestamps.law) | `bracketed_apache_end`: from a constructed lexer Input and valid scalar-boundary offset, choose the end of a complete bracketed Apache lexical timestamp with the permitted following boundary, or return the input offset. The reference examines the entire suffix, rather than choosing the implementation's fixed-width window. |
+| [sample.law](sample.law) | `sample_prefix`: longest UTF-8-decodable original prefix no longer than 512 bytes. |
+
+## Structural and scan obligations
+
+The following are explicit additional proof obligations on the production
+functions, not executed theorems. For internal lexer obligations, assume
+`source = input(body)`: its raw bytes, byte list and size are the same
+UTF-8 sequence of a valid String, and size is at most 4,096. The public
+entry points admit any valid UTF-8 String, including inputs beyond the
+configured limits that they must reject. Entry offsets lie on scalar
+boundaries in `[0, size]`; recursive byte-search cursors may traverse
+individual bytes inside a scalar, but emitted endpoints must be scalar
+boundaries. Collection indices, recursion limits and carried accumulators
+are those reachable from the public entry point.
+
+| Actual functions | Required law/theorem and preconditions |
+| --- | --- |
+| `space_width`, `skip_space`, `separator`, `word_end` | Return the width of exactly the Unicode White_Space prefix, skip its maximal complete-scalar run, and treat only comma and equals as separators. From a scalar boundary, ordinary word scanning stops at the first whitespace or separator, the existing terminal-colon boundary, or the source end. |
+| `container_end`, `json_end` | Given a recognized opening bracket/brace and reachable stack, balance nested containers, respect quoted/escaped content and the configured nesting limit. A successful JSON candidate ends just after its matching close and parses as JSON; malformed containers do not produce a JsonValue span. |
+| `timestamp_end`, `ordinary`, `classify_identifier`, `next_token` | Each successful class decision covers the exact accepted substring (the bracketed branch is specified above). Preserve the existing lexical precedence and joins. From a non-whitespace token start below size, `next_token` advances to a valid scalar boundary strictly greater than start and no greater than size, including the literal fallback. An unrecognized bracketed label is not a Time token. |
+| `scan`, `tokenize_spanned` | At the initial call, cursor is 0 and the reversed accumulator is empty. For a recursive call, its reversed accumulator describes the already-scanned prefix: ordered, disjoint, positive-width, scalar-aligned ranges ending at the cursor, with only complete White_Space gaps. Each step skips only such whitespace, emits one valid token span, and advances the cursor strictly; on successful completion the remaining tail contains only whitespace. This gives the byte coverage and ordering property for the full result, including whitespace-only bodies. Reject exactly the body-byte cap or the attempt to emit a 129th token; masking changes kind/text only, never offsets, adjacency or the rejection decision. |
+| `observe_traced` | Given reachable online Miner state with an observation counter that can be incremented without Int overflow, and valid UTF-8 body and scope, when the scope is within 4,096 bytes and the tokenization succeeds, the trace is exactly that tokenization and the cluster assignment receives precisely its ordered tokens. A scope/body/token-cap rejection emits None and a fresh, unretained singleton with count 1. |
+| `slots`, `shared_edge`, `fits_span`, `apply_fit` | Given valid token lists and indices, and recursive counters/edges reachable from `fit`, consume compatible fixed-width slots without treating delimiter changes as values; a successful span has nonempty middle regions on both sides, preserves matching terminal anchors and respects assignment boundaries. Applying only the returned Fit preserves covered positions or generalizes them, never narrows a previously generalized slot/span. |
+| `routes_for`, `candidates`, `remove_routes`, `add_routes`, `best_match` | Given a reachable live Miner with consistent entries and branches, route keys retain their scoped length prefix and candidate IDs are the duplicate-free union of matching head/tail branches. Pick the best eligible Fit by the stated ordering. Insertions/removals maintain the route-to-live-entry relation and delete empty branches; each live online entry has at most two route references. |
+
+The offset result law is in addition to, not a replacement for, the
+inductive scanner obligation. Equality of token lists alone neither
+proves byte coverage nor character-boundary correctness.
+
+The compiled regressions in `tests/miner.test.mpl` exercise class masking,
+including complete bracketed Apache dates, malformed candidates and exact
+mask-on/off spans; fixed-width and variable-width fit, tie-breaks,
+eviction/routes, byte-range coverage and sample bounds. They remain
+necessary with or without proofs and require the hosted toolchain.
