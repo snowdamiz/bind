@@ -17,12 +17,16 @@ fn check_trie() -> Unit!String do
     "5\torders @word message @until status @int done"
   ])?
   assert_eq(ProductionGate.render_row(catalog, "orders ord_1 result=+42"), Ok("1\ts:ord_1\ti:42"))
-  assert_eq(ProductionGate.render_row(catalog, "orders ord_2 result=-3.5"), Ok("2\ts:ord_2\tf:-3.5"))
-  assert_eq(ProductionGate.render_row(catalog, "orders ord_3 result=café"), Ok("3\ts:ord_3\ts:café"))
+  assert_eq(ProductionGate.render_row(catalog, "orders ord_2 result=-3.5"),
+    Ok("2\ts:ord_2\tf:-3.5"))
+  assert_eq(ProductionGate.render_row(catalog, "orders ord_3 result=café"),
+    Ok("3\ts:ord_3\ts:café"))
   assert_eq(ProductionGate.render_row(catalog, "orders ord_4 result=retry"), Ok("4\ts:ord_4"))
-  assert_eq(ProductionGate.render_row(catalog, "orders ord_5 message=status delayed by peer status=204 done"),
+  assert_eq(ProductionGate.render_row(catalog,
+      "orders ord_5 message=status delayed by peer status=204 done"),
     Ok("5\ts:ord_5\ts:status delayed by peer\ti:204"))
-  assert_eq(ProductionGate.render_row(catalog, "orders ord_6\tmessage=routed,  via cache status=200 done"),
+  assert_eq(ProductionGate.render_row(catalog,
+      "orders ord_6\tmessage=routed,  via cache status=200 done"),
     Ok("5\ts:ord_6\ts:routed,  via cache\ti:200"))
   assert_eq(ProductionGate.render_row(catalog, "unexpected event id=123"), Ok("-"))
   assert_eq(ProductionGate.render_row(catalog, "ordersord_1 result=42"), Ok("-"))
@@ -48,19 +52,25 @@ fn check_invalid() -> Unit!String do
     Err(_) -> assert(true)
     Ok(_) -> assert(false)
   end
-  assert_eq(ProductionGate.render_field(HoleClass.Integer, "-9223372036854775808"), Ok("i:-9223372036854775808"))
-  assert_eq(ProductionGate.render_field(HoleClass.Integer, "9223372036854775808"), Err("invalid integer capture"))
-  assert_eq(ProductionGate.render_field(HoleClass.Integer, "not-int"), Err("invalid integer capture"))
+  assert_eq(ProductionGate.render_field(HoleClass.Integer, "-9223372036854775808"),
+    Ok("i:-9223372036854775808"))
+  assert_eq(ProductionGate.render_field(HoleClass.Integer, "9223372036854775808"),
+    Err("invalid integer capture"))
+  assert_eq(ProductionGate.render_field(HoleClass.Integer, "not-int"),
+    Err("invalid integer capture"))
   case ProductionGate.render_field(HoleClass.Decimal, "1e999") do
     Err(_) -> assert(true)
     Ok(_) -> assert(false)
   end
-  assert_eq(ProductionGate.render_field(HoleClass.Time, "2026-11-26"), Err("unsupported benchmark capture class"))
+  assert_eq(ProductionGate.render_field(HoleClass.Time, "2026-11-26"),
+    Err("unsupported benchmark capture class"))
   let catalog = ProductionGate.compile_catalog(["1\tresult @int"])?
   let missing = %{catalog | fields: Map.new()}
   let wrong = %{catalog | fields: Map.put(catalog.fields, 1, [])}
-  assert_eq(ProductionGate.render_row(missing, "result 12"), Err("matcher returned unknown template 1"))
-  assert_eq(ProductionGate.render_row(wrong, "result 12"), Err("capture count differs from the selected template"))
+  assert_eq(ProductionGate.render_row(missing, "result 12"),
+    Err("matcher returned unknown template 1"))
+  assert_eq(ProductionGate.render_row(wrong, "result 12"),
+    Err("capture count differs from the selected template"))
   Ok(())
 end
 

@@ -81,7 +81,9 @@ pub fn render_field(class :: HoleClass, text :: String) -> String!String do
   end
 end
 
-fn render_fields(classes :: List<HoleClass>, captures :: List<Capture>, row :: String) -> String!String do
+fn render_fields(classes :: List<HoleClass>,
+  captures :: List<Capture>,
+  row :: String) -> String!String do
   case (classes, captures) do
     ([], []) -> Ok(row)
     (class :: remaining, capture :: rest) ->

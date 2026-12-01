@@ -140,7 +140,8 @@ fn prefer(first :: Option<Match>, candidate :: Option<Match>) -> Option<Match> d
     None -> candidate
     Some(current) ->
       case candidate do
-        Some(other) when more_literals_win(current.winner.literal_count, other.winner.literal_count) -> candidate
+        Some(other) when more_literals_win(current.winner.literal_count,
+          other.winner.literal_count) -> candidate
         _ -> first
       end
   end
