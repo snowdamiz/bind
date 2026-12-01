@@ -1,0 +1,11 @@
+from OtlpRetry import should_retry
+
+law should_retry(status :: Int, attempts_left :: Int) -> Bool do
+  case status do
+    429 -> attempts_left > 0
+    502 -> attempts_left > 0
+    503 -> attempts_left > 0
+    504 -> attempts_left > 0
+    _ -> false
+  end
+end

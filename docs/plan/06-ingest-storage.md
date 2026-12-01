@@ -12,7 +12,7 @@ The pipeline is designed for these numbers. Each one is a gate in section 17, me
 | Burst | 10 times the average for 10 minutes without rejecting a client | The R2 buffer absorbs it. Loader lag grows, then recovers. |
 | Accept latency | P99 under 1 second from request to 200 | Includes the grouped R2 write. |
 | Time to queryable | P95 under 30 seconds from accept to a row in ClickHouse | |
-| Loader throughput | 50,000 lines per second per core for match plus extract | Decides pure Mesh or the `mesh-logkernel` native package (A6). |
+| Loader throughput | 50,000 lines per second per core for match plus extract | Decides how much Mesh compiler and runtime work comes first (A6, M26). |
 | Durability | No accepted record is lost if any single machine fails | The record is in R2 before the client sees 200. |
 | Delivery | At least once at the gateway, once per batch at the loader | A client retries when it did not learn that a write succeeded: a lost acknowledgement, or a PUT that timed out at the gateway after it landed. The loader drops a batch it has already loaded in the last 7 days. |
 
@@ -65,8 +65,8 @@ Device-specific behavior:
 
 ## OpenTelemetry endpoint
 
-- **OTLP over HTTP.** `POST https://ingest.<domain>/otlp/v1/logs` accepts binary protobuf and JSON, with gzip. The `mesh-codec` native package decodes protobuf.
-- **OTLP over gRPC.** Envoy bridges the `LogsService/Export` call to the same HTTP handler, because Mesh has no HTTP/2.
+- **OTLP over HTTP.** `POST https://ingest.<domain>/otlp/v1/logs` accepts binary protobuf and JSON, with gzip. Mesh's protobuf module decodes it (M22), and Mesh's gzip decoder unpacks it (M21).
+- **OTLP over gRPC.** `gateway` serves the `LogsService/Export` call itself once the Mesh HTTP server has HTTP/2 and gRPC (M28). Until then, exporters use OTLP over HTTP.
 - **Responses.** Full success returns 200. A batch with some rejected records returns 200 with `partial_success`, and the client must not retry it. Overload returns 429 or 503 with `Retry-After`. Only 429, 502, 503 and 504 are retryable (`.audit/research/platform-facts.md`).
 - **Mapping.** The log body becomes `RawRecord.body`, as a string or an object. Resource attributes supply `service` (`service.name`), `release` (`service.version`) and `env` (`deployment.environment.name`). `code.file.path` and `code.line.number` supply the call site when present. Everything else lands in `attrs`.
 
@@ -99,7 +99,7 @@ The gateway does the least work that makes a batch safe.
 7. **Count.** Add the batch's billable bytes to an in-memory counter per project. The gateway uses that counter, plus usage totals it reads from Postgres, to enforce quotas. It is not the bill. The gateway also counts rejected requests per project by reason: unknown key, rate limit, quota, and oversize. Each segment ends with a trailer record that holds the flush time, the record count, the `batch_id` of every batch in it, and these accept and reject counts, so the gateway never writes to Postgres.
 8. **Heartbeat.** A stream with nothing to write for 30 seconds writes an empty segment that holds only a trailer. On a clean stop, the gateway writes a final segment marked `closed`. Heartbeats let the loader tell a quiet shard from a dead gateway.
 
-Backpressure is explicit at each step. The Mesh server queues up to 512 connections, then answers 503 with `Retry-After`. Envoy caps concurrent requests per gateway node at 400, below that queue size, so overload is rejected at the proxy with a proper response. A held request is one that waits for its group to flush or for the PUT to finish. The number of held requests is the request rate times the hold time. At a hold of 0.3 seconds, one node carries about 1,300 requests per second under the cap. The node-wide budget of 350 held requests forces a flush before the cap is reached. The gateway gate in section 17 measures the real rate, and the node count follows from it.
+Backpressure is explicit at each step. The Mesh server queues up to 512 connections, then answers 503 with `Retry-After`. `gateway` caps concurrent requests per node at 400, below that queue size, through the admission limit of the Mesh server (M29), so overload gets a proper 503 before the queue fills. A held request is one that waits for its group to flush or for the PUT to finish. The number of held requests is the request rate times the hold time. At a hold of 0.3 seconds, one node carries about 1,300 requests per second under the cap. The node-wide budget of 350 held requests forces a flush before the cap is reached. The gateway gate in section 17 measures the real rate, and the node count follows from it.
 
 Quotas enforced this way are approximate. Each node counts on its own and reads shared totals a few seconds late, so several nodes can each accept a little past a limit. Section 13 states the tolerance and never bills usage above a hard cap.
 
@@ -412,4 +412,4 @@ A loader bug can write wrong rows. Within 7 days, the operator names the affecte
 
 ## Local development
 
-A single-node ClickHouse container runs the same DDL (A5). Local R2 is MinIO, or a directory behind the same interface. `make dev` starts ClickHouse, Postgres, MinIO, Envoy and the four Mesh processes.
+A single-node ClickHouse container runs the same DDL (A5). Local R2 is MinIO, or a directory behind the same interface. `make dev` starts ClickHouse, Postgres, MinIO and the four Mesh processes.
