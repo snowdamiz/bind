@@ -30,12 +30,12 @@ def sql_string(value):
     return "unhex('" + value.encode().hex() + "')"
 
 
-def query(url, sql, params=None):
-    options = {"readonly": 1, "max_execution_time": 15, "max_threads": 2}
+def query(url, sql, params=None, *, query_timeout=15):
+    options = {"readonly": 1, "max_execution_time": query_timeout, "max_threads": 2}
     options.update(params or {})
     try:
         request = Request(url.rstrip("/") + "/?" + urlencode(options), data=sql.encode())
-        response = build_opener(ProxyHandler({})).open(request, timeout=30)
+        response = build_opener(ProxyHandler({})).open(request, timeout=query_timeout + 15)
         with response:
             return response.read().decode()
     except HTTPError as error:
@@ -463,7 +463,7 @@ def fixture_vectors():
     }
 
 
-def evaluate(url, vector, plan):
+def evaluate(url, vector, plan, *, query_timeout=15):
     if not vector["sql"]["supported"]:
         error = plan.get("error", "")
         if not error.startswith(vector["sql"]["refusal_code"] + ":"):
@@ -503,7 +503,7 @@ def evaluate(url, vector, plan):
         " row_.4 AS parser_strings,row_.5 AS parser_year,row_.6 AS parser_has_hash_keys)"
         "\nSELECT " + ", ".join(projections) + "\nFROM " + plan["from_sql"] + "\nFORMAT JSONEachRow"
     )
-    actual = json.loads(query(url, sql, params), parse_float=Decimal)
+    actual = json.loads(query(url, sql, params, query_timeout=query_timeout), parse_float=Decimal)
     result = {"matched": bool(actual["matched"])}
     if result["matched"]:
         result["fields"] = {}
@@ -544,8 +544,14 @@ def main():
     parser.add_argument("--meshc", default="meshc")
     parser.add_argument("--url", required=True)
     parser.add_argument("--select", help="run only vectors whose ID contains this string")
+    parser.add_argument("--workers", type=int, default=4,
+                        help="parallel fixture queries (default: 4)")
+    parser.add_argument("--query-timeout", type=int, default=15,
+                        help="per-query ClickHouse time budget in this test harness (default: 15 seconds)")
     parser.add_argument("suites", type=Path, nargs="*")
     options = parser.parse_args()
+    if not 1 <= options.workers <= 8 or not 1 <= options.query_timeout <= 120:
+        parser.error("workers must be 1-8 and query-timeout must be 1-120 seconds")
     url = urlsplit(options.url)
     if url.scheme != "http" or url.hostname not in {"localhost", "127.0.0.1", "::1"}:
         parser.error("use the loopback HTTP URL of a local test ClickHouse")
@@ -573,12 +579,13 @@ def main():
 
     def run(vector):
         try:
-            return evaluate(options.url, vector, plans[spec_source(vector)]), None
+            return evaluate(options.url, vector, plans[spec_source(vector)],
+                            query_timeout=options.query_timeout), None
         except (RuntimeError, AssertionError) as error:
             return "failed", f"{vector['id']}: {error}"
 
     counts = {"evaluated": 0, "refused": 0, "failed": 0}
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=options.workers) as pool:
         for status, error in pool.map(run, vectors):
             counts[status] += 1
             if error:
