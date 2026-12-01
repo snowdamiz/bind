@@ -31,7 +31,6 @@ flowchart LR
     PAGES["Static web app"]
   end
   subgraph Service["Bind service, OVHcloud US"]
-    PROXY["Envoy front proxy"]
     GW["gateway"]
     LD["loader"]
     API["api"]
@@ -49,9 +48,8 @@ flowchart LR
   SDKS --> CF
   OTEL --> CF
   CLI --> CF
-  CF --> PROXY
-  PROXY --> GW
-  PROXY --> API
+  CF --> GW
+  CF --> API
   GW --> R2
   R2 --> LD
   LD --> CH
@@ -92,9 +90,9 @@ Three shared modules are compiled into more than one process.
 | Piece | Role |
 | --- | --- |
 | Cloudflare | DNS, TLS, HTTP/2 and HTTP/3 toward clients, DDoS protection, WAF rules, and hosting for the static web app. |
-| Envoy | Sits in front of `gateway` and `api`. Speaks HTTP/2 to Cloudflare and HTTP/1.1 to Mesh, one connection per request until Mesh gains keep-alive (M3 in section 18). Bridges OTLP/gRPC to an HTTP/1.1 POST. Routes WebSocket upgrades to the separate port that the Mesh WebSocket server listens on. Enforces body size and timeouts. Needed because the Mesh HTTP server has no keep-alive, no HTTP/2, and a 1 MiB body cap today (`.audit/research/mesh-lang.md`). |
+| TLS and HTTP in Mesh | `gateway` and `api` take connections from Cloudflare themselves. The Mesh HTTP server terminates TLS and checks Cloudflare's client certificate. Bind runs no front proxy (D21). The server gains keep-alive, HTTP/2, gRPC, a larger body limit and an admission limit as Mesh track items (M2 to M4, M27 to M29 in section 18). Until gRPC lands, OTLP arrives over HTTP only. |
 | R2 | Three buckets in the `us` jurisdiction. `segments` is the write-ahead log and seven-day replay buffer. `backups` holds ClickHouse and Postgres backups. `exports` holds customer exports and the paid long-retention archive. |
-| Mesh native packages | Rust static archives linked through `@native`. `mesh-codec` (gzip, zstd, OTLP protobuf decode), `mesh-treesitter` (call-site extraction for TypeScript, JavaScript and Swift), `mesh-rs256` (JWT signing and verification), `mesh-archive` (tar and gzip unpack for repo tarballs). A fifth, `mesh-logkernel`, exists only if the benchmark in section 6 shows that pure Mesh misses the throughput target. |
+| Mesh additions | Capabilities Bind needs that Mesh gains for it: gzip and zstd, protobuf, a tar reader, RSA signing and tree-sitter (D21). They live in `mesh-lang` and reach Bind with the hourly bump. Bind ships no Rust crates of its own. |
 | SDKs and CLI | `@bind/node`, the `Bind` Swift package, and `@bind/cli`. Open source under Apache-2.0 in a separate public repo. |
 | Vendored Mesh | The Mesh repo is a git submodule at `vendor/mesh` that follows the newest upstream `main` (D19). Bind dogfoods Mesh, so agents fix what they find broken there and open pull requests upstream. |
 

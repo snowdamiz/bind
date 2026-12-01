@@ -166,7 +166,7 @@ A daily worker job reads `https://us.openrouter.ai/api/v1/models/<slug>/endpoint
 | `loader` | One in-process actor per project owns that project's matcher state. Actors share no mutable state (section 2, rule 7). |
 | ClickHouse | The write role can insert and cannot select. The read role has a row policy on `project_id`, settings constraints, and `throw_on_unmatched_row_policies` (section 6, section 9). Only the `query` module holds the read role. |
 | Postgres | Every tenant table carries `project_id` or `org_id`. Row-level security is enabled and forced on those tables, with a policy that compares the column to a setting the process sets with `SET LOCAL` inside each transaction. The service roles do not own the tables and lack `BYPASSRLS`. A table with no policy denies every row (https://www.postgresql.org/docs/current/ddl-rowsecurity.html). |
-| `api` | Middleware resolves session, organization membership and project access before any handler runs. Random IDs are never the access check. For a WebSocket, Envoy rejects an upgrade whose `Origin` is not the web app, and the `api` process checks the session at connect and joins one room per project. |
+| `api` | Middleware resolves session, organization membership and project access before any handler runs. Random IDs are never the access check. For a WebSocket, `api` rejects an upgrade whose `Origin` is not the web app, and the `api` process checks the session at connect and joins one room per project. |
 | `llm` and chat tools | One project per request. Prompt assembly takes a project scope, and no example from one project appears in another project's prompt. The project scope of a tool call comes from the session, never from model output. |
 | `worker` | One OS process per job attempt (research: mesh-lang.md) and one checkout directory per repository and commit (section 11). |
 | SDK bundles | `GET /v1/config` returns the bundle of the key's project only. A public key gets only the templates of its own `service`, so a key extracted from a mobile app does not reveal server-side log statements. |
@@ -196,15 +196,15 @@ A server ingest key is a secret. The service stores its hash, shows it once, rec
 | Forged events that skew dashboards | Device keys are bound to one `service` and `env`. The scope filter separates device data from server data. |
 | Sudden volume from one key | An alert to the customer when a key exceeds 10 times its trailing 7-day rate. |
 
-Rotating a device key cuts off every shipped app version that carries it, so rotation is a last resort. App Attest is the stronger control. Its verifier needs ECDSA P-256 and X.509 parsing, and Mesh has neither (research: mesh-lang.md, swift.md). It is a post-launch native package.
+Rotating a device key cuts off every shipped app version that carries it, so rotation is a last resort. App Attest is the stronger control. Its verifier needs ECDSA P-256 and X.509 parsing, and Mesh has neither (research: mesh-lang.md, swift.md). It is a post-launch Mesh addition: ECDSA P-256 verification and X.509 parsing in Mesh's `Crypto` (D21).
 
 ### GitHub credentials
 
 GitHub calls the App private key "the single most valuable secret for a GitHub App" (https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps). It grants read access to every installed repository.
 
-- **Two worker units.** `bind-worker` runs trusted jobs and holds the key. `bind-worker-sandbox` runs the same binary under another Unix user and serves only the repo fetch and call-site index queues. The sandbox unit holds no key file, no ClickHouse credential and no OpenRouter key. Its Postgres role reaches only the job tables and the call-site tables. Tar unpacking and tree-sitter parse untrusted customer files in native code, and a parser exploit must not reach the App key.
+- **Two worker units.** `bind-worker` runs trusted jobs and holds the key. `bind-worker-sandbox` runs the same binary under another Unix user and serves only the repo fetch and call-site index queues. The sandbox unit holds no key file, no ClickHouse credential and no OpenRouter key. Its Postgres role reaches only the job tables and the call-site tables. Tar unpacking and tree-sitter parse untrusted customer files in native code inside the Mesh runtime, and a parser exploit must not reach the App key.
 - **Tokens.** A trusted job mints an installation token scoped to one repository with Contents read, valid for one hour, and passes it to the sandbox job. Code must not assume a 40-character token (research: platform-facts.md).
-- **Unpack limits.** `mesh-archive` rejects absolute paths, `..` segments and links that leave the root. It enforces caps on tarball size, file count and expansion ratio.
+- **Unpack limits.** The unpack step rejects absolute paths, `..` segments and links that leave the root. It enforces caps on tarball size, file count and expansion ratio.
 - **Rotation.** A GitHub App can hold up to 25 private keys, so the worker switches to a new key before the old one is deleted (same URL).
 - **Webhooks.** The `api` process verifies `X-Hub-Signature-256` in constant time and needs only the webhook secret (research: platform-facts.md).
 
@@ -227,8 +227,7 @@ No secret manager runs at launch. Secrets live as encrypted files in the infrast
 
 | Path or store | Mechanism |
 | --- | --- |
-| Client to Cloudflare to Envoy | TLS 1.2 or later from the client. TLS with a validated origin certificate from Cloudflare to Envoy. Authenticated Origin Pulls make Envoy accept only requests that carry Cloudflare's client certificate (https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/). The host firewall admits only Cloudflare's address ranges on 443. |
-| Envoy to `gateway` and `api` | Loopback on the same host (section 15). |
+| Client to Cloudflare to `gateway` and `api` | TLS 1.2 or later from the client. TLS with a validated origin certificate from Cloudflare to the Mesh processes, which terminate it themselves (D21). Authenticated Origin Pulls let them accept only requests that carry Cloudflare's client certificate (https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/), once the Mesh server can check one (M27). The host firewall admits only Cloudflare's address ranges on 443. |
 | Between hosts | TLS on the vRack private network for ClickHouse, Keeper and Postgres, with certificates from an internal CA. The Mesh Postgres driver always verifies TLS (research: mesh-lang.md). |
 | To R2, OpenRouter, GitHub and Stripe | TLS through rustls with public roots (research: mesh-lang.md). |
 | NVMe on every host | LUKS on the data volumes. Clevis binds each volume to a Tang server on another host, so a volume unlocks at boot only inside the private network (https://github.com/latchset/clevis). A disk that leaves the data center is unreadable. |
@@ -241,8 +240,8 @@ No secret manager runs at launch. Secrets live as encrypted files in the infrast
 | Component | Control |
 | --- | --- |
 | Mesh toolchain | The `vendor/mesh` submodule follows upstream `main` (D19), and each Bind commit records the exact Mesh commit. Only the founder merges to `mesh-lang`, so the hourly bump takes in only code the founder merged. CI builds `meshc` from source with pinned Rust and LLVM 21 and caches the toolchain by commit hash (research: mesh-lang.md). |
-| Native packages | `mesh.toml` records the SHA-256 of each static archive, and `meshc` verifies it and never runs a build script (research: mesh-lang.md). The archives are built in CI from vendored crates with a committed `Cargo.lock`. Each exported function catches panics and returns an error, because a native fault kills the whole process. |
-| tree-sitter grammars | Pinned by commit. The Swift grammar does not check in `parser.c`, so CI generates it with a pinned tree-sitter CLI (research: swift.md). |
+| C and Rust code inside Mesh | The libraries that Mesh's own modules wrap, such as zstd and tree-sitter, come in through `vendor/mesh` with its committed `Cargo.lock`. CI runs `cargo audit` on `vendor/mesh`. Each Mesh module that wraps one catches panics and returns an error, because a native fault kills the whole process. Bind ships no native code of its own (D21). |
+| tree-sitter grammars | The grammar packages in `mesh-lang` pin each grammar by commit. The Swift grammar does not check in `parser.c`, so the package build generates it with a pinned tree-sitter CLI (research: swift.md). |
 | `@bind/node`, `@bind/cli` | The SDK has no runtime dependency and no install script, because it runs inside customer processes and its supply chain becomes the customer's. The CLI keeps a lockfile and the smallest dependency set. CI publishes both with npm provenance, which links a package to its source and build (https://docs.npmjs.com/generating-provenance-statements). |
 | `Bind` Swift package | Source only (D1a). The core target imports no third-party package. Only the swift-log bridge target imports `swift-log`. |
 | Web app | A lockfile, `npm ci --ignore-scripts`, and a content security policy that allows scripts from the app's origin only. |
@@ -319,6 +318,6 @@ The trigger is the first prospect whose procurement requires a SOC 2 report, and
 
 An outside firm tests the service after the private beta's feature freeze. Agents run the standing security tests of section 17 first, so the firm spends its time on what automation misses.
 
-- **Scope.** Ingest with an extracted device key. Cross-organization access through the API. Escape from logical SQL to another tenant's rows. Prompt injection through log content and code content that tries to reach a tool or leak data. Magic link and OAuth flows. The bundle signature chain. The GitHub webhook endpoint. The admin console. Reaching the origin without Cloudflare. Malformed tarballs and protobuf against the native packages.
+- **Scope.** Ingest with an extracted device key. Cross-organization access through the API. Escape from logical SQL to another tenant's rows. Prompt injection through log content and code content that tries to reach a tool or leak data. Magic link and OAuth flows. The bundle signature chain. The GitHub webhook endpoint. The admin console. Reaching the origin without Cloudflare. Malformed tarballs and protobuf against Mesh's tar reader and protobuf decoder.
 - **Exit.** Every critical and high finding is fixed and retested before public launch. The security page offers the summary letter under NDA.
 - **Founder only.** Choosing the firm and signing. Lead time and the retest are wall-clock bound.

@@ -221,7 +221,7 @@ The stages are design partners, private beta and public launch (D15, section 18)
 Entry criteria:
 
 - [ ] Flows 1 to 5 of section 2 pass end to end on both demo apps.
-- [ ] The Mesh gates of section 17 passed: gateway throughput behind Envoy, and loader lines per second per core.
+- [ ] The Mesh gates of section 17 passed: gateway throughput on the Mesh HTTP server, and loader lines per second per core.
 - [ ] The first column of the exit table is met, and so is the rest of that column in section 17.
 - [ ] The tenant isolation test passes on every query entry point (section 6), and the `llm` redaction guard fails closed in its test (section 14).
 - [ ] One restore drill is complete (section 15).

@@ -62,7 +62,7 @@ The indexed commits are the default-branch head, every commit that a `release` m
 
 ### Parsing runs in a job attempt, so a parser crash costs one retry
 
-Mesh runs each durable job attempt in a fresh OS process, and a fault in native code kills the process it runs in (research: mesh-lang.md). Every `mesh-treesitter` call therefore happens inside a job attempt and never in a long-lived `worker` actor. Indexing uses three job types.
+Mesh runs each durable job attempt in a fresh OS process, and a fault in native code kills the process it runs in (research: mesh-lang.md). Tree-sitter is C code inside Mesh's tree-sitter module (M23), so every parse happens inside a job attempt and never in a long-lived `worker` actor. Indexing uses three job types.
 
 1. `index.extract` parses a chunk of files. The native call takes a language tag and the file bytes and returns serialized `FileFacts`, because only scalars and byte buffers cross the Mesh native boundary (research: mesh-lang.md). `FileFacts` lists declarations with their parameters and default values, imports and exports, string constants, and every call that has a string-like argument. The job stores facts keyed by `(blob_sha, extractor_version)`, so no file content is parsed twice.
 2. `index.sinks` computes the sink set of a commit from declaration facts alone.
@@ -241,14 +241,14 @@ Two reverse indexes in Postgres make the push case cheap: files by imported symb
 
 ## Swift parsing starts with tree-sitter and has a measured fallback
 
-`mesh-treesitter` uses `alex-pinkus/tree-sitter-swift`, which is MIT-licensed, at release 0.7.3. The grammar exposes interpolations as `interpolated_expression` nodes and reports a 100% parse rate on its own corpus. The repo does not check in `parser.c`, so the package build generates it with the tree-sitter CLI and vendors the output at a pinned version. Open issues report misparses around `#if` inside `switch`, macros with generic arguments, and a call that looks like a subscript, and one issue reports a different tree on macOS and Linux (research: swift.md). The conformance tests for the package therefore run on Linux x86_64 and arm64, the deploy targets.
+The Swift grammar package that Bind adds to `mesh-lang` (M23) uses `alex-pinkus/tree-sitter-swift`, which is MIT-licensed, at release 0.7.3. The grammar exposes interpolations as `interpolated_expression` nodes and reports a 100% parse rate on its own corpus. The repo does not check in `parser.c`, so the package build generates it with the tree-sitter CLI and vendors the output at a pinned version. Open issues report misparses around `#if` inside `switch`, macros with generic arguments, and a call that looks like a subscript, and one issue reports a different tree on macOS and Linux (research: swift.md). The conformance tests for the package therefore run on Linux x86_64 and arm64, the deploy targets.
 
 The evaluation harness measures two rates on the eight Swift evaluation repos (research: swift.md).
 
 - **File failure rate.** The share of files whose tree contains an `ERROR` or `MISSING` node.
 - **Call-site loss.** The share of logging calls that a reference extractor finds and tree-sitter does not. The reference is a SwiftSyntax script that runs in the harness on open-source repos only.
 
-If call-site loss exceeds 2%, the fallback is a SwiftSyntax sidecar. SwiftSyntax is a pure parser, needs no project build, and supports Linux (research: swift.md). Mesh has no subprocess API (research: mesh-lang.md), so the sidecar is a small Swift HTTP server on each worker host. `index.extract` posts the file bytes to it and receives the same `FileFacts`. The sidecar runs as a systemd unit with no network egress and no access to the checkout. The first step is hybrid: only a file with an `ERROR` node inside a function that contains a logging call goes to the sidecar.
+If call-site loss exceeds 2%, the fallback is SwiftSyntax. SwiftSyntax is a pure parser, needs no project build, and supports Linux (research: swift.md). Mesh has no subprocess API (research: mesh-lang.md), so the fallback first adds one to Mesh (M11). `index.extract` then runs a small SwiftSyntax command-line tool on the file bytes and reads the same `FileFacts` from its output. The tool runs with no network egress and sees only the bytes it is given. The first step is hybrid: only a file with an `ERROR` node inside a function that contains a logging call goes to SwiftSyntax.
 
 ## Monorepos map each service to path globs
 
@@ -296,7 +296,7 @@ No published work measures call-site resolution for TypeScript or Swift (researc
 
 | Unit | Size | Depends on |
 | --- | --- | --- |
-| `mesh-treesitter` with four grammars and `FileFacts` output | L | Mesh `@native` archives for Linux x86_64 and arm64 |
+| Tree-sitter in Mesh with four grammar packages (M23), and `FileFacts` output in Bind | L | The Mesh tree-sitter module on Linux x86_64 and arm64 |
 | Seed sink tables and receiver rules for both languages | M | `FileFacts` |
 | Sink fixpoint, frames and the Swift default-parameter signal | M | Sink tables |
 | Skeleton reconstruction for TypeScript and JavaScript | L | `FileFacts` |
