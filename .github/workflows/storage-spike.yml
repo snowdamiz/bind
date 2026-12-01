@@ -50,7 +50,9 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:bind-disposable@localhost:${{ job.services.postgres.ports[5432] }}/postgres
         run: |
-          bash evals/storage/run_spike.sh --execute --canonical-migrate --raw-gb 0.01 --map-max-gb 0.002 --workers 2 --batch-rows 10000 --out-dir "$RUNNER_TEMP/storage-receipt"
+          # Disposable 0.01 GB CI run only: retain 5 GiB free after the conservative peak estimate.
+          # The normal/full-scale benchmark retains its 25 GiB reserve.
+          bash evals/storage/run_spike.sh --execute --canonical-migrate --raw-gb 0.01 --map-max-gb 0.002 --min-free-gb 5 --workers 2 --batch-rows 10000 --out-dir "$RUNNER_TEMP/storage-receipt"
       - name: Require the bound comparator cap and exact matched rowset
         run: |
           python3 -B - "$RUNNER_TEMP/storage-receipt/bench_0.01gb.json" <<'PYTHON'

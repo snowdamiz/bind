@@ -242,3 +242,7 @@ bash -n evals/storage/run_spike.sh
 **PASS (recovery, offline only):** Linux x86_64, Go 1.26.4; 10 top-level Go tests (race detector enabled), 7 Python tests, and shell syntax check. The scoped checks exercise planning/invalid bounds, deterministic fixture accounting, one- and multiple-worker failure cancellation, cap/row-identity checks, response correlation and median-sample selection without network calls. The offline plan test uses a Docker sentinel and a nonexistent output path. All **52 canonical SQL files** were also compared byte-for-byte with `6459afa` using read-only Git object access.
 
 **Recovery status:** historical scaled calibration preserved; offline harness checks only. **100 GB/live ClickHouse rerun and live R2 remain pending.** New SQL behavior (including capped comparison clone/queries), real migration replays, and performance measurements must be checked on the pinned ClickHouse instance during the authorized staging run.
+
+### Hosted bounded fixture preflight
+
+The [first current hosted attempt](https://github.com/snowdamiz/bind/actions/runs/46722664184/job/142912009050) stopped before ClickHouse execution: 10.73 GiB available, 2.00 GiB projected peak, 25 GiB minimum remaining. The disposable 0.01 GB CI fixture now explicitly requests a 5 GiB remaining reserve; both disk guards stay enabled, and the normal 100 GB benchmark retains its 25 GiB default. This is a runner-capacity adjustment, not a live storage acceptance result.
