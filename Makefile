@@ -18,6 +18,7 @@ build:
 
 dev:
 	@test "$(ENV)" = local
+	infra/local/require-local-docker
 	scripts/dev-services preflight
 	$(MAKE) build
 	$(COMPOSE) up -d --wait --wait-timeout 180 postgres clickhouse minio
@@ -27,6 +28,7 @@ dev:
 
 smoke:
 	@test "$(ENV)" = local
+	infra/local/require-local-docker
 	scripts/dev-services check
 	$(COMPOSE) run --rm --no-deps -T --entrypoint /bin/sh \
 		-v "$(CURDIR)/scripts/smoke-storage:/smoke-storage:ro" \
@@ -34,4 +36,5 @@ smoke:
 
 dev-down:
 	@test "$(ENV)" = local
+	infra/local/require-local-docker
 	$(COMPOSE) --profile init down --remove-orphans

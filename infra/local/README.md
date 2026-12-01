@@ -86,3 +86,6 @@ local_compose --profile init down --remove-orphans
 Only use a local Docker engine. Do not expose this development stack to
 the internet. To discard **local** data as well, add `--volumes` to the
 `down` command.
+
+The Make targets reject TCP/SSH/other remote Docker endpoints before changing
+containers. Only a local Unix socket or Windows named pipe is accepted.

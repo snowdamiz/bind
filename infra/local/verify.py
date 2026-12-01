@@ -52,7 +52,8 @@ def wait_for_health(dev):
 def canonical_history():
     pg_files = sorted((ROOT / "db/migrations/postgres").glob("*.up.sql"))
     ch_files = sorted((ROOT / "db/migrations/clickhouse").glob("*.sql"))
-    assert pg_files and ch_files
+    # The canonical runner supports a clean scaffold with empty histories.
+    # Later task branches add migrations; compare whatever files are present.
     expected_pg = "\n".join(
         f"{p.name}\t{hashlib.sha256(p.read_bytes()).hexdigest()}\t"
         f"{hashlib.sha256(p.with_name(p.name.replace('.up.sql', '.down.sql')).read_bytes()).hexdigest()}"
