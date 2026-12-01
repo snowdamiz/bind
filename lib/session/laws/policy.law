@@ -1,0 +1,59 @@
+from SessionPolicy import credential_hex_length
+from SessionPolicy import origin_allowed
+from SessionPolicy import browser_mutation_allowed
+from SessionPolicy import csrf_candidate_allowed
+from SessionPolicy import cookie_max_age
+from SessionPolicy import attempt_admitted
+
+# A 32-byte credential or tag must meet the exact 64-character length
+# gate. The native hex decoder separately checks the credential alphabet.
+law credential_hex_length(length :: Int) -> Bool do
+  !(length < 64 || length > 64)
+end
+
+law origin_allowed(configured :: Bool, exact_match :: Bool) -> Bool do
+  if !configured do
+    false
+  else
+    exact_match
+  end
+end
+
+# Cookie-authenticated browser writes must satisfy every transport condition.
+law browser_mutation_allowed(origin_ok :: Bool, json_media :: Bool, single_media :: Bool) -> Bool do
+  if !origin_ok || !json_media || !single_media do
+    false
+  else
+    true
+  end
+end
+
+# Merely reaching the tag comparison requires both the browser policy and
+# the exact public tag length. Equality itself is a native crypto operation.
+law csrf_candidate_allowed(browser_ok :: Bool, token_length :: Int) -> Bool do
+  if token_length < 64 || token_length > 64 do
+    false
+  else
+    browser_ok
+  end
+end
+
+# The cookie lifetime is clipped to the original 60-day limit, without
+# arithmetic on unbounded remaining seconds.
+law cookie_max_age(remaining_seconds :: Int) -> Int do
+  if remaining_seconds < 0 do
+    0
+  else if remaining_seconds <= 5184000 do
+    remaining_seconds
+  else
+    5184000
+  end
+end
+
+law attempt_admitted(affected_rows :: Int) -> Bool do
+  if affected_rows < 1 || affected_rows > 1 do
+    false
+  else
+    true
+  end
+end
