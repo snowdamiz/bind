@@ -46,7 +46,7 @@ pub struct ActorIngestQuota do
   reply_timeout_ms :: Int
 end
 
-struct ProjectState do
+pub struct ProjectState do
   # One byte of credit is represented by 10^9 units to retain fractional refill.
   credit :: Int
   monotonic_ns :: Int
@@ -255,7 +255,23 @@ pub fn daily_usage(previous_day :: Int, observed_day :: Int, used :: Int) -> Int
   end
 end
 
-fn assess(limits :: ProjectLimits,
+# If credit is missing, no further refill is possible until the observed
+# monotonic clock catches the retained watermark. Round the *combined*
+# delay up, splitting whole seconds and remainders before adding: two
+# representable nanosecond delays can have an unrepresentable Int sum.
+pub fn rate_retry_seconds(lag_ns :: Int, refill_ns :: Int) -> Int do
+  if lag_ns < 0 || refill_ns <= 0 do
+    0
+  else
+    let unit = nanos_per_second()
+    lag_ns / unit + refill_ns / unit + round_up(lag_ns % unit + refill_ns % unit, unit)
+  end
+end
+
+# Pure transition used by ProjectQuota and its executable law/regressions.
+# Inputs are validated actor limits, clock and nonnegative byte count,
+# with a reachable state (including possibly over-quota startup usage).
+pub fn assess(limits :: ProjectLimits,
   state :: ProjectState,
   now :: QuotaTime,
   bytes :: Int) -> (ProjectState, QuotaDecision) do
@@ -279,7 +295,7 @@ fn assess(limits :: ProjectLimits,
     capacity
   end
   let wait_ns = round_up(max_value(0, cost - credit), limits.bytes_per_second)
-  let rate_wait_seconds = round_up(wait_ns, nanos_per_second())
+  let rate_wait_seconds = rate_retry_seconds(monotonic_ns - now.monotonic_ns, wait_ns)
   let reserved_daily = reserve_budget(limits.daily_bytes, used, bytes)
   let reserved_tokens = reserve_budget(capacity, capacity - credit, cost)
   if quota_admitted(fits_burst, reserved_daily, reserved_tokens) do

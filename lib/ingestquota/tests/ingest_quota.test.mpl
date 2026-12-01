@@ -2,14 +2,17 @@ from IngestQuota import (
   ActorIngestQuota,
   IngestQuota,
   ProjectLimits,
+  ProjectState,
   QuotaConfig,
   QuotaDecision,
   QuotaError,
   QuotaTime,
   UsageSnapshot,
+  assess,
   daily_usage,
   max_value,
   quota_admitted,
+  rate_retry_seconds,
   refill_credit,
   reserve_budget,
   round_up,
@@ -135,6 +138,98 @@ test("compiled rounding and refill preserve fractional credit and saturate witho
   assert_eq(refill_credit(10, 0, 1, 0), 0)
 end
 
+test("compiled rate retry rounding combines clock lag and refill without overflow") do
+  let largest = 9_223_372_036_854_775_807
+  assert_eq(rate_retry_seconds(0, 1), 1)
+  assert_eq(rate_retry_seconds(500_000_000, 500_000_000), 1)
+  assert_eq(rate_retry_seconds(500_000_001, 500_000_000), 2)
+  assert_eq(rate_retry_seconds(1_500_000_000, 1_500_000_000), 3)
+  assert_eq(rate_retry_seconds(1, 1_000_000_000), 2)
+  assert_eq(rate_retry_seconds(largest, largest), 18_446_744_074)
+  # A regression alone is not a wait if existing credit suffices.
+  assert_eq(rate_retry_seconds(largest, 0), 0)
+  assert_eq(rate_retry_seconds(-1, 1), 0)
+  assert_eq(rate_retry_seconds(0, -1), 0)
+end
+
+fn assert_state(state :: ProjectState, credit :: Int, stamp :: Int, day :: Int, used :: Int) do
+  assert_eq(state.credit, credit)
+  assert_eq(state.monotonic_ns, stamp)
+  assert_eq(state.utc_day, day)
+  assert_eq(state.used_bytes, used)
+end
+
+test("compiled assess observes both clocks but debits both budgets only on admission") do
+  let policy = limits(2, 4, 5)
+  let initial = ProjectState {
+    credit: 1_000_000_000, monotonic_ns: 2_000_000_000, utc_day: 0, used_bytes: 4
+  }
+  let now = time(2_000, 2_500_000_000)
+  # Daily rejection must not consume newly refilled tokens.
+  let (denied_daily, daily_decision) = assess(policy, initial, now, 2)
+  assert_eq(daily_decision, DailyQuotaExceeded(86_398))
+  assert_state(denied_daily, 2_000_000_000, 2_500_000_000, 0, 4)
+  let (admitted, admission) = assess(policy, denied_daily, now, 1)
+  assert_eq(admission, Admitted)
+  assert_state(admitted, 1_000_000_000, 2_500_000_000, 0, 5)
+
+  # A later UTC day resets usage even on rate denial. A backwards
+  # monotonic observation cannot refill; neither reservation is spent.
+  let (rolled, rate_decision) = assess(policy, admitted, time(86_400_000, 2_000_000_000), 2)
+  assert_eq(rate_decision, RateLimited(1))
+  assert_state(rolled, 1_000_000_000, 2_500_000_000, 1, 0)
+  # Both clocks regress, but sufficient retained credit is usable.
+  let (retained, retained_decision) = assess(policy, rolled, time(86_399_999, 2_000_000_000), 1)
+  assert_eq(retained_decision, Admitted)
+  assert_state(retained, 0, 2_500_000_000, 1, 1)
+  let (regressed, regressed_decision) = assess(policy, retained, time(0, 0), 1)
+  assert_eq(regressed_decision, RateLimited(3))
+  assert_state(regressed, 0, 2_500_000_000, 1, 1)
+
+  let (partial, partial_decision) = assess(policy, regressed, time(86_400_000, 2_999_999_999), 1)
+  assert_eq(partial_decision, RateLimited(1))
+  assert_state(partial, 999_999_998, 2_999_999_999, 1, 1)
+  let (exact, exact_decision) = assess(policy, partial, time(86_400_000, 3_000_000_000), 1)
+  assert_eq(exact_decision, Admitted)
+  assert_state(exact, 0, 3_000_000_000, 1, 2)
+
+  let largest = 9_223_372_036_854_775_807
+  let (full, full_decision) = assess(policy, exact, time(86_400_000, largest), 0)
+  assert_eq(full_decision, Admitted)
+  assert_state(full, 4_000_000_000, largest, 1, 2)
+  # Even a full bucket cannot admit beyond burst. On the next day the
+  # entire daily allowance fits, so this is solely a rate denial.
+  let (oversized, oversized_decision) = assess(policy, full, time(172_800_000, largest), 5)
+  assert_eq(oversized_decision, RateLimited(1))
+  assert_state(oversized, 4_000_000_000, largest, 2, 0)
+end
+
+test("compiled assess keeps retry and reservation arithmetic safe at signed Int bounds") do
+  let largest = 9_223_372_036_854_775_807
+  let burst = 9_223_372_036
+  let capacity = 9_223_372_036_000_000_000
+  let policy = limits(1, burst, largest)
+  let empty = ProjectState { credit: 0, monotonic_ns: largest, utc_day: 0, used_bytes: 1 }
+  # Watermark catch-up plus refill exceeds Int in nanoseconds, but not
+  # in ceiling seconds. Exercise both denial outcomes with that delay.
+  let (rate_denied, rate_decision) = assess(policy, empty, time(0, 0), burst)
+  assert_eq(rate_decision, RateLimited(18_446_744_073))
+  assert_state(rate_denied, 0, largest, 0, 1)
+  let (daily_denied, daily_decision) = assess(limits(1, burst, burst), empty, time(0, 0), burst)
+  assert_eq(daily_decision, DailyQuotaExceeded(18_446_744_073))
+  assert_state(daily_denied, 0, largest, 0, 1)
+
+  let seeded = ProjectState { credit: capacity, monotonic_ns: largest, utc_day: 0, used_bytes: largest - 1 }
+  let now = time(86_399_999, 0)
+  let (unchanged, overflow_decision) = assess(policy, seeded, now, 2)
+  # Enough held tokens means a daily-only delay even with maximum lag.
+  assert_eq(overflow_decision, DailyQuotaExceeded(1))
+  assert_state(unchanged, capacity, largest, 0, largest - 1)
+  let (at_limit, at_limit_decision) = assess(policy, unchanged, now, 1)
+  assert_eq(at_limit_decision, Admitted)
+  assert_state(at_limit, capacity - 1_000_000_000, largest, 0, largest)
+end
+
 test("compiled configuration and clock guards respect signed Int bounds and day rollover") do
   assert(valid_reply_timeout(1))
   assert(valid_reply_timeout(9_223_372_036_854))
@@ -227,6 +322,24 @@ test("a regressing monotonic clock does not refill twice and an invalid clock do
   assert_eq(admit(quota, 1, 1), Err(QuotaUnavailable))
   TestClock.set(clock, time(1_500, 1_500_000_000))
   assert_eq(admit(quota, 1, 1), Ok(Admitted))
+end
+
+test("a regressing injected clock adds watermark catch-up to both denial delays") do
+  let (quota, clock) = start(config(limits(2, 4, 10), limits(2, 4, 4), 3_000),
+    time(86_399_999, 5_000_000_000), None)
+  assert_eq(admit(quota, 1, 4), Ok(Admitted))
+  assert_eq(admit(quota, 2, 4), Ok(Admitted))
+  TestClock.set(clock, time(86_399_999, 1_500_000_000))
+  # 3.5 seconds to the retained watermark, then 0.5 to refill.
+  # Project 2's UTC midnight is only 1 ms away.
+  assert_eq(admit(quota, 1, 1), Ok(RateLimited(4)))
+  assert_eq(admit(quota, 2, 1), Ok(DailyQuotaExceeded(4)))
+  TestClock.set(clock, time(86_402_999, 4_500_000_000))
+  assert_eq(admit(quota, 1, 1), Ok(RateLimited(1)))
+  assert_eq(admit(quota, 2, 1), Ok(RateLimited(1)))
+  TestClock.set(clock, time(86_403_999, 5_500_000_000))
+  assert_eq(admit(quota, 1, 1), Ok(Admitted))
+  assert_eq(admit(quota, 2, 1), Ok(Admitted))
 end
 
 test("older snapshots are ignored and a non-admissible byte count cannot corrupt either limit") do
