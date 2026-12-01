@@ -61,6 +61,7 @@ Org slugs must not be `login`, `new` or `account`, and project slugs must not be
 - `src/pages/` holds the screens outside a project: sign-in, link confirmation, not found and failure.
 - `src/shell/` holds the project frame, the switcher, the area placeholder pages and the redirects.
 - `src/ui/` holds the base components on native elements: button, text field, notice, spinner, icon and logo.
+- `public/brand/` holds the approved logo, icon and favicon SVGs described in [the brand guide](../docs/brand.md). `index.html` and `src/ui/logo.tsx` load them by `/brand/` URL. The logo swaps to its inverse file under `prefers-color-scheme: dark`, because the surfaces behind it follow the color scheme. Use these files as they are. Do not redraw the logo or copy it into a component.
 - `src/styles/tokens.css` holds every color, size and motion token. Each color is a `light-dark()` pair.
 - `src/lib/areas.ts` is the table of the ten project areas. The router, the sidebar and the switcher all read it.
 

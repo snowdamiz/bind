@@ -1,16 +1,16 @@
 # 17. Testing and evaluation
 
-This section defines how each codebase is tested, how the four parser runtimes are kept in agreement, how the parsers and the three agents are scored, and which measured numbers open each launch stage. Task IDs such as T2.6.3 point to section 21. Research citations point to files in `.audit/research/`.
+This section defines how each codebase is tested, how Mesh laws check Bind's pure logic, how the four parser runtimes are kept in agreement, how the parsers and the three agents are scored, and which measured numbers open each launch stage. Task IDs such as T2.6.3 point to section 21. Research citations point to files in `.audit/research/`.
 
-## Three kinds of check, and when each runs
+## Four kinds of check, and when each runs
 
-A test is deterministic and has one right answer. An eval scores model output that varies between runs, so it reports a rate over many cases. A gate compares a measured number with a target and writes a report to `docs/gates/`.
+A test is deterministic and has one right answer. A law states what a pure Mesh function returns for every input, and `meshc verify` checks it (D20). An eval scores model output that varies between runs, so it reports a rate over many cases. A gate compares a measured number with a target and writes a report to `docs/gates/`.
 
 | Check | Runs | Blocks |
 | --- | --- | --- |
-| Unit and integration tests, golden vectors, 10 minutes of fuzzing, replay evals, a Playwright smoke run | Every pull request | The merge |
+| Unit and integration tests, `meshc verify` with the preserve check, golden vectors, 10 minutes of fuzzing, replay evals, a Playwright smoke run | Every pull request | The merge |
 | Live evals | A pull request that changes a prompt, a tool schema, model configuration, context assembly, a validator or a catalog. Also nightly. | The merge, or the next deploy after a nightly failure |
-| One hour of fuzzing, the full Playwright suite, the isolation attack corpus, the redaction canary scan | Nightly | The next deploy |
+| One hour of fuzzing, `meshc verify --verdict` with proof export and replay, the full Playwright suite, the isolation attack corpus, the redaction canary scan | Nightly | The next deploy |
 | Load tests, failure tests, the restore drill, the penetration test | Before each launch stage, and after a change to `gateway`, `loader` or the ClickHouse schema | The stage |
 
 Every test asserts something that a user of the code can observe: a response, a row, a file, or a request sent to an outside service. A reviewer rejects a test that still passes when the behavior it names is broken on purpose. T4.4.3 applies the same rule to evals with a deliberately worse prompt.
@@ -19,25 +19,66 @@ Every test asserts something that a user of the code can observe: a response, a 
 
 | Codebase | Unit | Integration | End to end |
 | --- | --- | --- | --- |
-| Mesh services and modules | `meshc test` on `*.test.mpl` files, with mock actors and `assert_receive`. Pure logic first: hole-class lexers, the prefix tree, the query compiler, slot assignment, the alert state machine. | The `make dev` stack with real ClickHouse, Postgres, MinIO and Envoy. Stub HTTP servers stand in for OpenRouter, GitHub, Stripe and the email provider. | The demo apps send scripted traffic through all four processes. |
-| Native packages | `cargo test` per crate, and one fuzz target per exported function. | A Mesh test file calls every `@native` binding on every target triple. | Through the services that link them. |
+| Mesh services and modules | `meshc test` on `*.test.mpl` files, with mock actors and `assert_receive`. Pure logic first: hole-class lexers, the prefix tree, the query compiler, slot assignment, the alert state machine. Laws and proofs on top, checked by `meshc verify` (next heading). | The `make dev` stack with real ClickHouse, Postgres and MinIO. Stub HTTP servers stand in for OpenRouter, GitHub, Stripe and the email provider. | The demo apps send scripted traffic through all four processes. |
+| Mesh additions Bind relies on | Each lands in `mesh-lang` with its own tests and, if it wraps C or Rust code, a fuzz target (section 18). | A Bind test file calls every Mesh addition Bind uses on every target triple: gzip and zstd, protobuf, the tar reader, RS256 and tree-sitter. | Through the services that use them. |
 | `@bind/node`, `@bind/cli`, `runtime-ts` | Vitest. | A fake gateway that scripts 200, 429, 503, timeouts and slow replies. CLI commands run against a local `api`. | The Node demo app on Node 20, Bun and Deno. |
 | `Bind` Swift package | `swift test` on macOS and Linux. | The same fake gateway. An iOS simulator run covers the offline queue, the lifecycle flush and the `OSLogStore` poller. | The Swift demo app on a simulator, on a Linux server and on one physical iPhone. |
 | SolidJS web app | Vitest with `jsdom` for pure logic: formatters, query keys, chart option builders. | A small set of component tests on the pinned `@solidjs/testing-library` release candidate. | Playwright against the production build. |
 
 The research forces seven choices.
 
-- **Mesh code has no coverage number.** `meshc test --coverage` exits non-zero, and Mesh has no debugger and no profiler (research: mesh-lang.md). Behavior tests, the end-to-end runs and the count reconciliation in the load tests carry the proof.
+- **Mesh code has no coverage number.** `meshc test --coverage` exits non-zero, and Mesh has no debugger and no profiler (research: mesh-lang.md). Behavior tests, laws, the end-to-end runs and the count reconciliation in the load tests carry the proof. A law covers every input of the function it names.
 - **Databases are real in every integration test.** Row policies, quotas, TTL and insert deduplication exist only in ClickHouse itself (A5). CI runs one of the Postgres versions that the Mesh driver is tested against: 17.11, 18.7 or 19.0 (research: mesh-lang.md).
 - **The `llm` stub replays the hard responses.** The recordings include an SSE comment line such as `: OPENROUTER PROCESSING`, an error chunk with `finish_reason: "error"` after HTTP 200, an empty reply with `finish_reason: "length"`, and the 503 for no available provider (research: openrouter-deepseek.md). Each case asserts what `llm` returns to its caller and which row it writes to `llm_calls`.
-- **Every native entry point is fuzzed, because a native fault ends the process** (research: mesh-lang.md). `mesh-archive` gets tarballs with path traversal entries, symlinks that leave the checkout, and a file larger than 16 MiB, which is the reach of `File.write_bytes`. `mesh-codec` decodes payloads from the real OpenTelemetry Node and Swift exporters and rejects a decompression bomb. `mesh-treesitter` parses every file of the evaluation repos on Linux and on macOS, and CI compares the two `CallSite` outputs, because tree-sitter-swift issue #532 reports different trees per platform (research: swift.md).
+- **Every Mesh module that wraps C or Rust code is fuzzed, because a native fault ends the process** (research: mesh-lang.md). The fuzz targets live in `mesh-lang`, and Bind's corpora feed them. The tar reader gets tarballs with path traversal entries, symlinks that leave the checkout, and a file larger than 16 MiB. The protobuf and gzip decoders take payloads from the real OpenTelemetry Node and Swift exporters and reject a decompression bomb. Tree-sitter parses every file of the evaluation repos on Linux and on macOS, and CI compares the two `CallSite` outputs, because tree-sitter-swift issue #532 reports different trees per platform (research: swift.md).
 - **SDK tests assert the contract in section 6.** The flush fires at 500 records, 256 KiB or 5 seconds. A retry reuses its `batch_id` and honors `Retry-After`. A full queue drops the oldest debug records first and reports the count. No capture route throws into the caller. The swift-log backend passes under both handler forms, `log(event:)` from 1.11.0 and the deprecated flat method. The `OSLogStore` poller is tested for duplicates, because `getEntries` returns every entry on each poll (research: swift.md).
 - **Three Swift behaviors need a physical device.** A simulator cannot prove a background `URLSession` upload after suspension, the pause in Low Power Mode, or the loss of uploads after a force quit. The founder runs a scripted check on an iPhone before each SDK release.
 - **The web app is tested as built.** Solid 2.0 has an open bug where the production form of `<Show>` renders a different screen than the development form (issue #5092, research: solid2-frontend.md). Playwright never runs against the dev server. Vitest tests call `flush()` after a setter before they assert. Keyboard-only runs of the builder flow test the in-house components (T5.4.5).
 
+## Mesh laws check every pure decision, and tests still run
+
+Mesh has laws and proofs (D20). A law in a `.law` file states what a pure function must return, and `meshc verify` checks the compiled function against it for every input in its model. A proof does the same for recursive functions and for named theorems. A theorem in a `logic do` block next to the code is checked by `meshc build` and `meshc test` as well. Bind uses laws wherever the checker can take them, to stress test the feature, and every gap it finds gets fixed in Mesh.
+
+### What gets a law
+
+Every pure decision function in Bind's Mesh code gets a law or a proof. Automatic laws need `Int` and `Bool` parameters and results. Proofs also cover lists, tuples, and Bind's own sum and struct types. Write a decision function against those types where the domain allows it, for example money in integer micro-dollars and time in integer milliseconds. The starting list:
+
+| Function | Law or theorem | Task |
+| --- | --- | --- |
+| Retry eligibility | A request retries only on a retryable status and only while attempts remain. For OTLP, the retryable statuses are 429, 502, 503 and 504 (section 6). | T0.1.9, T4.1.2 |
+| Retry backoff | The delay never exceeds its cap and never falls as the attempt number grows. | T4.1.2 |
+| Token bucket and daily quota | A request is admitted only when it fits the remaining budget, and an admitted request never takes usage above the limit. | T1.3.4, T10.4 |
+| Grouped flush | A group flushes at 500 ms, 8 MB or 350 held requests, whichever comes first, and never holds past any of them. | T1.3.5 |
+| Price list | Bind's own price function, which reconciliation and spend alerts use. The first 5 GB cost nothing. An invoice never falls as usage grows. Each GB is charged at its own tier's rate, so crossing 100 GB or 1,000 GB never makes an invoice jump. | T10.1, T10.4 |
+| Usage ledger | Billing a replayed segment adds nothing, stated as a theorem over a list of segments. | T1.4.3, T10.1 |
+| Roles | The permission table in section 13. A viewer can never write, and an owner and an admin have every right a member has. The last owner can never be removed or demoted. | T10.5 |
+| Dashboard ownership and retirement | An agent change applies only to an item with `origin: agent`, `pinned: false` and no user edits. Retirement follows the rule in section 8 and never touches an item that is pinned, edited by a user, or younger than 7 days. | T6.5, T6.6 |
+| Alert state machine | Each transition in section 12 as a theorem. `ok` never goes straight to `firing`, and `pending` reaches `firing` only after the whole `for` period. | T8.2 |
+| Loading invariants | The six invariants of section 6, as theorems over the executable model wherever the model fits the checker. The simulator covers the rest. | T1.4.0 |
+| Hole-class lexers | Each lexer accepts exactly its class. This needs laws over `String` or `Bytes`, which the checker does not take yet (M17). | T2.1.3 |
+
+A task that adds pure decision logic in Mesh adds its law in the same pull request, whether or not the function is on this list.
+
+### How CI runs the laws
+
+- Every pull request runs `meshc verify . --json` in each Mesh package. The run fails unless every law verifies.
+- Every pull request also runs `meshc verify --preserve` against a baseline that the trusted compiler builds from the base branch. CI keeps the baseline outside the candidate's checkout. A pull request that deletes a law or changes what a law requires fails. A deliberate change to a requirement carries the `law-change` label. With the label, CI accepts the changed requirements, and both reviewers must approve each one.
+- Nightly, `meshc verify . --verdict --emit-proof` runs both native checkers on every proof, and `meshc replay --project` replays the exported evidence.
+- Every run uses the newest Mesh `main` (D19), so a change to the checker upstream shows up in Bind within the hour.
+
+### When the checker cannot take a law
+
+The checker reports `unverified` with a reason and a source location. Keep the law. Each Mesh package sets `[verify] law_roots = ["laws"]` in `mesh.toml`. Put a new law that the checker cannot take yet in `laws-pending/`, outside that root, so the run stays green. Open a Mesh track task under M17 that makes the checker take it, then move the law into `laws/`. Do not rewrite the function only to get it past the checker.
+
+Some results mean Mesh itself is broken: `falsified` for a function that its tests show is right, a checker crash, two checkers that disagree, or a law that verified before a bump and stops verifying after it. Fix those in Mesh by the Mesh track rules in section 18. Do not move such a law to `laws-pending/`.
+
+### Tests stay
+
+Laws do not replace `meshc test`. Every function with a law keeps a `*.test.mpl` regression test that calls the compiled function on named cases, as the Mesh testing guide does for its retry policy. A law checks a model of the function, and Mesh states that the checkers' agreement does not prove that the compiler translated the function faithfully. All other Mesh code keeps the unit, integration and end-to-end tests in the table above. Effects, actors, I/O and native calls are outside the law model, so tests are their only check.
+
 ## One conformance suite keeps four runtimes in agreement
 
-The four runtimes are the Mesh loader runtime, the SQL compiler, the TypeScript runtime and the Swift runtime (section 5). `mesh-logkernel` becomes a fifth if the loader gate requires it.
+The four runtimes are the Mesh loader runtime, the SQL compiler, the TypeScript runtime and the Swift runtime (section 5).
 
 - **Golden vectors.** `bind-oss/spec/vectors/` holds at least 300 vectors (T2.1.2). A vector is a spec, an input record and the expected result. The result is either no match, or a match with one entry per field, and each entry is a typed value or a parse failure. The set covers every hole class with the boundary values from section 5, every transform, the three match kinds, adjacent holes, `until` before each kind of literal, a 64 KiB record, and non-ASCII input. The non-ASCII cases include U+00A0, U+3000, combining marks and emoji, so that the runtimes agree on what a space is and the Swift scanner works on UTF-8 bytes and not on grapheme clusters.
 - **One encoding for results.** Integers compare as decimal strings. Floats compare by their 64-bit pattern, written as hex. Timestamps compare as integer milliseconds, the precision of `events.ts`. Strings compare as UTF-8 bytes. The float rule exists because `1999 * 0.01` is `19.990000000000002` in double arithmetic and `1999 / 100` is `19.99`. The `scale` transform needs one defined arithmetic in all four runtimes, and the vectors pin it.
@@ -207,7 +248,7 @@ The failure tests below are named cases. They do not prove the loading protocol.
 | Crashed `gateway` | `kill -9` with an open group | No request in the group received 200. The SDK retry lands every record once. |
 | Postgres down | Stop Postgres for 5 minutes | `gateway` accepts on its cached key table. `loader` waits and resumes. |
 | OpenRouter down | The stub returns the routing 503 | Lines still land in `logs`. Clusters stay provisional with generic field names. No request goes to a host other than `us.openrouter.ai`. |
-| Native crash in a job | A file that crashes `mesh-treesitter` | One job attempt fails. The `worker` process survives (T3.4.2). |
+| Native crash in a job | A file that crashes a tree-sitter grammar | One job attempt fails. The `worker` process survives (T3.4.2). |
 | Full disk | Fill a ClickHouse data disk on staging | Inserts fail, the loader backs off, and nothing acknowledged is lost (T11.5). |
 
 ## Two demo apps carry the end-to-end tests, the demos and the docs
@@ -253,14 +294,14 @@ Section 18 names the stages and section 19 holds the checklists. The table below
 
 ## Two Mesh gates in the first two weeks decide the data path
 
-Two gates decide whether Mesh carries the data path (A6). Section 21 lists eight more P0 gates, for R2, ClickHouse inserts, native packages, jobs, storage, backup, Postgres and WebSocket.
+Two gates decide whether Mesh carries the data path (A6). Section 21 lists eight more P0 gates, for R2, ClickHouse inserts, compression, jobs, storage, backup, Postgres and WebSocket.
 
 | Gate | Setup | Pass | If it fails |
 | --- | --- | --- | --- |
-| `gateway` behind Envoy (T0.3.1) | A Mesh handler behind Envoy accepts 64 KiB gzip JSON posts and decodes them, at 2,000 requests per second for 10 minutes. A second run holds each request until a 500 ms group timer fires, as the grouped R2 write will. | P99 under 250 ms before the R2 write (section 18), with no 503. The second run reports the highest rate at which no request is refused. | Land keep-alive (M3) and non-blocking socket I/O (M4) in `vendor/mesh`, then measure again. Between 500 and 2,000 requests per second per node, add nodes, since `gateway` holds no state. Below 500, a starting floor, section 18 names a Rust `gateway`. That step needs the founder's decision, because D2b rules out a change of backend language. |
-| `loader` match and extract (T0.3.2) | A pure-Mesh tokenizer, prefix tree and extractor over 1 million generated lines and 500 templates, on one core, with no `Regex` call | 50,000 lines per second per core, median of 5 runs, with extracted values checked against the generator's manifest | Build `mesh-logkernel` with a per-batch `Bytes` call and measure again (T0.3.3). It then joins the conformance suite and gets a fuzz target. |
+| `gateway` on the Mesh HTTP server (T0.3.1) | A Mesh handler with TLS accepts 64 KiB gzip JSON posts and decodes them, at 2,000 requests per second for 10 minutes. A second run holds each request until a 500 ms group timer fires, as the grouped R2 write will. | P99 under 250 ms before the R2 write (section 18), with no 503. The second run reports the highest rate at which no request is refused. | Land keep-alive (M3) and non-blocking socket I/O (M4) in `vendor/mesh`, then measure again. Between 500 and 2,000 requests per second per node, add nodes, since `gateway` holds no state. Below 500, a starting floor, the HTTP server gets more runtime work in Mesh. D21 rules out a Rust `gateway` or a proxy. |
+| `loader` match and extract (T0.3.2) | A pure-Mesh tokenizer, prefix tree and extractor over 1 million generated lines and 500 templates, on one core, with no `Regex` call | 50,000 lines per second per core, median of 5 runs, with extracted values checked against the generator's manifest | Profile the loader, fix the Mesh compiler and runtime where the time goes (M26), and measure again (T0.3.3). The loader stays in pure Mesh. |
 
-The published Mesh evidence stops at 1,500 requests per second with one connection per request, and no string or regex benchmark exists (research: mesh-lang.md). Both gates therefore measure something no one has measured. The second `gateway` run matters most. A request waits 250 ms on average for its group timer, so 2,000 requests per second keeps about 500 requests open before any R2 time is added. That count sits at the 512-connection admission queue, and section 6 has Envoy cap concurrent requests per node below it. The run shows whether the queue limit applies to requests that a handler already holds. If it does, one node carries fewer than 2,000 requests per second with grouped acknowledgement, and the measured rate sets the node count.
+The published Mesh evidence stops at 1,500 requests per second with one connection per request, and no string or regex benchmark exists (research: mesh-lang.md). Both gates therefore measure something no one has measured. The second `gateway` run matters most. A request waits 250 ms on average for its group timer, so 2,000 requests per second keeps about 500 requests open before any R2 time is added. That count sits at the 512-connection admission queue, and section 6 has `gateway` cap concurrent requests per node below it. The run shows whether the queue limit applies to requests that a handler already holds. If it does, one node carries fewer than 2,000 requests per second with grouped acknowledgement, and the measured rate sets the node count.
 
 ## Build order for the evaluation track
 
