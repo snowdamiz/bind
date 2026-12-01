@@ -107,7 +107,8 @@ jobs:
           pin=$(git rev-parse HEAD:vendor/mesh)
           git submodule update --init --depth 1 -- vendor/mesh
           test "$(git -C vendor/mesh rev-parse HEAD)" = "$pin"
-          test -z "$(git -C vendor/mesh status --porcelain)"
+          status=$(git -C vendor/mesh status --porcelain)
+          test -z "$status"
           test -f vendor/mesh/Cargo.toml
           test -f vendor/mesh/Cargo.lock
           echo "Mesh source pin: $pin"
@@ -142,7 +143,8 @@ jobs:
       - name: Run Mesh Rust cargo audit gate
         run: |
           bash scripts/ci/gate-rust-audit.sh --root .
-          test -z "$(git -C vendor/mesh status --porcelain)"
+          status=$(git -C vendor/mesh status --porcelain)
+          test -z "$status"
 
   license-check:
     name: License check
@@ -166,7 +168,8 @@ jobs:
           pin=$(git rev-parse HEAD:vendor/mesh)
           git submodule update --init --depth 1 -- vendor/mesh
           test "$(git -C vendor/mesh rev-parse HEAD)" = "$pin"
-          test -z "$(git -C vendor/mesh status --porcelain)"
+          status=$(git -C vendor/mesh status --porcelain)
+          test -z "$status"
           test -f vendor/mesh/Cargo.toml
           test -f vendor/mesh/Cargo.lock
           echo "Mesh source pin: $pin"
@@ -193,7 +196,8 @@ jobs:
       - name: Run license check gate
         run: |
           bash scripts/ci/gate-licenses.sh --root .
-          test -z "$(git -C vendor/mesh status --porcelain)"
+          status=$(git -C vendor/mesh status --porcelain)
+          test -z "$status"
 
   gate-self-test:
     name: Gate pass/fail verification
