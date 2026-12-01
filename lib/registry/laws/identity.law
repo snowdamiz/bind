@@ -1,0 +1,24 @@
+from ParserDraft import valid_publication_number
+from Publish import advances_version
+
+# PostgreSQL bigint values are valid publication identities only in the
+# positive UInt32 domain. Neither zero nor the next integer is representable.
+law valid_publication_number(number :: Int) -> Bool do
+  if number < 1 || number > 4294967295 do
+    false
+  else
+    true
+  end
+end
+
+# A new version may skip a number, but may never reuse or regress a number.
+# Receipt replay is a separate case that never inserts a new version.
+law advances_version(previous :: Int, candidate :: Int) -> Bool do
+  if candidate <= previous do
+    false
+  else if candidate < 1 || candidate > 4294967295 do
+    false
+  else
+    true
+  end
+end

@@ -125,6 +125,20 @@ jobs:
       - name: Exercise the gate runner
         run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/test-mesh-laws.py
 
+      - name: Qualify executable pending laws with actual compiler diagnostics
+        id: pending
+        run: |
+          set -euo pipefail
+          python3 -B scripts/ci/test-pending-laws.py
+          python3 -B scripts/ci/check-pending-laws.py --root . --meshc "$CANDIDATE_MESHC" |
+            tee "$RUNNER_TEMP/mesh-pending-laws.jsonl"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() && steps.pending.outcome != 'skipped' }}
+        with:
+          name: mesh-pending-law-receipts
+          path: ${{ runner.temp }}/mesh-pending-laws.jsonl
+          if-no-files-found: error
+
       - name: Run grouping evaluation regressions
         if: hashFiles('evals/grouping/test_grouping.py') != ''
         run: python3 -B -m unittest discover -s evals/grouping -v
