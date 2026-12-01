@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# CI gate: License compliance across native/ Rust crates (cargo-deny),
+# CI gate: License compliance across locked Mesh Cargo graphs (cargo-deny),
 # JS/TS lockfiles, SPDX source headers, and evaluation corpus hygiene (T0.1.7).
 
 set -euo pipefail
 
 ROOT="."
-HAS_RUST_CRATES_ONLY=0
-REQUIRE_RUST_CRATES=0
 DENY_CONFIG=""
 POLICY_PATH=""
 
@@ -15,7 +13,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/ci/gate-licenses.sh [--root DIR] [--deny-config FILE] [--policy FILE] [--has-rust-crates] [--require-rust-crates]
+Usage: scripts/ci/gate-licenses.sh [--root DIR] [--deny-config FILE] [--policy FILE]
 
 Environment:
   CARGO_BIN        Explicit path to cargo binary (overrides PATH/rustup lookup)
@@ -38,14 +36,6 @@ while [ $# -gt 0 ]; do
     --policy)
       POLICY_PATH="${2:?--policy requires a file argument}"
       shift 2
-      ;;
-    --has-rust-crates)
-      HAS_RUST_CRATES_ONLY=1
-      shift
-      ;;
-    --require-rust-crates)
-      REQUIRE_RUST_CRATES=1
-      shift
       ;;
     -h|--help)
       usage
@@ -86,12 +76,7 @@ if [ -z "$POLICY_PATH" ]; then
   fi
 fi
 
-NATIVE_DIR="$ROOT/native"
-
-if [ "$HAS_RUST_CRATES_ONLY" = "1" ]; then
-  bash "$SCRIPT_DIR/cargo-workspaces.sh" --root "$ROOT" --has-crates
-  exit 0
-fi
+DENY_CONFIG="$(cd -- "$(dirname "$DENY_CONFIG")" && pwd -P)/$(basename "$DENY_CONFIG")"
 
 NODE="${NODE_BIN:-}"
 if [ -n "$NODE" ]; then
@@ -107,7 +92,7 @@ else
 fi
 
 if ! discovered_rust_roots="$(bash "$SCRIPT_DIR/cargo-workspaces.sh" --root "$ROOT" --roots)"; then
-  echo "FAIL [license-check/rust]: failed to resolve Cargo workspaces under '$NATIVE_DIR'" >&2
+  echo "FAIL [license-check/rust]: failed to resolve locked Mesh Cargo graphs" >&2
   exit 1
 fi
 
@@ -120,26 +105,24 @@ done <<< "$discovered_rust_roots"
 
 failures=0
 
-# 1. Rust native/ license check via cargo-deny
+# 1. Mandatory Rust license check via cargo-deny, with the same locked graphs
+# as the audit gate. Missing Mesh, Cargo, or cargo-deny is a hard failure.
 if [ "${#RUST_MANIFESTS[@]}" -eq 0 ]; then
-  if [ "$REQUIRE_RUST_CRATES" = "1" ]; then
-    echo "FAIL [license-check]: no Rust manifests found under '$NATIVE_DIR' (--require-rust-crates set)" >&2
-    failures=$((failures + 1))
-  else
-    echo "SKIP [license-check/rust]: no Rust manifests found under '$NATIVE_DIR'"
-  fi
+  echo "FAIL [license-check/rust]: no locked Mesh Cargo graphs" >&2
+  exit 1
 else
   resolve_cargo_deny() {
     if [ -n "${CARGO_DENY_BIN:-}" ]; then
       if [ -x "$CARGO_DENY_BIN" ]; then
-        printf '%s\n' "$CARGO_DENY_BIN"
+        printf '%s\n' "$(cd -- "$(dirname "$CARGO_DENY_BIN")" && pwd -P)/$(basename "$CARGO_DENY_BIN")"
         return 0
       fi
       echo "ERROR: CARGO_DENY_BIN is set but not executable: $CARGO_DENY_BIN" >&2
       return 1
     fi
-    if command -v cargo-deny >/dev/null 2>&1; then
-      command -v cargo-deny
+    local candidate
+    if candidate="$(command -v cargo-deny 2>/dev/null)"; then
+      printf '%s\n' "$(cd -- "$(dirname "$candidate")" && pwd -P)/$(basename "$candidate")"
       return 0
     fi
     if [ -n "${HOME:-}" ] && [ -x "$HOME/.cargo/bin/cargo-deny" ]; then
@@ -150,14 +133,14 @@ else
   }
 
   if ! CARGO_DENY="$(resolve_cargo_deny)"; then
-    echo "FAIL [license-check/rust]: found ${#RUST_MANIFESTS[@]} Rust manifest(s) under '$NATIVE_DIR', but 'cargo-deny' binary was not found." >&2
+    echo "FAIL [license-check/rust]: found ${#RUST_MANIFESTS[@]} Rust manifest(s) under vendor/mesh, but 'cargo-deny' binary was not found." >&2
     failures=$((failures + 1))
   else
     echo "INFO [license-check/rust]: using cargo-deny at $CARGO_DENY with config $DENY_CONFIG"
-    "$CARGO_DENY" --version || true
+    "$CARGO_DENY" --version
     for manifest in "${RUST_MANIFESTS[@]}"; do
       echo "INFO [license-check/rust]: checking licenses for $manifest"
-      if ! "$CARGO_DENY" --manifest-path "$manifest" --workspace --config "$DENY_CONFIG" --locked check licenses; then
+      if ! (cd -- "$(dirname "$manifest")" && "$CARGO_DENY" --manifest-path "$manifest" --workspace --config "$DENY_CONFIG" --locked check licenses); then
         echo "FAIL [license-check/rust]: cargo-deny failed for $manifest" >&2
         failures=$((failures + 1))
       fi

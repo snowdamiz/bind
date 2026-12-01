@@ -6,12 +6,20 @@ on:
     branches:
       - main
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        type: string
+        default: ''
+      baseline_ref:
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-gates-${{ github.ref }}
+  group: ci-gates-${{ inputs.checkout_ref || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -21,6 +29,7 @@ env:
   CARGO_AUDIT_SHA256: "4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811"
   CARGO_DENY_VERSION: "0.22.1"
   CARGO_DENY_SHA256: "13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d"
+  RUSTUP_TOOLCHAIN: "1.99.0"
 
 jobs:
   mesh-fmt-lint:
@@ -28,14 +37,17 @@ jobs:
     uses: ./.github/workflows/mesh-toolchain.yml
     with:
       verify_bind: true
+      checkout_ref: ${{ inputs.checkout_ref || github.sha }}
+      artifact_suffix: '-gates'
 
   secret-scan:
     name: Secret scanning
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository with full history
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
           fetch-depth: 0
           submodules: false
           persist-credentials: false
@@ -55,10 +67,10 @@ jobs:
           rm -rf "$tmp"
 
       - name: Run secret scanning gate (PR range)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || inputs.baseline_ref != ''
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ inputs.baseline_ref || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ inputs.checkout_ref || github.event.pull_request.head.sha }}
         run: |
           bash scripts/ci/gate-secrets.sh \
             --root . \
@@ -66,7 +78,7 @@ jobs:
             --log-opts "${BASE_SHA}..${HEAD_SHA}"
 
       - name: Run secret scanning gate (HEAD history)
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && inputs.baseline_ref == ''
         run: |
           bash scripts/ci/gate-secrets.sh \
             --root . \
@@ -74,24 +86,38 @@ jobs:
             --log-opts HEAD
 
   rust-cargo-audit:
-    name: Rust native/ cargo audit
-    runs-on: ubuntu-latest
+    name: Mesh Rust cargo audit
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
           submodules: false
           persist-credentials: false
 
-      - name: Check for native/ Rust crates
-        id: native_crates
+      - name: Verify the recorded Mesh checkout
         run: |
-          has_crates="$(bash scripts/ci/gate-rust-audit.sh --root . --has-crates)"
-          echo "has_crates=$has_crates" >> "$GITHUB_OUTPUT"
-          echo "native/ has Rust crates: $has_crates"
+          set -euo pipefail
+          entry=$(git ls-tree HEAD -- vendor/mesh)
+          if [[ $entry != '160000 commit '* ]]; then
+            echo '::error::Bind must record vendor/mesh as a Git submodule.'
+            exit 1
+          fi
+          pin=$(git rev-parse HEAD:vendor/mesh)
+          git submodule update --init --depth 1 -- vendor/mesh
+          test "$(git -C vendor/mesh rev-parse HEAD)" = "$pin"
+          test -z "$(git -C vendor/mesh status --porcelain)"
+          test -f vendor/mesh/Cargo.toml
+          test -f vendor/mesh/Cargo.lock
+          echo "Mesh source pin: $pin"
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo --version
 
       - name: Install pinned cargo-audit
-        if: steps.native_crates.outputs.has_crates == 'true'
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
@@ -105,28 +131,52 @@ jobs:
           install -m 0755 "$bin" /usr/local/bin/cargo-audit
           rm -rf "$tmp"
 
-      - name: Run Rust native/ cargo audit gate
-        run: bash scripts/ci/gate-rust-audit.sh --root .
+      - name: Snapshot the current advisory database
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/RustSec/advisory-db.git "$RUNNER_TEMP/rustsec-advisory-db"
+          git -C "$RUNNER_TEMP/rustsec-advisory-db" rev-parse HEAD
+          echo "CARGO_AUDIT_DB=$RUNNER_TEMP/rustsec-advisory-db" >> "$GITHUB_ENV"
+          echo "CARGO_AUDIT_NO_FETCH=1" >> "$GITHUB_ENV"
+
+      - name: Run Mesh Rust cargo audit gate
+        run: |
+          bash scripts/ci/gate-rust-audit.sh --root .
+          test -z "$(git -C vendor/mesh status --porcelain)"
 
   license-check:
     name: License check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
           submodules: false
           persist-credentials: false
 
-      - name: Check for native/ Rust manifests
-        id: native_rust
+      - name: Verify the recorded Mesh checkout
         run: |
-          has_rust="$(bash scripts/ci/gate-licenses.sh --root . --has-rust-crates)"
-          echo "has_rust=$has_rust" >> "$GITHUB_OUTPUT"
-          echo "native/ has Rust manifests: $has_rust"
+          set -euo pipefail
+          entry=$(git ls-tree HEAD -- vendor/mesh)
+          if [[ $entry != '160000 commit '* ]]; then
+            echo '::error::Bind must record vendor/mesh as a Git submodule.'
+            exit 1
+          fi
+          pin=$(git rev-parse HEAD:vendor/mesh)
+          git submodule update --init --depth 1 -- vendor/mesh
+          test "$(git -C vendor/mesh rev-parse HEAD)" = "$pin"
+          test -z "$(git -C vendor/mesh status --porcelain)"
+          test -f vendor/mesh/Cargo.toml
+          test -f vendor/mesh/Cargo.lock
+          echo "Mesh source pin: $pin"
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo --version
 
       - name: Install pinned cargo-deny
-        if: steps.native_rust.outputs.has_rust == 'true'
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
@@ -141,15 +191,18 @@ jobs:
           rm -rf "$tmp"
 
       - name: Run license check gate
-        run: bash scripts/ci/gate-licenses.sh --root .
+        run: |
+          bash scripts/ci/gate-licenses.sh --root .
+          test -z "$(git -C vendor/mesh status --porcelain)"
 
   gate-self-test:
     name: Gate pass/fail verification
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository with full history
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
           fetch-depth: 0
           submodules: false
           persist-credentials: false
@@ -167,6 +220,11 @@ jobs:
           bin="$(find "$tmp" -type f -name gitleaks | head -n 1)"
           install -m 0755 "$bin" /usr/local/bin/gitleaks
           rm -rf "$tmp"
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo --version
 
       - name: Run CI gate pass/fail self-test (includes seeded secret check)
         run: bash scripts/ci/verify-gates.sh

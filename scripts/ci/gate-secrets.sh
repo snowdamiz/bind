@@ -241,7 +241,7 @@ echo "INFO [secret-scan]: using gitleaks $(NO_COLOR=1 "$GITLEAKS" version) with 
 
 common_args=(
   --config "$CONFIG"
-  --redact
+  --redact=100
   --no-banner
   --exit-code 1
 )

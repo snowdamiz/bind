@@ -1,16 +1,9 @@
-# cargo-deny license policy for Rust native packages under native/ (T0.1.7).
-# Configured for cargo-deny 0.22.1.
-# Bind is a commercial closed-source service; native/ static archives allow only
-# approved permissive and public-domain licenses by default. Any crate needing
-# another license must go through an explicit, narrow [[licenses.exceptions]] review.
+# cargo-deny license policy for the locked Mesh source (T0.1.7, D21).
+# Configured for cargo-deny 0.22.1. No blanket third-party exceptions;
+# another license requires an explicit, narrow reviewed exception.
 
 [graph]
-targets = [
-    "x86_64-unknown-linux-gnu",
-    "aarch64-unknown-linux-gnu",
-    "aarch64-apple-darwin",
-    "x86_64-apple-darwin",
-]
+# All targets of the resolved lock graphs, not just the deployment host.
 all-features = true
 
 [licenses]
@@ -40,4 +33,6 @@ allow = [
 exceptions = []
 
 [licenses.private]
-ignore = true
+# Mesh is upstream public source, not the old Bind-owned native packages.
+# Do not exempt unpublished fuzz/benchmark crates from the policy.
+ignore = false

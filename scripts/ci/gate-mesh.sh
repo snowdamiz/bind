@@ -72,7 +72,7 @@ discover_mesh_files() (
   cd -- "$ROOT" || exit 1
   find . -mindepth 1 -type d \
     \( -name .git -o -name .mesh -o -name node_modules -o -name .audit -o -name .build \
-       -o -path './vendor/mesh' -o -path './target' -o -path './native/*/target' \
+       -o -path './vendor/mesh' -o -path './target' \
        -o -path './build' -o -path './dist' -o -path './web/dist' \) -prune \
     -o -type f -name '*.mpl' -print | LC_ALL=C sort
 )

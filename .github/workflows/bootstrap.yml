@@ -18,7 +18,7 @@ jobs:
       - name: Check the repository layout
         run: |
           test -s docs/plan.md
-          for directory in services lib native web infra evals; do
+          for directory in services lib web infra evals; do
             test -d "$directory"
           done
           git check-ignore -q .build/bootstrap-probe

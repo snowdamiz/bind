@@ -1,179 +1,125 @@
 #!/usr/bin/env bash
-# Shared authoritative Cargo workspace root discovery for Bind CI gates (T0.1.7).
-# Uses `cargo locate-project --workspace` to resolve exact workspace root manifests
-# under `native/` without manual TOML/glob parsing.
-
+# T0.1.7: discover the locked Cargo graphs of the D21 Mesh source, not Bind crates.
+# A vendored path dependency can have no lock of its own: its actual resolution
+# in a locked graph is the authority, not the directory or the package name.
 set -euo pipefail
 
-ROOT="."
-MODE="roots"
-INCLUDE_LOCKFILES=0
-
-usage() {
-  cat <<'EOF'
-Usage: scripts/ci/cargo-workspaces.sh [--root DIR] [--roots | --has-crates] [--include-lockfiles]
-
-Environment:
-  CARGO_BIN    Explicit path to cargo binary (overrides PATH/rustup lookup)
-EOF
-}
-
+ROOT=.
+MODE=roots
 while [ $# -gt 0 ]; do
   case "$1" in
-    --root)
-      ROOT="${2:?--root requires a directory argument}"
-      shift 2
-      ;;
-    --roots)
-      MODE="roots"
-      shift
-      ;;
-    --has-crates)
-      MODE="has-crates"
-      shift
-      ;;
-    --include-lockfiles)
-      INCLUDE_LOCKFILES=1
-      shift
-      ;;
+    --root) ROOT="${2:?--root requires a directory argument}"; shift 2 ;;
+    --roots) MODE=roots; shift ;;
+    --lockfiles) MODE=lockfiles; shift ;;
     -h|--help)
-      usage
-      exit 0
-      ;;
-    *)
-      echo "ERROR [cargo-workspaces]: unknown argument: $1" >&2
-      usage >&2
-      exit 2
-      ;;
+      echo 'Usage: scripts/ci/cargo-workspaces.sh [--root DIR] [--roots | --lockfiles]'
+      echo 'Requires Python 3 and Cargo (CARGO_BIN optionally selects the binary).'
+      exit 0 ;;
+    *) echo "ERROR [cargo-workspaces]: unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
-if [ ! -d "$ROOT" ]; then
-  echo "ERROR [cargo-workspaces]: root directory does not exist: $ROOT" >&2
-  exit 2
-fi
+python3 - "$ROOT" "$MODE" <<'PY'
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
 
-ROOT_CANON="$(cd -- "$ROOT" && pwd -P)"
-NATIVE_DIR="$ROOT_CANON/native"
 
-discover_manifests() {
-  if [ ! -d "$NATIVE_DIR" ]; then
-    return 0
-  fi
-  find "$NATIVE_DIR" \
-    \( -name target -o -name vendor -o -name .git -o -name node_modules \) -prune \
-    -o -type f -name 'Cargo.toml' -print | LC_ALL=C sort
-}
+def fail(message):
+    raise SystemExit(f"FAIL [cargo-workspaces]: {message}")
 
-discover_lockfiles() {
-  if [ ! -d "$NATIVE_DIR" ]; then
-    return 0
-  fi
-  find "$NATIVE_DIR" \
-    \( -name target -o -name vendor -o -name .git -o -name node_modules \) -prune \
-    -o -type f -name 'Cargo.lock' -print | LC_ALL=C sort
-}
 
-MANIFESTS=()
-while IFS= read -r m; do
-  if [ -n "$m" ]; then
-    MANIFESTS+=("$m")
-  fi
-done < <(discover_manifests)
+def resolve_cargo():
+    explicit = os.environ.get("CARGO_BIN")
+    if explicit:
+        candidate = Path(explicit).absolute()
+        if not candidate.is_file() or not os.access(candidate, os.X_OK):
+            fail(f"CARGO_BIN is not executable: {explicit}")
+        return str(candidate)
+    candidate = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
+    if not Path(candidate).is_file() or not os.access(candidate, os.X_OK):
+        fail("cargo binary was not found; install Cargo or set CARGO_BIN")
+    return str(Path(candidate).absolute())
 
-if [ "$MODE" = "has-crates" ]; then
-  if [ "${#MANIFESTS[@]}" -gt 0 ]; then
-    echo "true"
-    exit 0
-  fi
-  if [ "$INCLUDE_LOCKFILES" = "1" ]; then
-    LOCKFILES=()
-    while IFS= read -r l; do
-      if [ -n "$l" ]; then
-        LOCKFILES+=("$l")
-      fi
-    done < <(discover_lockfiles)
-    if [ "${#LOCKFILES[@]}" -gt 0 ]; then
-      echo "true"
-      exit 0
-    fi
-  fi
-  echo "false"
-  exit 0
-fi
 
-if [ "${#MANIFESTS[@]}" -eq 0 ]; then
-  exit 0
-fi
+def walk_error(error):
+    raise error
 
-resolve_cargo() {
-  if [ -n "${CARGO_BIN:-}" ]; then
-    if [ -x "$CARGO_BIN" ]; then
-      printf '%s\n' "$CARGO_BIN"
-      return 0
-    fi
-    echo "ERROR [cargo-workspaces]: CARGO_BIN is set but not executable: $CARGO_BIN" >&2
-    return 1
-  fi
 
-  if command -v cargo >/dev/null 2>&1; then
-    command -v cargo
-    return 0
-  fi
+def main():
+    root = Path(sys.argv[1]).resolve(strict=True)
+    mesh = root / "vendor/mesh"
+    if not mesh.is_dir() or mesh.resolve() != mesh:
+        fail(f"missing or non-canonical Mesh checkout at {mesh}")
+    manifests, locks = set(), set()
+    for directory, dirs, files in os.walk(mesh, onerror=walk_error):
+        dirs[:] = sorted(set(dirs) - {".git", "target", "node_modules"})
+        for name in dirs:
+            if (Path(directory) / name).is_symlink():
+                fail(f"unexpected symlinked Mesh directory: {Path(directory) / name}")
+        for name in ("Cargo.toml", "Cargo.lock"):
+            if name not in files:
+                continue
+            path = Path(directory) / name
+            if not path.is_file() or path.is_symlink() or any(c in str(path) for c in "\r\n"):
+                fail(f"invalid Cargo input path: {path!r}")
+            (manifests if name == "Cargo.toml" else locks).add(path)
 
-  if [ -n "${HOME:-}" ] && [ -x "$HOME/.cargo/bin/cargo" ]; then
-    printf '%s\n' "$HOME/.cargo/bin/cargo"
-    return 0
-  fi
+    if mesh / "Cargo.toml" not in manifests or mesh / "Cargo.lock" not in locks:
+        fail(f"Mesh root Cargo.toml and Cargo.lock are required at {mesh}")
 
-  if command -v rustup >/dev/null 2>&1; then
-    local rustup_cargo
-    if rustup_cargo="$(rustup which cargo 2>/dev/null)" && [ -x "$rustup_cargo" ]; then
-      printf '%s\n' "$rustup_cargo"
-      return 0
-    fi
-  fi
+    cargo = resolve_cargo()
+    covered = set()
+    roots = []
+    # Inspect every existing lock independently (including fuzz, registry and
+    # tool benchmarks). Never generate or update a lock to satisfy this gate.
+    for lock in sorted(locks):
+        manifest = lock.with_name("Cargo.toml")
+        if manifest not in manifests:
+            fail(f"orphan Cargo.lock: {lock}")
+        print(f"INFO [cargo-workspaces]: resolving locked graph {manifest}", file=sys.stderr)
+        result = subprocess.run(
+            [cargo, "metadata", "--locked", "--all-features", "--format-version", "1",
+             "--manifest-path", str(manifest)],
+            cwd=manifest.parent, stdout=subprocess.PIPE, text=True, check=True,
+        )
+        graph = json.loads(result.stdout)
+        workspace_root = Path(graph["workspace_root"]).resolve(strict=True)
+        if workspace_root != manifest.parent:
+            fail(f"{lock} is not the lock of its Cargo workspace ({workspace_root})")
+        # The virtual root may itself have no package. Include it explicitly.
+        covered.add(manifest)
+        nodes = {node["id"] for node in graph["resolve"]["nodes"]}
+        if not nodes or not set(graph["workspace_members"]).issubset(nodes):
+            fail(f"incomplete Cargo resolve graph for {manifest}")
+        for package in graph["packages"]:
+            if package["id"] not in nodes or package["source"] is not None:
+                continue
+            # Check the actual resolved manifest path, not name/version alone:
+            # registry crates with the same name cannot cover vendored crates.
+            local = Path(package["manifest_path"]).resolve(strict=True)
+            if local not in manifests:
+                fail(f"resolved local package is outside the Mesh manifest inventory: {local}")
+            covered.add(local)
+        roots.append(manifest)
 
-  return 1
-}
+    uncovered = manifests - covered
+    if uncovered:
+        for manifest in sorted(uncovered):
+            print(f"FAIL [cargo-workspaces]: not resolved by any locked Mesh graph: {manifest}", file=sys.stderr)
+        fail("every Mesh manifest must belong to or be a dependency in a locked Cargo graph")
 
-if ! CARGO="$(resolve_cargo)"; then
-  echo "FAIL [cargo-workspaces]: found ${#MANIFESTS[@]} Cargo.toml manifest(s) under '$NATIVE_DIR', but 'cargo' binary was not found." >&2
-  echo "  Install cargo or set CARGO_BIN." >&2
-  exit 1
-fi
+    # Emit only after all graphs and path dependencies have been checked; callers
+    # must check the exit status before consuming this list.
+    for manifest in roots:
+        print(manifest if sys.argv[2] == "roots" else manifest.with_name("Cargo.lock"))
 
-err_file="$(mktemp)"
-trap 'rm -f "${err_file:-}"' EXIT
 
-RAW_ROOTS=()
-for manifest in "${MANIFESTS[@]}"; do
-  if ! ws_root="$("$CARGO" locate-project --workspace --message-format plain --manifest-path "$manifest" 2>"$err_file")"; then
-    echo "FAIL [cargo-workspaces]: cargo locate-project --workspace failed for '$manifest':" >&2
-    cat "$err_file" >&2
-    exit 1
-  fi
-
-  if [ -z "$ws_root" ] || [ ! -f "$ws_root" ]; then
-    echo "FAIL [cargo-workspaces]: cargo locate-project returned missing manifest '$ws_root' for '$manifest'" >&2
-    exit 1
-  fi
-
-  ws_dir="$(cd -- "$(dirname "$ws_root")" && pwd -P)"
-  ws_canon="$ws_dir/$(basename "$ws_root")"
-
-  case "$ws_canon" in
-    "$ROOT_CANON"/*)
-      ;;
-    *)
-      echo "FAIL [cargo-workspaces]: resolved workspace root '$ws_canon' for '$manifest' escapes repository root '$ROOT_CANON'" >&2
-      exit 1
-      ;;
-  esac
-
-  RAW_ROOTS+=("$ws_canon")
-done
-
-if [ "${#RAW_ROOTS[@]}" -gt 0 ]; then
-  printf '%s\n' "${RAW_ROOTS[@]}" | LC_ALL=C sort -u
-fi
+try:
+    main()
+except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
+    fail(str(error))
+PY
