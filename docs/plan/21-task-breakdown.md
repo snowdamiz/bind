@@ -369,13 +369,13 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 The goal of the first two weeks is one answer and one working path. The answer is whether Mesh carries the gateway and the loader. The path is a log line that travels from an SDK to a ClickHouse row on staging.
 
-Four lanes run in parallel. A lane is a group of related tasks, not a queue. Inside a lane, every task whose inputs exist starts at once as its own subagent. On day one that means the toolchain tasks, the staging infrastructure code and the storage spike all start together. The compression gate starts the moment the toolchain image exists, and the other Mesh gates follow it at once, since three of them decode gzip. The Mesh additions for P1 and P3 also start on day one.
+Four lanes run in parallel within the integration capacity of section 18. A lane is a group of related tasks, not a strict serial queue. On day one, eligible toolchain tasks, staging infrastructure code and the storage spike are prioritized. The compression gate is eligible when the toolchain image exists, and the dependent Mesh gates follow it as capacity permits. Mesh additions for P1 and P3 are also eligible on day one.
 
 ### Founder, first
 
 - [ ] Open the OVHcloud US account and order two Rise servers for staging (T0.4.1). Order on day one, because delivery time is unknown.
 - [ ] Open the Cloudflare account, register the domain, and create the three R2 buckets in the `us` jurisdiction (T0.4.1).
-- [ ] Merge the Mesh pull requests that agents open. Bind takes each one with the next hourly bump (D19).
+- [ ] Decide any upstream Mesh change outside the standing merge authority in section 18. The coordinator merges qualified, independently reviewed in-plan Mesh PRs; Bind takes qualifying upstream commits with the next hourly bump (D19).
 - [ ] Write down the names of five candidate design partners.
 
 ### Lane A. Toolchain and repos
