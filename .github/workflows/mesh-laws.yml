@@ -186,6 +186,7 @@ jobs:
           (cd "$compiler"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$pin")
           export MESH_RT_LIB_PATH="$compiler/lib/libmesh_rt.a"
           export MESH_TEST_RT_LIB_PATH="$compiler/lib/libmesh_test_rt.a"
+          python3 -B -m unittest discover -s lib/parser_sql/tests/clickhouse -p test_verify_options.py -v
           scripts/ci/check-parser-conformance "$compiler/bin/meshc" .build/oss-golden/spec/vectors/suites http://127.0.0.1:8123
           # M18 affected compiled parser consumers and vector execution, not
           # just the focused tests. Qualify all three under GC stress.
