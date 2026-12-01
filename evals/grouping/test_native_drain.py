@@ -52,6 +52,12 @@ class ProjectionTests(unittest.TestCase):
         pattern = [literal("at"), token("time"), literal("done")]
         row = trace("id", 1, 1, env, ["at", "Nov  6 14:38:27", "done"], pattern)
         self.assertEqual(project(env, row, pattern), [None, None, "at", None, None, None, "done"])
+        stamp = "[26/Nov/2026:14:38:27 +0000]"
+        env = unwrap(f"é\u00a0at={stamp},done", "bare")
+        pattern = [literal("é"), literal("at"), literal("="), token("time"), literal(","), literal("done")]
+        row = trace("id", 1, 1, env, ["é", "at", "=", stamp, ",", "done"], pattern)
+        self.assertEqual(row["spans"][3], {"start": 7, "stop": 35})
+        self.assertEqual(project(env, row, pattern), ["é", "at", None, None, "done"])
 
     def test_pino_escaped_message_uses_original_byte_spans(self):
         raw = r'{"level":30,"time":123,"pid":5,"hostname":"demo-host","label":"a b","msg":"log \uD83D\uDE80 \"x y\" prefix=7ms end"}'
@@ -132,14 +138,40 @@ class ProjectionTests(unittest.TestCase):
         for bad in ([], [row, row], [{**row, "id": wire_id(8)}], [{**row, "count": 2}],
                     [{**row, "spans": [{"start": 1, "stop": 2}]}],
                     [{**row, "pattern": [literal("é"), literal("wrong")]}],
+                    [{**row, "spans": [{"start": 0, "stop": 2}, {"start": 0, "stop": 10}]}],
+                    [{**row, "spans": [{"start": 3, "stop": 10}]}],
                     [{**row, "spans": [{"start": 0, "stop": 2}]}]):
             with self.subTest(rows=bad), self.assertRaises(ValueError):
                 finish(envs, bad)
+        env = unwrap("a,=b", "bare")
+        pattern = [literal("a"), literal("b")]
+        row = trace(1, 1, 1, env, ["a", "b"], pattern)
+        # The scorer drops comma and equals, but the native trace may not.
+        with self.assertRaisesRegex(ValueError, "omitted non-whitespace"):
+            project(env, row, pattern)
 
     def test_oversized_singleton_uses_observed_tokens_not_one_synthetic_token(self):
         env = unwrap("a b,c=d", "bare")
         self.assertEqual(project(env, {"tracked": False, "spans": []}, [token("wildcard")]),
                          [None, None, None, None])
+
+    def test_rejected_singletons_cannot_reuse_or_receive_cluster_ids(self):
+        _, envs = prepare([{"id": 1, "body": "first"}, {"id": 2, "body": "second"}], "bare")
+        wildcard = [token("wildcard")]
+        rows = [trace(i, 7, i, envs[wire_id(i)], [body], wildcard)
+                for i, body in ((1, "first"), (2, "second"))]
+        # These revision counts are contiguous, so a counts-only
+        # validator would silently permit the two records to group.
+        for tracked in ((False, False), (False, True), (True, False)):
+            malformed = [row if keep else {**row, "tracked": False, "spans": []}
+                         for row, keep in zip(rows, tracked)]
+            with self.subTest(tracked=tracked), self.assertRaisesRegex(ValueError, "untracked singleton cluster ID"):
+                finish(envs, malformed)
+        distinct = [{**row, "group": i, "count": 1, "tracked": False, "spans": []}
+                    for i, row in enumerate(rows, 1)]
+        self.assertEqual(finish(envs, distinct), [
+            {"id": 1, "group": 1, "tokens": [None]},
+            {"id": 2, "group": 2, "tokens": [None]}])
 
 
 @unittest.skipUnless(os.environ.get("BIND_DRAIN_BINARY"), "set BIND_DRAIN_BINARY to compiled Mesh replay")
@@ -172,6 +204,39 @@ class NativeReplayTests(unittest.TestCase):
                          ["résumé", "latency", None, "quoted", None, None, "payload", None, None, None, "<*>"])
         [result] = self.run_records([{"id": 1, "body": "literal 42 marker"}], mask=False)
         self.assertEqual(result["tokens"], ["literal", "42", "marker"])
+
+    def test_actual_bracketed_apache_dates_mask_and_group_across_profiles(self):
+        stamps = ["[26/Nov/2026:14:38:27 +0000]", "[07/Feb/2025:01:02:03 -0500]"]
+        bodies = [f"é\u00a0at={stamp},done" for stamp in stamps]
+        cases = [
+            ("bare", bodies, ["é", "at", None, None, "done"]),
+            ("prefix", [f"2025-01-01T00:00:00Z INFO {body}" for body in bodies],
+             [None, None, "é", "at", None, None, "done"]),
+            ("pino", [json.dumps({"msg": body}, ensure_ascii=False, separators=(",", ":")) for body in bodies],
+             ['{"msg":"é', "at", None, None, 'done"}']),
+        ]
+        for profile, raw, expected in cases:
+            with self.subTest(profile=profile):
+                result = self.run_records([{"id": i, "body": body} for i, body in enumerate(raw)], profile)
+                self.assertEqual(result[0]["group"], result[1]["group"])
+                self.assertEqual([row["tokens"] for row in result], [expected, expected])
+        [unmasked] = self.run_records([{"id": 1, "body": bodies[0]}], mask=False)
+        self.assertEqual(unmasked["tokens"], ["é", "at", "[26/Nov/2026:14:38:27", "+0000]", "done"])
+        # With a timestamp at the head, the Time route itself (not
+        # generalized literals in a common tail) must support grouping.
+        result = self.run_records([{"id": i, "body": f"{stamp} completed"} for i, stamp in enumerate(stamps)])
+        self.assertEqual(result[0]["group"], result[1]["group"])
+        self.assertEqual(result[0]["tokens"], [None, None, "completed"])
+
+    def test_actual_malformed_bracketed_dates_keep_literal_text(self):
+        for body in ("[app]", "[26/Nov/2026:14:38:27 +0000",
+                     "[26/Bad/2026:14:38:27 +0000]", "[26/Nov/2026:14:38:27 +000]",
+                     "[26/Nov/2026:14:38:27 +0000]suffix", "[26/Nov/2026:24:38:27 +0000]"):
+            # A fresh replay prevents ordinary cluster generalization
+            # from masquerading as a class mask in this negative test.
+            with self.subTest(body=body):
+                [result] = self.run_records([{"id": 1, "body": body}])
+                self.assertEqual(result["tokens"][0], body.split()[0])
 
     def test_actual_prefix_pino_object_only_and_escaped_messages(self):
         pino = [

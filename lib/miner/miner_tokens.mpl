@@ -154,9 +154,42 @@ fn json_end(source :: Input, at :: Int) -> Int do
   end
 end
 
+# The canonical corpus uses [dd/Mon/yyyy:HH:mm:ss +hhmm]. Recognize the
+# entire bracketed class, not a prefix ending at its internal space.
+# This is lexical classification (including field ranges), not calendar
+# arithmetic. Preserve the historical one-digit day spelling too.
+fn bracketed_apache_end(source :: Input, at :: Int) -> Int do
+  if byte(source, at) != 91 do
+    return at
+  end
+  let stop = if byte(source, at + 2) == 47 do
+    at + 27
+  else
+    at + 28
+  end
+  if stop > source.size || byte(source, stop - 1) != 93 do
+    return at
+  end
+  let next = byte(source, stop)
+  if stop < source.size && space_width(source, stop) == 0
+    && !separator(next) && next != 59 && next != 58
+    && next != 93 && next != 41 && next != 125 do
+    return at
+  end
+  if Regex.is_match(~r/\A\[(?:0?[1-9]|[12][0-9]|3[01])\/(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\/[0-9]{4}:(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9] [+-](?:[01][0-9]|2[0-3])[0-5][0-9]\]\z/,
+    fragment(source, at, stop)) do
+    stop
+  else
+    at
+  end
+end
+
 # Longer forms precede numeric and IP recognition so one value occupies one token.
 fn timestamp_end(source :: Input, at :: Int) -> Int do
   let c = byte(source, at)
+  if c == 91 do
+    return bracketed_apache_end(source, at)
+  end
   let second = byte(source, at + 1)
   let third = byte(source, at + 2)
   let fourth = byte(source, at + 3)

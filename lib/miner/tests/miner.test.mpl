@@ -1,5 +1,5 @@
 from Miner import Miner, capacity, cluster_count, new_miner, observe, observe_traced, route_count, sample_prefix
-from MinerTokens import Token, TokenKind, TokenSpan, max_body_bytes, render, tokenize, tokenize_spanned, whitespace_width
+from MinerTokens import Token, TokenKind, TokenSpan, max_body_bytes, render, tokenize, tokenize_spanned, tokenize_with_masking, whitespace_width
 
 fn tokens(body :: String) -> List<Token> do
   case tokenize(body) do
@@ -189,15 +189,23 @@ fn spans(body :: String, mask :: Bool) -> List<TokenSpan> do
   end
 end
 
-fn span_text(body :: String, item :: TokenSpan) -> String do
-  case Bytes.slice(Bytes.from_utf8(body), item.start, item.stop - item.start) do
+fn byte_text(body :: String, start :: Int, stop :: Int) -> String do
+  case Bytes.slice(Bytes.from_utf8(body), start, stop - start) do
     Ok(value) ->
       case Bytes.to_utf8(value) do
         Ok(text) -> text
-        Err(_) -> ""
+        Err(_) ->
+          assert(false)
+          ""
       end
-    Err(_) -> ""
+    Err(_) ->
+      assert(false)
+      ""
   end
+end
+
+fn span_text(body :: String, item :: TokenSpan) -> String do
+  byte_text(body, item.start, item.stop)
 end
 
 test("reports exactly original byte spans for class masks and literal neighbors") do
@@ -231,6 +239,113 @@ test("multi-token timestamps are a single byte span and no boundary is found by 
   assert(raw == ["débit", "Nov  6 14:38:27", "time", "=", "2026-11-26T14:38:27.123Z"])
   assert(List.get(traced, 1).token.kind == TokenKind.Time)
   assert(List.last(traced).token.kind == TokenKind.Time)
+end
+
+test("bracketed Apache dates mask as one complete original byte span") do
+  let stamp = "[26/Nov/2026:14:38:27 +0000]"
+  let body = "é at=" <> stamp <> ",done"
+  let traced = spans(body, true)
+  let unmasked = spans(body, false)
+  let expected = ["é", "at", "=", stamp, ",", "done"]
+  assert_eq(List.length(traced), 6)
+  assert(List.map(traced, fn item -> span_text(body, item) end) == expected)
+  assert(List.map(unmasked, fn item -> span_text(body, item) end) == expected)
+  assert(List.map(unmasked, fn item -> item.token.text end) == expected)
+  let date = List.get(traced, 3)
+  let plain = List.get(unmasked, 3)
+  assert(date.token.kind == TokenKind.Time)
+  assert(plain.token.kind == TokenKind.Literal)
+  assert_eq(date.start, 7)
+  assert_eq(date.stop, 35)
+  assert_eq(plain.start, date.start)
+  assert_eq(plain.stop, date.stop)
+  assert_eq((List.get(traced, 4)).start, 35)
+  assert_eq(render(tokens(body)), "é at=<*>,done")
+  assert(List.head(tokens("[6/Nov/2026:00:00:00 -0530]")).kind == TokenKind.Time)
+  assert(List.head(tokens(stamp <> " done")).kind == TokenKind.Time)
+  # Canonical bracketed and historical unbracketed spellings route as Time,
+  # even when they are the first token and span different byte widths.
+  let (miner, first) = observe(new_miner(), "", stamp <> " completed", 1)
+  let (miner, second) = observe(miner, "", "[07/Feb/2025:01:02:03 -0500] completed", 2)
+  let (_, third) = observe(miner, "", "7/Feb/2025:01:02:03 +0000 completed", 3)
+  assert_eq(second.id, first.id)
+  assert_eq(third.id, first.id)
+  assert_eq(third.count, 3)
+end
+
+test("malformed bracketed Apache candidates are not timestamp masks") do
+  for body in [
+    "[app]",
+    "[26/Nov/2026:14:38:27 +0000",
+    "[26/Bad/2026:14:38:27 +0000]",
+    "[26/Nov/2026:14:38:27 +000]",
+    "[26/Nov/2026:14:38:27 +00000]",
+    "[26/Nov/2026:14:38:27 +0000x]",
+    "[26/Nov/2026:14:38:27 +0000]suffix",
+    "[32/Nov/2026:14:38:27 +0000]",
+    "[26/Nov/2026:24:38:27 +0000]",
+    "[26/Nov/2026:14:60:27 +0000]",
+    "[26/Nov/2026:14:38:27 +0060]"
+  ] do
+    let parsed = tokens(body)
+    assert(List.head(parsed).kind == TokenKind.Literal)
+    assert(!List.contains(List.map(parsed, fn item -> item.kind end), TokenKind.Time))
+  end
+end
+
+test("traces cover every non-whitespace byte in order in both mask modes") do
+  for body in ["", "  ", "  é,=é\t🔔 ", "é [26/Nov/2026:14:38:27 +0000]\t7µs",
+    "  quoted=\"a b\" payload={\"a\":[1,2]}\t"] do
+    let size = Bytes.length(Bytes.from_utf8(body))
+    let masked = spans(body, true)
+    let unmasked = spans(body, false)
+    assert_eq(List.length(masked), List.length(unmasked))
+    for mask in [true, false] do
+      let items = spans(body, mask)
+      let count = List.length(items)
+      for i in 0..(count + 1) do
+        let previous = if i == 0 do
+          0
+        else
+          (List.get(items, i - 1)).stop
+        end
+        let start = if i == count do
+          size
+        else
+          (List.get(items, i)).start
+        end
+        assert(0 <= previous && previous <= start && start <= size)
+        assert(Regex.is_match(~r/\A\p{White_Space}*\z/, byte_text(body, previous, start)))
+        if i < count do
+          let item = List.get(items, i)
+          let plain = List.get(unmasked, i)
+          assert(start < item.stop && item.stop <= size)
+          assert_eq(item.start, plain.start)
+          assert_eq(item.stop, plain.stop)
+          assert(item.token.space_before == (previous > 0 && start > previous))
+          let value = span_text(body, item)
+          if !mask do
+            assert(item.token.kind == TokenKind.Literal)
+          end
+          if item.token.kind == TokenKind.Literal do
+            assert_eq(item.token.text, value)
+          end
+        end
+      end
+      case tokenize_with_masking(body, mask) do
+        Some(items_only) ->
+          assert_eq(List.length(items_only), count)
+          for i in 0..count do
+            let plain = List.get(items_only, i)
+            let traced = (List.get(items, i)).token
+            assert(plain.kind == traced.kind)
+            assert_eq(plain.text, traced.text)
+            assert(plain.space_before == traced.space_before)
+          end
+        None -> assert(false)
+      end
+    end
+  end
 end
 
 test("sample truncation respects the byte cap without splitting a Unicode scalar") do

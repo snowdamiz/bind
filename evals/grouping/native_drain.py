@@ -281,12 +281,22 @@ def finish(envelopes: dict[str, Envelope], assignments: list[dict]) -> list[dict
     rows = {}
     final = {}
     counts = {}
+    singletons = set()
     for row in assignments:
         id_, group = row["id"], row["group"]
         if not isinstance(id_, str) or id_ not in envelopes or id_ in rows:
             raise ValueError("duplicate/unknown native record ID")
         if type(group) is not int or group <= 0:
             raise ValueError("invalid native cluster ID")
+        tracked = row.get("tracked")
+        if type(tracked) is not bool:
+            raise ValueError("invalid tracked flag")
+        # A rejected observation owns a fresh, unretained cluster ID. It
+        # cannot inherit an earlier tracked ID or receive a later revision.
+        if group in singletons or (not tracked and group in counts):
+            raise ValueError("untracked singleton cluster ID reused")
+        if not tracked:
+            singletons.add(group)
         count = counts.get(group, 0) + 1
         if type(row.get("count")) is not int or row["count"] != count:
             raise ValueError("native cluster revision missing or out of order")

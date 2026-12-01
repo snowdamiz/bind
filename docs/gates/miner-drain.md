@@ -1,6 +1,6 @@
 # T2.3.1 — native Drain recovery
 
-**Status: recovered source and projection tests; not a green grouping gate.**
+**Status: R1 source and projection tests; not a green grouping gate.**
 The standalone targets from [section 17](../plan/17-testing-evaluation.md#the-miner-comparison-decides-between-drain-and-brain)
 are GA ≥ 0.85 and FGA ≥ 0.60 on the `mined` condition. There is no measured
 current GA, FGA, PA or FTA from a compiled Mesh replay yet.
@@ -27,11 +27,25 @@ current GA, FGA, PA or FTA from a compiled Mesh replay yet.
   assign the record. Whitespace follows the matcher/scorer Unicode
   White_Space set; comma, equals and the existing colon treatment remain
   native syntax. The lexer does not infer a mask by searching value text.
+- R1 (#52): the current generator includes bracketed Apache dates, such
+  as `[26/Nov/2026:14:38:27 +0000]`. The native lexer recognizes the
+  whole date, including both brackets and the internal space, as one Time
+  token. It checks the ASCII date/clock/offset grammar and field ranges,
+  complete closing bracket and following token boundary; this is lexical
+  masking, not calendar arithmetic. Non-date labels, malformed bracketed
+  candidates and date-like prefixes attached to words do not become
+  Time tokens. The unbracketed timestamp path is unchanged. Mask-off
+  preserves the same half-open byte interval and its original literal.
 - D20: active whitespace-width law, with String/Bytes and custom
   token/fit/collection contracts in [laws-pending](../../lib/miner/laws-pending/README.md)
-  under [M17 #41](https://github.com/snowdamiz/bind/issues/41). No active law
-  was moved out of verification. Actual checker support and proof replay are
-  still unqualified on the recorded pin.
+  under [M17 #41](https://github.com/snowdamiz/bind/issues/41). The R1
+  timestamp result law and strengthened trace projection law specify
+  actual original byte offsets, ordered nonoverlap, UTF-8 boundaries,
+  non-whitespace coverage and exact mask-off text, with explicit
+  scanner-state preconditions and separate inductive obligations. No
+  active law was moved out of verification. The pending definitions are
+  candidate contracts, not newly observed checker classifications;
+  parent integration must use the actual pinned checker.
 
 ## Native replay and evidence isolation
 
@@ -65,7 +79,9 @@ joined units, escaped JSON strings and Unicode whitespace are scored at
 their observed token boundaries. Native rejection projects a wildcard
 across the entire observed message, not a one-token synthetic body.
 Missing/duplicate/extra IDs, invalid spans, out-of-order cluster revision
-counts, or an impossible final alignment/literal conflict fail replay.
+counts, reuse of an untracked singleton cluster ID (even if revision
+counts are contiguous), or an impossible final alignment/literal
+conflict fail replay.
 
 Formatter handling uses no source or truth metadata:
 
@@ -99,26 +115,44 @@ to measure, not reasons to adjust the scorer.
 
 ## Evidence
 
-Focused projection/protocol checks on the recovery checkout:
+Focused R1 checks on the modified working source:
 
 ```sh
 python3 -B -m unittest evals.grouping.test_native_drain -v
+python3 -B -m unittest evals.grouping.test_grouping -v
 ```
 
-**10 passed, 4 skipped** (the latter require `BIND_DRAIN_BINARY`).
-The ten tests exercise byte projection, Pino duplicates/escapes, prefix
+**11 native-adapter unit tests passed, 6 skipped** (the latter require
+`BIND_DRAIN_BINARY`); **34 canonical grouping tests passed**.
+The unit tests exercise byte projection, Pino duplicates/escapes, prefix
 metadata, object-only scopes, final span expansion, ID isolation and
-validation. These tests supply explicit trace fixtures, not a Python miner
-or a substitute grouping run. The four native integration tests cover
+validation including rejected-singleton ID reuse in either direction.
+These tests supply explicit trace fixtures, not a Python miner or a
+substitute grouping run. The six native integration tests cover
 real final generalization, eviction, non-reuse, typed and variable-width
-masking, oversized singletons, and formatter/object paths. They must run
-against the built binary on the hosted toolchain.
+masking, bracketed Apache grouping/projection across all three profiles,
+mask-off and malformed controls, oversized singletons, and formatter/object
+paths. Three new Mesh test definitions cover exact bracketed byte spans
+and grouping, negative malformed cases, and trace coverage in both mask
+modes. These native tests must run against the hosted toolchain.
 
-`command -v meshc` found no executable;
-`git submodule status vendor/mesh` reports
-`-61f423a8a32eff8ab929df84c10411b17e5ff088 vendor/mesh`.
-No compile, compiled regression, law verification or current benchmark
-run was performed on this checkout.
+A separate static check of the extracted new regex in Python matched
+all 1,008 bracketed spellings in 3,000 seeded (`1729`) calls to the
+unchanged canonical time value generator and rejected all 11 malformed
+Mesh-test candidate strings. Python AST parsing of the three native
+adapter/gate/test files also succeeded. Neither static check exercises
+Mesh's regex engine, scanner, or compiler.
+
+`command -v meshc` found no executable in this implementation workspace.
+The earlier recovery receipt recorded the uninitialized historical
+local Mesh gitlink `61f423a8a32eff8ab929df84c10411b17e5ff088`; this is
+not the current qualification pin. The documented recovery target is
+`f8050490b4c5729505fa6028deaa2dd2607fb789` (see
+[current toolchain target](clickhouse-insert.md)),
+subject to the actual integrated PR's recorded gitlink. R1 did not
+independently inspect that gitlink or run a compiler. No compile,
+compiled regression, law verification or current native benchmark run
+was performed here.
 
 Historical reference only: [`6459afa:docs/gates/miner.md`](https://github.com/snowdamiz/bind/blob/6459afa/docs/gates/miner.md)
 reports median GA 0.9770 / FGA 0.9032 for an earlier 1,000-line,
@@ -131,14 +165,24 @@ native Drain result.
 ## Hosted qualification command
 
 On a hosted runner with the separately recovered `lib/redact` and the
-compiler/runtime built from the recorded Mesh pin, set `MESHC` to the
-absolute compiler path (or put the pinned compiler on PATH). From the
-repo root, execute in the disposable hosted fork, not the live checkout:
+compiler/runtime built from the actual integrated Bind revision's recorded
+Mesh gitlink, set `MESHC`, `MESH_RT_LIB_PATH` and
+`MESH_TEST_RT_LIB_PATH` to absolute paths in that matching verified
+toolchain artifact. Record its source pin and compiler/runtime artifact
+hashes in the hosted receipt; reject a
+historical or mismatching compiler. From the repo root, execute in the
+disposable hosted fork, not the live checkout:
 
 ```sh
 t3 fork-exec -- bash -lc '
   set -euo pipefail
-  meshc_bin="${MESHC:-$(command -v meshc)}"
+  meshc_bin="${MESHC:?set the pin-qualified meshc path}"
+  export MESH_RT_LIB_PATH="${MESH_RT_LIB_PATH:?set the matching runtime path}"
+  export MESH_TEST_RT_LIB_PATH="${MESH_TEST_RT_LIB_PATH:?set the matching test runtime path}"
+  pin=$(git rev-parse HEAD:vendor/mesh)
+  version=$("$meshc_bin" --version)
+  printf "Recorded Mesh pin: %s\nCompiler: %s\n" "$pin" "$version"
+  case "$version" in *"$pin"*) ;; *) echo "Mesh pin mismatch" >&2; exit 1 ;; esac
   scratch=$(mktemp -d)
   trap '\''find "$scratch" -depth -delete'\'' EXIT
   "$meshc_bin" test lib/miner
@@ -168,7 +212,8 @@ python3 -B -m evals.grouping score --variant mined/pino \
   --truth "$scratch/corpus/truth.jsonl" --predictions "$scratch/predictions.jsonl"
 ```
 
-Remaining work: pin-qualified Mesh compile/test/laws, actual native
+Remaining work: confirm actual PR pin, classify the pending law candidates
+using the pinned verifier, run Mesh compile/test/laws, actual native
 projection integration tests, and a current-corpus native metric run.
 Record the observed scores and compiler evidence before marking T2.3.1
 done. T2.3.2 (durable samples/jobs), T2.6.4 (Brain and its comparison), and

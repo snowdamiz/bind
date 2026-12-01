@@ -50,16 +50,76 @@ law first_route(tokens :: List<Token>) -> String do
   end
 end
 
-# The untraced public API is exactly the ordered projection of the native
-# lexer spans, including mask-off and rejected observations.
+# On any UTF-8 String and either mask setting, successful tokenization
+# projects the SAME ordered spans as the native lexer. A successful trace
+# must partition the original bytes into nonempty scalar-aligned token
+# ranges and gaps consisting solely of whole White_Space scalars. Return
+# None in this reference on ANY invalid span/gap: equality to an actual
+# Some result would then fail, rather than certify a vacuous projection.
+# A rejected scan (None) has no spans to project; its rejection conditions
+# and mask-independent boundaries are separate obligations in README.md.
 law tokenize_with_masking(body :: String, mask :: Bool) -> Option<List<Token>> do
   case tokenize_spanned(body, mask) do
     None -> None
     Some(spans) ->
-      let tokens = for item in spans do
-        item.token
+      let raw = Bytes.from_utf8(body)
+      let size = Bytes.length(raw)
+      let count = List.length(spans)
+      # Include the leading and trailing gaps (also the sole gap when
+      # count == 0). Check offsets BEFORE accessing the byte slice.
+      let gaps = for i in 0..(count + 1) do
+        let previous = if i == 0 do
+          0
+        else
+          (List.get(spans, i - 1)).stop
+        end
+        let start = if i == count do
+          size
+        else
+          (List.get(spans, i)).start
+        end
+        if previous < 0 || start < previous || start > size do
+          false
+        else
+          let spaced = if i == count do
+            true
+          else
+            (List.get(spans, i)).token.space_before == (previous > 0 && start > previous)
+          end
+          case Bytes.slice(raw, previous, start - previous) do
+            Ok(bytes) ->
+              case Bytes.to_utf8(bytes) do
+                Ok(gap) -> spaced && Regex.is_match(~r/\A\p{White_Space}*\z/, gap)
+                Err(_) -> false
+              end
+            Err(_) -> false
+          end
+        end
       end
-      Some(tokens)
+      let ranges = for item in spans do
+        if item.start < 0 || item.stop <= item.start || item.stop > size do
+          false
+        else
+          case Bytes.slice(raw, item.start, item.stop - item.start) do
+            Ok(bytes) ->
+              case Bytes.to_utf8(bytes) do
+                Ok(value) ->
+                  if item.token.kind == TokenKind.Literal do
+                    item.token.text == value
+                  else
+                    mask
+                  end
+                Err(_) -> false
+              end
+            Err(_) -> false
+          end
+        end
+      end
+      if size > 4096 || count > 128 || List.contains(gaps, false) || List.contains(ranges, false) do
+        None
+      else
+        Some(List.map(spans, fn item -> item.token end))
+      end
   end
 end
 
