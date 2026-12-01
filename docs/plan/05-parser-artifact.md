@@ -157,7 +157,7 @@ Slot rules:
 | The agent improves a spec. | A new version with `origin: agent`. The previous version stays for revert. |
 | A spec is reverted. | A new version whose content equals the older one. History is never rewritten. |
 
-Each `events` row stores `template_id`, the `parser_version` that produced it, and a generation. Versions are numbered per template. Two versions of one template can both be live, each for its own releases, and an event type can have several templates. A query therefore never filters on one version number. It hides only what a re-parse replaced: the rows of one template and one old version, from the start of the re-parsed range (section 6).
+Each `events` row stores `template_id`, the `parser_version` that produced it, and a generation. Versions are numbered per template. Two versions of one template can both be live, each for its own releases, and an event type can have several templates. A query therefore never filters on one version number. It hides only the older rows named by the published replacement membership for that template and predecessor version. The requested time range bounds candidate selection; it does not itself authorize supersession. Older visible rows outside the frozen membership remain visible, subject to deletion, retention and privacy restrictions (section 6).
 
 A record selects its spec version in this order: the version whose `valid_from_commit` is an ancestor of the record's release commit, then the newest active version when the release is unknown.
 
