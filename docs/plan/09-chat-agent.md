@@ -41,8 +41,10 @@ WITH order_paid AS (
            s01 AS order_id, f01 AS amount_usd, i01 AS duration_ms, actor AS user_id
     FROM events
     WHERE project_id = 4182 AND event_id = 77120
-      AND gen NOT IN (812)                                             -- pending generations
-      AND NOT (template_id = 5531 AND parser_version = 2 AND ts >= '2026-11-01 00:00:00')  -- superseded
+      AND gen NOT IN (812)                         -- pending generations
+      AND (rec_seq, gen) NOT IN ((451001, 0), (451002, 807))  -- exact older parses replaced
+      AND rec_seq NOT IN (451003)                  -- example resolved deletion journal match
+      AND toDateTime(ts) + toIntervalDay(retention_days) > now()
 )
 SELECT toStartOfDay(ts) AS day, sum(amount_usd) AS revenue
 FROM order_paid
@@ -50,7 +52,7 @@ WHERE ts >= now() - INTERVAL 30 DAY
 GROUP BY day ORDER BY day
 ```
 
-Code writes the `project_id` and `event_id` predicates and the two visibility predicates of section 6, which are usually absent because both lists are usually empty. The model writes only the part after the prelude.
+Code writes the `project_id` and `event_id` predicates and the visibility predicates of section 6. The small literal sets above illustrate exact membership, not an implementation limit or a time/version-wide exclusion. The predicates hide pending generations and only the older parses in published replacement membership, apply the live deletion journal (including stable filters) and enforce retention; the `logs` view applies the journal and retention too. The model writes only the part after the prelude.
 
 ### Layer 2. A static check with `EXPLAIN AST`
 
@@ -159,12 +161,12 @@ The stable parts come first, so a provider's implicit prompt cache covers them (
 | Cache | Key | Lifetime |
 | --- | --- | --- |
 | Catalog summary, in `api` memory | Project and registry snapshot version | Until the snapshot changes |
-| Generated views | Project, snapshot version, event type | Until the snapshot changes |
-| Query results, in the `query` module | Query hash and time bucket, as in section 7 | Until the bucket closes |
+| Generated views | Project, snapshot version, event type, and current generation visibility and deletion epoch for assembled predicates | Until the visibility context changes |
+| Query results, in the `query` module | Full visibility-aware key of section 7 | At most until the bucket closes or a retention boundary; bypass on invalidation |
 | Prompt prefix, at the provider | `session_id` set to the thread ID pins the thread to one endpoint. The documentation gives 10 minutes in one place and 60 in another (research: openrouter-deepseek.md). | Provider-controlled |
-| Result rows and code snippets | Result ID, or repo, blob SHA and line range | 24 hours |
+| Result rows and code snippets | Result ID with the visibility context of section 7, or repo, blob SHA and line range | 24 hours; rows also subject to visibility and retention |
 
-A thread stores its queries with absolute time bounds, the answer text and the substituted values. Rows from `rows` and `logs` queries and code snippets expire after 24 hours and are fetched again when the thread is opened, if the data is still inside retention. A stored thread never holds a log line longer than `logs` does. Answer text can hold entity IDs from result cells, so the per-person deletion job in section 6 must also scan stored threads.
+A thread stores its queries with absolute time bounds, the answer text and the substituted values. Rows from `rows` and `logs` queries and code snippets expire after 24 hours and are fetched again when the thread is opened, if the data is still inside retention. A stored thread never holds a log line longer than `logs` does. Before serving or replaying cached results or stored frames, apply current visibility and retention and withhold invalidated data. Answer text can hold entity IDs from result cells, so the deletion journal hides matching stored thread content at once and the per-person deletion job in section 6 removes it.
 
 ## Latency targets
 
@@ -238,4 +240,4 @@ Within a thread, 6,600 to 12,100 of a simple answer's input tokens can be cache 
 - **Question set.** Section 17 owns the set's size and its floors. Each case holds a question, a fixture project built from the demo apps in section 17, the expected values with a tolerance, and a category. The categories are single metric, breakdown, comparison over time, funnel, entity lookup, log search, code question, unanswerable, injected instruction in a log line, and cross-tenant probe. Scripted traffic is seeded, so every expected value is known.
 - **Scores.** Execution accuracy is the share of cases whose referenced values equal the expected values. Grounded rate is the share of answers that pass the number checker with no repair. The set also reports the tool error rate, tokens, latency and the escalation rate. The injection and cross-tenant categories must pass every case.
 - **Production counters.** Each turn writes a `chat_turns` row with tier, model calls, tokens, cost, tool calls, repairs, checker rejections, query time and outcome. Each model call is also a row in `llm_calls`. A thumbs rating and a save are the quality signals.
-- **Replay.** A stored thread can be run again against a new prompt or model within 24 hours, while its results are cached, or at any time against a fixture project.
+- **Replay.** A stored thread can be run again against a new prompt or model within 24 hours, while its results are cached and remain visible under current deletion and retention rules, or at any time against a fixture project.

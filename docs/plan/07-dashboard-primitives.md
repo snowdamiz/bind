@@ -86,11 +86,11 @@ The IR exists for three reasons. It references event types and fields by ID, so 
 | --- | --- | --- |
 | `{ "event": "evt_..." }` | One event type in `events` | Most items |
 | `{ "events": ["evt_...", "evt_..."] }` | Several event types in `events` | Funnels, entity queries, comparisons across features |
-| `{ "scope": "project" }` | Every record of the project. The compiler reads `template_counts_1m` when the query needs only counts, and `logs` otherwise. | Error rate, ingestion health, the share of records with no parser |
+| `{ "scope": "project" }` | Every visible record of the project. The compiler reads eligible clean buckets of `template_counts_1m` when the query needs only counts, and visible `logs` otherwise. | Error rate, ingestion health, the share of records with no parser |
 
 `group_by` takes field IDs and six built-in dimensions: `event`, `template`, `env`, `service`, `release` and `severity`. Field IDs are valid only with an event source.
 
-The `query` module also exposes five named shorthands for project-scoped queries over rollups: `log_count`, `error_count`, `error_rate`, `event_count` and `active_actors`. Alert rules use them (section 12).
+The `query` module also exposes five named shorthands for project-scoped queries over rollups: `log_count`, `error_count`, `error_rate`, `event_count` and `active_actors`. Alert rules use them (section 12). All reads, including IR, logical SQL, log search and drill-downs, apply the live deletion journal and retention rules, and event reads hide pending generations and only the older parses covered by published replacement membership. Use rollups only for eligible clean buckets; bypass dirty ranges with the same visible base rows or wait for a verified rebuild (section 6). The longer-than-source retention semantics for log-derived rollups are not yet qualified.
 
 ### Measures and filters
 
@@ -212,8 +212,8 @@ The saved item stores the validation result: executed SQL, row count, duration a
 - **Keyboard access to charts.** ECharts has no keyboard navigation, so the wrapper adds one shared layer for every chart. The chart container takes focus, arrow keys step through points with `dispatchAction`, Enter opens the drill-down, and a visually hidden table holds the same data for screen readers.
 - **Tables and log lists.** Plain components over `virtua` for virtual scrolling, which has a stable Solid 2 release.
 - **Edit mode.** Drag and resize use `gridstack`, which is framework-free. View mode is CSS grid.
-- **Data loading.** Each item fetches through one client function keyed by the item's query hash, the page filters and the time bucket. Solid 2's built-in async handles loading states. The page limits concurrent queries to six and loads items in viewport order.
-- **Caching.** The `query` module caches results by project, query hash, effective filters, time bucket, registry snapshot version and the project's deletion epoch. The project is part of the key because two projects can run the same project-wide query. The deletion epoch rises with every entry in the project's deletion journal, so a deletion makes every cached result of that project unreachable at once. A `30d` series with daily buckets is cached until the next bucket closes. The response says how old the data is, and the item shows it.
+- **Data loading.** Each item fetches through one client function keyed by the item's query hash, the page filters and the time bucket, with cache reuse subject to the visibility invalidation rules below. Solid 2's built-in async handles loading states. The page limits concurrent queries to six and loads items in viewport order.
+- **Caching.** The `query` module caches results by project, query hash, effective filters, time bucket, registry snapshot version, published generation membership, the project's deletion epoch and the dirty-range revision. The project is part of the key because two projects can run the same project-wide query. The deletion epoch rises with every entry in the project's deletion journal, so a deletion makes every cached result of that project unreachable at once. A `30d` series with daily buckets is cached at most until the next bucket closes or a known retention boundary, whichever comes first. Dirty ranges, including changes to closed buckets, bypass stale caches; do not publish a result if its visibility or dirty-range revision changed during the read. The response says how old the data is, and the item shows it.
 - **Live data.** `log_stream` in live mode and auto-refreshing tiles use one WebSocket per page.
 - **Theming.** One token file defines colors for light and dark. Chart palettes are fixed sets tested for color-blind contrast. The agent cannot choose colors.
 

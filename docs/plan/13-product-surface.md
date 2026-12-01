@@ -171,14 +171,14 @@ Two counters use the one function `billable_bytes(RawRecord)`. They have differe
 | Enforcement counter | In memory in each `gateway` node, per project and per key | No | Rate limits, the daily quota and hard caps. Each node counts alone and reads the ledger a few seconds late, so a cap can be passed by what all nodes accept in that gap. Usage above a hard cap is never billed. |
 | Usage ledger | Postgres table `usage_ledger`, keyed by `(segment_id, project_id)` | Yes | Billing, the usage page, spend alerts. |
 
-`loader` writes the ledger rows for a segment in the same transaction that marks the segment `done`. A replay of the segment finds the keys already present and adds nothing. A segment that moves to quarantine is not billed. `gateway` reads the ledger totals with each key-cache refresh, so its enforcement counter never drifts far from the ledger. A daily job compares the ledger's record counts per project with `template_counts_1m` and alerts on a gap above 0.1%.
+`loader` writes the ledger rows for a segment in the same fenced finish transaction that marks the segment `done` and advances the watermark. Only records of the durable selected project/batch copy that passed the pinned drop rules and do not match the deletion journal at first finish are billable, subject to the hard cap. Skip duplicate copies and quarantined records. A replay or restore preserves the original ledger charges; later deletion or expiry changes visibility, not those charges (section 6). `gateway` reads the ledger totals with each key-cache refresh, so its enforcement counter never drifts far from the ledger. A daily durable job compares the ledger's record counts per project with eligible clean `template_counts_1m` over the matching scope, accounting for recorded drops, deletion, expiry and repairs, and alerts on an unexplained gap above 0.1%.
 
 ### From the ledger to Stripe
 
-1. An hourly `worker` job sums the ledger per project for each closed hour into `usage_hourly`. An hour is closed when every shard cursor has passed it by 15 minutes. The usage page, the quota rules of section 12 and the Stripe job all read `usage_hourly`.
+1. An hourly durable `worker` job sums the ledger per project for each closed hour into `usage_hourly`. An hour is closed when every shard's exclusive watermark has passed its end by 15 minutes (section 6); pause close during recovery. The usage page, the quota rules of section 12 and the Stripe job all read `usage_hourly`.
 2. The job sends one Stripe meter event per organization and hour to `POST /v1/billing/meter_events`, with the value in megabytes as a decimal and the hour as the timestamp (S4).
 3. The event's `identifier` is `<org_id>:<hour>`, so a retry cannot report an hour twice (S4).
-4. Ledger rows that arrive for an hour already sent go out as a correction event with the identifier `<org_id>:<hour>:<n>`.
+4. If reconciliation finds ledger rows not yet reported for an hour already sent, they go out as a correction event with the identifier `<org_id>:<hour>:<n>`.
 
 Four Stripe behaviors shape the job (S4). A timestamp must fall within the past 35 days and at most 5 minutes ahead, so an alert fires when the job is 24 hours behind. The endpoint allows 1,000 calls per second per account and one concurrent call per customer per meter, so the job sends each organization's events in sequence. Stripe aggregates meter events asynchronously, so the usage page reads `usage_hourly` and never Stripe. Stripe reports rejected meter events through `v1.billing.meter.error_report_triggered` and `v1.billing.meter.no_meter_found`, and both page the operator, because either one means lost revenue.
 
@@ -189,7 +189,7 @@ Four Stripe behaviors shape the job (S4). A timestamp must fall within the past 
 | Free allowance | A monthly amount of ingest per organization, set in section 16. An organization with no payment method is on the free plan, and the allowance is a hard cap. |
 | AI fair-use cap | Section 16 defines the allowance in units a customer can read. The `llm` module counts use from `llm_calls` per project and purpose. At the cap, chat and on-demand dashboard runs pause until the period resets, and the chat box says when that is. Structuring never pauses for this cap, because the product's core job must keep working. Structuring has its own operator-side budget (sections 10 and 16), and a shape over that budget still parses with its draft spec until the budget resets. Section 15 covers the separate circuit breaker for runaway cost. |
 | Usage page, `/:org/settings/usage` | Ingest for the current period by project, service and `env`, as a daily chart with a projected month-end total. AI allowance used, by purpose. Records dropped by SDKs, rejected for size and refused for rate. The retention in effect. |
-| Cost per log statement | The usage page ranks templates by bytes, from `template_counts_1m`, and links each one to its call site. A developer sees which line of code costs the most. |
+| Cost per log statement | The usage page ranks templates by bytes, from eligible clean `template_counts_1m` or visible base rows as in section 6, and links each one to its call site. This is a diagnostic breakdown, not the immutable billing ledger. A developer sees which line of code costs the most. |
 | Spend alerts | An owner sets a monthly budget. Notices go out at 50%, 80% and 100% of it, and when the projection passes it. These run as quota rules in section 12, on the ledger. Stripe's own usage alert fires once per customer and never again (S5), so it cannot serve a monthly budget. |
 | Soft cap | The default for a paying organization. Ingest continues past the budget, and the owners are told. Dropping production logs without being asked is worse than a larger invoice. |
 | Hard cap | Optional for a paying organization, always on for the free plan. Past the cap `gateway` answers 429 with the code `quota_exceeded` and the reset time, and the SDK drops and counts instead of retrying. The option `keep_errors` still admits records at error level and above. Usage above a hard cap is never billed, so the cap is a ceiling on the invoice. |
@@ -199,7 +199,7 @@ Four Stripe behaviors shape the job (S4). A timestamp must fall within the past 
 
 ### Stripe webhooks and failed payments
 
-`api` verifies the `Stripe-Signature` header. It computes HMAC-SHA256 over the timestamp, a period and the raw body, compares the result with each `v1` entry in constant time, and rejects a timestamp older than 5 minutes (S8). It stores the event ID in `stripe_events`, enqueues a durable job, and answers 200. Stripe does not promise event order (S8), so the job fetches the current object from Stripe instead of trusting the payload.
+`api` verifies the `Stripe-Signature` header. It computes HMAC-SHA256 over the timestamp, a period and the raw body, compares the result with each `v1` entry in constant time, and rejects a timestamp older than 5 minutes (S8). It stores the event ID in `stripe_events` and enqueues a durable Mesh `Jobs` job in the same transaction (D22), then answers 200. Stripe does not promise event order (S8), so the job fetches the current object from Stripe instead of trusting the payload.
 
 | `billing_status` | Enters when | Effect |
 | --- | --- | --- |
@@ -239,15 +239,15 @@ Constraints from the Solid 2 ecosystem (research: solid2-frontend.md):
 
 | Project setting | Values | Takes effect |
 | --- | --- | --- |
-| Retention | Days for `logs` (default 30) and for `events` (default 396). Longer values need the paid add-on. | New rows at once. A longer value also extends stored rows through the lightweight update in section 6. |
-| Redaction rules | Which detectors the pre-durable scrubber runs, and PII class overrides per field (section 14). | New records, within the key-cache refresh. |
+| Retention | Days for `logs` (default 30) and for `events` (default 396). Longer values need the paid add-on. | Newly pinned units and generations. A longer value can also extend stored rows through the coordinated lightweight update in section 6; unfinished work keeps its pins. |
+| Redaction rules | Which detectors the pre-durable scrubber runs, and PII class overrides per field (section 14). | Pre-durable scrubber: new records within the key-cache refresh. Loader and generation preparation: newly pinned policy; historical repairs follow section 6. |
 | Edge mode | `off`, `on` or `strict`. The policy for unmatched records is `send scrubbed` or `send shape and count` (section 5). | When each SDK next fetches `GET /v1/config`. |
 | Repos and service mapping | Connected repos, and for each service a repo and path globs. Detected values can be overridden. Custom logging sinks for wrappers that discovery misses (section 4). | The next index run. |
 | Agent autonomy | `automatic`, `suggest_only` or `off` for the dashboard agent (section 8). | The next agent run. |
 | Notification channels | Email addresses, Slack and signed webhooks (section 12). | At once. |
 | Ingest limits | The daily quota, and the per-key limits for public keys. | Within the key-cache refresh. |
 | Project access | `org` or `restricted`, and the grants. | At once. |
-| Delete project | Owner only. The name must be typed. | The project's data is hidden at once. Sections 6 and 14 remove it from disk within 30 days. |
+| Delete project | Owner only. The name must be typed. | The journal commit hides the project's data and invalidates caches and affected rollups at once. Sections 6 and 14 settle in-flight work and remove data from disk within 30 days. |
 
 | Organization setting | Contents |
 | --- | --- |
@@ -283,7 +283,7 @@ Impersonation is read-only. `api` rejects every state-changing request, every ke
 | `key_revoke` | One key | The key stops working at the next key-cache refresh. |
 | `llm_off` | Global or project | No model call leaves `llm`. New shapes stay provisional with generic field names, as in flow 2 of section 2. |
 | `chat_off`, `dashboard_agent_off` | Global or project | The chat box shows a notice. Dashboard triggers are recorded and not run. |
-| `backfill_pause` | Global or project | Backfill and re-parse jobs hold. |
+| `backfill_pause` | Global or project | Backfill and re-parse jobs hold; admitted writes must still settle before recovery or cleanup (section 6). |
 | `github_sync_off` | Global or project | Webhooks are stored and not processed. |
 | `signups_off` | Global | Sign-in works for existing users only, plus invited addresses. |
 
