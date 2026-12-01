@@ -356,15 +356,24 @@ fn unix_seconds(value :: FieldValue) -> Int!String do
   end
 end
 
+# Explicit integer-unit parse_time reports timestamp errors, not integer
+# conversion errors. Check the input's Int64 range before dividing.
+fn unix_integer(value :: FieldValue) -> Int!String do
+  case int_value(value) do
+    Ok(n) -> Ok(n)
+    Err(_) -> Err("invalid_time")
+  end
+end
+
 fn timestamp(value :: FieldValue, format :: String, context :: ParserContext) -> Int!String do
   case format do
     "unix_s" -> unix_seconds(value)
-    "unix_ms" -> int_value(value)
+    "unix_ms" -> unix_integer(value)
     "unix_us" ->
-      let n = int_value(value)?
+      let n = unix_integer(value)?
       Ok(n / 1000)
     "unix_ns" ->
-      let n = int_value(value)?
+      let n = unix_integer(value)?
       Ok(n / 1000000)
     _ ->
       let text = text_value(value)?
