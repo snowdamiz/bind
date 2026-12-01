@@ -1,16 +1,24 @@
 # Loader matcher gate (T0.3.2)
 
-The target is 50,000 lines per second per core for matching and extraction.
-The comparison uses a five-run median and checks extracted values against the
-corpus manifest. [Section 6](../plan/06-ingest-storage.md) and
-[section 17](../plan/17-testing-evaluation.md).
+**Recovery status (2026-12-01): production gate unqualified.** The target is
+**50,000 lines/s/core** for match and extract, with zero mismatches and a
+five-run median on native Linux x86-64. This report separates the historical
+simple-trie benchmark from the actual production `lib/matcher` rerun.
+See [section 6](../plan/06-ingest-storage.md#prefix-tree) and
+[section 17](../plan/17-testing-evaluation.md#load-tests-measure-the-section-6-targets-and-failure-tests-break-one-part-at-a-time).
 
-## Result on macOS
+| Witness | Median lines/s/core | Range | Correctness | Status |
+| --- | ---: | ---: | --- | --- |
+| Historical simple trie, macOS, Bind [#22](https://github.com/snowdamiz/bind/pull/22), `a6ab969` | **23,844** | 18,974–52,571 | 990,000 hits, 10,000 misses, zero errors/run | Below target; historical observation, not Linux or production evidence |
+| Recovered simple trie, Linux x86-64 | — | — | Pending compiled replay | Baseline only, even if above target |
+| Production `lib/matcher`, Linux x86-64 | — | — | Pending compiled replay | **Not passed** |
+| Production segment read → ClickHouse insert | — | — | Pending end-to-end gate | Not measured by either trie replay |
 
-**Below target on this host. Linux x86-64 gate pending.** Five runs on an
-Apple M5 Pro with 15 cores and macOS 27.0.1 measured a median of **23,844
-lines/s** on one parser thread. The range was 18,974 to 52,571 lines/s.
-macOS could schedule that thread on different cores. The throughput used wall
+## Historical result on macOS (unchanged receipt)
+
+Five runs on an Apple M5 Pro with 15 cores and macOS 27.0.1 measured a median of
+**23,844 lines/s** on one parser thread. The range was 18,974 to 52,571 lines/s.
+macOS could schedule that thread on different cores. Throughput used wall
 time in the timed region.
 
 | Run | Timed seconds | Lines/s | Whole-process CPU seconds | Replay wall seconds |
@@ -40,63 +48,190 @@ reads, and checking, processed a median of 195,565 lines per CPU second
 (range 193,901 to 197,754). Peak shard RSS was 40.8 MiB. A separate
 `sample` attempt timed out, so the CPU cost within the parser is unprofiled.
 
-The run used `meshc 0.1.8` built from the candidate SHA below, with
-`--opt-level 2` and the release runtime from that same SHA. An exploratory
-two-pass version that retained every match before rendering aborted in
-string concatenation with the debug runtime. The measured version renders
-each match as it is produced.
+The run used `meshc 0.1.8` built from candidate
+`61f423a8a32eff8ab929df84c10411b17e5ff088`, with `--opt-level 2` and the
+release runtime from that same SHA. An exploratory two-pass version that
+retained every match before rendering aborted in string concatenation with
+the debug runtime. The measured version renders each match as it is produced.
 
-Use five affinity-pinned runs on native Linux x86-64 to decide the P0
-threshold and any T0.3.3 fallback. The macOS result leaves that decision
-open. The later section 17 load test also needs results from segment read to
-ClickHouse insert on the production loader.
+This is evidence about the separate simple matcher, not the code in
+`lib/matcher`. Do not treat the historic CPU-time rate as affinity-pinned
+wall-clock throughput, or 23,844 as the target.
 
-## Corpus and measurement
+## Common corpus and timed interval
 
-The P0 benchmark uses 1,000,000 generated text bodies and a catalog of 500
-templates. Seed `613021` permutes the record order. Each template accounts for
-1,980 expected matches. The corpus also contains 10,000 expected misses.
+Both paths use the same historical generator, unchanged record order and
+catalog: 1,000,000 generated text bodies, 500 templates, seed `613021`.
+Each template accounts for 1,980 expected matches. There are 10,000 expected
+misses. The runner now refuses a full generated corpus unless counts,
+58,269,393 input bytes and the ordered manifest digest match the historical
+receipt above. There is no checked-in generated million-line dataset.
 
-The Mesh code tokenizes the body, walks a trie with literal and typed edges,
-and binds fields during that walk. The typed edges cover signed integers,
-finite floats, words, and an `until` hole of one to eight tokens. The tokenizer
-recognizes ASCII space, tab, CR, LF, equals, and comma as separators. An
-`until` capture preserves the original text between token boundaries. The
-matcher selects the successful template with the most literals. For equal
-literal counts, the walk prefers literal, integer, float, word, then
-`until` edges. Identical paths select the lowest template ID.
+The benchmark times body tokenization, matching, field binding and rendering
+the canonical typed output row. File reads, newline splitting, trie
+construction, manifest comparisons and SHA-256 hashing are outside the
+interval. Each run sums the timed intervals of twenty consecutive
+50,000-line shards. Each shard checks exact row equality (template ID,
+type tags, capture order and values, or `-`), reports hits, misses and
+mismatches, and hashes the actual output rows. The runner independently
+checks all counts and the shard digest against the Python generator's
+manifest; the round digest hashes the twenty binary shard digests in order.
 
-The generator writes the manifest from the typed values it used to render each
-body. The benchmark times body tokenization, matching, field binding, and
-rendering the typed output row. File reads, newline splitting, trie construction,
-manifest comparisons, and SHA-256 hashing are outside that interval. Each
-run sums the measured intervals for twenty serial 50,000-line shards. The runner
-checks counts and digests for every shard. The run digest is SHA-256 over the
-twenty binary shard digests in order.
+Both paths use signed integers, finite floats, words and an Until hole
+bounded by a following literal. The corpus includes Unicode text, literal
+versus integer/float/word overlap, original multi-token captures including
+commas and repeated spaces, repeated candidate Until anchors and expected
+misses. No Regex is used in the benchmark's matching path.
 
-The corpus exercises the text prefix-tree route. The full hole-class catalog,
-published-spec transforms, and the segment-read-to-ClickHouse path are part
-of later loader work. The benchmark lives in the test-only `evals/` project.
+### Simple baseline
 
-## Reproduce
+`evals/gates/loader/simple` contains the recovered historical test-only application and its
+local `Matcher` module. Both packages are siblings rather than nesting one
+package inside the other, so the production consumer cannot resolve that
+local `Matcher` instead of its real dependency. It retains the original tokenizer (ASCII space,
+tab, CR, LF, equals and comma), typed trie, one-to-eight-token Until,
+tie-breaks and renderer. The only matcher logic refactoring names the
+existing ID and literal-count comparisons for D20 laws. Its response is
+now explicitly tagged `simple` to prevent misattributing its throughput.
 
-Use Mesh and the matching runtime from candidate
-`61f423a8a32eff8ab929df84c10411b17e5ff088` or the integrated Bind pin. With a
-source build, set `MESH_RT_LIB_PATH` to its release `libmesh_rt.a` and
-`MESH_TEST_RT_LIB_PATH` to `libmesh_test_rt.a`.
+### Actual production matcher
+
+`evals/gates/loader/production` is a separate Mesh package depending on
+`lib/matcher` (and its parser/record dependencies). The adapter translates
+the same catalog into actual `Matcher.Step.Literal` and
+`Matcher.Step.Wildcard(HoleClass.Integer/Decimal/Word/Until)` inputs and
+preserves explicit token separators around literals. It constructs the
+trie with `Matcher.add_template` before timing and calls the production
+`Matcher.match_body` once per timed input. It uses the hit's actual
+template ID and that template's catalog-declared capture classes to
+render original capture text into the same typed rows, including numeric
+conversion and finite checks in the timed interval. It never uses the
+gold manifest to pick a template, type, value or a match. A matcher error,
+unknown ID, arity mismatch or failed capture conversion fails the replay;
+only an actual successful `None` is a miss. Its response is tagged
+`production`.
+
+This is a measurement of the production **text prefix trie plus capture
+rendering**, not of all hole classes, the published parser-spec transform
+pipeline, redaction policy, registry acquisition, routing, or storage.
+Production has deliberately richer lexical and path-selection semantics
+than the simple trie outside this common workload. A disagreement on this
+workload is a failure, not permission to change the corpus or bypass
+the actual matcher. The segment-to-insert result remains a distinct
+section 17 prerequisite.
+
+## Qualification commands on the recorded Mesh toolchain
+
+On a native Linux x86-64 runner, use the recorded qualified Mesh source
+SHA (D19) with both matching release runtime archives, not the historical
+candidate merely because it once ran. For a source build,
+`MESH_RT_LIB_PATH` and `MESH_TEST_RT_LIB_PATH` must point at that source's
+matching `libmesh_rt.a` and `libmesh_test_rt.a`. Record the gitlink,
+compiler version, SHA, host CPU, affinity CPU, load and build invocations
+in hosted logs. From the repository root:
 
 ```sh
-meshc test evals/gates/loader
-meshc fmt --check evals/gates/loader
-meshc lint evals/gates/loader
-loader_bin="$(mktemp -d)/loader"
-meshc build --opt-level 2 --output "$loader_bin" evals/gates/loader
-python3 evals/gates/loader/run.py "$loader_bin"
+git ls-tree HEAD -- vendor/mesh
+git -C vendor/mesh rev-parse HEAD
+meshc --version
+python3 -B -m unittest discover -s evals/gates/loader -p 'test_*.py' -v
+meshc test evals/gates/loader/simple/tests/matcher.test.mpl
+meshc test lib/matcher/tests/matcher.test.mpl
+meshc test evals/gates/loader/production/tests/production_gate.test.mpl
+(cd evals/gates/loader/simple && meshc verify . --json)
+(cd evals/gates/loader/production && meshc verify . --json)
 ```
 
-The runner uses one parser thread and allows one Mesh scheduler worker. It
-runs at nice 10 and uses a 50,000-line shard size, a 30-second timeout per
-shard, a 60-second child CPU budget, and a 10-minute overall wall budget.
-On Linux it pins the child process to the first allowed logical CPU and
-limits its address space to 512 MiB. Use `--cpu N` to pick an isolated CPU
-on the Linux x86-64 gate host. For a development check, use `--rounds 1`.
+These are qualification commands, not local receipts. Run the following two
+replays as independent hosted steps/jobs so a baseline failure does not
+suppress production. Use a quiet runner and use `--cpu N` on **both**
+invocations if selecting a reserved CPU rather than the first allowed
+logical CPU.
+
+Simple baseline:
+
+```sh
+set -eu
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+meshc build --opt-level 2 --output "$out/simple" evals/gates/loader/simple
+python3 -B evals/gates/loader/run.py "$out/simple" --implementation simple --smoke
+python3 -B evals/gates/loader/run.py "$out/simple" --implementation simple --rounds 5
+```
+
+Production (must use the production package):
+
+```sh
+set -eu
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+meshc build --opt-level 2 --output "$out/production" evals/gates/loader/production
+python3 -B evals/gates/loader/run.py "$out/production" --implementation production --smoke
+python3 -B evals/gates/loader/run.py "$out/production" --implementation production --rounds 5
+```
+
+The runner checks the executable's implementation tag and records its SHA-256;
+the optimized-build provenance comes from the logged build command and pinned
+toolchain, not a claim made by a supplied binary. The smoke step only uses
+the first 100 rows and all 500 templates, and alters one expected integer
+after a clean replay. The executable must report exactly one mismatch with
+the same actual digest, and the runner must reject the altered manifest.
+For the actual gate, the full five rounds must complete, all with the
+historic fingerprint and zero errors. The median is unrounded for the
+threshold comparison. The full production result below 50,000 returns
+nonzero, even when some individually measured rounds are above target.
+The simple result also returns nonzero below target, but never emits a
+production pass. Smoke and fewer than five rounds are explicitly
+development-only. Five rounds on an unqualified environment cannot pass.
+
+Each shard runs one parser thread, one Mesh scheduler worker and Linux
+process affinity to a single allowed logical CPU, with nice +10 (no
+assumption that this is a physically isolated core). Both programs have
+a 30s shard wall limit, 25s soft/26s hard child CPU limit, and a 512 MiB
+Linux address-space cap; total budget is 900s child CPU and 1,200s wall
+per invocation. The historical runner used 4s/5s shard CPU and 60s total
+CPU/600s wall; the total CPU limit was insufficient even for five target
+rounds on a saturated core (100s before startup and checking). The
+workload, timing scope, affinity, address-space cap and threshold remain
+the same. Budget exhaustion, compiler or process failure, malformed
+report and correctness failure are explicit failures, not a lower
+sample count or an inferred median. Each completed round reports
+wall-rate, whole-child CPU rate, replay wall time and cumulative child
+peak RSS. Report the actual limiter using host counters/profile evidence.
+
+## Upstream Mesh dependency / next qualification
+
+The recovery checkout has an empty `vendor/mesh` and no `meshc` available.
+There has been no current optimized build, native matcher replay, or law
+verdict here. Upstream Mesh #50 is a reported possible production-matcher qualification
+blocker; its status has not been checked locally. If the real dependency path
+fails while compiling or executing on the recorded pin, preserve the
+compiler/runtime diagnostic and a minimal upstream reproduction, qualify
+the fixed upstream compiler/runtime through D19, then run the same tests,
+laws, optimized builds, smoke/negative controls and five full rounds on
+that pin. Do not substitute the simple trie, change hole classes, skip
+failing records, use level 0 for a threshold claim, or publish a lower
+threshold. A failed production threshold initiates T0.3.3/M26 profiling
+and Mesh fixes; report the actual before-and-after medians, ranges and
+upstream PRs. The observed historical baseline alone cannot close that
+decision. Pending D20 obligations for the two test packages are recorded in
+[baseline laws-pending](../../evals/gates/loader/simple/laws-pending/README.md) and
+[production laws-pending](../../evals/gates/loader/production/laws-pending/README.md),
+tracked under Bind M17 #41.
+
+## Local recovery evidence
+
+Only the small Python runner regression suite was executed here:
+
+```sh
+python3 -B -m unittest discover -s evals/gates/loader -p 'test_*.py' -v
+```
+
+Six tests passed (2026-12-01): historical catalog/selected rows, a 100-row
+smoke corpus covering each workload variant, exact count/digest/label
+rejection, corrupt-manifest control logic, five-round verdict/exit
+handling, and a real child-process Linux affinity/address-space check.
+The manifest/response-control unit tests mock the Mesh response; they are
+not native matching evidence. No million-line corpus, native benchmark
+binary, install, or full build was created locally. Hosted CI and
+production matcher timing remain for qualification.

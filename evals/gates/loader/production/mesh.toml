@@ -1,0 +1,11 @@
+[package]
+name = "bind-loader-production-gate"
+version = "0.1.0"
+
+[dependencies]
+bind-matcher = { path = "../../../../lib/matcher" }
+bind-parser = { path = "../../../../lib/parser" }
+bind-record = { path = "../../../../lib/record" }
+
+[verify]
+law_roots = ["laws"]

@@ -73,3 +73,13 @@ test("binds original until text at the first matching suffix and limits each hol
     None -> assert(false)
   end
 end
+
+test("selection predicates preserve ties and compare the full Int domain") do
+  assert(Matcher.lower_id_wins(-9223372036854775807 - 1, 9223372036854775807))
+  assert(!Matcher.lower_id_wins(9223372036854775807, -9223372036854775807 - 1))
+  assert(!Matcher.lower_id_wins(7, 7))
+  assert(Matcher.more_literals_win(0, 1))
+  assert(Matcher.more_literals_win(-9223372036854775807 - 1, 9223372036854775807))
+  assert(!Matcher.more_literals_win(9223372036854775807, -9223372036854775807 - 1))
+  assert(!Matcher.more_literals_win(5, 5))
+end

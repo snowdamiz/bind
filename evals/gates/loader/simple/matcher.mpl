@@ -53,6 +53,15 @@ pub fn empty_trie() -> Trie do
   }
 end
 
+# Tie-breaking predicates are independently checked by the scalar laws.
+pub fn lower_id_wins(existing :: Int, candidate :: Int) -> Bool do
+  existing < candidate
+end
+
+pub fn more_literals_win(current :: Int, candidate :: Int) -> Bool do
+  candidate > current
+end
+
 fn insert_wildcard(child :: Option<Trie>,
   steps :: List<Step>,
   index :: Int,
@@ -67,7 +76,7 @@ end
 fn insert(node :: Trie, steps :: List<Step>, index :: Int, winner :: Winner) -> Trie do
   if index == List.length(steps) do
     let selected = case node.terminal do
-      Some(existing) when existing.template_id < winner.template_id -> existing
+      Some(existing) when lower_id_wins(existing.template_id, winner.template_id) -> existing
       _ -> winner
     end
     return %{node | terminal: Some(selected)}
@@ -131,7 +140,7 @@ fn prefer(first :: Option<Match>, candidate :: Option<Match>) -> Option<Match> d
     None -> candidate
     Some(current) ->
       case candidate do
-        Some(other) when other.winner.literal_count > current.winner.literal_count -> candidate
+        Some(other) when more_literals_win(current.winner.literal_count, other.winner.literal_count) -> candidate
         _ -> first
       end
   end

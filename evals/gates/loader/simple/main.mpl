@@ -78,7 +78,7 @@ fn replay(dir :: String, shard :: String) -> Result<String, String> do
     i
   end)
   let digest = Bytes.to_hex(Crypto.sha256(Bytes.from_utf8(String.join(actual, "\n") <> "\n")))
-  Ok("#{count} #{count - misses} #{misses} #{errors} #{elapsed} #{digest}")
+  Ok("simple #{count} #{count - misses} #{misses} #{errors} #{elapsed} #{digest}")
 end
 
 fn main() do
