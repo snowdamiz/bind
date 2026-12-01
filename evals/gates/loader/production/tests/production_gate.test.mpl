@@ -1,7 +1,14 @@
 import ProductionGate
 from HoleClasses import HoleClass
 
-test("production trie binds typed values and preserves literal and wildcard precedence") do
+fn verify(result :: Unit!String) do
+  case result do
+    Ok(_) -> ()
+    Err(reason) -> panic(reason)
+  end
+end
+
+fn check_trie() -> Unit!String do
   let catalog = ProductionGate.compile_catalog([
     "1\torders @word result @int",
     "2\torders @word result @float",
@@ -20,9 +27,14 @@ test("production trie binds typed values and preserves literal and wildcard prec
   assert_eq(ProductionGate.render_row(catalog, "unexpected event id=123"), Ok("-"))
   assert_eq(ProductionGate.render_row(catalog, "ordersord_1 result=42"), Ok("-"))
   assert_eq(ProductionGate.render_row(catalog, "orders ord_1 result=42 extra"), Ok("-"))
+  Ok(())
 end
 
-test("production adapter fails invalid IDs, typed conversions and missing capture declarations") do
+test("production trie binds typed values and preserves literal and wildcard precedence") do
+  verify(check_trie())
+end
+
+fn check_invalid() -> Unit!String do
   assert(ProductionGate.valid_catalog_id(1, 1))
   assert(!ProductionGate.valid_catalog_id(0, 0))
   assert(!ProductionGate.valid_catalog_id(-1, -1))
@@ -49,4 +61,9 @@ test("production adapter fails invalid IDs, typed conversions and missing captur
   let wrong = %{catalog | fields: Map.put(catalog.fields, 1, [])}
   assert_eq(ProductionGate.render_row(missing, "result 12"), Err("matcher returned unknown template 1"))
   assert_eq(ProductionGate.render_row(wrong, "result 12"), Err("capture count differs from the selected template"))
+  Ok(())
+end
+
+test("production adapter fails invalid IDs, typed conversions and missing capture declarations") do
+  verify(check_invalid())
 end
