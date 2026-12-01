@@ -2,6 +2,8 @@
 
 This section turns the roadmap in section 18 into epics and tasks that an agent can pick up and finish. It ends with a checklist for the first two weeks.
 
+Checked tasks have landed with evidence for their stated check. An open implementation or qualification pull request is not a completed task.
+
 ## How to run a task
 
 1. Take one task. A task is one pull request unless it says otherwise.
@@ -32,7 +34,7 @@ The coordinator starts every task whose inputs exist, at once, each as its own s
 
 ### E0.1 Repos and toolchain (section 3)
 
-- [ ] **T0.1.1** (S, Sol) Create the private `bind` repo and the public `bind-oss` repo with the directory layout from section 3. Check. CI runs a no-op job on both.
+- [x] **T0.1.1** (S, Sol) Create the private `bind` repo and the public `bind-oss` repo with the directory layout from section 3. Check. CI runs a no-op job on both. [Bind](https://github.com/snowdamiz/bind/pull/1) · [Bind-OSS](https://github.com/snowdamiz/bind-oss/pull/1).
 - [ ] **T0.1.2** (S, Sol) Add `mesh-lang` as the `vendor/mesh` submodule at the newest `main`, with `branch = main` in `.gitmodules`. Record the policy of D19 in `docs/mesh-pin.md`. Check. `git submodule status` prints the commit that upstream `main` pointed at when the task ran.
 - [ ] **T0.1.3** (M, Sol) Build `meshc` from the submodule in CI with Rust and LLVM 21 for Linux x86_64, and cache the result (M1). Check. The `toolchain` job uploads `meshc` keyed by the commit that `vendor/mesh` records, and the uploaded `meshc --version` runs.
 - [ ] **T0.1.4** (S, Sol) Publish a build image that holds the toolchain. Check. `docker run bind-build meshc --version` works on a clean machine.
@@ -76,7 +78,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 ### E1.1 Shapes and schema (sections 2 and 6)
 
-- [ ] **T1.1.1** (S, Sol, **shared**) Define `RawRecord` once in `lib/record` with JSON encode and decode. Check. Round-trip tests cover every field, including an object body.
+- [x] **T1.1.1** (S, Sol, **shared**) Define `RawRecord` once in `lib/record` with JSON encode and decode. Check. Round-trip tests cover every field, including an object body. [Bind #20](https://github.com/snowdamiz/bind/pull/20).
 - [ ] **T1.1.2** (M, Sol, **shared**) Postgres migrations for organizations, users, memberships, sessions, projects, environments, ingest keys and the audit log. Check. Migration tests run up and down.
 - [ ] **T1.1.3** (S, Sol, **shared**) ClickHouse DDL for `logs` and `template_counts_1m` from the storage spike. Check. `make migrate` applies it on a clean node.
 
@@ -143,7 +145,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 ### E2.1 Parser spec and runtimes (section 5)
 
-- [ ] **T2.1.1** (M, Sol) JSON Schema for `ParserSpec` and the event type schema in `bind-oss/spec`. Check. The example in section 5 validates, and ten malformed specs fail with clear messages.
+- [x] **T2.1.1** (M, Sol) JSON Schema for `ParserSpec` and the event type schema in `bind-oss/spec`. Check. The example in section 5 validates, and ten malformed specs fail with clear messages. [Bind-OSS #4](https://github.com/snowdamiz/bind-oss/pull/4) · [schema test evidence](https://github.com/snowdamiz/bind-oss/actions/runs/45923734086/job/140260181694).
 - [ ] **T2.1.2** (M, Sol) Golden vectors for every hole class and transform. Check. At least 300 vectors, each with a spec, an input and the expected output.
 - [ ] **T2.1.3** (L, Sol) The Mesh runtime. Write a law for each hole-class lexer. A law the checker cannot take yet waits in `laws-pending/` under M17. Check. Every golden vector passes.
 - [ ] **T2.1.4** (L, Sol) The TypeScript runtime in `runtime-ts`. Check. Every golden vector passes.
@@ -179,7 +181,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 - [ ] **T2.6.1** (M, Opus) The templates page: counts, samples, first and last seen. Check. A browser test opens a template and sees its samples.
 - [ ] **T2.6.2** (L, Opus) The spec editor with validation and an in-page test runner. Check. A user writes a spec by hand, publishes it, and sees typed events.
-- [ ] **T2.6.3** (L, Sol) The benchmark generator and the grouping scorer (section 17). It reads `CallSite` JSON, so it does not wait for the indexer. Check. `make eval-grouping` prints the four grouping metrics for Drain.
+- [x] **T2.6.3** (L, Sol) The benchmark generator and the grouping scorer (section 17). It reads `CallSite` JSON, so it does not wait for the indexer. Check. `make eval-grouping` prints the four grouping metrics for Drain. [Bind #40](https://github.com/snowdamiz/bind/pull/40) · [measured reference baseline](../../evals/grouping/REPORT.md).
 - [ ] **T2.6.4** (M, Sol) Brain from its paper behind the miner interface, and the miner comparison report (section 17). Check. `docs/gates/miner.md` gives both miners' scores over 5 shuffles and states which one ships.
 
 ## P3. Code intelligence

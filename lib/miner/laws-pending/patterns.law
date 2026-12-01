@@ -1,0 +1,143 @@
+from MinerTokens import Token
+from MinerTokens import TokenKind
+from MinerTokens import tokenize_spanned
+from MinerTokens import tokenize_with_masking
+from MinerMatch import Fit
+from MinerMatch import Change
+from MinerMatch import same_token
+from MinerMatch import apply_fit
+from MinerMatch import fit
+from MinerMatch import private slots
+from MinerMatch import private fits_span
+from Miner import first_route
+from Miner import private prefer
+from Miner import private routes_for
+from MinerTokens import render
+
+# Identity includes token kind (a literal "<*>" is not a wildcard), text,
+# and adjacency. No serialization of the token is used to decide identity.
+law same_token(left :: Token, right :: Token) -> Bool do
+  if left.kind != right.kind || left.space_before != right.space_before do
+    false
+  else
+    left.text == right.text
+  end
+end
+
+# Compare in lexicographic order: matches descending, wildcards descending,
+# then creation ID ascending.
+law prefer(candidate :: Fit, id :: Int, best :: Fit, best_id :: Int) -> Bool do
+  if candidate.matches != best.matches do
+    candidate.matches > best.matches
+  else if candidate.wildcards != best.wildcards do
+    candidate.wildcards > best.wildcards
+  else
+    id < best_id
+  end
+end
+
+law first_route(tokens :: List<Token>) -> String do
+  case tokens do
+    [] -> "empty"
+    first :: rest ->
+      if first.kind == TokenKind.Literal do
+        "literal:" <> first.text
+      else if first.kind == TokenKind.Identifier do
+        "identifier:" <> first.text
+      else
+        "masked"
+      end
+  end
+end
+
+# The untraced public API is exactly the ordered projection of the native
+# lexer spans, including mask-off and rejected observations.
+law tokenize_with_masking(body :: String, mask :: Bool) -> Option<List<Token>> do
+  case tokenize_spanned(body, mask) do
+    None -> None
+    Some(spans) ->
+      let tokens = for item in spans do
+        item.token
+      end
+      Some(tokens)
+  end
+end
+
+# A fixed-width exact/compatible match takes precedence. Otherwise a valid
+# span is preferred to slot generalization; no fit is manufactured.
+law fit(template :: List<Token>, incoming :: List<Token>, same_first :: Bool) -> Option<Fit> do
+  let a = List.length(template)
+  let b = List.length(incoming)
+  let fixed = if same_first && a == b do
+    slots(template, incoming, 0, a, 0, 0)
+  else
+    None
+  end
+  case fixed do
+    Some(candidate) ->
+      case candidate.change do
+        Keep -> fixed
+        _ ->
+          case fits_span(template, incoming, a, b) do
+            Some(span) -> Some(span)
+            None -> fixed
+          end
+      end
+    None -> fits_span(template, incoming, a, b)
+  end
+end
+
+# For a Fit returned by fit on these inputs: Keep leaves the template
+# unchanged; Slots generalizes disagreements only; a span replaces the
+# contiguous middle and retains the terminal anchor.
+law apply_fit(template :: List<Token>, incoming :: List<Token>, chosen :: Fit) -> List<Token> do
+  case chosen.change do
+    Keep -> template
+    Slots ->
+      for i in 0..List.length(template) do
+        let old = List.get(template, i)
+        let new = List.get(incoming, i)
+        if old.kind == TokenKind.Wildcard || same_token(old, new) do
+          old
+        else
+          Token { kind: TokenKind.Wildcard, text: "", space_before: old.space_before }
+        end
+      end
+    SpanBetween(head, tail) ->
+      let prefix = for i in 0..head do
+        let old = List.get(template, i)
+        let new = List.get(incoming, i)
+        if old.kind == TokenKind.Wildcard || same_token(old, new) do
+          old
+        else
+          Token { kind: TokenKind.Wildcard, text: "", space_before: old.space_before }
+        end
+      end
+      let middle = List.get(template, head)
+      let suffix = for i in (List.length(template) - tail)..List.length(template) do
+        List.get(template, i)
+      end
+      prefix ++ [Token { kind: TokenKind.Span, text: "", space_before: middle.space_before }] ++ suffix
+  end
+end
+
+# The head key is always scoped with an unambiguous UTF-8 length prefix.
+# At most one additional route is admitted, and only for two stable
+# terminal tokens. A span or wildcard cannot become a tail anchor.
+law routes_for(scope :: String, tokens :: List<Token>) -> List<String> do
+  let key = "#{Bytes.length(Bytes.from_utf8(scope))}:#{scope}:"
+  let head = key <> "head:" <> first_route(tokens)
+  let tail = if List.length(tokens) >= 2 do
+    List.drop(tokens, List.length(tokens) - 2)
+  else
+    []
+  end
+  let anchors = List.filter(tail, fn item ->
+    item.kind != TokenKind.Wildcard && item.kind != TokenKind.Span
+  end)
+  if List.length(anchors) == 2 do
+    [head, key <> "tail:" <> render(anchors)]
+  else
+    [head]
+  end
+end

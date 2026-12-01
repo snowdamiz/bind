@@ -1,0 +1,494 @@
+repository	local_branch	remote_ref	commit	role	summary
+snowdamiz/bind	archive/pr29-before-parser-base	archive/pr29-before-parser-base	02470b737a98efa912ff24b54e3da68fa0752198	task branch	Implement the text template prefix matcher (T2.2.1)
+snowdamiz/bind		bind/auth-email-templates	43039ee40dda5ca333b873b8609d5ea89fa28940	existing remote	PR #4 open, base main. Add magic link and member invitation templates
+snowdamiz/bind	bind/ci-gates-repair	bind/ci-gates-repair	831aef8311da45aeb56cb26f7aff5327abf40bf3	task branch	Limit Mesh discovery exclusions to build outputs
+snowdamiz/bind		bind/clickhouse-backup-gate	cf2a0ad5597c0bce968a6e04febf4d73876447ab	existing remote	PR #21 open, base main. Verify ClickHouse backup and restore with S3 storage
+snowdamiz/bind		bind/clickhouse-replay-gate	a89be17936deeeeb8d1efab0e93b75cf3fb116ae	existing remote	PR #7 open, base main. Verify ClickHouse deduplicates Mesh HTTP insert retries
+snowdamiz/bind		bind/control-plane-schema	9d681e0ab3149c1efc0926918d28e0ff6f01e2ee	existing remote	PR #8 open, base bind/database-migrations. Add the tenant, account, and audit schema
+snowdamiz/bind		bind/database-migrations	2e1b0fde37921a4e4c8db89c17078fcbe11374d6	existing remote	PR #6 open, base main. Apply versioned PostgreSQL and ClickHouse migrations
+snowdamiz/bind		bind/durable-jobs-soak	2d81b034941f496140168c66bbda2c5d7ef49823	existing remote	PR #9 open, base main. Prove 100,000 durable Jobs complete with one effect each
+snowdamiz/bind		bind/envoy-websocket-gate	b065224c2c31dd07743b8dae9d3dede7db7f26f8	existing remote	PR #17 open, base main. Verify 1,000 Mesh WebSockets through Envoy
+snowdamiz/bind		bind/foundation-ci	076d894ab2c7a12dd125c3406ae4814ea7fd159e	existing remote	PR #16 open, base bind/service-health. Run Bind format, lint, secret, audit, and license gates
+snowdamiz/bind		bind/gzip-codec	c737985702906edb5587a50c3aa7118cf9467b77	existing remote	PR #26 open, base bind/native-zstd-gate. Add bounded native gzip encoding and decoding
+snowdamiz/bind		bind/loader-matcher-gate	a6ab96989a5368c55b7b68199a66d8ff7aaf7c83	existing remote	PR #22 open, base main. Measure the pure Mesh loader matcher
+snowdamiz/bind		bind/loader-protocol	7fa315a84d53130f4f914db31dd5d5d9be1b2fe1	existing remote	PR #13 open, base main. Model the loader protocol and replay its failure schedules
+snowdamiz/bind		bind/local-development	994027e342b16cb367a9b0cc2f54a7e97c12c62e	existing remote	PR #15 open, base bind/service-health. Run the Bind development stack from Make
+snowdamiz/bind		bind/mesh-build-image	4462e990afea48acddc14205321c665adce6bc5c	existing remote	PR #14 open, base bind/mesh-toolchain. Build and publish the pinned Linux Mesh image
+snowdamiz/bind		bind/mesh-pin	259422d082dab92526e61ec65bd306893a9c86bc	existing remote	PR #2 merged, base main. Pin Mesh for Bind development
+snowdamiz/bind		bind/mesh-toolchain	0c61e76f09f28f11b41fbb2b8476ddd8cdbd97f2	existing remote	PR #5 open, base main. Build the pinned Mesh compiler in CI
+snowdamiz/bind		bind/native-rs256	eeb1ff21b5fb196256e5f604fa182fb28edc4832	existing remote	PR #31 open, base bind/gzip-codec. Add the Mesh native RS256 JWT package
+snowdamiz/bind		bind/native-tree-sitter	efa3a1d1850d170d0b9ab95fb26d9ac82f7023f5	existing remote	PR #30 open, base bind/gzip-codec. Extract bounded file facts with Mesh Tree-sitter
+snowdamiz/bind		bind/native-zstd-gate	2678e55dfebc20fb625f0d1146fb7f8fb089be75	existing remote	PR #11 open, base main. Add the Mesh native zstd package and Linux gate
+snowdamiz/bind		bind/parser-float-string	48983a3401305595a4df6a0e8a52890666888913	existing remote	PR #32 merged, base main. Use canonical decimal text for parser float casts
+snowdamiz/bind		bind/parser-runtime	a368ec5de6e4f5a7256ea5d9b3424ef4d420a2f7	existing remote	PR #28 merged, base main. Implement the Mesh declarative parser runtime
+snowdamiz/bind		bind/parser-sql	1ef61cf2badac2a90811930ca3cb24593588c317	existing remote	PR #27 merged, base main. Compile declarative parser specs to ClickHouse SQL
+snowdamiz/bind	bind/parser-sql-neon-fixes	bind/parser-sql-neon-fixes	c586cb5522e4713f2f8f0b09e36cf4396bd7e541	task branch	Preserve incoming scrub tokens and parse Unix seconds exactly
+snowdamiz/bind		bind/postgres-tls-gate	865650238bf84c3f2a3121736ce8f568a7a74314	existing remote	PR #19 open, base main. Check 200 concurrent PostgreSQL TLS transactions
+snowdamiz/bind		bind/r2-sigv4-gate	cc95d29d9023250afbe61a990e51fd7af8e7f48e	existing remote	PR #23 open, base main. Add Mesh SigV4 storage and listing checks
+snowdamiz/bind		bind/raw-record	dd49a90e2168cf28384f731b6ff906b6d843d17c	existing remote	PR #20 merged, base main. Define the canonical Mesh RawRecord
+snowdamiz/bind		bind/redaction-catalog	91c39d88234d270e5816c1373e278c434302ad45	existing remote	PR #18 open, base main. Add the Mesh privacy scrubber catalog
+snowdamiz/bind		bind/repository-bootstrap	4fe68df8afe7385d88081f52428b07c689104bd6	existing remote	PR #1 merged, base main. Add Bind repository bootstrap check
+snowdamiz/bind		bind/service-health	53fa05c91d8154829f0894cfbc055b799bb63f4f	existing remote	PR #3 open, base bind/mesh-toolchain. Add health endpoints for the Mesh services
+snowdamiz/bind		bind/staging-credentials	b7b8c1d48195bc6c8f467326435a7e8c3be76089	existing remote	PR #24 open, base main. Deliver encrypted credentials to Bind systemd units
+snowdamiz/bind		bind/staging-host-config	02063c2b7da2c0ef62263b44d0f022ccea17995a	existing remote	PR #25 open, base main. Configure the two Bind staging hosts
+snowdamiz/bind		bind/text-template-matcher	b4b4eb340911a0cf41c24f4e0e691b0840bdba34	existing remote	PR #29 merged, base main. Match text templates with a typed prefix trie
+snowdamiz/bind		bind/track-ownership	7b63b1dcff5f0f2ec39fd9f9abdbacc812e2d6c8	existing remote	PR #10 open, base main. Document Bind track ownership and check it on pull requests
+snowdamiz/bind		bind/web-shell	137fe562ecb61f68ba67da5c055b63c8d16e12ba	existing remote	PR #12 open, base main. Add Bind sign-in and the project switcher
+snowdamiz/bind	bind/parser-runtime	handoff/2026-11-27/local-ref/bind/parser-runtime	b3b0e0513b35473028ded4d0bd60466d8c9cdde1	recovery	Implement the Mesh declarative parser runtime
+snowdamiz/bind	bind/parser-sql	handoff/2026-11-27/local-ref/bind/parser-sql	778e0b7dda8a35b944183fceae66ad98d3e1098d	recovery	Implement the ClickHouse parser compiler (T2.1.5)
+snowdamiz/bind	bind/text-template-matcher	handoff/2026-11-27/local-ref/bind/text-template-matcher	02470b737a98efa912ff24b54e3da68fa0752198	recovery	Implement the text template prefix matcher (T2.2.1)
+snowdamiz/bind	main	handoff/2026-11-27/local-ref/main	2c36386269d0b2f6845325a076685fc6a1cdbecf	recovery	Add the Bind implementation plan
+snowdamiz/bind	handoff/2026-11-27/recovery-evidence	handoff/2026-11-27/recovery-evidence	0badab1683064e0dc625cb25f8d910207bd67d2d	recovery	Preserve minimal Mesh and Bind recovery evidence
+snowdamiz/bind	handoff/2026-11-27/staged-parser-recovery	handoff/2026-11-27/staged-parser-recovery	9a6d9f83e645d41af86fd5494e57fd29d2663990	recovery	On t3/9a17ab18: Bind staged parser publication in progress
+snowdamiz/bind	handoff/2026-11-27/wip/gzip-merge-preview	handoff/2026-11-27/wip/gzip-merge-preview	907a761ea8e32fa7ade21962e66c4af6cabe74b7	recovery	Checkpoint the local gzip stack merge preview
+snowdamiz/bind	handoff/2026-11-27/wip/loader-write	handoff/2026-11-27/wip/loader-write	c3167f8cba8caead348f65bfc6740d2b43a9504b	recovery	Checkpoint loader-write source for Bind handoff
+snowdamiz/bind	handoff/2026-11-27/wip/local-dev	handoff/2026-11-27/wip/local-dev	ee8638e6048ab2a1cc27060374b1f995d14d4f54	recovery	Checkpoint local-dev source for Bind handoff
+snowdamiz/bind	handoff/2026-11-27/wip/miner-drain	handoff/2026-11-27/wip/miner-drain	c1833ce4bdfcdcd77b6d8ab2efd2f66b2909944f	recovery	Checkpoint miner-drain source for Bind handoff
+snowdamiz/bind	handoff/2026-11-27/wip/otlp-gateway	handoff/2026-11-27/wip/otlp-gateway	8034c591e4189295b039f7548add89997f34ebec	recovery	Checkpoint otlp-gateway source for Bind handoff
+snowdamiz/bind	handoff/2026-11-27/wip/parser-runtime	handoff/2026-11-27/wip/parser-runtime	7d032f641d4a10f6db033ce1dede9ec54803609e	recovery	Checkpoint parser-runtime source for Bind handoff
+snowdamiz/bind	handoff/2026-11-27/wip/rs256	handoff/2026-11-27/wip/rs256	d9f8f82e85c5a58958161747555de1ca811c1c56	recovery	Checkpoint rs256 source for Bind handoff
+snowdamiz/bind	handoff/2026-11-27/wip/tree-sitter	handoff/2026-11-27/wip/tree-sitter	a7d6d6671062057f44a3fb7fa3ed2303cbcecdca	recovery	Checkpoint tree-sitter source for Bind handoff
+snowdamiz/bind	local/pr11-rust-link-b64b3ff2	local/pr11-rust-link-b64b3ff2	2678e55dfebc20fb625f0d1146fb7f8fb089be75	task branch	Fix Mesh zstd linkage with the pinned Rust runtime
+snowdamiz/bind	local/pr27-string-scale	local/pr27-string-scale	1ef61cf2badac2a90811930ca3cb24593588c317	task branch	Scale integer hole text for string fields
+snowdamiz/bind	local/pr28-linear	local/pr28-linear	a368ec5de6e4f5a7256ea5d9b3424ef4d420a2f7	task branch	Scan hosted parser byte ranges without allocation
+snowdamiz/bind		main	80c52c499324512e28c57fcbb6bff3d613c64536	existing remote	Remote branch
+snowdamiz/bind	scratch/pr26-codec-rust-pin	scratch/pr26-codec-rust-pin	4d2a5fbfc03cfec5d63a264233aba127b6d4fa98	task branch	Pin the Mesh codec archive to the Bind Rust toolchain
+snowdamiz/bind	sol/t5-1-3-scoped-query-cache	sol/t5-1-3-scoped-query-cache	27c73894b4b1643096826703fa798ec70db2b4c6	task branch	Add scoped dashboard query execution and result cache
+snowdamiz/bind	t3/006c82f4	t3/006c82f4	3340ab876fe582cb5771e89dc68598d4f9bbd102	task branch	Compile ranked entity queries over scoped events
+snowdamiz/bind	t3/017f8ee8	t3/017f8ee8	5a5613ba4c0608e62d8b6bafe66833d78c10e8eb	task branch	Drive trusted repository sync observations from Jobs
+snowdamiz/bind	t3/01c70c68	t3/01c70c68	0adae518f34e5dc1a262ea52d55877b8f7308ba0	task branch	Compile scoped series queries
+snowdamiz/bind	t3/0252f229	t3/0252f229	452c95ca83e7760f765e155d8aef1206cb7819e7	task branch	Record the web log stream gate (T1.8.3)
+snowdamiz/bind	t3/0295c518	t3/0295c518	0c365969033ae67ff398f5636fb71103f62c0c68	task branch	Compile start-attributed funnel breakdowns
+snowdamiz/bind	t3/02af10b9	t3/02af10b9	0b640874e44346ed638b6480604df1b4c524ec1e	task branch	Publish dashboard field statistics from scoped worker refreshes
+snowdamiz/bind	t3/0303b72f	t3/0303b72f	fed3a83378444d006d3508697dde9eb1b1a27844	task branch	Fix text matcher boundaries and timestamp captures
+snowdamiz/bind	t3/03c8c0b6	t3/03c8c0b6	d84b51c207f064a9082c82caa5751a3d6e024d2a	task branch	Add the project drift inbox browser read flow
+snowdamiz/bind	t3/04338c17	t3/04338c17	cb24e058a185dd020fc16a382d0355d8766b78c6	task branch	Compare Brain and Drain on the fixed grouping corpus (T2.6.4)
+snowdamiz/bind	t3/04b4882b	t3/04b4882b	9cb3d66884552a45c23aa4edf1997a0d1d499f71	task branch	Add the Linux amd64 Mesh build image
+snowdamiz/bind	t3/0509683b	t3/0509683b	d0562e8b0bb3b70a8f2321527f284cab5d15e642	task branch	Scope drift changes to applied service mappings
+snowdamiz/bind	t3/05b6986d	t3/05b6986d	9b68d7cca9ba4d2afac2f4776ba4c48a005de9cc	task branch	Add Envoy loopback ClickHouse TLS proxy for staging logs reader
+snowdamiz/bind	t3/05eaf3a4	t3/05eaf3a4	fc1ccfc9628f015a895f008c45123a05f2e60dc1	task branch	Add guarded dashboard planner and deterministic fallback
+snowdamiz/bind	t3/0695a42d	t3/0695a42d	5c9e5321c62b6abd0a9cf12b2809789e6959ab5d	task branch	Admit authorized staged GitHub checkouts in the sandbox cache
+snowdamiz/bind	t3/06c48acb	t3/06c48acb	e66a3b9479c7c3ca846ed1b5e3471e1a8be299df	task branch	T0.4.3: add Ansible host configuration for staging footprint in infra/config
+snowdamiz/bind	t3/0786c166	t3/0786c166	6b0c4f51d757f21ec0acf34e0a09a192ff323368	task branch	Use typed scrub markers in record resolution
+snowdamiz/bind	t3/0842ca13	t3/0842ca13	9193210ae8efd0b4ce8d29e1f95db6d693c31436	task branch	Implement authenticated SDK batch ingest (T1.3.1)
+snowdamiz/bind	t3/0974dea2	t3/0974dea2	91a2ffe0c760cad5b64d94c38888f969a281b84b	task branch	Assemble dashboard agent patches from admitted evidence
+snowdamiz/bind	t3/09c0afa8	t3/09c0afa8	89b728f26e653ad450ff2bb25c704794ca98acc7	task branch	Expose registry snapshot frontiers from loader claims
+snowdamiz/bind	t3/09ec5921	t3/09ec5921	6b0afbcc651439dffafa1b4ed99e522cb0927a22	task branch	Add bounded native repository archive extraction
+snowdamiz/bind	t3/09f8e948	t3/09f8e948	8b503a02ce2f2ca76006b66b4d94138088c91626	task branch	Compile and replay accepted dashboard suggestions
+snowdamiz/bind	t3/0a35b637	t3/0a35b637	fe6d9ce0f744d72ddc6b1b46c4b0e5aeae5a9571	task branch	Record verified GitHub uninstall and purge scoped code data
+snowdamiz/bind	t3/0b00655f	t3/0b00655f	092552d1d6c5b38e951315fcd4d6c7015bc5f723	task branch	feat(web): implement manual dashboard builder with GridStack edit mode (T5.4.4)
+snowdamiz/bind	t3/0b3e0e68	t3/0b3e0e68	dd96cf17088c2bc176abea1373f74b636cda9d79	task branch	Serve public dashboard history with bounded revision paging
+snowdamiz/bind	t3/0b4b93ba	t3/0b4b93ba	72f7cade8016c5670325cfec866af08935f348c3	task branch	Implement the scoped chat schema tool
+snowdamiz/bind	t3/0b521243	t3/0b521243	0894f24f2bfb73e5cbd5f78e78aab81c8460343f	task branch	Implement bounded single-file extraction in mesh-treesitter
+snowdamiz/bind	t3/0b52fc4b	t3/0b52fc4b	9aaf4496c8e24d906e6c675ac2fabded6177786d	task branch	Project hosted loader events from pinned registry storage
+snowdamiz/bind	t3/0bb7a95d	t3/0bb7a95d	5028367e12e9d6d04ba37b08e08c9c6d183b2da5	task branch	Generate deterministic dashboard archetype candidates
+snowdamiz/bind	t3/0bc2886a	t3/0bc2886a	caa6c3223c16b14265cfbb3e85d3c27932ca5070	task branch	Focus the project switcher's first link before keys can race it
+snowdamiz/bind	t3/0be38c75	t3/0be38c75	ee38a7fa58de1c4e6de3086f384ad6cee101a0a2	task branch	Check dashboard candidate health against scoped live queries
+snowdamiz/bind	t3/0d475f8b	t3/0d475f8b	eaeb710202851283214fba754ef1790bb9179c43	task branch	Stream scoped GitHub tarballs into private checkouts
+snowdamiz/bind	t3/0dcb3f51	t3/0dcb3f51	dd593f735a597d52dea44998e751875a5b0bdc80	task branch	Mint repository-scoped GitHub App installation tokens
+snowdamiz/bind	t3/0dd455df	t3/0dd455df	ab3a269e450be92be294276fa4d86f9ae47693c3	task branch	feat(infra/deploy): implement Bind deploy command with node-local serialization and auto-rollback (T0.4.5)
+snowdamiz/bind	t3/0e35748a	t3/0e35748a	e8e0284f10266d789902e0c68f27769257ec1d75	task branch	Add bounded native log tail sessions
+snowdamiz/bind	t3/0e54f701	t3/0e54f701	1c0c4d797ca9a04aa259306a18eedb21cbdb78ea	task branch	Add the GitHub repository picker to onboarding
+snowdamiz/bind	t3/0eaa5811	t3/0eaa5811	076d894ab2c7a12dd125c3406ae4814ea7fd159e	task branch	ci(licenses): harden npm authority boundary for specs, excluded dirs, and POSIX paths
+snowdamiz/bind	t3/0ecbec2a	t3/0ecbec2a	9dce03b4128a849471ff2932b2cb2a26838448a4	task branch	Add Bind repository bootstrap check
+snowdamiz/bind	t3/0ef5f9e8	t3/0ef5f9e8	6d544a7c646044fb7d7de7039df87defffd2fafb	task branch	Match persisted Drain clusters across token widths
+snowdamiz/bind	t3/0fec9d0e	t3/0fec9d0e	d945bc433bedb6dd5d4d2df4858addb555339573	task branch	Run native chat turns with metered tools and grounded replies
+snowdamiz/bind	t3/102fb7d0	t3/102fb7d0	613e64efe4cd12f0c6f0ff6dd2cf5936efeec469	task branch	Add Bind PostgreSQL TLS concurrency gate
+snowdamiz/bind	t3/12e5f076	t3/12e5f076	7c0540ee2f060cf877f574595dca7db33494b668	task branch	Compile scoped retention cohort queries
+snowdamiz/bind	t3/12fef047	t3/12fef047	70d83e46bfb42cfb57a8b4a2e5d16369111663d8	task branch	Compile scoped ClickHouse breakdown queries
+snowdamiz/bind	t3/140d45b8	t3/140d45b8	5078748fc508dda529f771ba9564150b938facc1	task branch	Add read-only metric alert backtest replay
+snowdamiz/bind	t3/144bf6b3	t3/144bf6b3	dc7c3d1133ff5da8a723e4fe1fcab546f93810cc	task branch	Record tested OTLP delivery, sign-in, and loader recovery paths
+snowdamiz/bind	t3/15363f1a	t3/15363f1a	dc7c3d1133ff5da8a723e4fe1fcab546f93810cc	task branch	Record tested OTLP delivery, sign-in, and loader recovery paths
+snowdamiz/bind	t3/15c30302	t3/15c30302	6b0c4f51d757f21ec0acf34e0a09a192ff323368	task branch	Use typed scrub markers in record resolution
+snowdamiz/bind	t3/1676ce9a	t3/1676ce9a	6a4388d8ccf5994bff4b8e73537dc4f9fa833068	task branch	Drain alert email through the notification outbox
+snowdamiz/bind	t3/16ed8c6c	t3/16ed8c6c	d0951e78aa3492dd288b7065136ce168ceb4c83c	task branch	Detect service path mappings from repository manifests
+snowdamiz/bind	t3/18f33a3c	t3/18f33a3c	2c88c8d137ddff22a5009622d9d2bb921651497d	task branch	Verify GitHub App connect access with the user token
+snowdamiz/bind	t3/190c1f4f	t3/190c1f4f	5536c043b41fcfb9d7018f2c3934e1560cf76a83	task branch	Add durable event fill day chunks and exact cutover guards
+snowdamiz/bind	t3/1972f545	t3/1972f545	749b221a203e3b4f1d4011dbf4522a2a762e49a4	task branch	Implement tenant project and ingest key APIs (T1.5.4)
+snowdamiz/bind	t3/198eb880	t3/198eb880	be32e59ec9c6336c517f6c1b2cc7e759cedd1de5	resume here	Extract sealed repository sync chunks under the live Jobs claim
+snowdamiz/bind	t3/1b18de3f	t3/1b18de3f	f78d339aa69a6a638edf01f40b377fd8192faf83	task branch	Register dashboard primitive stories in the fixture build
+snowdamiz/bind	t3/1e12b7af	t3/1e12b7af	2fdb5bae3726309e6e15e80da739a3851a0bb672	task branch	Add atomic GitHub repository selection
+snowdamiz/bind	t3/1e38dfc9	t3/1e38dfc9	3359873d4db5e93e94c0d3443ca1baaed6b0562c	task branch	Record verified GitHub uninstall and purge scoped code data
+snowdamiz/bind	t3/1e6c2b4b	t3/1e6c2b4b	e7d8768a4991f6ed5421e2a38436a372471394b7	task branch	Compile scoped series queries
+snowdamiz/bind	t3/1ee46cca	t3/1ee46cca	12b3d25238b1b7432ad93539a69b0c26a6771be1	task branch	Add Mesh health endpoints for Bind service stubs
+snowdamiz/bind	t3/1effcd0c	t3/1effcd0c	9bf4d2a116019cf0d007bcdc083ca37ba0290fd2	task branch	Verify GitHub installation lifecycle before dispatch
+snowdamiz/bind	t3/2086e677	t3/2086e677	e794a87ddfa5eb698c3c2e334aa2109cfb71bbcc	task branch	Implement session security and sign-in limits (T1.5.3)
+snowdamiz/bind	t3/2093aded	t3/2093aded	4a99396997ba147a03240d89dec5ab12ea49752e	task branch	Compile scoped entity timelines
+snowdamiz/bind	t3/21a464fb	t3/21a464fb	9155e525b23885a42a95efd52b20c2a6ec14c08d	task branch	Limit Mesh discovery exclusions to build outputs
+snowdamiz/bind	t3/21b8034f	t3/21b8034f	5d2ef6115cab572f512ba451a0d6c50df517cf7e	task branch	Add the project chat panel
+snowdamiz/bind	t3/22b12fbc	t3/22b12fbc	24befc6a849d2bae7cdbd4e65071cad609885a71	task branch	Process claimed gateway slots through the Mesh loader
+snowdamiz/bind	t3/22de5bc5	t3/22de5bc5	4afe08274739308be6e76c698bd453f5c8c7d1e0	task branch	Verify replayed chat confirmation in the assembled browser
+snowdamiz/bind	t3/23e1eb42	t3/23e1eb42	e316c6a05ecd36c65d4ed760ac44005e9dfb5aa1	task branch	Add the trusted worker tarball socket client
+snowdamiz/bind	t3/23e4aa5f	t3/23e4aa5f	9dce03b4128a849471ff2932b2cb2a26838448a4	task branch	Add Bind repository bootstrap check
+snowdamiz/bind	t3/245995b1	t3/245995b1	8228aafd9297458d227268716a7149ff28615ec1	task branch	Validate stored chat actions before confirmation
+snowdamiz/bind	t3/2525e866	t3/2525e866	032af2960e16574c04878ba3afd1c9d0eeb61572	task branch	Add bounded native repository archive extraction
+snowdamiz/bind	t3/2651e7ce	t3/2651e7ce	ab7b52995191a4571804e9996ee23148f9e6ae87	task branch	Add fail-closed logical SQL ClickHouse read boundary
+snowdamiz/bind	t3/266c836c	t3/266c836c	1dede77488701783abbc76dbf22bfcbf7a7db4d7	task branch	Enforce deletion decisions on Logs and registry reads
+snowdamiz/bind	t3/27dea739	t3/27dea739	1fd04d6a19d03db1e63a56d1339c51eec9c7cc84	task branch	Add guarded and metered chat model calls
+snowdamiz/bind	t3/289391ce	t3/289391ce	09e45e778c788e6dd03b5d3f0831a84b92349e7e	task branch	Expose audited dashboard autonomy in project settings
+snowdamiz/bind	t3/2a9b6d66	t3/2a9b6d66	9dce03b4128a849471ff2932b2cb2a26838448a4	task branch	Add Bind repository bootstrap check
+snowdamiz/bind	t3/2bc56482	t3/2bc56482	d75e325837bf7f1a524f4fd4c693ff264d7f1c18	task branch	Add typed dashboard funnel primitive and visual stories
+snowdamiz/bind	t3/2c022366	t3/2c022366	efdaa62f67079c7f605f26dd4de9ddb30b228956	task branch	Add CI gates for Mesh fmt/lint, secret scanning, Rust audit, and licenses (T0.1.7)
+snowdamiz/bind	t3/2c355d84	t3/2c355d84	5a9fbee5c9b2f3bc89731eafe247c7c3821c7986	task branch	Configure local Envoy OTLP/gRPC reverse bridge and fixture test (T1.3.3)
+snowdamiz/bind	t3/2c8b26f5	t3/2c8b26f5	0d69865d7a8171fe34b8817ca5fb4f76a2798b1b	task branch	Compose production dashboard run authority
+snowdamiz/bind	t3/2ccb531e	t3/2ccb531e	bb8c4f28499085794caf77a6a5d0a95b6f358216	task branch	Review and confirm scoped chat actions in the browser
+snowdamiz/bind	t3/2db577d6	t3/2db577d6	088a238f12cffd317b8716cfb1ba1d26c581199f	task branch	Apply the ClickHouse storage schema through versioned migrations
+snowdamiz/bind	t3/2dbbe42d	t3/2dbbe42d	ea7c7dda3135cde7a406a2b7733142a3cfaf18dd	task branch	Recover the Mesh parser and verify the shared vector corpus
+snowdamiz/bind	t3/2df4bef4	t3/2df4bef4	37ec58d5f922b957cb35a21eece1b0f84337ed6e	task branch	Guard model requests before transport
+snowdamiz/bind	t3/2e1dce5c	t3/2e1dce5c	eaf6f70fdb511c4750b743ea97cc5176453dcec2	task branch	Validate per-language FileFacts schemas in durable indexing
+snowdamiz/bind	t3/2ea568e8	t3/2ea568e8	f461e3ba51f985bf01dccbb4360228aa125baaab	task branch	Add the loader write authority, dispatcher, and recovery fixture
+snowdamiz/bind	t3/2f2296bc	t3/2f2296bc	109dc941b850a94148457bb08deb03f71ad53db6	task branch	Add Bind WebSocket soak gate
+snowdamiz/bind	t3/2f3da8ff	t3/2f3da8ff	46b075608120a0a167670c66309da99b771d2372	task branch	Integrate ClickHouse DDL migrations with scripts/migrate and local Compose (T1.1.3)
+snowdamiz/bind	t3/2f8de1e5	t3/2f8de1e5	2e1b0fde37921a4e4c8db89c17078fcbe11374d6	task branch	Add checksummed database migration runner
+snowdamiz/bind	t3/30b14d93	t3/30b14d93	f531af0f82cb7945e4b7c5095f61e9495f751d4f	task branch	Implement the ClickHouse parser compiler (T2.1.5)
+snowdamiz/bind	t3/322af0fd	t3/322af0fd	ee7ac5339bd899e7a6a40f7581fbcecd0c600527	task branch	Apply event visibility to tenant-scoped ClickHouse reads
+snowdamiz/bind	t3/32857a98	t3/32857a98	7fdcda25ff567b547ec0675801664cddac7e0420	task branch	Batch built-in alert rollup reads
+snowdamiz/bind	t3/331ebc2d	t3/331ebc2d	ea6e04dc05a36f05cec57f8121c467066fb8d142	task branch	Serve historical logs through the browser API
+snowdamiz/bind	t3/3442c915	t3/3442c915	159f30b1129c7ce48f5c46d77b7bf933c5e34f3f	task branch	Implement entity timeline dashboard primitive and visual stories
+snowdamiz/bind	t3/347c07be	t3/347c07be	bb1df3ddd19d92c2c3704c27d19c22712a4cdff7	task branch	Route GitHub webhook deliveries through Envoy
+snowdamiz/bind	t3/3480b398	t3/3480b398	2697d7ab9731ec6c5cefa39fc2ea4faac2229a27	task branch	Implement T0.3.12 cold volume gate configs and local MinIO witness
+snowdamiz/bind	t3/399dab88	t3/399dab88	9b731c85c0d6bdb45092f0a3b222c4ec98466336	task branch	Record composed checkout worker verification
+snowdamiz/bind	t3/3b43254f	t3/3b43254f	9351bfe63cf78aa8e66b1afe65fc7548aeb81b65	task branch	Merge remote-tracking branch 'origin/main' into t3/9a17ab18
+snowdamiz/bind	t3/3baf0c09	t3/3baf0c09	d342a8dfeb49201664ce3d57d5831154fedf5a18	task branch	Record integrated Registry, parser, and index gate results
+snowdamiz/bind	t3/3c744dea	t3/3c744dea	0adae518f34e5dc1a262ea52d55877b8f7308ba0	task branch	Compile scoped series queries
+snowdamiz/bind	t3/3d59e758	t3/3d59e758	2d7707eaebc4655ffbe08bac4dc55f9d4e36d6d1	task branch	Prove the T1.4.0 object-store stream terminal fence
+snowdamiz/bind	t3/3d72ad3a	t3/3d72ad3a	3438ac9112dc23f27c075f8ed234abaaf7b9c273	task branch	Implement the text template prefix matcher (T2.2.1)
+snowdamiz/bind	t3/3e501b85	t3/3e501b85	91bce9326b615bfb4c5550876438c66f92c1c3ac	task branch	Validate dashboard saves before publishing revisions
+snowdamiz/bind	t3/3e6efef0	t3/3e6efef0	c94200b87dd8de7f4469866ffc977eced247286b	task branch	Run opted-in chat turns from the native listener
+snowdamiz/bind	t3/3e9c40cb	t3/3e9c40cb	b95cd236827fcc1d03effe2f7d439f851343101b	task branch	Compile scoped logs queries over QueryRelation
+snowdamiz/bind	t3/3f429f1e	t3/3f429f1e	01cc9c7adaff968eeb255c8c7fbfe9519b8a43a1	task branch	Read live drift references from PostgreSQL
+snowdamiz/bind	t3/3fad5021	t3/3fad5021	efdaa62f67079c7f605f26dd4de9ddb30b228956	task branch	Add CI gates for Mesh fmt/lint, secret scanning, Rust audit, and licenses (T0.1.7)
+snowdamiz/bind	t3/40f130f3	t3/40f130f3	5eca83ecb73a10283f9e14e3bd8f09a2d74fbbc5	task branch	Mask inner edge tags across hosted SQL parser captures
+snowdamiz/bind	t3/4246fa43	t3/4246fa43	e1f33f193e78ea3789a3d38bdc9fffdf51fd2cc4	task branch	Run qualified payload retirement from the loader
+snowdamiz/bind	t3/425f1999	t3/425f1999	422b25db6505fa1733347432270e856967754d57	task branch	Serve committed chat results to the browser
+snowdamiz/bind	t3/433c0fae	t3/433c0fae	6d544a7c646044fb7d7de7039df87defffd2fafb	task branch	Match persisted Drain clusters across token widths
+snowdamiz/bind	t3/435d29f4	t3/435d29f4	72e58e8e131d48212b765a804f7352b9d55da0ff	task branch	Produce verified repo sync inventory coverage
+snowdamiz/bind	t3/439fd5c5	t3/439fd5c5	5668087198db35fec9aef4fac098526e0d773fd9	task branch	Add ClickHouse bind_field_stats_role security and 50M row budget DDL (T6.1)
+snowdamiz/bind	t3/45f0371e	t3/45f0371e	78c078da12f5fd57caf4f167e3b8e332fd616926	task branch	Fence repository sync targets against GitHub authority changes
+snowdamiz/bind	t3/476404bb	t3/476404bb	dc7c3d1133ff5da8a723e4fe1fcab546f93810cc	task branch	Record tested OTLP delivery, sign-in, and loader recovery paths
+snowdamiz/bind	t3/476cd1cb	t3/476cd1cb	ea7c7dda3135cde7a406a2b7733142a3cfaf18dd	task branch	Recover the Mesh parser and verify the shared vector corpus
+snowdamiz/bind	t3/479766ee	t3/479766ee	c37e031968b9b805bc407d6c6545e9adfd2a0f79	task branch	Pin the Mesh codec archive to the Bind Rust toolchain
+snowdamiz/bind	t3/47ba5c5f	t3/47ba5c5f	7295013263ddd87d791a4d87c6ad6f2c1829495b	task branch	Harden T0.1.7 CI gates against Sol and Opus review findings
+snowdamiz/bind	t3/489de233	t3/489de233	e421128ea7abbd41e7787308df27466c34b64203	task branch	Persist dashboard suggestions and fence editor decisions
+snowdamiz/bind	t3/4998dc7a	t3/4998dc7a	a36f79955b10e68f83b39e4820480cdfaa5f4328	task branch	Record the foundation gate evidence
+snowdamiz/bind	t3/4bc203ce	t3/4bc203ce	6b0c4f51d757f21ec0acf34e0a09a192ff323368	task branch	Use typed scrub markers in record resolution
+snowdamiz/bind	t3/4c1b763d	t3/4c1b763d	cf41ebd1ecb513b35a12e34e5bb7c7b8c7a79fd0	task branch	Pin loader units and persist partition manifests (T1.4.2)
+snowdamiz/bind	t3/4c3a46bf	t3/4c3a46bf	43039ee40dda5ca333b873b8609d5ea89fa28940	task branch	Add initial email message templates and snapshot checks (T1.5.5)
+snowdamiz/bind	t3/4d1942d4	t3/4d1942d4	d09d4029291493d6719063b96d2fde9ee2c8a745	task branch	Integrate guarded and metered LLM transport
+snowdamiz/bind	t3/4e88a99f	t3/4e88a99f	caa6c3223c16b14265cfbb3e85d3c27932ca5070	task branch	Focus the project switcher's first link before keys can race it
+snowdamiz/bind	t3/50d4fcd2	t3/50d4fcd2	1cecd54d495065e3e24f755e7d2e3f6e913285a5	task branch	Add durable Jobs soak gate
+snowdamiz/bind	t3/5136ab81	t3/5136ab81	4f8ce4fd812aa1795823e8342f5fe687fc9e5e66	task branch	Install the loader policy through versioned migrations
+snowdamiz/bind	t3/51d106e8	t3/51d106e8	3c4d95887b9208de79beedd48a28be549733b9dc	task branch	Start and reconcile daily dashboard field statistics jobs
+snowdamiz/bind	t3/51ef7f96	t3/51ef7f96	a96c924470f9862fb947bbe3254e1ae66a3bacfd	task branch	Add alert and operational email/Slack templates and snapshot checks (T8.7)
+snowdamiz/bind	t3/52baac70	t3/52baac70	12c8f965f61fa1dc677c4001d83be4bb779c8379	task branch	Persist dashboard negative signals from applied revisions
+snowdamiz/bind	t3/537500b6	t3/537500b6	2c36386269d0b2f6845325a076685fc6a1cdbecf	task branch	Add the Bind implementation plan
+snowdamiz/bind	t3/53efa2ae	t3/53efa2ae	e840d2062cf81bf5d7f68b3d651adfda8960b9eb	task branch	Implement dashboard revision revert
+snowdamiz/bind	t3/54f3fc4a	t3/54f3fc4a	deb80165456ed86f403a7f13c9d832cacbe70dc9	task branch	Record published toolchain ancestry
+snowdamiz/bind	t3/54f50a1c	t3/54f50a1c	3f88de98884e5e4229cb23a56bf60b2e8d3c1ead	task branch	Store scoped alert incidents and suppression windows
+snowdamiz/bind	t3/55977a83	t3/55977a83	b45c6b3fe3ab8dc8c5e6f8c445e7bd1242ce016f	task branch	Bridge claimed chat asks to guarded turn execution
+snowdamiz/bind	t3/55bcdc23	t3/55bcdc23	72d9e2bcb5179d6e8d98af0704f505ecebdd6f0d	task branch	Stage drift parser drafts and verify landed index evidence
+snowdamiz/bind	t3/56ebdae7	t3/56ebdae7	674fec65839bd4e7d53d738098573d9c0f99af93	task branch	T2.6.3: implement deterministic grouping benchmark generator and scorer
+snowdamiz/bind	t3/56f5e051	t3/56f5e051	73595793e6f4aba6778a8ff0bf06a6b66b48ed67	task branch	Verify GitHub App connect access with the user token
+snowdamiz/bind	t3/57d19718	t3/57d19718	d342a8dfeb49201664ce3d57d5831154fedf5a18	task branch	Record integrated Registry, parser, and index gate results
+snowdamiz/bind	t3/598190d1	t3/598190d1	df4a84aba319ec6436ccf770a9aa466d56b5c4aa	task branch	Sign in with GitHub without a state-changing GET (T1.5.1 web)
+snowdamiz/bind	t3/5a991108	t3/5a991108	088a238f12cffd317b8716cfb1ba1d26c581199f	task branch	Apply the ClickHouse storage schema through versioned migrations
+snowdamiz/bind	t3/5ac51f29	t3/5ac51f29	6d2f664868d49b4a49ed211012342959591be37f	task branch	Add alert rule management and incident history
+snowdamiz/bind	t3/5ba1354a	t3/5ba1354a	b228525b6d1e2f5c71516c0f95cf7956333ebe3c	task branch	Use separate browser test ports for concurrent checkouts
+snowdamiz/bind	t3/60049f47	t3/60049f47	0cbc62d45c92c94dead6ab5fb7f83a543dcf8690	task branch	Add authenticated drift inbox read routes
+snowdamiz/bind	t3/6086deae	t3/6086deae	20802aea23e4d764f4eb0397768ee3a0e2b3fa6f	task branch	Record the loader model review issue
+snowdamiz/bind	t3/61039bfd	t3/61039bfd	fa6d81792b804a5ee551fe180a1fe04dbb1245ee	task branch	Read and fence GitHub pull requests for drift analysis
+snowdamiz/bind	t3/61d5e9d8	t3/61d5e9d8	9b24bdf33a5a504d6d32483e1442f28f9eecc56b	task branch	Persist and replay scoped chat threads over WebSocket
+snowdamiz/bind	t3/6307294e	t3/6307294e	6102a6a51a7e20447b13ac343965b8d4397011f5	task branch	Compile scoped event rows with keyset pagination
+snowdamiz/bind	t3/64349c3b	t3/64349c3b	f78c07ea6624cd2b7a26d2710f44aa6bb2c45949	task branch	Enforce per-project ingest quotas (T1.3.4)
+snowdamiz/bind	t3/64625d6f	t3/64625d6f	6b0c4f51d757f21ec0acf34e0a09a192ff323368	task branch	Use typed scrub markers in record resolution
+snowdamiz/bind	t3/64e01aa1	t3/64e01aa1	4c7fa9467be4754cd2a64baa94bf502c2fb417a4	task branch	Project hosted events from the pinned published matcher
+snowdamiz/bind	t3/65133174	t3/65133174	4bb36ab55d537f5e4d1701e627e725ce40ce8107	task branch	Finish T2.6.1 Registry cross-browser checks, layout bounds, and contract validation
+snowdamiz/bind	t3/658e6c58	t3/658e6c58	ef8ba587e6e4366fd61059ed5dd2bcb75b611974	task branch	Implement Registry template browsing and fixture browser checks
+snowdamiz/bind	t3/65bd9de9	t3/65bd9de9	0cc6d5a5f564fbe55136e70233150f1ce61038c2	task branch	Add project-scoped call-site index migration
+snowdamiz/bind	t3/65d9fc8b	t3/65d9fc8b	d8f08ca4a88a95e5f17a581f2c4d0a463bef0dc5	task branch	Compile published matcher bundles from Storage v1
+snowdamiz/bind	t3/65e59979	t3/65e59979	34afc5b0b33cb844a95b4a95cf0d9a0f99090657	task branch	Project hosted loader events from pinned registry storage
+snowdamiz/bind	t3/6618eb29	t3/6618eb29	a5a72199ca41ee80fc8206efcad3d219ff6ffeb1	task branch	Fence loader payload retirement and persist quarantine receipts
+snowdamiz/bind	t3/6762a782	t3/6762a782	d342a8dfeb49201664ce3d57d5831154fedf5a18	task branch	Record integrated Registry, parser, and index gate results
+snowdamiz/bind	t3/679ba978	t3/679ba978	9cb3d66884552a45c23aa4edf1997a0d1d499f71	task branch	Add the Linux amd64 Mesh build image
+snowdamiz/bind	t3/68aed389	t3/68aed389	e1b758b6456523a0de0c21380b357b8fef31461f	task branch	Handle signed GitHub webhooks with transactional enqueue
+snowdamiz/bind	t3/68b9cbef	t3/68b9cbef	9aaf4496c8e24d906e6c675ac2fabded6177786d	task branch	Project hosted loader events from pinned registry storage
+snowdamiz/bind	t3/6977f237	t3/6977f237	671a09dafef614082d5a834aa92a8f0927b4255a	task branch	Format the integrated gateway and miner with the pinned compiler
+snowdamiz/bind	t3/69c7c5ac	t3/69c7c5ac	a445b713d1f69e570d635ae55ed55140b9272f4c	task branch	Admit first dashboard runs from settled event evidence
+snowdamiz/bind	t3/69cf290b	t3/69cf290b	d0604193916bf53638654c152110c6d76c3f5990	task branch	Wake first-structured-events dashboard runs from settled loader metadata
+snowdamiz/bind	t3/6b322437	t3/6b322437	706e2a2af4a90b3c37bdeff24ebdfd0670e472c6	task branch	Add model processing control to project settings
+snowdamiz/bind	t3/6c2b5960	t3/6c2b5960	d01256b17f841a8e7bceab855fc36a582b115073	task branch	Implement T2.2.3 project matcher actors
+snowdamiz/bind	t3/6c405e7a	t3/6c405e7a	2cc725c79a3885229622dc280e041ab04afb1b80	task branch	Implement scoped chat log search
+snowdamiz/bind	t3/6cafc2aa	t3/6cafc2aa	08c92dcf0482d7ba6291a4341db247d97192f65f	task branch	Add Bind tenant identity and audit migrations
+snowdamiz/bind	t3/6d1a666c	t3/6d1a666c	8f77bd31b7f5fcab2609854ab8e76fed9a516fba	task branch	Publish first-release deploy annotations at loader settlement
+snowdamiz/bind	t3/6d5e3cb3	t3/6d5e3cb3	0ca38dd75aa67e101ed8a54e5f277ddb8d594a78	task branch	Implement tenant project and ingest key APIs (T1.5.4)
+snowdamiz/bind	t3/6e4320c5	t3/6e4320c5	e3a9d288042eea5eec646e35c5f54c0d6b7c9ee2	task branch	Fence durable chat schema evidence to the catalog
+snowdamiz/bind	t3/6e8becd6	t3/6e8becd6	91eef6262bd85a66d44f19e6c0dd916e36d25343	task branch	Separate ClickHouse migration provisioning and add long-range read roles (T1.1.3)
+snowdamiz/bind	t3/6eef6120	t3/6eef6120	4f8ce4fd812aa1795823e8342f5fe687fc9e5e66	task branch	Install the loader policy through versioned migrations
+snowdamiz/bind	t3/6f115af3	t3/6f115af3	6b0afbcc651439dffafa1b4ed99e522cb0927a22	task branch	Add bounded native repository archive extraction
+snowdamiz/bind	t3/6f455e50	t3/6f455e50	088a238f12cffd317b8716cfb1ba1d26c581199f	task branch	Apply the ClickHouse storage schema through versioned migrations
+snowdamiz/bind	t3/6f4c4aa6	t3/6f4c4aa6	82a983bdaca46b1cead7935363f76a7cbb292798	task branch	Wire native chat action review and confirmation
+snowdamiz/bind	t3/6ff28cb7	t3/6ff28cb7	6c005340376890cd0be76e60d75951a2d416133e	task branch	Add pinned incremental GitHub checkouts
+snowdamiz/bind	t3/72014c05	t3/72014c05	af4fe3c3851b25170ece02eae83ba45bcb10f8f5	task branch	Record the published service health ancestry
+snowdamiz/bind	t3/72df8308	t3/72df8308	490881e4bc0e4341504169f95c3ad776c25756ce	task branch	Read cutoff-bound dashboard observations from production stores
+snowdamiz/bind	t3/73291c6f	t3/73291c6f	f78d339aa69a6a638edf01f40b377fd8192faf83	task branch	Register dashboard primitive stories in the fixture build
+snowdamiz/bind	t3/7339befd	t3/7339befd	e1757ceefeb286e5e8f7b58bddacae6f17d283dd	task branch	Verify dashboard cache invalidation with the deletion journal
+snowdamiz/bind	t3/736a27c8	t3/736a27c8	de3dada67154f36f0c2418aedefc4d791ba7c4de	task branch	Add loader oldest unclaimed segment alerts and runbook
+snowdamiz/bind	t3/73ae68c6	t3/73ae68c6	0efb91393d9f5bcfbca1ea79b172d2da83d27231	task branch	Prepare chat save_item drafts for confirmation
+snowdamiz/bind	t3/749dada3	t3/749dada3	71671b1ab28c70ac2bb5110340154891a6d9107c	task branch	Add AGENTS.md and track ownership PR gate (T0.1.6)
+snowdamiz/bind	t3/76f7457f	t3/76f7457f	6d544a7c646044fb7d7de7039df87defffd2fafb	task branch	Match persisted Drain clusters across token widths
+snowdamiz/bind	t3/77596c29	t3/77596c29	4b6c8befe5eb235ac16d1962911e1daa4eb8ee01	task branch	Compile typed options for scoped funnel queries
+snowdamiz/bind	t3/77cc4198	t3/77cc4198	058336cedf6a50ab7965ecdf264bd282f6b602a0	task branch	Gate parser spec publication on Mesh and ClickHouse results
+snowdamiz/bind	t3/77f8e3b1	t3/77f8e3b1	ec6526bb172e779888e73be94c07f19d71a6d376	task branch	Add guarded regional LLM client for T4.1.2
+snowdamiz/bind	t3/78be1526	t3/78be1526	4f8ce4fd812aa1795823e8342f5fe687fc9e5e66	task branch	Install the loader policy through versioned migrations
+snowdamiz/bind	t3/79874bee	t3/79874bee	ea355d7cb88c1b0aa77783216e51b1e267957c7d	task branch	Fix parser conformance and post-hash transforms
+snowdamiz/bind	t3/79b10f12	t3/79b10f12	d6ce7bdf55405450f033f910903424a29f2c1621	task branch	Exercise load-finish with dispatcher write authority
+snowdamiz/bind	t3/79e78539	t3/79e78539	0ca38dd75aa67e101ed8a54e5f277ddb8d594a78	task branch	Implement tenant project and ingest key APIs (T1.5.4)
+snowdamiz/bind	t3/7a0e174f	t3/7a0e174f	48e98b19ae991e1bafa51d2e3cfcf2a5550e4c3d	task branch	Add Mesh native zstd codec and Linux gate
+snowdamiz/bind	t3/7a1c1c33	t3/7a1c1c33	085ebcc886e8fab78a81f32346d850caa9d632ea	task branch	Verify GitHub onboarding through the native API and browser
+snowdamiz/bind	t3/7afe6d74	t3/7afe6d74	d3a180784ad8dcd6dabd4270bbce981e989e8164	task branch	Implement dashboard timeseries primitive and visual stories
+snowdamiz/bind	t3/7b08da43	t3/7b08da43	fe56ee1e388c66abe76781299d66949c341f7ab8	task branch	Add tenant-scoped install progress over HTTP and WebSocket
+snowdamiz/bind	t3/7c1fd0ac	t3/7c1fd0ac	78a85ec1c8d7700061178fdf8876abb6ae09d9ae	task branch	feat(web): implement manual dashboard builder with GridStack edit mode (T5.4.4)
+snowdamiz/bind	t3/7c6b4cdb	t3/7c6b4cdb	7311dcdf0b00edbeea00cf09f920c58118d4f72f	task branch	Execute authorized dashboard series queries
+snowdamiz/bind	t3/7c85c916	t3/7c85c916	ea7c7dda3135cde7a406a2b7733142a3cfaf18dd	task branch	Recover the Mesh parser and verify the shared vector corpus
+snowdamiz/bind	t3/7c959008	t3/7c959008	f78d339aa69a6a638edf01f40b377fd8192faf83	task branch	Register dashboard primitive stories in the fixture build
+snowdamiz/bind	t3/7d3c2c09	t3/7d3c2c09	75813028895e97dd5da77f0f2a4aeda797caa5ec	task branch	Wire browser sign-in, sessions, and onboarding into the API
+snowdamiz/bind	t3/7da67f42	t3/7da67f42	6b0c4f51d757f21ec0acf34e0a09a192ff323368	task branch	Use typed scrub markers in record resolution
+snowdamiz/bind	t3/7e4c3953	t3/7e4c3953	0ca38dd75aa67e101ed8a54e5f277ddb8d594a78	task branch	Implement tenant project and ingest key APIs (T1.5.4)
+snowdamiz/bind	t3/7e98efe3	t3/7e98efe3	9b731c85c0d6bdb45092f0a3b222c4ec98466336	task branch	Record composed checkout worker verification
+snowdamiz/bind	t3/7ec7d71b	t3/7ec7d71b	271fbefdd01d07206a1e593e040dfa45f13f5acb	task branch	Add manual dashboard suggestion requests to the browser
+snowdamiz/bind	t3/7fc76c89	t3/7fc76c89	fd61900cf48170d60569a996dd737a159245aa93	task branch	Pin Mesh for Bind development
+snowdamiz/bind	t3/80f95df2	t3/80f95df2	e54dc2b58d586cdfe8da21f26285ac2e8a9fb693	task branch	Implement watermark-gated event rollup refresh
+snowdamiz/bind	t3/81532622	t3/81532622	8e471ebf4099fcce692281b4b15e9cdfb67e24a4	task branch	Implement the Mesh RS256 JWT native package
+snowdamiz/bind	t3/816d5cc3	t3/816d5cc3	d2b2a9a6b4b5954ba2cfc1ad6f24df8b1f4c123b	task branch	Update T2.1.6 parser-diff pin and receipts for 32b99e0/f131008
+snowdamiz/bind	t3/816d9c82	t3/816d9c82	7a64291ef4bfd24e777cd0b7611428277341c857	task branch	Implement browser-bound email magic links (T1.5.2)
+snowdamiz/bind	t3/81813cf8	t3/81813cf8	fcab15b3a5b0dcd2f1f25d0010b355948c68d383	task branch	Compose the authorized native drift analysis attempt
+snowdamiz/bind	t3/81c8ed01	t3/81c8ed01	64c83b1a98c8d912a70a01758624188d81232e9b	task branch	Add shared dashboard ECharts wrapper and visual fixtures
+snowdamiz/bind	t3/823cc6ec	t3/823cc6ec	2b846ea502d8e28d4b22b6c6e3bf1a79b7468f50	task branch	Implement the scoped get_dashboard chat tool
+snowdamiz/bind	t3/8305897d	t3/8305897d	6b0c4f51d757f21ec0acf34e0a09a192ff323368	task branch	Use typed scrub markers in record resolution
+snowdamiz/bind	t3/83823973	t3/83823973	83c9b509b283b85f075d42322a49ee6a6ad5c96f	task branch	Serve scoped parser publication annotations
+snowdamiz/bind	t3/84653042	t3/84653042	0adae518f34e5dc1a262ea52d55877b8f7308ba0	task branch	Compile scoped series queries
+snowdamiz/bind	t3/862639f9	t3/862639f9	deb80165456ed86f403a7f13c9d832cacbe70dc9	task branch	Record published toolchain ancestry
+snowdamiz/bind	t3/868eaa90	t3/868eaa90	28d7c87e56c7002b29caf6a3f45ea2c01777714f	task branch	Rank dashboard candidates and enforce admission budgets
+snowdamiz/bind	t3/86cb1779	t3/86cb1779	0aed87bdcf9d583ceeda163d698d82d9742b3873	task branch	Implement the Bind segment wire format
+snowdamiz/bind	t3/8708ce48	t3/8708ce48	dc7c3d1133ff5da8a723e4fe1fcab546f93810cc	task branch	Record tested OTLP delivery, sign-in, and loader recovery paths
+snowdamiz/bind	t3/8724b45b	t3/8724b45b	528224ecd1fe6f19175c2fb120b8c1d6a228e2ff	task branch	Wire hosted event writes through the shard loader
+snowdamiz/bind	t3/874c06d5	t3/874c06d5	464ab103da1ce2d540abe72d324f9aaa8699a8b6	task branch	Add dashboard control primitives and page filter state
+snowdamiz/bind	t3/87517f82	t3/87517f82	dc7c3d1133ff5da8a723e4fe1fcab546f93810cc	task branch	Record tested OTLP delivery, sign-in, and loader recovery paths
+snowdamiz/bind	t3/8930927b	t3/8930927b	d8cb3395f17f1c9a348969541b3cbd5a4fe103f9	task branch	Add ClickHouse HTTP insert deduplication gate
+snowdamiz/bind	t3/894fffdd	t3/894fffdd	ac2c52acb1253bafb34977547dfc31f7e280b2f3	task branch	Compile closed Query IR retention options
+snowdamiz/bind	t3/89928b67	t3/89928b67	b2a5466b55dabb80b3c6c55776c3b58a24a18e16	task branch	Prepare reviewed alerts from checked chat tool calls
+snowdamiz/bind	t3/89a3f5f9	t3/89a3f5f9	4d5af16ae467748aecaeea97d3e27eaeb77cf9b6	task branch	Validate closed dashboard planner responses
+snowdamiz/bind	t3/8a53f2be	t3/8a53f2be	aaa4445a7b85ac4dbcc0aa73a78dd82077256b4b	task branch	Decode OTLP log exports in mesh-codec
+snowdamiz/bind	t3/8b30978b	t3/8b30978b	489d95434f503ed8b73ff34f7a4a545c5795b34d	task branch	Implement the T2.2.2 record resolution order
+snowdamiz/bind	t3/8b56d8fa	t3/8b56d8fa	7820730ffe4c63199cf8ac08a71362f74492bdbe	task branch	infra/secrets: add SOPS+age secret contract and systemd credentials delivery (T0.4.4)
+snowdamiz/bind	t3/8b7ee3e5	t3/8b7ee3e5	d171479f909f5352e4282c94fb42c831f8be751b	task branch	Add CI gates for Mesh fmt/lint, secret scanning, Rust audit, and licenses (T0.1.7)
+snowdamiz/bind	t3/8c37be24	t3/8c37be24	6a751bde1a49a3df7b2269455948b0c0ae437530	task branch	Add the pure Mesh loader throughput gate
+snowdamiz/bind	t3/8d01a2ed	t3/8d01a2ed	b37875f8b753c52d8ba1ac92a51051bfad7cabce	task branch	Add checkout expiry and GitHub installation budgeting
+snowdamiz/bind	t3/8e0180e3	t3/8e0180e3	9d78eb9a507e9052277c6da9877bb9b7edaf00b5	task branch	Enforce project model processing at reservation
+snowdamiz/bind	t3/8e22a9ce	t3/8e22a9ce	d342a8dfeb49201664ce3d57d5831154fedf5a18	task branch	Record integrated Registry, parser, and index gate results
+snowdamiz/bind	t3/8e87e277	t3/8e87e277	f025fb7a55ca00da3b5f740e8724714ea7ed0ac2	task branch	Add OpenTofu staging project and configuration docs (T0.4.2)
+snowdamiz/bind	t3/8f0e1269	t3/8f0e1269	1784edb86ba88d8c368e0d0d6313420cb1bfad23	task branch	Implement retention cohort dashboard primitive
+snowdamiz/bind	t3/8f177006	t3/8f177006	c1b86ef306501bfd97005170b72b63ca8290fe53	task branch	Read the exact GitHub branch head for repo.sync
+snowdamiz/bind	t3/8f9bc0c9	t3/8f9bc0c9	8b150e4daf3c73a9bab146274cfabf10debca584	task branch	Add the gateway gzip and grouped acknowledgement gate
+snowdamiz/bind	t3/9006b1d5	t3/9006b1d5	c8a70d7a8094f5960dc3a843f27af6078468b6f1	task branch	Activate admitted dashboard runs through durable Jobs
+snowdamiz/bind	t3/90db5a6c	t3/90db5a6c	ee7ac5339bd899e7a6a40f7581fbcecd0c600527	task branch	Apply event visibility to tenant-scoped ClickHouse reads
+snowdamiz/bind	t3/91946621	t3/91946621	57d50496216fe78f20607991ae75abf60cd79e0b	task branch	Implement pure alert evaluation and transitions
+snowdamiz/bind	t3/9256c552	t3/9256c552	ea7c7dda3135cde7a406a2b7733142a3cfaf18dd	task branch	Recover the Mesh parser and verify the shared vector corpus
+snowdamiz/bind	t3/928660a7	t3/928660a7	7a696dd287347b19b0f2d7876830870f4e373d97	task branch	Persist repo sync inventory progress across fresh Jobs
+snowdamiz/bind	t3/932812ee	t3/932812ee	1380e85724715392c4cd58ef2b082cd3d66cc2b0	task branch	Add T5.1.1 closed JSON Schemas for Query IR and ItemSpec
+snowdamiz/bind	t3/93d42ac1	t3/93d42ac1	c09676a845b67bfb259389ba4f4058d8657ac1b1	task branch	Enforce durable chat ask admission limits
+snowdamiz/bind	t3/93f61182	t3/93f61182	9504a1aea6652887eab0c63c965b1b868d3a64ae	task branch	Implement ranked entity list dashboard primitive
+snowdamiz/bind	t3/948bb3ce	t3/948bb3ce	f553bdd73908c2c39ee1403d0a0b4f07292209dc	task branch	Implement Bind privacy scrubber catalog
+snowdamiz/bind	t3/957de86f	t3/957de86f	cd503ff74199853b42b18be4c6a2ed6eec37b3a6	task branch	Verify frozen chat previews through the assembled API
+snowdamiz/bind	t3/95e46880	t3/95e46880	fcd23beded7683d225112be1e3c5a1d4c1091e7b	task branch	Validate dashboard saves before publishing revisions
+snowdamiz/bind	t3/96960d00	t3/96960d00	1b7a9954f3214be0a63ec0aa3a21c23ed2033d48	task branch	Compile scoped funnel queries over ordered events
+snowdamiz/bind	t3/96b69e9c	t3/96b69e9c	bc5dea2c50ea19e85acdddd4cc18add6613627af	task branch	Compile scoped scalar queries for ClickHouse
+snowdamiz/bind	t3/975f6d75	t3/975f6d75	ad11f8f535c9d0e7ad57914731c14699b077e973	task branch	Implement Mesh SigV4 object storage and R2 gate
+snowdamiz/bind	t3/978bae30	t3/978bae30	671a09dafef614082d5a834aa92a8f0927b4255a	task branch	Format the integrated gateway and miner with the pinned compiler
+snowdamiz/bind	t3/9827f54f	t3/9827f54f	c5b502b6008eaf6d899e45fb6209cce8de25d354	task branch	Implement fenced loader stream discovery and registration
+snowdamiz/bind	t3/9860c262	t3/9860c262	6b0c4f51d757f21ec0acf34e0a09a192ff323368	task branch	Use typed scrub markers in record resolution
+snowdamiz/bind	t3/9874231c	t3/9874231c	0e22dd40b1961d9607a50558759f983e152f0d5a	task branch	Add scoped chat code search
+snowdamiz/bind	t3/99497e9f	t3/99497e9f	1ff694f95554e1c8a47668a596f7d7355a1c4d43	task branch	Implement dashboard inspect drawer, drill-downs, and timeseries annotation adapter (T5.3.4)
+snowdamiz/bind	t3/9a17ab18	t3/9a17ab18	6459afa605a0cd822415079fd8a4e872e797e668	implementation base	The branch tip also contains the handoff documentation.
+snowdamiz/bind	t3/9a5ed220	t3/9a5ed220	7c41b04f29b1dd1827460595f9d16344730d0876	task branch	Bound durable chat log search replies by source TTL
+snowdamiz/bind	t3/9ab4996f	t3/9ab4996f	752d0f6ab2c8bc5669f4d07d002abd76f94a3af0	task branch	Pin loader oracle backfill membership before log expiry
+snowdamiz/bind	t3/9abe4b2c	t3/9abe4b2c	54f33f456f074c190b47d4c10d2d5171129a58bf	task branch	Write registered immutable gateway segments (T1.3.5)
+snowdamiz/bind	t3/9c2953cd	t3/9c2953cd	008d6a2034def251f6cd765d2e425faf80369cfd	task branch	Drill from saved chart marks into scoped logs
+snowdamiz/bind	t3/9d51e6e3	t3/9d51e6e3	4519251e6c63fd8da24b898c38fbbeee74e3a335	task branch	Publish dashboard runs under the durable run fence
+snowdamiz/bind	t3/9e80f203	t3/9e80f203	c637b9a94edbdcf1aee77aa73946bb9785dac31a	task branch	Provision starter alerts at first qualified loader finish
+snowdamiz/bind	t3/9e92308f	t3/9e92308f	0adae518f34e5dc1a262ea52d55877b8f7308ba0	task branch	Compile scoped series queries
+snowdamiz/bind	t3/9edb941b	t3/9edb941b	b4cfc474bc2efda7bc2c81c052fefd3fddaab9ad	task branch	Seal durable repo sync inventories and chunk plans
+snowdamiz/bind	t3/a098f79b	t3/a098f79b	ea7c7dda3135cde7a406a2b7733142a3cfaf18dd	task branch	Recover the Mesh parser and verify the shared vector corpus
+snowdamiz/bind	t3/a100e3e8	t3/a100e3e8	9cb3d66884552a45c23aa4edf1997a0d1d499f71	task branch	Add the Linux amd64 Mesh build image
+snowdamiz/bind	t3/a354d058	t3/a354d058	d52159d2780287da07f91eebdc0e0ddfb3cd649f	task branch	Implement dashboard bar primitive and browser stories
+snowdamiz/bind	t3/a36efcbe	t3/a36efcbe	e0fb8963b03540b0d979f599f4d50e9039459869	task branch	Decode durable chat frames in the browser
+snowdamiz/bind	t3/a39af246	t3/a39af246	118b41bb3068414d4a3fbb35b5df701168c8c930	task branch	Publish the first install sample with loader settlement
+snowdamiz/bind	t3/a4f9d49f	t3/a4f9d49f	dc7c3d1133ff5da8a723e4fe1fcab546f93810cc	task branch	Record tested OTLP delivery, sign-in, and loader recovery paths
+snowdamiz/bind	t3/a532565e	t3/a532565e	a5e98a3c79cbb4e594f524e3b0791c18555a1b3b	task branch	Implement PostgreSQL loader metadata (T1.4.1)
+snowdamiz/bind	t3/a61fc1f3	t3/a61fc1f3	7af4dc7a682546d7f6d75636ceef7fbf7740644f	task branch	Evict GitHub checkouts for one repository
+snowdamiz/bind	t3/a6f85cb0	t3/a6f85cb0	a33f240edc2002f9e2b67e5b9752af8a704bac72	task branch	Add PostgreSQL event visibility and rollup revision fencing
+snowdamiz/bind	t3/a71c293e	t3/a71c293e	eaf6f70fdb511c4750b743ea97cc5176453dcec2	task branch	Validate per-language FileFacts schemas in durable indexing
+snowdamiz/bind	t3/a8209fc8	t3/a8209fc8	671a09dafef614082d5a834aa92a8f0927b4255a	task branch	Format the integrated gateway and miner with the pinned compiler
+snowdamiz/bind	t3/a87de2ce	t3/a87de2ce	088a238f12cffd317b8716cfb1ba1d26c581199f	task branch	Apply the ClickHouse storage schema through versioned migrations
+snowdamiz/bind	t3/aa39ffd4	t3/aa39ffd4	ea7c7dda3135cde7a406a2b7733142a3cfaf18dd	task branch	Recover the Mesh parser and verify the shared vector corpus
+snowdamiz/bind	t3/af1e3e4c	t3/af1e3e4c	6493ffab7fd32291b990a59a797ab56de980846b	task branch	Implement dashboard note primitive and visual stories
+snowdamiz/bind	t3/af349a06	t3/af349a06	4f8ce4fd812aa1795823e8342f5fe687fc9e5e66	task branch	Install the loader policy through versioned migrations
+snowdamiz/bind	t3/af8ff3ae	t3/af8ff3ae	73fcb4c459b5f30351e2dcf13c5059a075544670	task branch	Compile typed options for ranked entity queries
+snowdamiz/bind	t3/b0e43bf1	t3/b0e43bf1	f8bccd2dfc50c315b3356b93c3e8ccfe881a4e27	task branch	Persist and fence dashboard agent runs
+snowdamiz/bind	t3/b1879d6b	t3/b1879d6b	af4fe3c3851b25170ece02eae83ba45bcb10f8f5	task branch	Record the published service health ancestry
+snowdamiz/bind	t3/b28ad8d9	t3/b28ad8d9	7fa315a84d53130f4f914db31dd5d5d9be1b2fe1	task branch	Model and verify the Bind loader protocol
+snowdamiz/bind	t3/b30ce9f3	t3/b30ce9f3	1a8fed4075ec7a50368175e6187720dd0026918d	task branch	Project guarded chat turns into durable answer frames
+snowdamiz/bind	t3/b3be99fa	t3/b3be99fa	e0ee9badad37c30e4b14aefcd79667f9b171414b	task branch	Route install live WebSocket through local Envoy harness (T1.8.2)
+snowdamiz/bind	t3/b3da674d	t3/b3da674d	0ca38dd75aa67e101ed8a54e5f277ddb8d594a78	task branch	Implement tenant project and ingest key APIs (T1.5.4)
+snowdamiz/bind	t3/b51f3ad4	t3/b51f3ad4	9aaf4496c8e24d906e6c675ac2fabded6177786d	task branch	Project hosted loader events from pinned registry storage
+snowdamiz/bind	t3/b5a357b6	t3/b5a357b6	6d544a7c646044fb7d7de7039df87defffd2fafb	task branch	Match persisted Drain clusters across token widths
+snowdamiz/bind	t3/b6060c7c	t3/b6060c7c	0ca38dd75aa67e101ed8a54e5f277ddb8d594a78	task branch	Implement tenant project and ingest key APIs (T1.5.4)
+snowdamiz/bind	t3/b64b3ff2	t3/b64b3ff2	fcd23beded7683d225112be1e3c5a1d4c1091e7b	task branch	Validate dashboard saves before publishing revisions
+snowdamiz/bind	t3/b6d5bb4c	t3/b6d5bb4c	388d9bee904e487509e6cd9076dec3381172d4e6	task branch	Implement the text template prefix matcher (T2.2.1)
+snowdamiz/bind	t3/b8a46c5a	t3/b8a46c5a	08265f8568ce9aa0069911aa5657269c7780640a	task branch	Record storage metadata replay and matcher refresh results
+snowdamiz/bind	t3/b8abcc40	t3/b8abcc40	2cb875cfb7fa440d020721fa148fb313cb0be699	task branch	Implement versioned alert rules and save validation
+snowdamiz/bind	t3/b8b39806	t3/b8b39806	5e7f803da9eb27bc3aa4a8b2f196466e735b4254	task branch	Finish T2.6.1 Registry cross-browser checks, layout bounds, and contract validation
+snowdamiz/bind	t3/ba34aa33	t3/ba34aa33	775705a14b438ea00a632998f71dda813bcacac9	task branch	Record the web log stream gate (T1.8.3)
+snowdamiz/bind	t3/ba544984	t3/ba544984	9dce03b4128a849471ff2932b2cb2a26838448a4	task branch	Add Bind repository bootstrap check
+snowdamiz/bind	t3/bb249a68	t3/bb249a68	867a8a7a1da9b90b325ea19d6fc6ad8056a43588	task branch	Add durable repo sync run and ref authority
+snowdamiz/bind	t3/bb723349	t3/bb723349	e67d4fa5272c66e998b90fbdd46bfe4405120375	task branch	Compile scoped distribution queries
+snowdamiz/bind	t3/bb8ffa35	t3/bb8ffa35	ee43470cb6ccd0061470e55d2576a6f086486fa1	task branch	Implement sortable dashboard table primitive and visual proofs
+snowdamiz/bind	t3/bba1b540	t3/bba1b540	184de6ab149405952f4e03b139e2d5dac5f53be8	task branch	Implement metric tile dashboard primitive and visual states
+snowdamiz/bind	t3/bbfa3f21	t3/bbfa3f21	cbd102fb7d678645ffc116f2c1f04e3724b1f07e	task branch	Activate trusted GitHub redelivery Jobs
+snowdamiz/bind	t3/bbfebe06	t3/bbfebe06	413b3b04326780abae4acef3463af9d24088174e	task branch	Compile staged and ordinary parser publication together
+snowdamiz/bind	t3/bc238952	t3/bc238952	67082d2e084053cad174ed151bd542b60eaf447b	task branch	Add atomic LLM metering and budget reservations
+snowdamiz/bind	t3/bc4af7ee	t3/bc4af7ee	82dfb02e6e7b85c8a9f20cfcacc52ef64e3b41f6	task branch	Implement scoped chat run_query tool
+snowdamiz/bind	t3/bc6ded69	t3/bc6ded69	115175163fb9be160d1b50daa2250991fe584a63	task branch	Expose loader metrics and confirm the lease for systemd
+snowdamiz/bind	t3/bd7fb0f8	t3/bd7fb0f8	d7c7af37e03e12466d3cf1afaa410f484c674e7e	task branch	Coordinate durable dashboard agent runs
+snowdamiz/bind	t3/bd89c94c	t3/bd89c94c	38ef3ea03cfc9a7189337b69ffdaff1208523d9b	task branch	Add the web shell: sign-in, project switcher, tokens (T1.8.1)
+snowdamiz/bind	t3/be1456a0	t3/be1456a0	ded26b5b6600e1c2a7ec0755ca0b14539f122231	task branch	Persist drift reports behind pull and deletion fences
+snowdamiz/bind	t3/be37ad12	t3/be37ad12	e6edb53f184a376a15055f1bc1a727019836a931	task branch	Verify Git blob bytes before accepting incremental checkout files
+snowdamiz/bind	t3/bea821c1	t3/bea821c1	601bed6957621dd5f26a0aa591ea1eb60b5ccc6c	task branch	Add the T2.4.4 loader registry snapshot read API
+snowdamiz/bind	t3/bf01ad06	t3/bf01ad06	5babf7f1ac78050d4527889f3c7c9c34e654c16b	task branch	Implement the scoped explain_item chat tool
+snowdamiz/bind	t3/bf7f3088	t3/bf7f3088	2713cb778f9f928f2e8947cf4e8deb68a54febc9	task branch	Prepare scoped dashboard item updates in chat
+snowdamiz/bind	t3/bf9cd987	t3/bf9cd987	e4e36c8aab55e3e8c3162f40110a0230a6c62b16	task branch	Remove redundant R2 lifecycle resource and lock staging providers (T0.4.2)
+snowdamiz/bind	t3/c047fbda	t3/c047fbda	88c742a58f759a300c1ce44631fcf23f2e501c80	task branch	Verify Git blob bytes before accepting incremental checkout files
+snowdamiz/bind	t3/c0cb0c00	t3/c0cb0c00	91f8fbfc7b71abe22ac35931272cec068f967d02	task branch	Add shared dashboard ECharts wrapper and visual fixtures
+snowdamiz/bind	t3/c20bb227	t3/c20bb227	839f43164422bd05a6e3497bcf3b1951558ec660	task branch	Read scoped metric backtest history in one query
+snowdamiz/bind	t3/c2882ae3	t3/c2882ae3	eda77bd243a69663760c1e08506a899c3b894fcd	task branch	Launch authorized tarball extraction under the worker sandbox UID
+snowdamiz/bind	t3/c39ec794	t3/c39ec794	1ce83732eca0e5e3a6ea7076f5739c99c84d289c	task branch	Update T2.1.6 parser-diff pin and receipts for 32b99e0/f131008
+snowdamiz/bind	t3/c3bb7a08	t3/c3bb7a08	8f061defa4d9bf5eb6ba6a247ad5bd9286a00e7e	task branch	Persist scoped chat results and preview drafts
+snowdamiz/bind	t3/c57987f5	t3/c57987f5	840e4d826f101d0c50beb7e7595c5dc0bbbb1aad	task branch	Mount GitHub OAuth in the assembled API
+snowdamiz/bind	t3/c597a041	t3/c597a041	9fcda339533be6a75e8d17fa959a425d2510e254	task branch	Stream exact GitHub commit archives into native checkouts
+snowdamiz/bind	t3/c6232498	t3/c6232498	26a4574d0c9a9bca761790faa2efbf73670231be	task branch	Build and cache the pinned Mesh toolchain
+snowdamiz/bind	t3/c6381b08	t3/c6381b08	7000b2c1b2138de07e3edc8d173ee2f25ae8c8da	task branch	Implement durable dashboard app profiles
+snowdamiz/bind	t3/c752509c	t3/c752509c	8c6294df19a0a6262a1361be5a6c73dea6e25480	task branch	Implement tenant-scoped logs queries (T1.8.4)
+snowdamiz/bind	t3/c8a8fe61	t3/c8a8fe61	06b94afdbc2d78379bc30a65f048d8dee078d24e	task branch	Project hosted events from the pinned published matcher
+snowdamiz/bind	t3/c9756be7	t3/c9756be7	9dce03b4128a849471ff2932b2cb2a26838448a4	task branch	Add Bind repository bootstrap check
+snowdamiz/bind	t3/c9afa32c	t3/c9afa32c	c85a24edc931a86b4b79e963cb4fba67cea79a9d	task branch	Deliver the GitHub App connect client secret to the API
+snowdamiz/bind	t3/ca2e3f26	t3/ca2e3f26	6095021996c19b389673f0bb8a7e790de1006fdb	task branch	Implement the Bind RawRecord codec in Mesh
+snowdamiz/bind	t3/cc7c14b2	t3/cc7c14b2	02b8d1c5ee6747b499b23eba93c9460a69b852c1	task branch	Deduplicate confirmed SDK batches at the gateway
+snowdamiz/bind	t3/cce7460c	t3/cce7460c	2e7adb4c794b32d647f685a3803982722daeb378	task branch	Implement read-only chat dashboard item previews
+snowdamiz/bind	t3/cd807973	t3/cd807973	07c17ad427817fd3dc1fb49e974607a2a9ed2f24	task branch	Add distribution dashboard primitive and visual state fixtures
+snowdamiz/bind	t3/cddb8e4e	t3/cddb8e4e	9155e525b23885a42a95efd52b20c2a6ec14c08d	task branch	Limit Mesh discovery exclusions to build outputs
+snowdamiz/bind	t3/ce5ca538	t3/ce5ca538	4a69f108266c835fc50484469bcfa8b4af519749	task branch	Record migration replay and ClickHouse tenant verification
+snowdamiz/bind	t3/cef0086e	t3/cef0086e	c78ec817c0342b43c2958c82b3dc75497414e91a	task branch	Validate per-language FileFacts schemas in durable indexing
+snowdamiz/bind	t3/d112bebf	t3/d112bebf	e0d7e7dfab0193a027739ddbd932fd85a5260937	resume here	WIP T3.4.3 checkpoint wrapper discovery and native fixtures
+snowdamiz/bind	t3/d143cd28	t3/d143cd28	f78d339aa69a6a638edf01f40b377fd8192faf83	task branch	Register dashboard primitive stories in the fixture build
+snowdamiz/bind	t3/d1b20216	t3/d1b20216	12d628910c46c45db31872c8ea1f8e88edbfb4fc	task branch	Add project notification channel authority
+snowdamiz/bind	t3/d2723834	t3/d2723834	9cb3d66884552a45c23aa4edf1997a0d1d499f71	task branch	Add the Linux amd64 Mesh build image
+snowdamiz/bind	t3/d27a1f13	t3/d27a1f13	a36f79955b10e68f83b39e4820480cdfaa5f4328	task branch	Record the foundation gate evidence
+snowdamiz/bind	t3/d2aad3de	t3/d2aad3de	53e37a0fdb2849125ab51a49ed9df930286bed3e	task branch	Apply event visibility to tenant-scoped ClickHouse reads
+snowdamiz/bind	t3/d36ec8b9	t3/d36ec8b9	959d8147c4f81c09a69e751a005de33bb1e43961	task branch	Activate the trusted alert email drain
+snowdamiz/bind	t3/d4b695a7	t3/d4b695a7	71ab898983c31a8a173bbeff5e879ae5ad7de829	task branch	Add scoped dashboard planner policy authority
+snowdamiz/bind	t3/d53609f9	t3/d53609f9	c2809c1620d34155955014ca1997b29c939e15b1	task branch	Point the onboarding gate at the final commit 443701b
+snowdamiz/bind	t3/d54900a1	t3/d54900a1	ca5766e4150eef85952d1cfc14c72d14022251c2	task branch	Mask hosted parser captures that overlap inner-edge tags
+snowdamiz/bind	t3/d57be586	t3/d57be586	6febb8a37332ea3adb058e90cc04f61f2f3d900e	task branch	Add bounded gzip encoding and decoding to mesh-codec
+snowdamiz/bind	t3/d634c79f	t3/d634c79f	fb4125ab2f2c016b2c8a7ed7a3319ed1ddda2214	task branch	Persist Drain clusters and enqueue new shapes once
+snowdamiz/bind	t3/d713329b	t3/d713329b	0175963d2ac8720e2e3476ec55de9812a2558902	task branch	Persist scoped chat pending actions
+snowdamiz/bind	t3/d7c8d75b	t3/d7c8d75b	f2ac360691a6a1808d0d1282982f77ac6171cd5e	task branch	Add the Linux amd64 Mesh build image
+snowdamiz/bind	t3/d87a0a01	t3/d87a0a01	9aaf4496c8e24d906e6c675ac2fabded6177786d	task branch	Project hosted loader events from pinned registry storage
+snowdamiz/bind	t3/d9daeab7	t3/d9daeab7	b1f08ce705000fc17b44d57b8d81362a6ef5acd8	task branch	Resolve query catalog from scoped registry history
+snowdamiz/bind	t3/d9fa4b91	t3/d9fa4b91	6b0afbcc651439dffafa1b4ed99e522cb0927a22	task branch	Add bounded native repository archive extraction
+snowdamiz/bind	t3/daaa23fc	t3/daaa23fc	3da8af900e2454c8577a00db05d4bcc881ecef67	task branch	Fence loader admission and replay with the deletion journal
+snowdamiz/bind	t3/db4eaa8d	t3/db4eaa8d	fe7a01c7dd37819c1b09f62b003ead305fe76180	task branch	Admit authenticated dashboard suggestion requests
+snowdamiz/bind	t3/db69359e	t3/db69359e	fa904ebcf7f8cc216ea64fe8d8b41008656df093	task branch	Serve project Registry templates and retained samples
+snowdamiz/bind	t3/dc23f6dd	t3/dc23f6dd	a36f79955b10e68f83b39e4820480cdfaa5f4328	task branch	Record the foundation gate evidence
+snowdamiz/bind	t3/ddc25e58	t3/ddc25e58	c87529b3719c5b9b553adacd57ca2c4eb99e362f	task branch	Match persisted Drain clusters across token widths
+snowdamiz/bind	t3/dde08a49	t3/dde08a49	04244a53a71d7326d6e066c26b378d54a69552f1	task branch	Focus the project switcher's first link before keys can race it
+snowdamiz/bind	t3/de3de51a	t3/de3de51a	775705a14b438ea00a632998f71dda813bcacac9	task branch	Record the web log stream gate (T1.8.3)
+snowdamiz/bind	t3/df972458	t3/df972458	6adb3a173b149046164455b350ba3863d359841b	task branch	Pin loader oracle backfill membership before log expiry
+snowdamiz/bind	t3/dfb31bbb	t3/dfb31bbb	eb0c56cc377c455bf7f0fb602b9001cb0fadb2cf	task branch	Add local dev Compose dependencies in infra/local (T0.2.1)
+snowdamiz/bind	t3/e03c76b8	t3/e03c76b8	55b5bd0a0678a23a56f33f046fcafed21ab944d7	task branch	Show alert incident spans on saved dashboards
+snowdamiz/bind	t3/e08e78c5	t3/e08e78c5	ff749f3e185c8a3f18d127f7d71ad1b48944f2df	task branch	Recover variable-length spans in the Drain miner
+snowdamiz/bind	t3/e2d86123	t3/e2d86123	125425b771d817665d462da0c58818fc08b68c94	task branch	Fix scrubbed words and attached scalar matcher boundaries
+snowdamiz/bind	t3/e4305468	t3/e4305468	2bb968a7222b89cfe5dd0414aea8b344df60ab93	task branch	Render durable chat previews from frozen results
+snowdamiz/bind	t3/e4f8e894	t3/e4f8e894	e581dc6f8caf913ab62a0654b0ea5c2839d2a71c	task branch	Implement dashboard log stream primitive and visual fixtures
+snowdamiz/bind	t3/e772fc2f	t3/e772fc2f	546e9b93199f1a772b4c0e126f3854587b74fd17	task branch	Fix ClickHouse parser coercion and token boundaries
+snowdamiz/bind	t3/e8ba39f5	t3/e8ba39f5	b7a45e2f83ff5e14ffc3f30658d4fa75a632eca2	task branch	Merge remote-tracking branch 'origin/main' into t3/9a17ab18
+snowdamiz/bind	t3/e8cd5020	t3/e8cd5020	b6fc5b407cf20abd7cd24c1587e8faae78dae28b	task branch	Enable live Series queries through the normal API server
+snowdamiz/bind	t3/e8ee6664	t3/e8ee6664	58c6df66f5f9aa3c62691066d66f5cbb85f5e355	task branch	Wire dashboard field statistics to the deletion journal and Jobs
+snowdamiz/bind	t3/eb8cba4a	t3/eb8cba4a	141cc89ec1aab751aab5fa1572d080d3cbbb5670	task branch	Pin registry storage metadata in published parser bundles
+snowdamiz/bind	t3/eb8e1294	t3/eb8e1294	1d097ddc3ca5a5d0a43973db0c6991d14e1f327d	task branch	Persist GitHub installation and branch authority
+snowdamiz/bind	t3/ec5f6686	t3/ec5f6686	597c6dc86fb74652a837c1c462c4b0c57b8ac78f	task branch	Persist and replay durable chat answer frames
+snowdamiz/bind	t3/ec7f39cd	t3/ec7f39cd	9933210a9d6f408e5b7f4179dcb7259bc48cb832	task branch	Serve scoped scalar dashboard queries with exact values
+snowdamiz/bind	t3/ee3feccf	t3/ee3feccf	96c5fcaf316a038acca440ec3cc25fd9ca2ab120	task branch	Fence repo sync index publication by target and Jobs attempt
+snowdamiz/bind	t3/eea435dc	t3/eea435dc	5e948c4983e73edb5ab69a97815968bafbd1b8d2	task branch	Move GitHub OAuth state changes to JSON POSTs
+snowdamiz/bind	t3/ef15b019	t3/ef15b019	3513043a7c12460aa0e54c8a5805397074f6e9f5	task branch	Finish pinned loader units atomically (T1.4.3)
+snowdamiz/bind	t3/f05c4eb9	t3/f05c4eb9	6b0c4f51d757f21ec0acf34e0a09a192ff323368	task branch	Use typed scrub markers in record resolution
+snowdamiz/bind	t3/f06dbb97	t3/f06dbb97	2c1d51fbd5c23ce302617fc3eacf8aee7427eec6	task branch	Reserve and request failed GitHub webhook redeliveries
+snowdamiz/bind	t3/f1425e9b	t3/f1425e9b	220aaac639a6465eab7c10b7026df202794aac0c	task branch	T0.3.8: ClickHouse 26.3.72.6 DDL, storage spike harness, and gate report
+snowdamiz/bind	t3/f15c6e89	t3/f15c6e89	d4ac47ed9660248bb83b0a2838bc1d26a643527a	task branch	Implement GitHub OAuth sign-in (T1.5.1)
+snowdamiz/bind	t3/f1ad026d	t3/f1ad026d	e9afe6d52ec3a05083e0d92c23e719a7caa968b2	task branch	Resolve inventory scope from the live Jobs claim
+snowdamiz/bind	t3/f39bee73	t3/f39bee73	f724549f8a0773bb16e388e052f1ce341cb6c245	task branch	Wire browser sign-in, sessions, and onboarding into the API
+snowdamiz/bind	t3/f4d1f87b	t3/f4d1f87b	de997e55b7bdec81f3827d92981521a5411c3fcf	task branch	Add scoped notification outbox storage and leases
+snowdamiz/bind	t3/f5097f85	t3/f5097f85	eacb93391e61cdee8f14647363e04a1784fc014d	task branch	Implement dashboard heatmap primitive and browser fixtures
+snowdamiz/bind	t3/f5b450f3	t3/f5b450f3	e6f313d42ccaacfa4e50d13272cff8c9739e19ee	resume here	WIP: record inventory controller restart point
+snowdamiz/bind	t3/f5bb146f	t3/f5bb146f	bb89f2107058dc71fbf4679b5d693f1f2679b618	task branch	Add project-scoped dashboard revision storage
+snowdamiz/bind	t3/f6bca981	t3/f6bca981	6d544a7c646044fb7d7de7039df87defffd2fafb	task branch	Match persisted Drain clusters across token widths
+snowdamiz/bind	t3/f79bc26f	t3/f79bc26f	4f8ce4fd812aa1795823e8342f5fe687fc9e5e66	task branch	Install the loader policy through versioned migrations
+snowdamiz/bind	t3/f7fa0c53	t3/f7fa0c53	a36f79955b10e68f83b39e4820480cdfaa5f4328	task branch	Record the foundation gate evidence
+snowdamiz/bind	t3/f834f699	t3/f834f699	671a09dafef614082d5a834aa92a8f0927b4255a	task branch	Format the integrated gateway and miner with the pinned compiler
+snowdamiz/bind	t3/f8fdc127	t3/f8fdc127	9dce03b4128a849471ff2932b2cb2a26838448a4	task branch	Add Bind repository bootstrap check
+snowdamiz/bind	t3/f962447d	t3/f962447d	9aaf4496c8e24d906e6c675ac2fabded6177786d	task branch	Project hosted loader events from pinned registry storage
+snowdamiz/bind	t3/f969a63b	t3/f969a63b	57083a3b2080dbe629d08d65726760e52f7a9593	task branch	Implement ClickHouse backup gate harness and local MinIO report (T0.3.9)
+snowdamiz/bind	t3/fa5122a0	t3/fa5122a0	3d6e1b559f4a7cf7c9e5906d99e144bb11ac2060	task branch	Implement alert list dashboard primitive and state fixtures
+snowdamiz/bind	t3/fbba4f26	t3/fbba4f26	9aaf4496c8e24d906e6c675ac2fabded6177786d	task branch	Project hosted loader events from pinned registry storage
+snowdamiz/bind	t3/fbf06eab	t3/fbf06eab	cee9cea7b84a545cdebd5f8c50747a6bf38a9dc2	task branch	Compile ranked entity queries over scoped events
+snowdamiz/bind	t3/fd8171e0	t3/fd8171e0	3c8a3e7ba003d5ff8a8b9f314aa5007cbb2a0da7	task branch	Reconstruct Swift log skeletons from FileFacts
+snowdamiz/bind	t3/fe5acab1	t3/fe5acab1	6b0afbcc651439dffafa1b4ed99e522cb0927a22	task branch	Add bounded native repository archive extraction
+snowdamiz/bind	t3/fe77bd49	t3/fe77bd49	0ca38dd75aa67e101ed8a54e5f277ddb8d594a78	task branch	Implement tenant project and ingest key APIs (T1.5.4)
+snowdamiz/bind	t3/fe8800c9	t3/fe8800c9	8f950e0268d6b91a374f439fb8b7f69737ce8a8e	task branch	Add a real database gate for loader write fencing
+snowdamiz/bind	t3/fe9e0cb5	t3/fe9e0cb5	25bb364eb6583e6fd6cf5a57b2ac7f36411b511c	task branch	Reconstruct JavaScript and TypeScript log skeletons
+snowdamiz/bind	t3/ff07ee7d	t3/ff07ee7d	35faa3497749a2619361c541117af7fa71c965a3	task branch	Pair and classify indexed call-site drift
+snowdamiz/bind	t3/ff4a31f0	t3/ff4a31f0	a36f79955b10e68f83b39e4820480cdfaa5f4328	task branch	Record the foundation gate evidence
+snowdamiz/bind	t3/parser-sql-b952948-compat	t3/parser-sql-b952948-compat	75ad61156fda4be04a7123fe579960b6caa0da4f	task branch	Preserve SQL int hole lexemes through string handling and casts
+snowdamiz/bind-oss		bind/runtime-ts	2492433596994883c952cf667cb59e0a7ba01ea7	existing remote	PR #6 open, base bind/spec-t2.1.2. Implement the TypeScript parser runtime
+snowdamiz/bind-oss		bind/sdk-node-t1.6.1	a43826fa06aa55e6b4b651fe9c787919bb1f7b46	existing remote	PR #3 open, base main. Add the Node SDK batch transport
+snowdamiz/bind-oss		bind/sdk-swift-t1.7.1	8de8e23c6fc89705331bc7f3b4384461e5ab6765	existing remote	PR #2 open, base main. Capture typed Swift log messages and call sites
+snowdamiz/bind-oss		bind/spec-t2.1.1	480e8ff1b99ea7622afedaf5351ccda5a439e613	existing remote	PR #4 open, base main. Add parser and event type JSON Schemas
+snowdamiz/bind-oss		bind/spec-t2.1.2	5545b630858875fbbc49e54d73205308653d4c04	existing remote	PR #5 open, base bind/spec-t2.1.1. Add deterministic ParserSpec conformance vectors
+snowdamiz/bind-oss		bootstrap/repository-scaffold	b1f482a1b6993144918567566478bbaa5983be3c	existing remote	PR #1 merged, base main. Add the Bind open-source repository layout
+snowdamiz/bind-oss	feat/t2.1.1-parser-spec-schemas	handoff/2026-11-27/0e9353b9cc33/feat/t2.1.1-parser-spec-schemas	0e9353b9cc33e2813c4cbde08e3e0148462dcef5	recovery	Published checkpoint
+snowdamiz/bind-oss	bootstrap/repository-scaffold	handoff/2026-11-27/3df9e85c1241/bootstrap/repository-scaffold	3df9e85c124152c0edb2386f756c4e461a340d25	recovery	Published checkpoint
+snowdamiz/bind-oss	bind/spec-t2.1.2	handoff/2026-11-27/779799466dbf/bind/spec-t2.1.2	779799466dbfad1067d53ed52637a83e9f455a1c	recovery	Published checkpoint
+snowdamiz/bind-oss	pr-6-latest	handoff/2026-11-27/8174b1d5b1f7/pr-6-latest	8174b1d5b1f7cc017834b0f79db5ad2cba37776a	recovery	Published checkpoint
+snowdamiz/bind-oss	bind/spec-t2.1.2	handoff/2026-11-27/86a5c0d7a666/bind/spec-t2.1.2	86a5c0d7a6662100ed6fa45c0d45365ef9c65c1e	recovery	Published checkpoint
+snowdamiz/bind-oss	pr-5	handoff/2026-11-27/86a5c0d7a666/pr-5	86a5c0d7a6662100ed6fa45c0d45365ef9c65c1e	recovery	Published checkpoint
+snowdamiz/bind-oss	pr5	handoff/2026-11-27/86a5c0d7a666/pr5	86a5c0d7a6662100ed6fa45c0d45365ef9c65c1e	recovery	Published checkpoint
+snowdamiz/bind-oss	feat/t2.1.2-golden-vectors	handoff/2026-11-27/91e0cba78de3/feat/t2.1.2-golden-vectors	91e0cba78de33e157ebcb6fffe0510338eda7a9b	recovery	Published checkpoint
+snowdamiz/bind-oss	feat/t2.1.4-runtime-ts	handoff/2026-11-27/938e47105137/feat/t2.1.4-runtime-ts	938e471051370f028671d7fb3064532bc73d86ad	recovery	Published checkpoint
+snowdamiz/bind-oss	bind/runtime-ts	handoff/2026-11-27/97d3b318e27e/bind/runtime-ts	97d3b318e27e087024d5ab4491461d343c46fafb	recovery	Published checkpoint
+snowdamiz/bind-oss	bind/runtime-ts	handoff/2026-11-27/a71ac1c2607d/bind/runtime-ts	a71ac1c2607de696ee5cb45de99946fdd2f1c588	recovery	Published checkpoint
+snowdamiz/bind-oss	pr-6	handoff/2026-11-27/a71ac1c2607d/pr-6	a71ac1c2607de696ee5cb45de99946fdd2f1c588	recovery	Published checkpoint
+snowdamiz/bind-oss	main	handoff/2026-11-27/a92d879ddb3f/main	a92d879ddb3f5b0dbf8fc215f6d65c1958733e7e	recovery	Published checkpoint
+snowdamiz/bind-oss	feat/t2.1.4-runtime-ts	handoff/2026-11-27/e60621ac8a65/feat/t2.1.4-runtime-ts	e60621ac8a65397706cb3323e024a52de203dd40	recovery	Published checkpoint
+snowdamiz/bind-oss	bind/spec-t2.1.2-followup	handoff/2026-11-27/fc4601ec5fb1/bind/spec-t2.1.2-followup	fc4601ec5fb102574b0fad50b74f9d66119a4e15	recovery	Published checkpoint
+snowdamiz/bind-oss	pr-5	handoff/2026-11-27/fc4601ec5fb1/pr-5	fc4601ec5fb102574b0fad50b74f9d66119a4e15	recovery	Published checkpoint
+snowdamiz/bind-oss		main	299b6146a8c31aae1e551851039af1fe610f554b	existing remote	Remote branch
+snowdamiz/bind-oss	t1.6.1/sdk-node-transport	t1.6.1/sdk-node-transport	fa56dcc6d2f368630d55c7150954c8f16dc9edc7	SDK handoff	Published checkpoint
+snowdamiz/bind-oss	t1.6.2/sdk-node-capture	t1.6.2/sdk-node-capture	201cd78784993563ac8ac67fe4f3b2f28448e742	SDK handoff	Published checkpoint
+snowdamiz/bind-oss		t1.7.1-swift-sdk-core	1ca35c9f82fc13774be8c1382025a5ad2b55a85d	SDK handoff	Published checkpoint
+snowdamiz/bind-oss		t1.7.2-swift-sdk-transport	1ad6d2adea65a35f7b626043766fd55c95c99cc8	SDK handoff	Published checkpoint
+snowdamiz/mesh-lang		feat/http-protected-bearer	209d5dcf921a9abb41a90d8920af103fcd73665b	upstream prerequisite	PR #53 open, base fix/http-actor-request-registration. Send actor-owned bearer credentials over bounded HTTP
+snowdamiz/mesh-lang		fix/aligned-sum-gc-roots	30302546443323cc109498c77a389d94ffd150af	upstream prerequisite	PR #46 merged, base main. Align nested sum payloads so GC sees their pointers
+snowdamiz/mesh-lang		fix/hmac-tag-body-limit	fa65d1008136c1cfdafa64a33db9b8bfe118d845	upstream prerequisite	PR #47 merged, base main. Allow HMAC-SHA-256 tags for webhook-sized messages
+snowdamiz/mesh-lang		fix/http-actor-request-registration	c5613a6127c5311659546022a3fa3c9d0533ab21	upstream prerequisite	PR #52 open, base main. Release active HTTP requests when actors exit
+snowdamiz/mesh-lang		fix/meshc-legacy-git-version	adb558672508ff5efae1a532fb854edae7467937	upstream prerequisite	PR #45 merged, base main. Keep meshc revision accurate with legacy Git and packed refs
+snowdamiz/mesh-lang		fix/meshc-source-revision	0e2a4768a4c12b7237ffdb633e77f12898dcccc0	upstream prerequisite	PR #44 merged, base main. Report the verified Git revision in meshc --version
+snowdamiz/mesh-lang		fix/struct-field-sum-coercion	9e3b4e886d2678bdf31308bad1f4600f4f617f64	upstream prerequisite	PR #51 merged, base main. Coerce runtime sums at struct field writes

@@ -4,6 +4,18 @@ Bind is an agent-run logging and analytics service. Developers send unstructured
 
 This plan takes Bind from an empty repository to a public, billed, multi-tenant service. "Bind" is a working name.
 
+## Resume implementation
+
+The original November 27 implementation was preserved on
+[`t3/9a17ab18`](https://github.com/snowdamiz/bind/tree/t3/9a17ab18), with
+integrated checkpoint `6459afa605a0cd822415079fd8a4e872e797e668`. The
+[historical handoff](plan/handoff-2026-11-27.md), its
+[branch inventory](plan/handoff-branches-2026-11-27.tsv), and the
+[December 1 recovery map](plan/recovery-2026-12-01.md) identify the
+implementation and evidence that can be reused. This plan's latest
+decisions take precedence over that historical branch; recover task-sized
+changes onto current `main`, not a wholesale merge of obsolete architecture.
+
 ## How to read this plan
 
 Section 1 is on this page. Every other section is its own file, so an agent can load only what its task needs. Section 0 is an added plain-language summary of sections 4, 6, 8, 10 and 12.
