@@ -284,6 +284,6 @@ A project uses about 12 calls in its first month and 5 to 8 per month after that
 ## Mesh limits that shape the job
 
 - The HTTP client caps a request at 120 seconds (research: mesh-lang.md). The arrange call sets a 110 second timeout and caps output at 4,000 tokens, reasoning included. At the p90 throughput of a healthy US endpoint, 54 tokens per second, that output takes about 74 seconds (research: openrouter-deepseek.md).
-- A durable job handler times out at 60 seconds by default (research: mesh-lang.md). The arrange stage sets 150 seconds. If the pinned Mesh commit has no per-job timeout, adding one is a task for the Mesh workstream.
+- A durable job handler times out at 60 seconds by default (research: mesh-lang.md). The arrange stage sets `timeout_ms` to 150 seconds, which `Jobs` now accepts per job (M16).
 - The run is three chained jobs: plan, execute and publish. The execute stage runs candidates in batches of eight, four at a time, so one attempt needs at most 10 seconds of query time.
 - Each attempt is a fresh OS process (research: mesh-lang.md). The run keeps no state in memory between stages.

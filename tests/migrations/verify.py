@@ -157,7 +157,8 @@ def verify(root, pg_address, ch_address):
             return False
 
     def migrate(**overrides):
-        return run([str(root / "scripts/migrate")], env={**env, **overrides}, timeout=30)
+        return run(["make", "--no-print-directory", "-s", "-C", str(root), "migrate"],
+                   env={**env, **overrides}, timeout=30)
 
     wait_until(lambda: run(pg_command, input="SELECT 1;").stdout.strip() == "1")
     wait_until(clickhouse_ready)
@@ -281,9 +282,10 @@ def main():
         root = Path(stack.enter_context(TemporaryDirectory(prefix="bind-migrate-")))
         (root / "scripts").mkdir()
         shutil.copy2(ROOT / "scripts/migrate", root / "scripts/migrate")
-        pg_address = stack.enter_context(database_container("postgres:18", 5432, POSTGRES_DB="bind",
+        shutil.copy2(ROOT / "Makefile", root / "Makefile")
+        pg_address = stack.enter_context(database_container("postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328", 5432, POSTGRES_DB="bind",
                                                             POSTGRES_USER="bind", POSTGRES_PASSWORD="fixture"))
-        ch_address = stack.enter_context(database_container("clickhouse/clickhouse-server:26.3.72.6", 8123,
+        ch_address = stack.enter_context(database_container("clickhouse/clickhouse-server:26.3.72.6@sha256:19e2bfe7b6509662a1e92d53d6e5bd818525dab1211cb9717f1fd822134d96b7", 8123,
                                                             CLICKHOUSE_DB="bind", CLICKHOUSE_USER="bind",
                                                             CLICKHOUSE_PASSWORD="fixture"))
         verify(root, pg_address, ch_address)
