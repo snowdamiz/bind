@@ -7,7 +7,7 @@ servers = {
     private_interface = "REPLACE_PRIVATE"
     # vrack_interface_id = "<enabled vRack VNI UUID, only for configurable networking>"
     # wg_interface = "wg0"
-    peer_tcp_ports = []
+    peer_tcp_ports = [7500] # Tang from the exact private peer
   }
   api = {
     service_name      = "REPLACE_WITH_API_SERVICE_NAME"
@@ -15,7 +15,7 @@ servers = {
     private_interface = "REPLACE_PRIVATE"
     # vrack_interface_id = "<enabled vRack VNI UUID, only for configurable networking>"
     # wg_interface = "wg0"
-    peer_tcp_ports = [5432, 8443] # Postgres TLS; ClickHouse HTTPS
+    peer_tcp_ports = [5432, 7500, 8443] # Postgres TLS; Tang; ClickHouse HTTPS
   }
 }
 expected_datacenter = "REPLACE_WITH_ACTUAL_US_DATACENTER_CODE"

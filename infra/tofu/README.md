@@ -86,8 +86,11 @@ network operation. New inbound connections:
 | vRack NIC | Other staging machine's exact private IPv4 | This machine's private IPv4, explicitly configured peer TCP ports only |
 
 The example allows Postgres TLS (5432) and ClickHouse HTTPS (8443) on the API/data
-host, only from the gateway/loader peer. Add private listener ports only as
-needed by host configuration, not by public exposure. Private IPv4 is assigned
+host, only from the gateway/loader peer, and peer-only Tang (7500) on both
+hosts for encrypted-volume unlock. Remote metrics scraping remains optional:
+add only the selected private destination ports (node exporter 9100,
+ClickHouse metrics 9363 on the API host) if the other staging host is the
+approved scraper. Add private listener ports only as needed, never on public ingress. Private IPv4 is assigned
 on the vRack NIC with the specified /24 and **no default gateway**. Verify that
 this subnet does not overlap with WireGuard, OVH or other local routes. Bind
 database services and private metrics/readiness listeners to private addresses;

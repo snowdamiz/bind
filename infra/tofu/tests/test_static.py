@@ -178,6 +178,8 @@ class StagingStaticChecks(unittest.TestCase):
         self.assertRegex(example, r'cloudflare_zone_id\s*=\s*"REPLACE_WITH_ZONE_ID"')
         self.assertRegex(example, r'cloudflare_zone_name\s*=\s*"example.invalid"')
         self.assertIn('admin_ipv4_cidrs = ["192.0.2.10/32"]', example)
+        self.assertIn("peer_tcp_ports = [7500]", example)
+        self.assertIn("peer_tcp_ports = [5432, 7500, 8443]", example)
         self.assertRegex(example, r'publish_dns\s*=\s*false')
         self.assertNotRegex(example, r"(?m)^\s*(state_passphrase|api_token|api_key|application_key|application_secret|consumer_key)\s*=")
 
