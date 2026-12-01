@@ -576,6 +576,63 @@ test("unix_s scales the original JSON decimal and truncates toward zero") do
   verify(exact_unix_seconds())
 end
 
+test("explicit Unix integer formats normalize errors but preserve integer casts") do
+  let spec = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v","class":"rest"}]},"fields":[
+      {"name":"ms","from":{"hole":"v"},"type":"timestamp","transforms":[{"op":"parse_time","format":"unix_ms"}]},
+      {"name":"us","from":{"hole":"v"},"type":"timestamp","transforms":[{"op":"parse_time","format":"unix_us"}]},
+      {"name":"ns","from":{"hole":"v"},"type":"timestamp","transforms":[{"op":"parse_time","format":"unix_ns"}]},
+      {"name":"as_int","from":{"hole":"v"},"type":"int","transforms":[{"op":"cast","to":"int"}]}]}
+    """
+  let overflow = """{"matched":true,"fields":{"ms":{"status":"parse_error","code":"invalid_time"},"us":{"status":"parse_error","code":"invalid_time"},"ns":{"status":"parse_error","code":"invalid_time"},"as_int":{"status":"parse_error","code":"int_overflow"}}}"""
+  for lexeme in ["9223372036854775808", "-9223372036854775809"] do
+    verify(check(spec, TextInput(lexeme), overflow))
+  end
+  verify(check(spec,
+    TextInput("-1500000.5"),
+    """{"matched":true,"fields":{"ms":{"status":"parse_error","code":"invalid_time"},"us":{"status":"parse_error","code":"invalid_time"},"ns":{"status":"parse_error","code":"invalid_time"},"as_int":{"status":"parse_error","code":"cast_failed"}}}"""))
+  verify(check(spec,
+    TextInput("-1500001"),
+    """{"matched":true,"fields":{"ms":{"status":"ok","type":"timestamp","value":-1500001},"us":{"status":"ok","type":"timestamp","value":-1500},"ns":{"status":"ok","type":"timestamp","value":-1},"as_int":{"status":"ok","type":"int","value":"-1500001"}}}"""))
+end
+
+test("Unix nanoseconds accept signed Int64 endpoints before division") do
+  let spec = """
+    {"spec_version":1,"match":{"kind":"text","segments":[{"hole":"v","class":"rest"}]},"fields":[
+      {"name":"ns","from":{"hole":"v"},"type":"timestamp","transforms":[{"op":"parse_time","format":"unix_ns"}]}]}
+    """
+  verify(check(spec,
+    TextInput("9223372036854775807"),
+    """{"matched":true,"fields":{"ns":{"status":"ok","type":"timestamp","value":9223372036854}}}"""))
+  verify(check(spec,
+    TextInput("-9223372036854775808"),
+    """{"matched":true,"fields":{"ns":{"status":"ok","type":"timestamp","value":-9223372036854}}}"""))
+end
+
+test("explicit Unix integer errors do not change implicit structured timestamps") do
+  let spec = """
+    {"spec_version":1,"match":{"kind":"object","shape":["v"]},"fields":[
+      {"name":"ms","from":{"path":"v"},"type":"timestamp","transforms":[{"op":"parse_time","format":"unix_ms"}]},
+      {"name":"us","from":{"path":"v"},"type":"timestamp","transforms":[{"op":"parse_time","format":"unix_us"}]},
+      {"name":"ns","from":{"path":"v"},"type":"timestamp","transforms":[{"op":"parse_time","format":"unix_ns"}]},
+      {"name":"float_ns","from":{"path":"v"},"type":"timestamp","transforms":[{"op":"cast","to":"float"},{"op":"parse_time","format":"unix_ns"}]},
+      {"name":"implicit","from":{"path":"v"},"type":"timestamp"},
+      {"name":"as_int","from":{"path":"v"},"type":"int","transforms":[{"op":"cast","to":"int"}]}]}
+    """
+  verify(check(spec,
+    ObjectInput(JsonObject([("v", JsonNumber("9223372036854775808"))])),
+    """{"matched":true,"fields":{"ms":{"status":"parse_error","code":"invalid_time"},"us":{"status":"parse_error","code":"invalid_time"},"ns":{"status":"parse_error","code":"invalid_time"},"float_ns":{"status":"parse_error","code":"invalid_time"},"implicit":{"status":"parse_error","code":"int_overflow"},"as_int":{"status":"parse_error","code":"int_overflow"}}}"""))
+  verify(check(spec,
+    ObjectInput(JsonObject([("v", JsonNumber("-1500000.5"))])),
+    """{"matched":true,"fields":{"ms":{"status":"parse_error","code":"invalid_time"},"us":{"status":"parse_error","code":"invalid_time"},"ns":{"status":"parse_error","code":"invalid_time"},"float_ns":{"status":"parse_error","code":"invalid_time"},"implicit":{"status":"parse_error","code":"type_mismatch"},"as_int":{"status":"parse_error","code":"cast_failed"}}}"""))
+  verify(check(spec,
+    ObjectInput(JsonObject([("v", JsonBool(true))])),
+    """{"matched":true,"fields":{"ms":{"status":"parse_error","code":"invalid_time"},"us":{"status":"parse_error","code":"invalid_time"},"ns":{"status":"parse_error","code":"invalid_time"},"float_ns":{"status":"parse_error","code":"cast_failed"},"implicit":{"status":"parse_error","code":"type_mismatch"},"as_int":{"status":"ok","type":"int","value":"1"}}}"""))
+  verify(check(spec,
+    ObjectInput(JsonObject([("v", JsonNumber("1500001"))])),
+    """{"matched":true,"fields":{"ms":{"status":"ok","type":"timestamp","value":1500001},"us":{"status":"ok","type":"timestamp","value":1500},"ns":{"status":"ok","type":"timestamp","value":1},"float_ns":{"status":"ok","type":"timestamp","value":1},"implicit":{"status":"ok","type":"timestamp","value":1500001},"as_int":{"status":"ok","type":"int","value":"1500001"}}}"""))
+end
+
 fn structured_types() -> Unit!String do
   let spec = """
     {"spec_version":1,"match":{"kind":"object","shape":["price","optional"]},"fields":[

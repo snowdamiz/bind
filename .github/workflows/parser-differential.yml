@@ -1,0 +1,135 @@
+name: Parser differential
+
+on:
+  pull_request:
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  toolchain:
+    uses: ./.github/workflows/mesh-toolchain.yml
+    with:
+      checkout_ref: ${{ inputs.checkout_ref || github.sha }}
+      artifact_suffix: '-diff'
+
+  differential:
+    needs: toolchain
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      FUZZ_SECONDS: ${{ github.event_name == 'schedule' && inputs.checkout_ref == '' && '3600' || '600' }}
+      CLICKHOUSE_URL: http://127.0.0.1:8123
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.3.72.6@sha256:19e2bfe7b6509662a1e92d53d6e5bd818525dab1211cb9717f1fd822134d96b7
+        env:
+          CLICKHOUSE_SKIP_USER_SETUP: '1'
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-interval 10s --health-timeout 5s --health-retries 12
+    steps:
+      - name: Require the source toolchain
+        env:
+          TOOLCHAIN_RESULT: ${{ needs.toolchain.result }}
+        run: test "$TOOLCHAIN_RESULT" = success
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: snowdamiz/bind-oss
+          ref: 746a80cf12a8b861419c8a0626db287ab8a95075
+          path: .build/oss-runtime
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.23.5'
+          cache: npm
+          cache-dependency-path: .build/oss-runtime/runtime-ts/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: 'mesh-toolchain-*-linux-x86_64-diff.tar.gz'
+          path: ${{ runner.temp }}/mesh-diff-artifact
+          merge-multiple: true
+      - name: Build the exact three executable runners
+        run: |
+          set -euo pipefail
+          pin=$(git rev-parse HEAD:vendor/mesh)
+          compiler="$RUNNER_TEMP/mesh-diff"
+          mkdir "$compiler" .build/parser-diff-bin
+          tar -xzf "$RUNNER_TEMP/mesh-diff-artifact/mesh-toolchain-$pin-linux-x86_64-diff.tar.gz" -C "$compiler"
+          (cd "$compiler"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$pin")
+          export MESH_RT_LIB_PATH="$compiler/lib/libmesh_rt.a"
+          "$compiler/bin/meshc" build lib/parser --opt-level 0 --output .build/parser-diff-bin/mesh
+          "$compiler/bin/meshc" build lib/parser_sql/tests/clickhouse --opt-level 0 --output .build/parser-diff-bin/sql
+          test "$(git -C .build/oss-runtime rev-parse HEAD)" = 746a80cf12a8b861419c8a0626db287ab8a95075
+          git -C .build/oss-runtime fetch --depth 1 origin 6cbbba645ff5016dd17e0faa7598b697ccf20eea
+          test "$(git -C .build/oss-runtime rev-parse FETCH_HEAD:spec/vectors)" = "$(git -C .build/oss-runtime rev-parse HEAD:spec/vectors)"
+          npm --prefix .build/oss-runtime/runtime-ts ci --ignore-scripts
+          npm --prefix .build/oss-runtime/runtime-ts run build
+          (cd .build/oss-runtime/runtime-ts; npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP")
+          npm install --prefix "$RUNNER_TEMP/diff-package" --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/bind-runtime-ts-0.1.0.tgz"
+          echo "BIND_MESH_PARSER_CLI=$PWD/.build/parser-diff-bin/mesh" >> "$GITHUB_ENV"
+          echo "BIND_SQL_COMPILER_CLI=$PWD/.build/parser-diff-bin/sql" >> "$GITHUB_ENV"
+          echo "BIND_TS_RUNNER_CLI=$RUNNER_TEMP/diff-package/node_modules/@bind/runtime-ts/dist/cli.js" >> "$GITHUB_ENV"
+          echo "TEST_CLICKHOUSE_URL=$CLICKHOUSE_URL" >> "$GITHUB_ENV"
+      - name: Run focused differential-harness tests
+        run: python3 -B -m unittest discover -s evals/parser-diff -p 'test_*.py' -v
+      - name: Compare current complete golden corpus with strict diagnostics
+        id: golden
+        continue-on-error: true
+        run: |
+          python3 -B evals/parser-diff/cli.py golden --sql-workers 1 --strict-error-codes \
+            --suites .build/oss-runtime/spec/vectors/suites --out-dir .build/parser-diff/golden
+      - name: Prove the four seeded disagreement controls
+        id: selfcheck
+        continue-on-error: true
+        run: |
+          python3 -B evals/parser-diff/cli.py self-check --sql-workers 1 \
+            --suites .build/oss-runtime/spec/vectors/suites --out-dir .build/parser-diff/self-check
+      - name: Re-run the historical deterministic seeds
+        id: historical
+        continue-on-error: true
+        run: |
+          failed=0
+          for entry in bind-t216-v1:200 bind-t216-v2:100 bind-t216-v3:200; do
+            seed=${entry%:*}
+            count=${entry#*:}
+            python3 -B evals/parser-diff/cli.py fuzz --sql-workers 1 --seed "$seed" --cases "$count" \
+              --minimize --out-dir ".build/parser-diff/$seed" || failed=1
+          done
+          exit "$failed"
+      - name: Run the PR or nightly bounded differential fuzz
+        id: fuzz
+        continue-on-error: true
+        run: |
+          python3 -B evals/parser-diff/cli.py fuzz --sql-workers 1 --strict-error-codes \
+            --seed bind-t216-current --cases 0 --max-seconds "$FUZZ_SECONDS" \
+            --batch-size 50 --minimize --out-dir .build/parser-diff/fuzz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: parser-differential-receipts
+          path: .build/parser-diff/
+          if-no-files-found: warn
+      - name: Fail if any actual comparison or negative control failed
+        if: always()
+        env:
+          GOLDEN: ${{ steps.golden.outcome }}
+          SELFCHECK: ${{ steps.selfcheck.outcome }}
+          HISTORICAL: ${{ steps.historical.outcome }}
+          FUZZ: ${{ steps.fuzz.outcome }}
+        run: test "$GOLDEN:$SELFCHECK:$HISTORICAL:$FUZZ" = 'success:success:success:success'

@@ -8,7 +8,10 @@ CI with the candidate and trusted base commits. The candidate compiler is
 built from Mesh source, all available Bind Mesh regression tests run, and the
 law gate preserves trusted requirements. The golden-vector lane runs the
 Mesh and ClickHouse parsers against the same pinned public corpus and
-rechecks the parser under GC stress.
+rechecks the parser under GC stress. The hourly workflow also calls Parser
+differential with the exact same candidate commit, including strict goldens,
+seeded mismatch controls, historical seeds and the bounded PR fuzz budget.
+Both reusable qualification workflows must succeed before integration.
 
 A workflow token can open a PR without causing ordinary PR-triggered
 workflows to run. The explicit reusable qualification jobs therefore run in
@@ -26,7 +29,7 @@ an untested merge. GitHub records a PR whose head is integrated as merged.
 ## One-time founder activation
 
 1. Merge the source compiler / newest-pin PR, then the Mesh laws and
-   regression workflow, then this hourly workflow. Workflow changes require
+   regression workflow, then Parser differential and this hourly workflow. Workflow changes require
    founder approval; the old pin predates the verification capabilities this
    workflow needs.
 2. Enable **Settings → Actions → General → Allow GitHub Actions to create

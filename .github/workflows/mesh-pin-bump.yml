@@ -99,7 +99,7 @@ jobs:
           else
             gh pr create --base main --head "$branch" \
               --title "Bump Mesh to ${upstream:0:12}" \
-              --body "D19 automatic gitlink-only bump. Previous Mesh: \`$old\`. Candidate: \`$upstream\`. Tested Bind base: \`$base\`. The hourly workflow runs the source build, Bind regressions, trusted law preservation, and parser conformance before integration."
+              --body "D19 automatic gitlink-only bump. Previous Mesh: \`$old\`. Candidate: \`$upstream\`. Tested Bind base: \`$base\`. The hourly workflow runs the source build, Bind regressions, trusted law preservation, parser conformance, and cross-runtime parser differential checks before integration."
             pr=$(gh pr list --base main --head "$branch" --state open --json number --jq '.[0].number')
           fi
           [[ "$pr" =~ ^[0-9]+$ ]]
@@ -113,9 +113,16 @@ jobs:
       checkout_ref: ${{ needs.prepare.outputs.head }}
       baseline_ref: ${{ needs.prepare.outputs.base }}
 
+  differential:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/parser-differential.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
   integrate:
-    needs: [prepare, qualify]
-    if: needs.prepare.outputs.needed == 'true' && needs.qualify.result == 'success'
+    needs: [prepare, qualify, differential]
+    if: needs.prepare.outputs.needed == 'true' && needs.qualify.result == 'success' && needs.differential.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -153,8 +160,8 @@ jobs:
           git merge-base --is-ancestor "$HEAD_SHA" FETCH_HEAD
 
   track-failure:
-    needs: [prepare, qualify]
-    if: ${{ always() && needs.prepare.outputs.needed == 'true' && needs.qualify.result == 'failure' }}
+    needs: [prepare, qualify, differential]
+    if: ${{ always() && needs.prepare.outputs.needed == 'true' && (needs.qualify.result == 'failure' || needs.differential.result == 'failure') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -166,13 +173,15 @@ jobs:
       UPSTREAM: ${{ needs.prepare.outputs.upstream }}
       BASE: ${{ needs.prepare.outputs.base }}
       PR: ${{ needs.prepare.outputs.pr }}
+      LAW_RESULT: ${{ needs.qualify.result }}
+      DIFF_RESULT: ${{ needs.differential.result }}
     steps:
       - name: Record a Mesh track issue without merging the failing PR
         run: |
           set -euo pipefail
           title="Mesh track: $UPSTREAM failed Bind qualification"
           marker="<!-- mesh-bump-pr:$PR base:$BASE -->"
-          message="$marker\nD19: the Mesh bump remains open at #$PR. Bind base: $BASE. Failing job and complete logs: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Reproduce and fix forward in Mesh or Bind according to section 18 rather than bypassing the pin."
+          message="$marker\nD19: the Mesh bump remains open at #$PR. Bind base: $BASE. Laws/conformance: $LAW_RESULT. Differential: $DIFF_RESULT. Failing job and complete logs: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Reproduce and fix forward in Mesh or Bind according to section 18 rather than bypassing the pin."
           existing=$(gh issue list --state open --search "$title in:title" --json title,number | jq -r --arg title "$title" '.[] | select(.title==$title) | .number' | head -1)
           if [[ -n "$existing" ]]; then
             echo "Existing Mesh track issue #$existing"
