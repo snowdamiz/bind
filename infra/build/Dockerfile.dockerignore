@@ -1,13 +1,5 @@
 **
-!scripts/build-mesh
-!vendor/mesh/.cargo/config.toml
-!vendor/mesh/Cargo.lock
-!vendor/mesh/Cargo.toml
 !vendor/mesh/LICENSE
-!vendor/mesh/compiler/**
-!vendor/mesh/scripts/ci-x86_64-linux-gnu-clang
-!vendor/mesh/tools/skill/mesh/**
-**/.audit
-**/.build
-**/.git
-**/target
+!infra/build/verify-image
+# The actual toolchain is supplied via the mesh-artifact named context.
+# No Bind source, credentials, or Git metadata are needed in the image.

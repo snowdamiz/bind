@@ -31,7 +31,6 @@ flowchart LR
     PAGES["Static web app"]
   end
   subgraph Service["Bind service, OVHcloud US"]
-    PROXY["Envoy front proxy"]
     GW["gateway"]
     LD["loader"]
     API["api"]
@@ -49,9 +48,8 @@ flowchart LR
   SDKS --> CF
   OTEL --> CF
   CLI --> CF
-  CF --> PROXY
-  PROXY --> GW
-  PROXY --> API
+  CF --> GW
+  CF --> API
   GW --> R2
   R2 --> LD
   LD --> CH
@@ -79,7 +77,7 @@ Four Mesh programs make up the backend. Each one is a native Linux binary.
 | `gateway` | Ingest endpoints, ingest key checks, per-project rate limits, the pre-durable scrubber, segment writes. | R2, Postgres (read-only, for the key table and usage totals). |
 | `loader` | Segment reads, the matcher, parser execution, field redaction, ClickHouse inserts, new-shape detection. | R2, ClickHouse, Postgres. |
 | `api` | The JSON API for the web app, CLI and SDK configuration. Sign-in and sessions. The query module. Chat sessions over WebSocket. Stripe and GitHub webhooks. | Postgres, ClickHouse, OpenRouter, Stripe, and GitHub for sign-in and the installation check only. |
-| `worker` | Durable jobs: repo sync, call-site indexing, the structuring agent, the dashboard agent, drift analysis, backfills, alert evaluation, notifications, usage metering, retention. | Postgres, ClickHouse, OpenRouter, GitHub, notification channels. |
+| `worker` | Mesh durable `Jobs` runners (D22): repo sync, call-site indexing, the structuring agent, the dashboard agent, drift analysis, backfills, alert evaluation, notifications, usage metering, rollups, retention. | Postgres, ClickHouse, OpenRouter, GitHub, notification channels. |
 
 Three shared modules are compiled into more than one process.
 
@@ -92,11 +90,11 @@ Three shared modules are compiled into more than one process.
 | Piece | Role |
 | --- | --- |
 | Cloudflare | DNS, TLS, HTTP/2 and HTTP/3 toward clients, DDoS protection, WAF rules, and hosting for the static web app. |
-| Envoy | Sits in front of `gateway` and `api`. Speaks HTTP/2 to Cloudflare and HTTP/1.1 to Mesh, one connection per request until Mesh gains keep-alive (M3 in section 18). Bridges OTLP/gRPC to an HTTP/1.1 POST. Routes WebSocket upgrades to the separate port that the Mesh WebSocket server listens on. Enforces body size and timeouts. Needed because the Mesh HTTP server has no keep-alive, no HTTP/2, and a 1 MiB body cap today (`.audit/research/mesh-lang.md`). |
+| TLS and HTTP in Mesh | `gateway` and `api` take connections from Cloudflare themselves. The Mesh HTTP server terminates TLS and checks Cloudflare's client certificate. Bind runs no front proxy (D21). The server gains keep-alive, HTTP/2, gRPC, a larger body limit and an admission limit as Mesh track items (M2 to M4, M27 to M29 in section 18). Until gRPC lands, OTLP arrives over HTTP only. |
 | R2 | Three buckets in the `us` jurisdiction. `segments` is the write-ahead log and seven-day replay buffer. `backups` holds ClickHouse and Postgres backups. `exports` holds customer exports and the paid long-retention archive. |
-| Mesh native packages | Rust static archives linked through `@native`. `mesh-codec` (gzip, zstd, OTLP protobuf decode), `mesh-treesitter` (call-site extraction for TypeScript, JavaScript and Swift), `mesh-rs256` (JWT signing and verification), `mesh-archive` (tar and gzip unpack for repo tarballs). A fifth, `mesh-logkernel`, exists only if the benchmark in section 6 shows that pure Mesh misses the throughput target. |
+| Mesh additions | Capabilities Bind needs that Mesh gains for it: gzip and zstd, protobuf, a tar reader, RSA signing and tree-sitter (D21). They live in `mesh-lang` and reach Bind with the hourly bump. Bind ships no Rust crates of its own. |
 | SDKs and CLI | `@bind/node`, the `Bind` Swift package, and `@bind/cli`. Open source under Apache-2.0 in a separate public repo. |
-| Vendored Mesh | The Mesh repo is a git submodule at `vendor/mesh`, pinned to a commit. Agents fix Mesh there and open pull requests upstream. |
+| Vendored Mesh | The Mesh repo is a git submodule at `vendor/mesh` that follows the newest upstream `main` (D19). Bind dogfoods Mesh, so agents fix what they find broken there and open pull requests upstream. |
 
 ## Data ownership
 
@@ -276,10 +274,10 @@ sequenceDiagram
   U->>P: acknowledge or silence in the web app
 ```
 
-1. A cron job in the worker loads the rules that are due and groups them by project.
+1. A `Jobs` cron schedule in the worker enqueues `alerts.evaluate`, which loads the rules that are due and groups them by project.
 2. The evaluator batches rules into as few queries as possible and prefers rollups.
 3. Each rule is a small state machine: `ok`, `pending`, `firing`, `resolved`. The evaluator steps it and persists the new state.
-4. Notifications go through an outbox with idempotency keys, so a retried evaluation never enqueues the same notification twice. Delivery to a channel is at least once (section 12).
+4. Each notification is a `notify.send` job, enqueued in the transaction that changes the state, with a uniqueness key, so a retried evaluation never enqueues the same notification twice. Delivery to a channel is at least once (section 12).
 5. Alert evaluation uses no model. A model only helps write a rule when a developer asks in chat.
 
 ## How versions tie to commits and deploys
