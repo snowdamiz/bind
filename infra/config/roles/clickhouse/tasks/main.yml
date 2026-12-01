@@ -1,4 +1,25 @@
 ---
+- name: Require single-node staging placement and verified storage
+  ansible.builtin.assert:
+    that:
+      - bind_host_role == 'api'
+      - 8443 in peer_tcp_ports
+      - clickhouse_keeper_embedded | bool
+      - not (clickhouse_cold_volume_enabled | bool)
+      - not (clickhouse_apply_role_bootstrap | bool) or (bind_db_credentials_verified | default(false) | bool)
+
+- name: Require verified encrypted mount before package install
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/bind-assert-encrypted-mount, /srv/bind, bind-data, "{{ disk_encryption_data_device }}", "{{ disk_encryption_luks_uuid }}"]
+  changed_when: false
+
+- name: Install deb822 repository support
+  ansible.builtin.apt:
+    name: [python3-debian, gnupg, ca-certificates]
+    state: present
+    update_cache: true
+    policy_rc_d: 101
+
 - name: Download ClickHouse APT repository signing key
   ansible.builtin.get_url:
     url: "{{ clickhouse_apt_key_url }}"
@@ -32,12 +53,13 @@
       - "clickhouse-client={{ clickhouse_version_pin }}"
     state: present
     update_cache: true
+    policy_rc_d: 101
 
-- name: Add clickhouse user to shared TLS certificate reader group
+- name: Assign only the ClickHouse TLS key reader group to clickhouse
   ansible.builtin.user:
     name: clickhouse
-    groups: "{{ tls_group | default('bind-tls') }}"
-    append: true
+    groups: bind-ch-tls
+    append: false
   notify: Restart clickhouse-server
 
 - name: Create ClickHouse encrypted data directories
@@ -57,13 +79,15 @@
     - "{{ clickhouse_data_dir }}/coordination"
     - "{{ clickhouse_data_dir }}/coordination/log"
     - "{{ clickhouse_data_dir }}/coordination/snapshots"
-    - "{{ clickhouse_data_dir }}/r2_cache"
+    - "{{ clickhouse_data_dir }}/disks"
+    - "{{ clickhouse_data_dir }}/disks/cold"
+    - "{{ clickhouse_data_dir }}/logs"
 
 - name: Ensure ClickHouse config drop-in directories exist
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
-    owner: clickhouse
+    owner: root
     group: clickhouse
     mode: "0750"
   loop:
@@ -75,7 +99,7 @@
   ansible.builtin.template:
     src: "{{ item.src }}"
     dest: "/etc/clickhouse-server/config.d/{{ item.dest }}"
-    owner: clickhouse
+    owner: root
     group: clickhouse
     mode: "0640"
   loop:
@@ -89,16 +113,42 @@
   ansible.builtin.template:
     src: 50-access-profiles.xml.j2
     dest: /etc/clickhouse-server/users.d/50-access-profiles.xml
-    owner: clickhouse
+    owner: root
     group: clickhouse
     mode: "0640"
+  notify: Restart clickhouse-server
+
+- name: Disable the package default account (T0.4.4 supplies scoped users)
+  ansible.builtin.template:
+    src: 60-disable-default.xml.j2
+    dest: /etc/clickhouse-server/users.d/60-disable-default.xml
+    owner: root
+    group: clickhouse
+    mode: "0640"
+  notify: Restart clickhouse-server
+
+- name: Create encrypted mount service dependency directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/clickhouse-server.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Require verified encrypted storage before ClickHouse startup
+  ansible.builtin.template:
+    src: storage-guard.conf.j2
+    dest: /etc/systemd/system/clickhouse-server.service.d/10-bind-storage.conf
+    owner: root
+    group: root
+    mode: "0644"
   notify: Restart clickhouse-server
 
 - name: Render ClickHouse SQL role and quota bootstrap script
   ansible.builtin.template:
     src: init-roles.sql.j2
     dest: "{{ clickhouse_role_credentials_dir }}/init-roles.sql"
-    owner: clickhouse
+    owner: root
     group: clickhouse
     mode: "0640"
 
@@ -117,8 +167,10 @@
     cmd: >-
       clickhouse-client
       --secure
-      --host 127.0.0.1
+      --host {{ vrack_ip }}
+      --config-file {{ clickhouse_bootstrap_client_config }}
       --port {{ bind_clickhouse_tcp_tls_port }}
       --queries-file {{ clickhouse_role_credentials_dir }}/init-roles.sql
   when: clickhouse_apply_role_bootstrap | bool
+  no_log: true
   changed_when: true

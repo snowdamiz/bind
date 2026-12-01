@@ -1,23 +1,65 @@
 ---
-- name: Ensure nftables package is installed
+- name: Assert original reviewed #48 rules have not changed
+  ansible.builtin.assert:
+    that:
+      - bind_nftables_rules | hash('sha256') == bind_nftables_sha256
+      - bind_firewall_owner_reviewed | bool
+  no_log: true
+
+- name: Install nftables without starting package defaults
   ansible.builtin.apt:
     name: nftables
     state: present
     update_cache: true
-    cache_valid_time: 3600
+    policy_rc_d: 101
 
-- name: Render and validate host nftables ruleset
-  ansible.builtin.template:
-    src: nftables.conf.j2
-    dest: /etc/nftables.conf
+- name: Ensure private firewall file directory exists
+  ansible.builtin.file:
+    path: /etc/nftables.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Copy the exact rendered #48 firewall (no re-templating or extra rules)
+  ansible.builtin.copy:
+    content: "{{ bind_nftables_rules }}"
+    dest: "{{ bind_firewall_path }}"
     owner: root
     group: root
     mode: "0600"
-    validate: "/usr/sbin/nft -c -f %s"
-  notify: Reload nftables
+    validate: /usr/sbin/nft -c -f %s
+  diff: false
+  no_log: true
+  notify: Reload Bind host firewall
 
-- name: Enable and start nftables service
+- name: Verify installed firewall SHA-256 against the exported output
+  ansible.builtin.stat:
+    path: "{{ bind_firewall_path }}"
+    checksum_algorithm: sha256
+  register: installed_firewall
+
+- name: Refuse an altered firewall
+  ansible.builtin.assert:
+    that:
+      - installed_firewall.stat.checksum == bind_nftables_sha256
+  no_log: true
+
+- name: Install dedicated table loader without flushing other rules
+  ansible.builtin.template:
+    src: bind-firewall.service.j2
+    dest: /etc/systemd/system/bind-firewall.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload Bind host firewall
+
+- name: Enable reviewed host firewall
   ansible.builtin.systemd_service:
-    name: nftables
+    name: bind-firewall.service
     enabled: true
     state: started
+    daemon_reload: true
+
+- name: Apply validated changed firewall before enabling private services
+  ansible.builtin.meta: flush_handlers

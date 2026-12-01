@@ -1,14 +1,10 @@
 ---
-- name: Configure Envoy front proxy
-  hosts: envoy_hosts
-  become: true
-  roles:
-    - role: envoy
-      tags: [envoy, edge]
+- ansible.builtin.import_playbook: preflight.yml
 
-- name: Configure Bind Mesh service users and systemd units
-  hosts: app_hosts
+- name: Install direct Mesh origin service scaffolds without activating binaries
+  hosts: staging
   become: true
+  any_errors_fatal: true
   roles:
+    - role: tls
     - role: bind_services
-      tags: [bind_services, edge]

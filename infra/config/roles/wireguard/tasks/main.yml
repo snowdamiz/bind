@@ -7,6 +7,7 @@
     state: present
     update_cache: true
     cache_valid_time: 3600
+    policy_rc_d: 101
 
 - name: Ensure WireGuard config directory exists with strict permissions
   ansible.builtin.file:
@@ -19,18 +20,19 @@
 - name: Check whether host WireGuard private key already exists
   ansible.builtin.stat:
     path: "{{ wireguard_private_key_file }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
   register: wireguard_key_stat
 
-- name: Generate host WireGuard keypair if absent
-  ansible.builtin.shell:
-    cmd: |
-      set -euo pipefail
-      umask 077
-      wg genkey > "{{ wireguard_private_key_file }}"
-      wg pubkey < "{{ wireguard_private_key_file }}" > "{{ wireguard_public_key_file }}"
-    executable: /bin/bash
-    creates: "{{ wireguard_private_key_file }}"
-  when: not wireguard_key_stat.stat.exists
+- name: Require the pre-provisioned root-owned WireGuard key
+  ansible.builtin.assert:
+    that:
+      - wireguard_key_stat.stat.exists
+      - wireguard_key_stat.stat.isreg
+      - wireguard_key_stat.stat.uid == 0
+      - wireguard_key_stat.stat.nlink == 1
   no_log: true
 
 - name: Enforce root-only permissions on WireGuard private key
@@ -54,3 +56,6 @@
     name: "wg-quick@{{ wireguard_interface }}"
     enabled: true
     state: started
+
+- name: Finish WireGuard configuration before proceeding
+  ansible.builtin.meta: flush_handlers

@@ -1,7 +1,12 @@
 [Unit]
 Description=Bind Loader (shard %i)
-After=network-online.target envoy.service
+After=network-online.target bind-firewall.service bind-encrypted-data-ready.service
 Wants=network-online.target
+Requires=bind-firewall.service bind-encrypted-data-ready.service
+BindsTo=bind-encrypted-data-ready.service
+AssertPathIsMountPoint=/srv/bind
+# T0.4.4/T0.4.5 must qualify the real runtime, not the placeholder binaries.
+AssertPathExists=/etc/bind/service-runtime-qualified
 StartLimitIntervalSec=300
 StartLimitBurst=10
 
@@ -12,14 +17,14 @@ Group=bind-loader
 # Section 6 & 15: systemd watchdog kills any loader that has not confirmed its Postgres lease for 60s.
 WatchdogSec=60s
 # Non-secret runtime parameters only; all secrets arrive via systemd credentials ($CREDENTIALS_DIRECTORY, T0.4.4).
+Environment=BIND_PRIVATE_LISTEN_ADDR={{ vrack_ip }}
 Environment=BIND_ENV={{ bind_env }}
 Environment=BIND_SHARD_ID=%i
 Environment=BIND_SHARD_COUNT={{ bind_services_shard_count }}
-Environment=BIND_PG_HOST={{ bind_services_postgres_loopback_host }}
-Environment=BIND_PG_PORT={{ bind_services_postgres_loopback_port }}
+Environment=BIND_PG_HOST={{ bind_services_postgres_host }}
+Environment=BIND_PG_PORT={{ bind_services_postgres_port }}
+Environment=BIND_PG_SSLMODE=verify-full
 Environment=BIND_PG_SSLROOTCERT={{ tls_ca_cert }}
-Environment=BIND_CLICKHOUSE_URL={{ bind_services_clickhouse_url }}
-Environment=BIND_CLICKHOUSE_CA={{ tls_ca_cert }}
 Environment=BIND_R2_ENDPOINT={{ bind_services_r2_endpoint }}
 Environment=BIND_R2_SEGMENTS_BUCKET={{ bind_services_r2_segments_bucket }}
 Environment=BIND_OVERRIDES_PATH={{ bind_config_dir }}/overrides.json
@@ -29,6 +34,8 @@ Restart=always
 RestartSec=2
 TimeoutStopSec=60
 MemoryMax=4G
+CapabilityBoundingSet=
+AmbientCapabilities=
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

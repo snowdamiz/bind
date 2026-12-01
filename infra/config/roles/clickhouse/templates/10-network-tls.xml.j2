@@ -1,12 +1,15 @@
 <?xml version="1.0"?>
 <!-- Managed by Ansible (Bind ClickHouse network & TLS on vRack, sections 14 and 15) -->
 <clickhouse>
-    <!-- Bind strictly to vRack private IP and loopback -->
-    <listen_host>{{ vrack_ip }}</listen_host>
-    <listen_host>127.0.0.1</listen_host>
+    <!-- Bind strictly to vRack private IP (including local clients) -->
+    <listen_host replace="replace">{{ vrack_ip }}</listen_host>
 
     <!-- Disable unencrypted HTTP and native TCP listeners -->
     <http_port remove="1"/>
+    <mysql_port remove="1"/>
+    <postgresql_port remove="1"/>
+    <grpc_port remove="1"/>
+    <tcp_with_proxy_port remove="1"/>
     <tcp_port remove="1"/>
     <interserver_http_port remove="1"/>
 
@@ -18,8 +21,8 @@
 
     <openSSL>
         <server>
-            <certificateFile>{{ tls_host_cert }}</certificateFile>
-            <privateKeyFile>{{ tls_host_key }}</privateKeyFile>
+            <certificateFile>{{ tls_clickhouse_cert }}</certificateFile>
+            <privateKeyFile>{{ tls_clickhouse_key }}</privateKeyFile>
             <caConfig>{{ tls_ca_cert }}</caConfig>
             <verificationMode>relaxed</verificationMode>
             <loadDefaultCAFile>false</loadDefaultCAFile>
@@ -29,7 +32,9 @@
         </server>
         <client>
             <caConfig>{{ tls_ca_cert }}</caConfig>
-            <loadDefaultCAFile>true</loadDefaultCAFile>
+            <loadDefaultCAFile>false</loadDefaultCAFile>
+            <verificationMode>strict</verificationMode>
+            <extendedVerification>true</extendedVerification>
             <cacheSessions>true</cacheSessions>
             <disableProtocols>sslv2,sslv3,tlsv1,tlsv1_1</disableProtocols>
             <invalidCertificateHandler>

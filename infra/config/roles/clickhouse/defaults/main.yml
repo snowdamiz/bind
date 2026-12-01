@@ -11,11 +11,14 @@ clickhouse_database_name: "bind"
 
 clickhouse_keeper_embedded: true
 clickhouse_keeper_server_id: 1
-clickhouse_keeper_nodes: []
+clickhouse_keeper_nodes:
+  - id: 1
+    host: "{{ vrack_ip }}"
+    port: "{{ bind_clickhouse_keeper_tls_port }}"
+    raft_port: "{{ bind_clickhouse_keeper_raft_port }}"
 
 clickhouse_cold_volume_enabled: false
-clickhouse_cold_r2_endpoint: ""
-clickhouse_cold_cache_max_size: "100Gi"
 
 clickhouse_apply_role_bootstrap: false
 clickhouse_role_credentials_dir: "/etc/bind/clickhouse-roles"
+clickhouse_bootstrap_client_config: /etc/bind/clickhouse-roles/bootstrap-client.xml

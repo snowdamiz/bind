@@ -5,7 +5,11 @@
       - ansible_facts['distribution'] == 'Ubuntu'
       - ansible_facts['distribution_version'] == '24.04'
     fail_msg: "Bind hosts require Ubuntu 24.04 (section 15)."
-  when: ansible_facts['distribution'] is defined
+
+- name: Require mounted encrypted data before enabling core dump path
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/bind-assert-encrypted-mount, /srv/bind, bind-data, "{{ disk_encryption_data_device }}", "{{ disk_encryption_luks_uuid }}"]
+  changed_when: false
 
 - name: Install base system packages
   ansible.builtin.apt:
@@ -13,6 +17,7 @@
     state: present
     update_cache: true
     cache_valid_time: 3600
+    policy_rc_d: 101
 
 - name: Create base Bind operational directories
   ansible.builtin.file:
@@ -94,11 +99,49 @@
 - name: Configure hardened SSH daemon drop-in
   ansible.builtin.template:
     src: sshd-bind.conf.j2
-    dest: /etc/ssh/sshd_config.d/99-bind.conf
+    dest: /etc/ssh/sshd_config.d/00-bind.conf
     owner: root
     group: root
     mode: "0600"
   notify: Validate and reload sshd
+
+- name: Install SSH service ordering after the approved WireGuard path
+  ansible.builtin.file:
+    path: /etc/systemd/system/ssh.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Require firewall and WireGuard before SSH daemon startup
+  ansible.builtin.template:
+    src: ssh-bind.service.conf.j2
+    dest: /etc/systemd/system/ssh.service.d/10-bind-network.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Validate the configuration before switching SSH activation
+  ansible.builtin.command: sshd -t
+  changed_when: false
+
+- name: Disable Ubuntu socket activation so ListenAddress controls the listener
+  ansible.builtin.systemd_service:
+    name: ssh.socket
+    enabled: false
+    state: stopped
+    daemon_reload: true
+
+- name: Enable the VPN-bound SSH daemon
+  ansible.builtin.systemd_service:
+    name: ssh.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Finish SSH changes before any other work
+  ansible.builtin.meta: flush_handlers
 
 - name: Install local kill-switch override file if absent
   ansible.builtin.template:

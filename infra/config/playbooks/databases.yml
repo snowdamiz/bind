@@ -1,14 +1,23 @@
 ---
-- name: Configure ClickHouse 26.3 LTS
-  hosts: clickhouse_hosts
-  become: true
-  roles:
-    - role: clickhouse
-      tags: [clickhouse, databases]
+- ansible.builtin.import_playbook: preflight.yml
 
-- name: Configure PostgreSQL 18
-  hosts: postgres_hosts
+- name: Require direct private TLS database ports
+  hosts: api_hosts
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Assert required database handoff ports
+      ansible.builtin.assert:
+        that:
+          - 5432 in peer_tcp_ports
+          - 8443 in peer_tcp_ports
+      tags: [always]
+
+- name: Configure single-node staging databases
+  hosts: api_hosts
   become: true
+  any_errors_fatal: true
   roles:
+    - role: tls
+    - role: clickhouse
     - role: postgres
-      tags: [postgres, databases]

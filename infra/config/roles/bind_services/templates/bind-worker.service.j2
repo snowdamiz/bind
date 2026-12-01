@@ -1,7 +1,12 @@
 [Unit]
 Description=Bind Worker (trusted job queues)
-After=network-online.target envoy.service
+After=network-online.target bind-firewall.service bind-encrypted-data-ready.service
 Wants=network-online.target
+Requires=bind-firewall.service bind-encrypted-data-ready.service
+BindsTo=bind-encrypted-data-ready.service
+AssertPathIsMountPoint=/srv/bind
+# T0.4.4/T0.4.5 must qualify the real runtime, not the placeholder binaries.
+AssertPathExists=/etc/bind/service-runtime-qualified
 StartLimitIntervalSec=300
 StartLimitBurst=10
 
@@ -10,10 +15,12 @@ Type=simple
 User=bind-worker
 Group=bind-worker
 # Trusted worker holds GitHub App key, OpenRouter, ClickHouse backfill, and R2 credentials via $CREDENTIALS_DIRECTORY (T0.4.4).
+Environment=BIND_PRIVATE_LISTEN_ADDR={{ vrack_ip }}
 Environment=BIND_ENV={{ bind_env }}
 Environment=BIND_WORKER_ROLE=trusted
-Environment=BIND_PG_HOST={{ bind_services_postgres_loopback_host }}
-Environment=BIND_PG_PORT={{ bind_services_postgres_loopback_port }}
+Environment=BIND_PG_HOST={{ bind_services_postgres_host }}
+Environment=BIND_PG_PORT={{ bind_services_postgres_port }}
+Environment=BIND_PG_SSLMODE=verify-full
 Environment=BIND_PG_SSLROOTCERT={{ tls_ca_cert }}
 Environment=BIND_CLICKHOUSE_URL={{ bind_services_clickhouse_url }}
 Environment=BIND_CLICKHOUSE_CA={{ tls_ca_cert }}
@@ -28,6 +35,8 @@ Restart=always
 RestartSec=2
 TimeoutStopSec=120
 MemoryMax=4G
+CapabilityBoundingSet=
+AmbientCapabilities=
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

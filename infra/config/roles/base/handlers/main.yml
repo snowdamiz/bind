@@ -9,13 +9,14 @@
     name: systemd-journald
     state: restarted
 
-- name: Validate and reload sshd
+- name: Validate SSH daemon configuration
+  listen: Validate and reload sshd
   ansible.builtin.command:
     cmd: sshd -t
   changed_when: false
-  notify: Reload sshd service
 
 - name: Reload sshd service
+  listen: Validate and reload sshd
   ansible.builtin.systemd_service:
     name: ssh
     state: reloaded

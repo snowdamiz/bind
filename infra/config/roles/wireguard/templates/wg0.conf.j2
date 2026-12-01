@@ -11,9 +11,6 @@ PostUp = /usr/bin/wg set %i private-key {{ wireguard_private_key_file }}
 [Peer]
 PublicKey = {{ peer.public_key }}
 AllowedIPs = {{ peer.allowed_ips }}
-{% if peer.endpoint is defined and peer.endpoint | length > 0 %}
-Endpoint = {{ peer.endpoint }}
-{% endif %}
-PersistentKeepalive = {{ peer.keepalive | default(25) }}
+PersistentKeepalive = {{ peer.keepalive | default(0) }}
 
 {% endfor %}

@@ -1,7 +1,30 @@
 ---
-- name: Configure LUKS2 data volume encryption and Clevis/Tang NBDE
-  hosts: all
+- ansible.builtin.import_playbook: preflight.yml
+
+- name: Verify the peer Tang firewall handoff before any storage work
+  hosts: staging
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Require both reviewed peer Tang listeners and pre-provisioned LUKS2
+      ansible.builtin.assert:
+        that:
+          - 7500 in peer_tcp_ports
+          - disk_encryption_data_device is defined
+          - disk_encryption_data_device is match('^/dev/disk/by-id/[A-Za-z0-9_.:+-]+$')
+          - disk_encryption_tang_thumbprint is defined
+          - disk_encryption_tang_thumbprint is match('^[A-Za-z0-9_-]{43}$')
+          - disk_encryption_luks_uuid is defined
+          - disk_encryption_luks_uuid is match('^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')
+          - bind_storage_preprovisioned | default(false) | bool
+        fail_msg: "Both #48 peer allowlists must include TCP 7500. Founder must pre-provision LUKS2 and pin the Tang advertisement."
+      tags: [always]
+      no_log: true
+
+- name: Configure private Tang and verify previously provisioned encrypted volumes
+  hosts: staging
   become: true
+  any_errors_fatal: true
+  strategy: linear
   roles:
     - role: disk_encryption
-      tags: [disk_encryption, storage]

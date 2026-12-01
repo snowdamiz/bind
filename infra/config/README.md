@@ -1,46 +1,213 @@
-# Bind Host Configuration (`infra/config/`)
+# Staging host configuration — T0.4.3 (offline recovery)
 
-Ansible configuration management for the Bind bare-metal footprint (`docs/plan/15-reliability-operations.md`, task **T0.4.3**).
+**Not staging-ready.** The source is a recovery of Bind #25,
+`02063c2b7da2c0ef62263b44d0f022ccea17995a`, with selected ClickHouse
+corrections from `6459afa605a0cd822415079fd8a4e872e797e668`. The
+authoritative handoff is Bind #48 (`3ddd9f5`), in
+[../tofu](../tofu/README.md), not the historical inventory or firewall.
+This implementation has **not** connected to any host, read operational
+keys/credentials, installed packages, mutated networks/disks/accounts, or
+applied an infrastructure plan. It does not mark `host_network_verified` or
+publish DNS and has no new staging smoke receipt.
 
-This directory is independent of OpenTofu (`infra/staging/`, owned by **T0.4.2**) and communicates only through the plan's host, network, certificate, and systemd-credential interfaces.
+## Staging placement
 
-## Staging Fixture Topology
+| #48 key | Mesh services | Other services | Origin | Private IPv4 (fixture) |
+| --- | --- | --- | --- | --- |
+| `gateway` | `bind-gateway@a/b`, `bind-loader@0` | WireGuard, Tang, node exporter | `https://ingest-staging.example.invalid` | `10.42.0.10/24` |
+| `api` | `bind-api@a/b`, `bind-worker`, `bind-worker-sandbox` | WireGuard, Tang, PostgreSQL 18, ClickHouse 26.3 LTS with embedded Keeper, node exporter | `https://api-staging.example.invalid` | `10.42.0.11/24` |
 
-`inventories/staging/hosts.yml` models the two-server OVHcloud US staging footprint (Ubuntu 24.04) using strictly non-routable placeholder addresses (RFC 5737 `198.51.100.0/24` for public IPs, RFC 1918 `10.20.0.0/24` for vRack, and `10.99.0.0/24` for WireGuard):
+No extra host, database leader relay, HTTP routing intermediary, plaintext
+origin port, slot-specific public port, ClickHouse query intermediary, or
+WebSocket/gRPC bridge is deployed. Cloudflare reaches the two Mesh origins
+directly on TCP 443 (D21). There is one staging PostgreSQL cluster and one
+ClickHouse node; this is not a production HA configuration.
 
-| Host | Groups | Responsibilities |
-| --- | --- | --- |
-| `staging-app-01` | `app_hosts`, `envoy_hosts`, `tang_hosts` | WireGuard admin VPN, `nftables` (443 Cloudflare-only), LUKS2 data volume bound to `staging-data-01` Tang, Tang peer for `staging-data-01`, Envoy front proxy (TLS/HTTP2/ALPN, Cloudflare Authenticated Origin Pulls, OTLP/gRPC-to-HTTP/1.1 bridge, WebSocket Origin validation, loopback Postgres leader TCP proxy), systemd units for `gateway@a/b`, `api@a/b`, `loader@0`, `worker`, `worker-sandbox`, `node_exporter` on vRack. |
-| `staging-data-01` | `clickhouse_hosts`, `postgres_hosts`, `tang_hosts` | WireGuard admin VPN, `nftables` (vRack-only DB ports), LUKS2 data volume bound to `staging-app-01` Tang, Tang peer for `staging-app-01`, ClickHouse 26.3 LTS (TLS on vRack, embedded staging Keeper, `hot_cold` storage policy, `SQL_` custom settings, tenant-isolated read profiles, Prometheus metrics), PostgreSQL 18 (TLS-only `hostssl`, `max_connections=200`, per-role `statement_timeout`, `NOBYPASSRLS` service roles, pgBackRest AES-256-CBC and Patroni HA templates), `node_exporter` on vRack. |
+## Authoritative #48 handoff and the fixture
 
-The same roles scale without changes to the 7-, 11-, and 15-server footprints in section 15 by assigning hosts to the `envoy_hosts`, `app_hosts`, `clickhouse_hosts`, `postgres_hosts`, and `tang_hosts` groups and toggling `clickhouse_keeper_embedded: false` and `postgres_ha_enabled: true`.
+- [scripts/prepare_inventory.py](scripts/prepare_inventory.py) takes a
+  **local document in the `tofu output -json` shape** and creates a new
+  Ansible JSON inventory (YAML-compatible), mode 0600, refusing overwrite.
+  It does not invoke Tofu or fetch anything. It consumes the named values
+  `host_inventory`, `nftables_by_host`, `r2` and `origin_https_urls`
+  with their original keys **gateway** and **api**. It retains the numeric
+  server IDs, VNI UUID/null, literal NIC names, private address **with /24**,
+  peer IP and allowed TCP ports, WireGuard interface/port, origin
+  hostname/443, R2 US endpoint and all three bucket names. The DB host is the
+  API private address, incl. when clients reside on that machine.
+- The importer verifies per-role firewall structure against the current
+  `../tofu/templates/staging.nft.tftpl` for consistency only. It keeps
+  the original exported string and its SHA-256, not a new render. The host
+  role copies those exact bytes, validates with `nft -c -f`, checks the
+  installed digest, and loads them with a dedicated boot unit. It never
+  adds listeners, opens a new port, or flushes unrelated tables.
+- [inventories/staging/tofu-output.fixture.json](inventories/staging/tofu-output.fixture.json)
+  and [inventories/staging/hosts.yml](inventories/staging/hosts.yml) are
+  purely synthetic, including TEST-NET public CIDRs, RFC1918 links,
+  documentation IPv6 and an invalid DNS zone. The synthetic fixture follows
+  the #48 **example's missing peer ports** rather than pretending they
+  were provisioned. The fixture is explicitly denied by every executable
+  playbook before making a connection. It is for syntax, inventory and
+  template validation only.
+- An eventual founder-reviewed operational handoff lives **outside the
+  repository**. Never commit real exports or inventory, pass credentials
+  through inventory, or substitute other IPs/ports/hostnames on top of the
+  reviewed output. Only an operator with explicit live authorization can
+  produce it. The generated inventory is initially unapproved, even in
+  non-fixture mode. Supplement it using external per-host/group variables,
+  not overrides of #48 fields. The controller's preflight requires both
+  hosts, a reviewed inventory, verified console recovery, network and
+  firewall ownership audits, exact SHA-256, matching VPN address and
+  founder-supplied SSH user CA / WireGuard peers. No public SSH bootstrap.
+- The supplemental nonsecret host variables are `wireguard_ip`,
+  `wireguard_address`, `wireguard_peers` (each `name`, public
+  `public_key`, exact IPv4 `allowed_ips` /32, optional `keepalive`),
+  `base_ssh_trusted_user_ca_pubkey`, `disk_encryption_data_device` (stable
+  `/dev/disk/by-id/...`), `disk_encryption_luks_uuid`,
+  `disk_encryption_tang_thumbprint`, and explicit reviewed approval flags
+  (see [playbooks/preflight.yml](playbooks/preflight.yml),
+  [playbooks/storage.yml](playbooks/storage.yml)). The initial WireGuard
+  transport, its host key, SSH CA and the data device enrollment are
+  prerequisites, not generated using fixture placeholders. Do not
+  override the guard or host scope with Ansible flags.
 
-## Interfaces with Neighbor Tasks
+## Roles and safety fences
 
-- **T0.4.2 (`infra/staging/` OpenTofu):** supplies real host public IPs, vRack private IPs, and DNS records (`ingest.<domain>`, `api.<domain>`, `admin.<domain>`, `app.<domain>`) into an operator-provided inventory or override vars file.
-- **T0.4.4 (Secrets & systemd credentials):** delivers encrypted secret material to `/etc/credstore.encrypted`, per-unit `/etc/systemd/system/<unit>.service.d/` drop-ins (`LoadCredentialEncrypted=`), internal CA / Cloudflare Origin certificates under `/etc/bind/tls/`, pgBackRest credentials under `/etc/pgbackrest/conf.d/`, and WireGuard host keys at `/etc/wireguard/wg0.key`. No plaintext secret is stored in this directory or passed via `Environment=`.
-- **T0.4.5 (Deploy command):** uploads verified release binaries to `/opt/bind/releases/<sha>/`, updates `/opt/bind/current`, and performs blue/green slot switches across `bind-gateway@a`/`@b` and `bind-api@a`/`@b` using Envoy's active `/readyz` health check.
+| Paths under `roles/` | Contract |
+| --- | --- |
+| `private_network/tasks/main.yml`, `private_network/templates/vrack.yaml.j2` | Literal private NIC from #48, static /24, DHCP and RA disabled, no private default route (IPv4 or IPv6). Public interface remains provider-managed. |
+| `wireguard/{tasks,templates,handlers,defaults}/` | Approved unique admin peer /32s in separate non-overlapping VPN subnet; root-only already-provisioned host key, no embedded private key; boot-persistent VPN. |
+| `firewall/{tasks,templates,handlers,defaults}/` | Byte-for-byte #48 table file `/etc/nftables.d/bind-staging.nft` and `bind-firewall.service`; validates and reads back the digest; no synthesized policy or flushing unrelated tables. |
+| `disk_encryption/{tasks,templates,files,handlers,defaults}/` | Stable device and expected UUID, LUKS2, pre-enrolled pinned peer Tang, exact backing mapper, ext4, verified mount; root-owned boot verifier. No destructive formatting, filesystem creation, key generation, blind Tang enrollment or fallback plaintext writes. |
+| `base/{tasks,templates,handlers,defaults}/` | Ubuntu 24.04, SSH certificate-only access on VPN address, root/password login disabled, sysctl hardening, unattended security updates, 7-day journald/core retention, kill-switch defaults. SSH socket activation is replaced by the VPN-bound service; the historic operations-agent account stays disabled pending its separately owned runbook. |
+| `tls/{tasks,defaults}/` | Public internal CA and distinct DB cert/key pairs; verify chain, private IP identity, and key match on the eventual host; root-owned regular key files 0640 with separate PostgreSQL/ClickHouse key-reader groups. No shared private-key group, self-signed trust placeholders or origin private key material. |
+| `postgres/{tasks,templates,handlers,defaults}/` | Direct private TLS/SCRAM on 5432 (exact host /32s), Unix maintenance socket, separate roles and server timeouts; prevent package-default cluster on plaintext storage. pgBackRest AES-256-CBC configuration scaffold only; HA and backups disabled. |
+| `clickhouse/{tasks,templates,handlers,defaults}/` | 26.3 LTS on API private address; HTTPS 8443, secure native TCP 9440 and secure Keeper 9281 locally, disable plaintext/default external listeners and default anonymous account. Separate credentials for migration/admin/runtime roles. Local encrypted hot/cold layout, no unqualified R2 cold volume or ambient credential fallback. |
+| `bind_services/{tasks,templates,handlers,defaults}/` | Role-specific dedicated identities, no supplementary key-reader groups, no plain secret environment files. Only origin units get bounded/ambient `CAP_NET_BIND_SERVICE`; other services get empty capability sets. Units installed, not enabled or started. Separate native-TLS/runtime qualification assertions. |
+| `monitoring/{tasks,templates,handlers,defaults}/` | Node exporter private address only on 9100; CH metrics inherit private listener. No public metrics/readiness listener and no added firewall openings. |
 
-## Offline Validation Commands
+The storage role assumes the founder has separately selected and provisioned
+LUKS2 and ext4, and enrolled a pinned, exact cross-host Tang policy. It
+refuses a missing/mismatched state and mounts only that device. It validates
+an existing mount before writing any data, then uses
+`bind-encrypted-data-ready.service` and `BindsTo=` with
+`AssertPathIsMountPoint=/srv/bind` on dependent service units. The underlying
+unmounted directory is root-owned and inaccessible. These are guards, not
+evidence of a successful boot or unlock. The full play checks peer policy
+before any role executes. Standalone storage/database/edge playbooks
+require their predecessor steps and the same reviewed operator inventory.
 
-Run from `infra/config/` (no real hosts or external accounts required):
+The five selected integrated ClickHouse templates are
+`20-storage-policy.xml.j2` (distinct local cold path),
+`30-keeper.xml.j2` (replicated table defaults),
+`40-metrics.xml.j2` (server-level access controls and dedup window),
+`50-access-profiles.xml.j2` (noncolliding migration/profile ownership),
+and `init-roles.sql.j2` (privileged bootstrap distinct from SQL-versioned
+runtime roles). The staging storage policy deliberately remains local
+until its gate and credentials are ready. The historical multi-node,
+parallel plaintext slot and obsolete routing configurations were not recovered.
+
+## T0.4.4 and T0.4.5 contracts
+
+The host role installs only the generated
+`../secrets/systemd/<placed-unit>.d/20-credentials.conf` for the service
+units on that host. The encrypted credential root
+`/etc/credstore.encrypted` is root:root 0700. Actual
+`LoadCredentialEncrypted=` and origin TLS path assignments belong to
+those generated drop-ins:
+`BIND_TLS_CERT=%d/tls_certificate_pem` and
+`BIND_TLS_KEY_PATH=%d/tls_private_key_pem`. No origin private key is
+distributed by this directory. The two database TLS server keys are
+separate from origin/systemd service credentials; provision and authenticate
+their trust chain out of band before DB configuration. No runtime secret
+values are included in the inventory, SQL or unit templates.
+
+The Mesh environment contract is provisional until actual services consume
+it: `BIND_LISTEN_ADDR=0.0.0.0:443`, `BIND_TLS_HOSTNAME`,
+`BIND_PRIVATE_LISTEN_ADDR`, `BIND_PG_HOST` (private IP),
+`BIND_PG_SSLMODE=verify-full`, and direct ClickHouse HTTPS / R2 values.
+Current `services/gateway/main.mpl` and `services/api/main.mpl` are
+health stubs serving 8081/8082, not `HTTP.serve_tls` implementations.
+The role does **not** create `/etc/bind/native-tls-qualified` or
+`/etc/bind/service-runtime-qualified`. T0.4.5 must qualify the concrete
+release and credentials and invalidate any old qualification at each
+release, then activate only one origin slot at a time until Mesh port
+sharing (M30) is proven. No second plaintext listener or route is a
+workaround. T0.4.5 owns rollback and smoke.
+
+## Unresolved handoffs to #48 / founder / service owners
+
+1. **Tang:** the historical synthetic negative fixture omits TCP 7500.
+   The updated #48 example explicitly permits the peer's Tang listener
+   on both hosts. Actual reviewed Tofu output must retain that peer-only
+   port before storage configuration. This role never
+   inserts a compensating firewall rule.
+2. **Private monitoring:** the example omits node exporter TCP 9100 on
+   both hosts and ClickHouse 9363 on API. For each desired *remote* scraper,
+   select its placement and only the necessary destination port in #48
+   (only the other machine is authorized by that policy); local scrape
+   needs no peer opening. Service metrics/readiness port(s) and private
+   bind behavior await the actual Mesh runtime contract. No extra
+   operations host/firewall access is inferred.
+3. **Real host facts:** confirm OVH edge policy on both origins, delivered
+   numeric IDs/VNIs/NICs, subnet and all route nonoverlap, no competing
+   DHCP/Netplan/cloud-init/firewall managers, no preexisting unencrypted
+   DB cluster or old listeners, and out-of-band recovery. Prove newly
+   opened VPN SSH sessions and persistence across reboot. Do not start
+   from an unverified historical host configuration.
+4. **TLS/application:** verify hostname-matching certificates from T0.4.4,
+   direct real Mesh native TLS handshake on 443, client certificate
+   enforcement when M27 lands, M28 HTTP/2/gRPC and native WebSocket
+   support as needed, and correct rejection of other origin traffic.
+   Validate internal TLS verify-full in real clients. The app origin,
+   admin hostname/edge WAF and actual API routing are separate contracts;
+   #48's two origin URLs do not supply a third hostname. Do not publish
+   DNS simply because a unit template renders.
+5. **R2/database acceptance:** T0.4.4 must deliver scoped credentials,
+   secure ClickHouse local bootstrap identity and correct per-role
+   settings. The loader intentionally has no ClickHouse write credential or endpoint; the recovered protocol delegates that authority to a separate dispatcher. Recover and qualify that writer with its own identity before runtime qualification. Run migration and authenticated TLS/role tests, restore and
+   lifecycle gates. #48's US endpoint/buckets are handoff data, not
+   permission to ingest. No backup, cold-volume or failover gate claimed.
+6. **Storage qualification:** validate the installed Ubuntu Clevis/Tang
+   version's list/pin metadata format and pinned enrollment evidence in a
+   disposable host. The checker fails closed if it cannot verify the
+   thumbprint, including when the CLI omits it. Verify fresh unlock,
+   mapper identity, absence of unencrypted fallback, reboot, missing-peer
+   failure and retention before using any real data. Founder owns disk
+   selection and initial recovery-key/advertisement provisioning.
+
+## Offline validation / CI
+
+From the repository root, with **synthetic inputs only**:
 
 ```bash
-# 1. Verify fixture inventory resolution
-uvx --from ansible-core ansible-inventory -i inventories/staging/hosts.yml --list
+python3 -B infra/config/scripts/validate.py
+# Full template/YAML validation when PyYAML and Jinja2 are preinstalled:
+python3 -B infra/config/scripts/validate.py --render
 
-# 2. Syntax-check all playbooks
-uvx --from ansible-core ansible-playbook --syntax-check playbooks/site.yml playbooks/wireguard.yml playbooks/storage.yml playbooks/databases.yml playbooks/edge.yml
-
-# 3. Lint YAML and Ansible roles/playbooks
-uvx yamllint .
-uvx ansible-lint
-
-# 4. Render every Jinja2 template against the staging fixture and assert structural/security invariants
-uvx --from ansible-core python3 scripts/validate.py
+# Safe offline Ansible CI (ansible-core/lint tooling must already be available):
+cd infra/config
+ansible-inventory --list
+for p in playbooks/*.yml; do ansible-playbook --syntax-check "$p" || exit; done
+yamllint .
+ansible-lint --offline
 ```
 
-## Bootstrap Safety Notes
+The validator compares a regenerated inventory to the committed fixture,
+runs negative controls for invalid/changed #48 handoffs, WireGuard and
+Tang, checks service privileges and source credential hygiene, and renders
+the selected Mesh units using strict scalar substitution into disposable
+directories. It runs the actual T0.4.4 `audit-secrets.py --systemd-only
+--host gateway|api --systemd-dir <render-dir>` against the base units
+and **the matching generated drop-ins**. `--render` also renders every
+placed Jinja template and compares the Mesh output to the scalar rendering.
+Neither mode applies anything, reads real host state, or generates keys.
 
-- `disk_encryption_format_allow` defaults to `false` so re-running playbooks cannot destructively format an NVMe device unless an operator explicitly opts in during initial host provisioning.
-- `ansible_host` defaults to `wireguard_ip` and public SSH is closed by default (`base_ssh_allow_public_bootstrap: false`). During first-time provisioning before WireGuard is up, pass `-e ansible_host=<public_ip> -e base_ssh_allow_public_bootstrap=true` for the bootstrap pass, verify WireGuard connectivity, and then re-run with defaults to close public port 22.
+CI still needs the full Ansible inventory/syntax/lint/render lane, a
+real Ubuntu 24.04 disposable systemd/network fixture with nftables
+syntax/boot persistence and no public SSH/DB/metrics, WireGuard/Tang/mount
+failure controls, effective DB configuration and SCRAM/HTTPS/role gates,
+credential visibility by Unix identity, package versions and pinned signing
+key review, actual Mesh native TLS/health/DB connectivity and the
+T0.4.5 deploy/rollback gate. The final T0.4.3 check remains
+`make smoke ENV=staging` on founder-approved real staging; it was not run.

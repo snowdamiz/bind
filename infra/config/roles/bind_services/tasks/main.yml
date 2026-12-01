@@ -1,29 +1,54 @@
 ---
-- name: Create dedicated Unix groups for each Bind process
+- name: Require the exact credential delivery root and role
+  ansible.builtin.assert:
+    that:
+      - bind_credstore_dir == '/etc/credstore.encrypted'
+      - bind_host_role in ['gateway', 'api']
+
+- name: Require the verified encrypted filesystem
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/bind-assert-encrypted-mount, /srv/bind, bind-data, "{{ disk_encryption_data_device }}", "{{ disk_encryption_luks_uuid }}"]
+  changed_when: false
+
+- name: Choose only this host's dedicated service identities and units
+  ansible.builtin.set_fact:
+    bind_services_users: "{{ bind_services_gateway_users if bind_host_role == 'gateway' else bind_services_api_users }}"
+    bind_services_units: "{{ ['bind-gateway@.service', 'bind-loader@.service'] if bind_host_role == 'gateway' else ['bind-api@.service', 'bind-worker.service', 'bind-worker-sandbox.service'] }}"
+
+- name: Create dedicated Unix groups for each local Bind process
   ansible.builtin.group:
     name: "{{ item }}"
     system: true
     state: present
   loop: "{{ bind_services_users }}"
 
-- name: Create dedicated Unix users for each Bind process
+- name: Create dedicated Unix users with no supplementary TLS-key group
   ansible.builtin.user:
     name: "{{ item }}"
     group: "{{ item }}"
-    groups: "{{ tls_group | default('bind-tls') }}"
-    append: true
+    groups: ""
+    append: false
     shell: /usr/sbin/nologin
     system: true
     create_home: false
     state: present
   loop: "{{ bind_services_users }}"
 
-- name: Ensure encrypted worker sandbox checkout directory is owned by bind-worker-sandbox
+- name: Create encrypted checkout directory only on the worker host
   ansible.builtin.file:
     path: "{{ disk_encryption_mount_point }}/worker-sandbox"
     state: directory
     owner: bind-worker-sandbox
     group: bind-worker-sandbox
+    mode: "0700"
+  when: bind_host_role == 'api'
+
+- name: Keep the encrypted credential root inaccessible to service users
+  ansible.builtin.file:
+    path: "{{ bind_credstore_dir }}"
+    state: directory
+    owner: root
+    group: root
     mode: "0700"
 
 - name: Create systemd drop-in directories for T0.4.4 encrypted credentials
@@ -33,64 +58,28 @@
     owner: root
     group: root
     mode: "0755"
-  loop:
-    - "bind-gateway@.service"
-    - "bind-api@.service"
-    - "bind-loader@.service"
-    - "bind-worker.service"
-    - "bind-worker-sandbox.service"
+  loop: "{{ bind_services_units }}"
 
-- name: Render non-secret slot port configuration for gateway slots
+- name: Copy only this host's T0.4.4 generated credential drop-ins
   ansible.builtin.copy:
-    content: |
-      # Non-secret slot binding (secrets come exclusively from $CREDENTIALS_DIRECTORY via T0.4.4)
-      BIND_LISTEN_ADDR=127.0.0.1:{{ bind_services_gateway_ports[item] }}
-    dest: "{{ bind_config_dir }}/gateway-{{ item }}.conf"
+    src: "{{ playbook_dir }}/../../secrets/systemd/{{ item }}.d/20-credentials.conf"
+    dest: "/etc/systemd/system/{{ item }}.d/20-credentials.conf"
     owner: root
-    group: bind-gateway
-    mode: "0640"
-  loop: "{{ bind_services_gateway_slots }}"
+    group: root
+    mode: "0644"
+  loop: "{{ bind_services_units }}"
+  notify: Reload systemd daemon for Bind services
 
-- name: Render non-secret slot port configuration for api slots
-  ansible.builtin.copy:
-    content: |
-      # Non-secret slot binding (secrets come exclusively from $CREDENTIALS_DIRECTORY via T0.4.4)
-      BIND_LISTEN_ADDR=127.0.0.1:{{ bind_services_api_http_ports[item] }}
-      BIND_WS_LISTEN_ADDR=127.0.0.1:{{ bind_services_api_ws_ports[item] }}
-    dest: "{{ bind_config_dir }}/api-{{ item }}.conf"
-    owner: root
-    group: bind-api
-    mode: "0640"
-  loop: "{{ bind_services_api_slots }}"
-
-- name: Install Bind systemd unit templates
+- name: Install only placed Mesh systemd scaffolds (without starting them)
   ansible.builtin.template:
     src: "{{ item }}.j2"
     dest: "/etc/systemd/system/{{ item }}"
     owner: root
     group: root
     mode: "0644"
-  loop:
-    - bind-gateway@.service
-    - bind-api@.service
-    - bind-loader@.service
-    - bind-worker.service
-    - bind-worker-sandbox.service
+  loop: "{{ bind_services_units }}"
   notify: Reload systemd daemon for Bind services
 
 - name: Reload systemd daemon after installing unit files
   ansible.builtin.systemd_service:
     daemon_reload: true
-
-- name: Optionally enable primary staging service units when release binaries exist
-  ansible.builtin.systemd_service:
-    name: "{{ item }}"
-    enabled: true
-    state: started
-  loop:
-    - bind-gateway@a.service
-    - bind-api@a.service
-    - bind-loader@0.service
-    - bind-worker.service
-    - bind-worker-sandbox.service
-  when: bind_services_enable_units | bool

@@ -6,46 +6,33 @@
     <user_files_path>{{ clickhouse_data_dir }}/user_files/</user_files_path>
     <format_schema_path>{{ clickhouse_data_dir }}/format_schemas/</format_schema_path>
 
+    <logger>
+        <log>{{ clickhouse_data_dir }}/logs/server.log</log>
+        <errorlog>{{ clickhouse_data_dir }}/logs/error.log</errorlog>
+    </logger>
     <storage_configuration>
         <disks>
-            <hot_nvme>
+
+            <!-- Local cold disk stand-in until T0.3.12 cold volume gate and T0.4.4 R2 credentials are enabled.
+                 Must use a distinct path from <path> (ClickHouse rejects custom disk paths equal to <path>). -->
+            <cold_local>
                 <type>local</type>
-                <path>{{ clickhouse_data_dir }}/data/</path>
-            </hot_nvme>
-{% if clickhouse_cold_volume_enabled | bool %}
-            <!-- Cold volume on US-jurisdiction R2 with local read cache capped at <=20% NVMe -->
-            <r2_cold_raw>
-                <type>s3</type>
-                <endpoint>{{ clickhouse_cold_r2_endpoint }}</endpoint>
-                <region>auto</region>
-                <use_environment_credentials>true</use_environment_credentials>
-            </r2_cold_raw>
-            <r2_cold>
-                <type>cache</type>
-                <disk>r2_cold_raw</disk>
-                <path>{{ clickhouse_data_dir }}/r2_cache/</path>
-                <max_size>{{ clickhouse_cold_cache_max_size }}</max_size>
-            </r2_cold>
-{% endif %}
+                <path>{{ clickhouse_data_dir }}/disks/cold/</path>
+            </cold_local>
+
         </disks>
 
         <policies>
             <hot_cold>
                 <volumes>
                     <hot>
-                        <disk>hot_nvme</disk>
+                        <disk>default</disk>
                     </hot>
-{% if clickhouse_cold_volume_enabled | bool %}
+
                     <cold>
-                        <disk>r2_cold</disk>
-                        <prefer_not_to_merge>false</prefer_not_to_merge>
+                        <disk>cold_local</disk>
                     </cold>
-{% else %}
-                    <!-- Staging fallback until T0.3.12 cold volume gate and T0.4.4 R2 credentials are enabled -->
-                    <cold>
-                        <disk>hot_nvme</disk>
-                    </cold>
-{% endif %}
+
                 </volumes>
                 <move_factor>0.2</move_factor>
             </hot_cold>

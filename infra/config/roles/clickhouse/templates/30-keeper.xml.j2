@@ -7,6 +7,10 @@
         <replica>{{ clickhouse_replica_name }}</replica>
     </macros>
 
+    <!-- Required so parameterless `ENGINE = ReplicatedMergeTree` DDL applies identically across environments -->
+    <default_replica_path>/clickhouse/tables/{shard}/{database}/{table}</default_replica_path>
+    <default_replica_name>{replica}</default_replica_name>
+
 {% if clickhouse_keeper_embedded | bool %}
     <keeper_server>
         <tcp_port_secure>{{ bind_clickhouse_keeper_tls_port }}</tcp_port_secure>

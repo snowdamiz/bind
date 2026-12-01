@@ -5,6 +5,7 @@
     state: present
     update_cache: true
     cache_valid_time: 3600
+    policy_rc_d: 101
 
 - name: Bind prometheus-node-exporter strictly to vRack private address
   ansible.builtin.template:
@@ -15,8 +16,26 @@
     mode: "0644"
   notify: Restart prometheus-node-exporter
 
+- name: Create monitoring unit drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/prometheus-node-exporter.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Order node exporter after reviewed private networking and firewall
+  ansible.builtin.template:
+    src: monitoring-network.conf.j2
+    dest: /etc/systemd/system/prometheus-node-exporter.service.d/10-bind-network.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart prometheus-node-exporter
+
 - name: Enable and start prometheus-node-exporter
   ansible.builtin.systemd_service:
     name: prometheus-node-exporter
     enabled: true
     state: started
+    daemon_reload: true

@@ -1,33 +1,6 @@
 ---
-bind_services_enable_units: false
+# T0.4.5 activates one origin slot per host after actual runtime qualification.
+# This role never enables/starts Mesh services.
 bind_services_shard_count: 1
-bind_services_gateway_slots:
-  - a
-  - b
-bind_services_api_slots:
-  - a
-  - b
-bind_services_gateway_ports:
-  a: 8081
-  b: 8082
-bind_services_api_http_ports:
-  a: 8091
-  b: 8092
-bind_services_api_ws_ports:
-  a: 8191
-  b: 8192
-
-bind_services_users:
-  - bind-gateway
-  - bind-api
-  - bind-loader
-  - bind-worker
-  - bind-worker-sandbox
-
-bind_services_clickhouse_url: ""
-bind_services_postgres_loopback_host: "127.0.0.1"
-bind_services_postgres_loopback_port: 5432
-bind_services_r2_endpoint: ""
-bind_services_r2_segments_bucket: ""
-bind_services_r2_backups_bucket: ""
-bind_services_r2_exports_bucket: ""
+bind_services_gateway_users: [bind-gateway, bind-loader]
+bind_services_api_users: [bind-api, bind-worker, bind-worker-sandbox]

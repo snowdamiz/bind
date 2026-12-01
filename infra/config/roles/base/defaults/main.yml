@@ -10,7 +10,6 @@ base_packages:
   - logrotate
   - openssl
 
-base_ssh_allow_public_bootstrap: false
 base_ssh_trusted_user_ca_path: /etc/ssh/bind_user_ca.pub
 base_ssh_trusted_user_ca_pubkey: ""
 base_admin_user: ubuntu

@@ -1,4 +1,25 @@
 ---
+- name: Require the single-node staging database and reviewed mount
+  ansible.builtin.assert:
+    that:
+      - bind_host_role == 'api'
+      - not (postgres_ha_enabled | bool)
+      - 5432 in peer_tcp_ports
+      - not (postgres_pgbackrest_enabled | bool)
+      - not (postgres_apply_role_bootstrap | bool) or (bind_db_credentials_verified | default(false) | bool)
+
+- name: Check encrypted mount before package install or cluster creation
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/bind-assert-encrypted-mount, /srv/bind, bind-data, "{{ disk_encryption_data_device }}", "{{ disk_encryption_luks_uuid }}"]
+  changed_when: false
+
+- name: Install deb822 repository support
+  ansible.builtin.apt:
+    name: [python3-debian, gnupg, ca-certificates]
+    state: present
+    update_cache: true
+    policy_rc_d: 101
+
 - name: Download PostgreSQL PGDG APT signing key
   ansible.builtin.get_url:
     url: "{{ postgres_apt_key_url }}"
@@ -24,6 +45,29 @@
     signed_by: "{{ postgres_apt_keyring_path }}"
     state: present
 
+- name: Install PostgreSQL cluster tools without starting package services
+  ansible.builtin.apt:
+    name: [postgresql-common, python3-debian]
+    state: present
+    update_cache: true
+    policy_rc_d: 101
+
+- name: Disable automatic unencrypted default cluster creation
+  ansible.builtin.lineinfile:
+    path: /etc/postgresql-common/createcluster.conf
+    regexp: '^#?\s*create_main_cluster\s*='
+    line: 'create_main_cluster = false'
+
+- name: Refuse an existing default cluster on unencrypted storage
+  ansible.builtin.stat:
+    path: "/var/lib/postgresql/{{ postgres_version }}/{{ postgres_cluster_name }}/PG_VERSION"
+  register: plaintext_cluster
+
+- name: Stop rather than migrate an existing unencrypted cluster silently
+  ansible.builtin.assert:
+    that:
+      - not plaintext_cluster.stat.exists
+
 - name: Install PostgreSQL 18 and pgBackRest packages
   ansible.builtin.apt:
     name:
@@ -32,20 +76,13 @@
       - pgbackrest
     state: present
     update_cache: true
+    policy_rc_d: 101
 
-- name: Install Patroni when HA mode is enabled
-  ansible.builtin.apt:
-    name:
-      - patroni
-      - python3-psycopg2
-    state: present
-  when: postgres_ha_enabled | bool
-
-- name: Add postgres user to shared TLS certificate reader group
+- name: Assign only the PostgreSQL TLS key reader group to postgres
   ansible.builtin.user:
     name: postgres
-    groups: "{{ tls_group | default('bind-tls') }}"
-    append: true
+    groups: bind-pg-tls
+    append: false
   notify: Restart PostgreSQL
 
 - name: Create encrypted PostgreSQL data and config directories
@@ -58,7 +95,6 @@
   loop:
     - { path: "{{ disk_encryption_mount_point }}/postgresql", owner: postgres, group: postgres, mode: "0750" }
     - { path: "{{ disk_encryption_mount_point }}/postgresql/{{ postgres_version }}", owner: postgres, group: postgres, mode: "0750" }
-    - { path: "/etc/postgresql/{{ postgres_version }}/{{ postgres_cluster_name }}/conf.d", owner: postgres, group: postgres, mode: "0750" }
     - { path: "/etc/pgbackrest", owner: postgres, group: postgres, mode: "0750" }
     - { path: "/etc/pgbackrest/conf.d", owner: postgres, group: postgres, mode: "0750" }
     - { path: "{{ postgres_bootstrap_dir }}", owner: postgres, group: postgres, mode: "0750" }
@@ -72,6 +108,7 @@
   ansible.builtin.command:
     cmd: >-
       pg_createcluster
+      --start-conf=manual
       --datadir={{ postgres_data_dir }}
       --encoding=UTF8
       --locale=C.UTF-8
@@ -83,11 +120,36 @@
     - not (postgres_ha_enabled | bool)
     - not postgres_pg_version_stat.stat.exists
 
+- name: Create the configuration drop-in after cluster creation
+  ansible.builtin.file:
+    path: "/etc/postgresql/{{ postgres_version }}/{{ postgres_cluster_name }}/conf.d"
+    state: directory
+    owner: root
+    group: postgres
+    mode: "0750"
+
+- name: Install database encrypted-mount dependency directory
+  ansible.builtin.file:
+    path: "/etc/systemd/system/postgresql@{{ postgres_version }}-{{ postgres_cluster_name }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Require verified storage before PostgreSQL startup
+  ansible.builtin.template:
+    src: storage-guard.conf.j2
+    dest: "/etc/systemd/system/postgresql@{{ postgres_version }}-{{ postgres_cluster_name }}.service.d/10-bind-storage.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart PostgreSQL
+
 - name: Render PostgreSQL Bind configuration drop-in
   ansible.builtin.template:
     src: 99-bind.conf.j2
     dest: "/etc/postgresql/{{ postgres_version }}/{{ postgres_cluster_name }}/conf.d/99-bind.conf"
-    owner: postgres
+    owner: root
     group: postgres
     mode: "0640"
   notify: Restart PostgreSQL
@@ -96,7 +158,7 @@
   ansible.builtin.template:
     src: pg_hba.conf.j2
     dest: "/etc/postgresql/{{ postgres_version }}/{{ postgres_cluster_name }}/pg_hba.conf"
-    owner: postgres
+    owner: root
     group: postgres
     mode: "0640"
   notify: Reload PostgreSQL
@@ -105,27 +167,25 @@
   ansible.builtin.template:
     src: pgbackrest.conf.j2
     dest: /etc/pgbackrest/pgbackrest.conf
-    owner: postgres
+    owner: root
     group: postgres
     mode: "0640"
-
-- name: Render Patroni configuration when HA mode is enabled
-  ansible.builtin.template:
-    src: patroni.yml.j2
-    dest: /etc/patroni/patroni.yml
-    owner: postgres
-    group: postgres
-    mode: "0640"
-  when: postgres_ha_enabled | bool
-  notify: Restart Patroni
 
 - name: Render PostgreSQL role and timeout bootstrap SQL
   ansible.builtin.template:
     src: init-roles.sql.j2
     dest: "{{ postgres_bootstrap_dir }}/init-roles.sql"
-    owner: postgres
+    owner: root
     group: postgres
     mode: "0640"
+
+- name: Enable automatic start only after TLS and mount guards exist
+  ansible.builtin.copy:
+    content: "auto\n"
+    dest: "/etc/postgresql/{{ postgres_version }}/{{ postgres_cluster_name }}/start.conf"
+    owner: root
+    group: postgres
+    mode: "0644"
 
 - name: Enable and start standalone PostgreSQL 18 service
   ansible.builtin.systemd_service:
@@ -134,14 +194,6 @@
     state: started
     daemon_reload: true
   when: not (postgres_ha_enabled | bool)
-
-- name: Enable and start Patroni service when HA mode is enabled
-  ansible.builtin.systemd_service:
-    name: patroni
-    enabled: true
-    state: started
-    daemon_reload: true
-  when: postgres_ha_enabled | bool
 
 - name: Flush PostgreSQL handlers before optional role bootstrap
   ansible.builtin.meta: flush_handlers

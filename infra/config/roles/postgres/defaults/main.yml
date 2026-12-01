@@ -21,7 +21,5 @@ postgres_pgbackrest_r2_region: "auto"
 postgres_pgbackrest_secrets_include: "/etc/pgbackrest/conf.d/secrets.conf"
 
 postgres_ha_enabled: false
-postgres_patroni_scope: "bind-staging-pg"
-postgres_patroni_etcd_hosts: []
 postgres_apply_role_bootstrap: false
 postgres_bootstrap_dir: "/etc/bind/postgres-bootstrap"

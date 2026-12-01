@@ -1,9 +1,11 @@
 ---
-- name: Configure WireGuard admin VPN and nftables host firewall
-  hosts: all
+- ansible.builtin.import_playbook: preflight.yml
+
+- name: Configure reviewed private network, WireGuard and exact host firewall
+  hosts: staging
   become: true
+  any_errors_fatal: true
   roles:
+    - role: private_network
     - role: wireguard
-      tags: [wireguard, admin]
     - role: firewall
-      tags: [firewall, admin]

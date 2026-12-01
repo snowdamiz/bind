@@ -1,6 +1,10 @@
 [Unit]
 Description=Delete Bind core dumps older than {{ base_coredump_retention_days }} days from encrypted volume
 
+Requires=bind-encrypted-data-ready.service
+After=bind-encrypted-data-ready.service
+AssertPathIsMountPoint=/srv/bind
+
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/find {{ base_coredump_dir }} -maxdepth 1 -type f -name 'core.*' -mtime +{{ base_coredump_retention_days }} -delete

@@ -1,0 +1,3 @@
+[submodule "vendor/mesh"]
+	path = vendor/mesh
+	url = https://github.com/snowdamiz/mesh-lang.git
