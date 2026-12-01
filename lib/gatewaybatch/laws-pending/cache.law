@@ -1,0 +1,91 @@
+from SdkRetryCache import Confirmation, SdkRetryCache, retry_key, recently_confirmed, record_write_result, remember_confirmation
+from SdkRetryCache import private valid_retry_key
+
+# M17: these laws require the String, Map, Queue and struct domains that
+# are outside the documented automatic Int/Bool law fragment.
+
+# Canonical project/UUID format: independently validate the decimal prefix
+# and five nonempty ASCII lowercase hexadecimal groups.
+law valid_retry_key(key :: String) -> Bool do
+  case String.split(key, "/") do
+    [project, batch] ->
+      case String.to_int(project) do
+        Some(id) ->
+          if id < 1 || id > 4294967295 || String.from(id) != project do
+            return false
+          end
+          let parts = String.split(batch, "-")
+          if List.map(parts, fn part -> String.length(part) end) != [8, 4, 4, 4, 12] do
+            return false
+          end
+          let allowed = Bytes.to_list(Bytes.from_utf8("0123456789abcdef"))
+          List.all(Bytes.to_list(Bytes.from_utf8(String.join(parts, ""))),
+            fn byte -> List.contains(allowed, byte) end)
+        None -> false
+      end
+    _ -> false
+  end
+end
+
+law retry_key(project_id :: Int, batch_id :: String) -> Option<String> do
+  if project_id <= 0 || project_id >= 4294967296
+    || !Regex.is_match(~r/\A[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\z/, batch_id) do
+    None
+  else
+    Some(String.from(project_id) <> "/" <> String.to_lower(batch_id))
+  end
+end
+
+# A lookup is a hit iff the exact scoped key is present with a valid
+# confirmation in the half-open interval; never refresh on lookup.
+law recently_confirmed(cache :: SdkRetryCache, key :: String, now :: Int) -> Bool do
+  List.any(Map.to_list(cache.entries), fn pair do
+    let (entry_key, stamp) = pair
+    if entry_key != key || stamp < 0 || now < stamp do
+      false
+    else
+      now - stamp < 600000000000
+    end
+  end)
+end
+
+# Specify the post-state on reachable cache states (positive bounded
+# capacity; FIFO length <= limit; map names the latest FIFO entry for each
+# key). Update the map first, then remove the evicted key only if it is
+# another key and the evicted timestamp was its current confirmation.
+law record_write_result(cache :: SdkRetryCache, key :: String, stored :: Bool, now :: Int) -> SdkRetryCache do
+  if !stored || now < 0 || !valid_retry_key(key) do
+    return cache
+  end
+  if List.any(Map.to_list(cache.entries), fn pair do
+    let (entry_key, stamp) = pair
+    entry_key == key && stamp >= now
+  end) do
+    return cache
+  end
+  let entries = Map.put(cache.entries, key, now)
+  let (entries, order) = if Queue.size(cache.order) < cache.limit do
+    (entries, cache.order)
+  else
+    let (discarded, tail) = Queue.pop(cache.order)
+    if discarded.key != key && List.any(Map.to_list(cache.entries), fn pair do
+      let (entry_key, stamp) = pair
+      entry_key == discarded.key && stamp == discarded.confirmed_at
+    end) do
+      (Map.delete(entries, discarded.key), tail)
+    else
+      (entries, tail)
+    end
+  end
+  SdkRetryCache {
+    entries: entries,
+    order: Queue.push(order, Confirmation { key: key, confirmed_at: now }),
+    limit: cache.limit
+  }
+end
+
+# The backwards-compatible entry point is exclusively for the writer's
+# confirmed-append branch, and is the same state transition as stored=true.
+law remember_confirmation(cache :: SdkRetryCache, key :: String, now :: Int) -> SdkRetryCache do
+  record_write_result(cache, key, true, now)
+end
