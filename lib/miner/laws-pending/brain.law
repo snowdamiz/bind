@@ -1,0 +1,30 @@
+from Brain import private word
+from Brain import private frequency_at
+from Brain import private variable
+from MinerTokens import Token, TokenKind
+
+# The key preserves both observed literal spelling and adjacency. Lexer
+# literals do not begin with whitespace; only literal tokens are counted.
+law word(token :: Token) -> String do
+  let prefix = if token.space_before do
+    " "
+  else
+    ""
+  end
+  prefix <> token.text
+end
+
+# A missing literal contributes zero, otherwise its exact stored count.
+law frequency_at(counts :: Map<String, Int>, key :: String) -> Int do
+  let hits = List.filter(Map.to_list(counts), fn pair -> Tuple.first(pair) == key end)
+  case hits do
+    [] -> 0
+    pair :: rest -> Tuple.second(pair)
+  end
+end
+
+# Generalization never contributes a literal and retains its position's
+# adjacency. The original observed ranges are retained separately.
+law variable(token :: Token) -> Token do
+  Token { kind: TokenKind.Wildcard, text: "", space_before: token.space_before }
+end
