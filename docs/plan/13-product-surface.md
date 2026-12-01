@@ -2,6 +2,10 @@
 
 This section covers everything a person touches outside the agents themselves: onboarding, sign-in, organizations and roles, keys and tokens, billing, the pages of the web app, settings, and the internal admin console. Each part names the tables, routes and limits an agent needs to build it.
 
+## Bind identity
+
+Use the approved brand assets in `web/public/brand/` for sign-in, navigation, and the browser favicon. [The brand guide](../brand.md) specifies the canonical SVGs, their light and dark variants, and how to use them.
+
 ## Onboarding reaches a first dashboard in under 15 minutes
 
 The target is a median of under 15 minutes from the first sign-in to the first published dashboard revision. The service records it per project as `time_to_first_dashboard`. Section 17 measures it.
