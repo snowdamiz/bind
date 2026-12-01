@@ -125,6 +125,10 @@ jobs:
       - name: Exercise the gate runner
         run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/test-mesh-laws.py
 
+      - name: Run grouping evaluation regressions
+        if: hashFiles('evals/grouping/test_grouping.py') != ''
+        run: python3 -B -m unittest discover -s evals/grouping -v
+
       - name: Prove real retry test and law failure controls
         if: hashFiles('lib/otlp_retry/mesh.toml') != ''
         run: python3 scripts/ci/test-retry-mutation.py "$CANDIDATE_MESHC" lib/otlp_retry
@@ -143,7 +147,7 @@ jobs:
     timeout-minutes: 40
     services:
       clickhouse:
-        image: clickhouse/clickhouse-server:26.3.72.6
+        image: clickhouse/clickhouse-server:26.3.72.6@sha256:19e2bfe7b6509662a1e92d53d6e5bd818525dab1211cb9717f1fd822134d96b7
         env:
           CLICKHOUSE_SKIP_USER_SETUP: '1'
         ports:
@@ -183,5 +187,12 @@ jobs:
           export MESH_RT_LIB_PATH="$compiler/lib/libmesh_rt.a"
           export MESH_TEST_RT_LIB_PATH="$compiler/lib/libmesh_test_rt.a"
           scripts/ci/check-parser-conformance "$compiler/bin/meshc" .build/oss-golden/spec/vectors/suites http://127.0.0.1:8123
-          # M18: re-run the parser on the alignment-fix candidate under GC stress.
-          MESH_GC_STRESS=1 "$compiler/bin/meshc" test lib/parser
+          # M18 affected compiled parser consumers and vector execution, not
+          # just the focused tests. Qualify all three under GC stress.
+          (
+            export MESH_GC_STRESS=1
+            scripts/ci/check-parser-conformance "$compiler/bin/meshc" .build/oss-golden/spec/vectors/suites http://127.0.0.1:8123 --mesh-only
+            "$compiler/bin/meshc" test lib/parser
+            "$compiler/bin/meshc" build lib/parser/tests/consumer --opt-level 0 --output "$RUNNER_TEMP/parser-stress-consumer"
+            "$RUNNER_TEMP/parser-stress-consumer"
+          )

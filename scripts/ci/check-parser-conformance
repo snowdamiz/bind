@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Usage: check-parser-conformance <meshc> <vector-suite-dir> <clickhouse-url>
+# Usage: check-parser-conformance <meshc> <vector-suite-dir> <clickhouse-url> [--mesh-only]
 meshc=$(realpath "$1")
 suites=$(realpath "$2")
 clickhouse=$3
@@ -22,4 +22,6 @@ for suite in "${files[@]}"; do
   diff -u "$temp/expected.json" "$temp/actual.json"
 done
 echo "Mesh parser passed ${#files[@]} golden suites."
-python3 lib/parser_sql/tests/clickhouse/verify.py --meshc "$meshc" --url "$clickhouse" "${files[@]}"
+if [[ ${4:-} != --mesh-only ]]; then
+  python3 lib/parser_sql/tests/clickhouse/verify.py --meshc "$meshc" --url "$clickhouse" "${files[@]}"
+fi
