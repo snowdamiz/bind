@@ -20,7 +20,7 @@ Each task names its model after its size, as in `(M, Sol)`. Section 18 gives the
 | Tag | Model | Builds |
 | --- | --- | --- |
 | Opus | Claude Opus 5.5 at `xhigh` | Design and visual work, meaning anything a person sees or interacts with: the web app, the admin console, and the layout of public pages |
-| Sol | GPT-6.2 Sol at `xhigh` | Everything else: the four services, the Mesh modules, Mesh native packages, Mesh migrations, fixes to Mesh itself, SDKs, the CLI, infrastructure, ClickHouse DDL, evals, benchmarks, docs text, and the text of emails and Slack messages |
+| Sol | GPT-6.2 Sol at `xhigh` | Everything else: the four services, the Mesh modules, Mesh migrations, fixes and additions to Mesh itself, SDKs, the CLI, infrastructure, ClickHouse DDL, evals, benchmarks, docs text, and the text of emails and Slack messages |
 
 A task tagged with two models is two pull requests, split at the directory boundary. The first model named owns the task's check.
 
@@ -38,37 +38,37 @@ The coordinator starts every task whose inputs exist, at once, each as its own s
 - [ ] **T0.1.4** (S, Sol) Publish a build image that holds the toolchain. Check. `docker run bind-build meshc --version` works on a clean machine.
 - [ ] **T0.1.5** (S, Sol) Add a Mesh service with `GET /healthz` and one test. Check. CI starts it and `curl` returns 200.
 - [ ] **T0.1.6** (S, Sol) Write `AGENTS.md`: track ownership, the shared-file rule, the Mesh fix procedure, the done rule above, the model for each kind of work, the rule to start every unblocked task at once (section 18), the dogfooding rule that a broken part of Mesh gets fixed in Mesh, the rule that Bind builds on the newest Mesh `main` (D19), and the rule that pure Mesh logic gets laws and keeps its tests (D20). Check. The file exists and CI fails a pull request that edits two tracks' directories without the `shared` label.
-- [ ] **T0.1.7** (S, Sol) Add CI gates: `meshc fmt` and `meshc lint`, secret scanning, `cargo audit` for `native/`, and a license check. Check. A seeded secret fails the build.
+- [ ] **T0.1.7** (S, Sol) Add CI gates: `meshc fmt` and `meshc lint`, secret scanning, `cargo audit` for `vendor/mesh`, and a license check. Check. A seeded secret fails the build.
 - [ ] **T0.1.8** (S, Sol) The Mesh bump job (D19, M1). Every hour, CI compares `vendor/mesh` with upstream `main`. When `main` has moved, the job opens a pull request that moves the submodule, builds the toolchain and runs the full suite with the law checks. It merges the pull request when everything passes. A bump changes only the submodule commit, so it needs no model review. A failing bump opens a Mesh track task with the failing output. Check. A bump to a new upstream commit merges with no human step, and a bump to a commit that breaks a test stays open and opens the task.
 - [ ] **T0.1.9** (S, Sol) Law checks in CI (D20, section 17). On every pull request, run `meshc verify . --json` in each Mesh package, and run `--preserve` against a baseline that the trusted compiler builds from the base branch outside the candidate's checkout. Nightly, run `--verdict --emit-proof` and replay the artifacts with `meshc replay --project`. Add the OTLP retry rule of section 6 to `lib/`, for the module that sends Bind's own logs (section 15), with its law and its `meshc test` regression test, as the first pair. Check. A pull request that deletes a law fails. So does one that changes a law without the `law-change` label. A seeded bug in the retry rule fails both `meshc verify` and `meshc test`.
 
 ### E0.2 Local environment (section 6)
 
-- [ ] **T0.2.1** (M, Sol) `make dev` starts ClickHouse, Postgres, MinIO, Envoy and four stub processes. Check. `make smoke` posts one record and reads it back from MinIO.
+- [ ] **T0.2.1** (M, Sol) `make dev` starts ClickHouse, Postgres, MinIO and four stub processes. Check. `make smoke` posts one record and reads it back from MinIO.
 - [ ] **T0.2.2** (M, Sol, **shared**) Add the Postgres migration directory and a versioned ClickHouse DDL directory with one apply command. Every migration and every DDL change is its own file with a timestamp in its name, so tasks that run in parallel never edit the same file. Check. Running `make migrate` twice changes nothing the second time, and two branches that each add a migration merge with no conflict.
 
 ### E0.3 Mesh gates (sections 6 and 18)
 
 Each gate writes a report to `docs/gates/<name>.md` with the command, the machine, the Mesh commit, the numbers and a pass or fail line.
 
-- [ ] **T0.3.1** (M, Sol) Gateway gate. A Mesh handler behind Envoy accepts 64 KiB gzip JSON posts and decodes them. Drive it at 2,000 requests per second for 10 minutes. Run it a second time with each request held as section 6 groups them: until a 500 ms timer, 8 MB, or 350 held requests on the node. Check. The report shows P50, P99 and the 503 rate against the target in section 18, and the highest rate the second run sustains with no refusal.
+- [ ] **T0.3.1** (M, Sol) Gateway gate. A Mesh handler serving TLS with `HTTP.serve_tls` accepts 64 KiB gzip JSON posts and decodes them. Drive it at 2,000 requests per second for 10 minutes. Run it a second time with each request held as section 6 groups them: until a 500 ms timer, 8 MB, or 350 held requests on the node. Check. The report shows P50, P99 and the 503 rate against the target in section 18, and the highest rate the second run sustains with no refusal.
 - [ ] **T0.3.2** (M, Sol) Loader gate. A pure-Mesh tokenizer, prefix tree and extractor run over a generated corpus of 1 million lines and 500 templates. Check. The report shows lines per second per core against the 50,000 target.
-- [ ] **T0.3.3** (M, Sol) Only if T0.3.2 fails. Prototype `mesh-logkernel` as a Rust crate with a batch `Bytes` in, `Bytes` out call, and measure again. Check. The report shows both numbers side by side.
+- [ ] **T0.3.3** (M, Sol) Only if T0.3.2 fails. Profile the loader kernel, fix the Mesh compiler or runtime where the time goes (M26), and measure again. Check. The report shows both numbers side by side and links the Mesh pull requests.
 - [ ] **T0.3.4** (M, Sol) R2 gate. Sign requests with SigV4 in Mesh. Write and read 1,000 objects of 8 MB in a `us` jurisdiction bucket. From a second process, list a prefix with `start-after` while the first writes to it. Check. Zero errors, the report shows P50 and P99 for both operations, and every object appears in a listing as soon as its PUT has returned.
 - [ ] **T0.3.5** (S, Sol) ClickHouse insert gate. Insert blocks of 100,000 rows over HTTP from Mesh with a deduplication token, then replay the same blocks. Check. The row count does not change on replay.
-- [ ] **T0.3.6** (M, Sol) Native package gate. Build a `mesh-codec` skeleton with a zstd round trip as a static archive and call it through `@native`. Check. The test passes in CI on Linux x86_64.
+- [ ] **T0.3.6** (M, Sol) Compression gate. Add gzip and zstd to Mesh with streaming decode and a size limit (M21), and call them from a Bind test. Check. A round trip passes in CI on Linux x86_64, and a decompression bomb is refused.
 - [ ] **T0.3.7** (M, Sol) Jobs soak (M13). Run 100,000 durable jobs with injected failures and killed workers. Each job increments a counter idempotently. Check. Every counter equals 1, and no job is stuck.
 - [ ] **T0.3.8** (L, Sol) Storage spike. Apply the `logs` and `events` DDL from section 6 on the pinned ClickHouse version and load 100 GB of synthetic data. Check. The report gives the compression ratio, confirms the column-based TTL and the `text` index work, and compares a slot-column query with the same query on a map column. It also proves the tenant mechanism of section 9: a row policy on a custom setting, sent with `readonly=1`, returns one project's rows and refuses a statement that tries to change the setting. The final DDL is committed.
 - [ ] **T0.3.9** (M, Sol) Backup gate. Run `BACKUP ... TO S3` against R2 and restore into an empty node. Check. Row counts match. If the gate fails, repeat it against OVHcloud object storage and record the outcome.
 - [ ] **T0.3.12** (M, Sol) Cold volume gate. Put the `events` table's `cold` volume on an R2 disk in the `us` jurisdiction. Move 60-day-old parts, merge them, read them through the cache, run a lightweight delete and then `APPLY DELETED MASK` on a table that mixes many projects, and restore from a backup. Count the R2 requests each step makes. Check. Every step succeeds, and the report gives the latency of a 13-month field query, the latency of a dashboard page whose items compare with the previous period, and the request counts, which section 16 takes as inputs. If R2 fails, repeat on OVHcloud object storage, then on Backblaze B2, and record which store ships. If none passes, flag the founder decision in section 6.
 - [ ] **T0.3.10** (S, Sol) Postgres gate. Run 200 concurrent transactions over TLS through the Mesh pool. Check. Zero errors, latency in the report.
-- [ ] **T0.3.11** (S, Sol) WebSocket gate. Hold 1,000 connections through Envoy and stream text frames to each. Check. Zero dropped connections in 10 minutes.
+- [ ] **T0.3.11** (S, Sol) WebSocket gate. Hold 1,000 connections through Cloudflare and stream text frames to each. Check. Zero dropped connections in 10 minutes.
 
 ### E0.4 Staging infrastructure (section 15)
 
 - [ ] **T0.4.1** (Founder) Open the OVHcloud US and Cloudflare accounts, register the domain, and create the R2 buckets in the `us` jurisdiction.
 - [ ] **T0.4.2** (M, Sol) Write the OpenTofu project for a two-server staging footprint with vRack, firewall rules and DNS. Check. `tofu plan` is empty after `tofu apply`.
-- [ ] **T0.4.3** (M, Sol) Configure hosts: admin access over WireGuard, disk encryption, ClickHouse, Postgres and Envoy. Check. `make smoke ENV=staging` passes.
+- [ ] **T0.4.3** (M, Sol) Configure hosts: admin access over WireGuard, disk encryption, ClickHouse, Postgres, and the TLS certificates for `gateway` and `api`. Check. `make smoke ENV=staging` passes.
 - [ ] **T0.4.4** (S, Sol) Store secrets encrypted in the repo and deliver them as systemd credentials. Check. No process reads a secret from an environment file in plain text.
 - [ ] **T0.4.5** (M, Sol) Write the deploy command: build, upload, switch the systemd unit, health check, roll back on failure. Check. A deliberately broken build rolls back by itself on staging.
 
@@ -80,20 +80,21 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 - [ ] **T1.1.2** (M, Sol, **shared**) Postgres migrations for organizations, users, memberships, sessions, projects, environments, ingest keys and the audit log. Check. Migration tests run up and down.
 - [ ] **T1.1.3** (S, Sol, **shared**) ClickHouse DDL for `logs` and `template_counts_1m` from the storage spike. Check. `make migrate` applies it on a clean node.
 
-### E1.2 `mesh-codec` (section 6)
+### E1.2 Codecs in Mesh (section 6, M21 and M22)
 
-- [ ] **T1.2.1** (M, Sol) gzip and zstd encode and decode. Check. Round-trip tests, plus a rejection test for a decompression bomb over the size limit.
-- [ ] **T1.2.2** (M, Sol) Decode OTLP log protobuf into `RawRecord` NDJSON. Check. Fixtures from the official OTLP examples decode to the expected records.
-- [ ] **T1.2.3** (M, Sol) The detector catalog of section 14 as hand-written lexers in a Mesh module, `lib/redact`, with its conformance vectors. The gateway scrubber and the `llm` guard both call it. No detector lives in `mesh-codec`. Check. A seeded corpus of 200 secrets and PII strings is fully masked, a clean corpus is unchanged, and every detector vector passes.
+- [ ] **T1.2.1** (M, Sol) Finish gzip and zstd in Mesh (M21) for the gateway: request bodies and segment compression. Check. Round-trip tests, plus a rejection test for a decompression bomb over the size limit.
+- [ ] **T1.2.2** (L, Sol) Protobuf decoding in Mesh (M22), then OTLP log decoding into `RawRecord` NDJSON with it. Check. Fixtures from the official OTLP examples decode to the expected records.
+- [ ] **T1.2.3** (M, Sol) The detector catalog of section 14 as hand-written lexers in a Mesh module, `lib/redact`, with its conformance vectors. The gateway scrubber and the `llm` guard both call it. Check. A seeded corpus of 200 secrets and PII strings is fully masked, a clean corpus is unchanged, and every detector vector passes.
 
 ### E1.3 `gateway` (section 6)
 
 - [ ] **T1.3.1** (M, Sol) `POST /v1/batch` with ingest key lookup from an in-memory copy of the key table. Check. A valid key returns 200, an unknown key 401, a revoked key 401 within 10 seconds of revocation.
 - [ ] **T1.3.2** (M, Sol) `POST /otlp/v1/logs` for protobuf and JSON, with `partial_success`. Check. The OpenTelemetry Node and Swift exporters deliver logs in an integration test.
-- [ ] **T1.3.3** (S, Sol) Envoy configuration: HTTP/2 from Cloudflare, the gRPC bridge, body and concurrency limits. Check. An OTLP/gRPC export succeeds end to end.
+- [ ] **T1.3.3** (M, Sol) TLS in `gateway` and `api` with `HTTP.serve_tls`, the admission limit (M29) and the private listener for `/metrics` and `/healthz`. Check. Overload gets 503 with `Retry-After` and no dropped connection, and `/metrics` cannot be reached through Cloudflare.
 - [ ] **T1.3.4** (M, Sol) Per-project token buckets and daily quotas in actors. Check. A flood from one project gets 429 with `Retry-After` while a second project is unaffected. Its laws in section 17 verify, and its `meshc test` tests pass.
 - [ ] **T1.3.5** (L, Sol) Streams and grouped flush (section 6). One stream per shard at `segments/<shard>/<gateway_id>/<boot_id>/<n>`, one PUT in flight per stream, flush at 500 ms, 8 MB or 350 held requests on the node, a trailer in every segment, a heartbeat segment after 30 idle seconds, and a `closed` segment on a clean stop. A failed PUT closes the stream and opens a new one. Check. Killing R2 access makes requests return 503, no request gets 200 for data that is not in the bucket, and no object name is ever written twice. Its laws in section 17 verify, and its `meshc test` tests pass.
 - [ ] **T1.3.6** (S, Sol) `batch_id` deduplication for 10 minutes. Check. A repeated batch is acknowledged and written once.
+- [ ] **T1.3.7** (L, Sol) HTTP/2 through ALPN and gRPC in the Mesh HTTP server (M28), and `LogsService/Export` in `gateway`. Check. An OTLP/gRPC export succeeds end to end through Cloudflare.
 - [ ] **T1.3.7** (S, Sol) The in-memory enforcement counter, accept and reject counts in each segment trailer, and the `/metrics` handler. Check. Trailer totals equal the bytes sent by a test client.
 
 ### E1.4 `loader` (section 6)
@@ -186,7 +187,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 ### E3.1 GitHub App (section 11)
 
 - [ ] **T3.1.1** (Founder) Register the GitHub App with the four read permissions and the webhook secret.
-- [ ] **T3.1.2** (M, Sol) `mesh-rs256` for JWT signing and verification. Check. A token signed in Mesh verifies with a standard library, and the reverse.
+- [ ] **T3.1.2** (M, Sol) RS256 signing and verification in Mesh's `Crypto` (M24), and JWTs with it. Check. A token signed in Mesh verifies with a standard library, and the reverse.
 - [ ] **T3.1.3** (M, Sol) App JWTs and installation tokens scoped to named repositories. Check. A token for repo A cannot read repo B.
 - [ ] **T3.1.4** (M, Sol) The webhook endpoint: verify the signature, enqueue a job, deduplicate by delivery ID, answer inside 10 seconds. Check. A replayed delivery creates no second job.
 - [ ] **T3.1.5** (S, Sol) The redelivery job for failed deliveries. Check. A delivery dropped on purpose is processed after the job runs.
@@ -194,13 +195,13 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 ### E3.2 Repo fetch (section 11)
 
-- [ ] **T3.2.1** (M, Sol) `mesh-archive` and tarball download at a commit. Check. A 500 MB repo unpacks inside the job's memory limit.
+- [ ] **T3.2.1** (L, Sol) A streaming tar reader (M25) and file writes past 16 MiB (M8) in Mesh, and tarball download at a commit. Check. A 500 MB repo unpacks inside the job's memory limit.
 - [ ] **T3.2.2** (M, Sol) Incremental fetch of changed files through the compare API. Check. A push that changes three files downloads three files.
 - [ ] **T3.2.3** (S, Sol) The 24-hour checkout cleaner and a GitHub rate-limit budget. Check. No checkout older than 24 hours exists after the job runs.
 
-### E3.3 `mesh-treesitter` (section 4)
+### E3.3 Tree-sitter in Mesh (section 4, M23)
 
-- [ ] **T3.3.1** (L, Sol) The crate with TypeScript, TSX, JavaScript and Swift grammars and a file-in, call-sites-out call. Check. Fixture files produce the expected `CallSite` JSON.
+- [ ] **T3.3.1** (L, Sol) A tree-sitter module in Mesh with grammar packages for TypeScript, TSX, JavaScript and Swift in `mesh-lang`, and a file-in, call-sites-out call in Bind. Check. Fixture files produce the expected `CallSite` JSON.
 - [ ] **T3.3.2** (L, Sol) Skeleton reconstruction for every TypeScript and JavaScript construct in section 4. Check. One fixture per construct.
 - [ ] **T3.3.3** (L, Sol) Skeleton reconstruction for every Swift construct in section 4. Check. One fixture per construct.
 
@@ -276,7 +277,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 ### E5.3 Primitives (section 7)
 
-- [ ] **T5.3.1** (M, Opus) The ECharts wrapper with theme, formats, resize and labels. Check. Visual snapshots in light and dark.
+- [ ] **T5.3.1** (M, Opus) The ECharts wrapper with theme, formats, resize, labels, one rule for `setOption` merges on live updates, and the shared keyboard layer of section 7. Check. Visual snapshots in light and dark, a live update test that keeps zoom and series order, and a keyboard-only test that steps through the points of every chart type and opens a drill-down.
 - [ ] **T5.3.2** (L, Opus, one task per primitive) Each display primitive with loading, empty, error, partial and stale states. Check. A story page and a visual snapshot per state.
 - [ ] **T5.3.3** (M, Opus) The five control primitives and page-level filter application. Check. Changing the time range re-queries every item on the page.
 - [ ] **T5.3.4** (M, Opus) The inspect drawer, drill-down links and annotations. Check. The drawer shows the IR, the SQL and ten rows for every primitive.
@@ -366,7 +367,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 The goal of the first two weeks is one answer and one working path. The answer is whether Mesh carries the gateway and the loader. The path is a log line that travels from an SDK to a ClickHouse row on staging.
 
-Four lanes run in parallel. A lane is a group of related tasks, not a queue. Inside a lane, every task whose inputs exist starts at once as its own subagent. On day one that means the toolchain tasks, the staging infrastructure code and the storage spike all start together. The native package gate starts the moment the toolchain image exists, and the other Mesh gates follow it at once, since three of them use `mesh-codec`.
+Four lanes run in parallel. A lane is a group of related tasks, not a queue. Inside a lane, every task whose inputs exist starts at once as its own subagent. On day one that means the toolchain tasks, the staging infrastructure code and the storage spike all start together. The compression gate starts the moment the toolchain image exists, and the other Mesh gates follow it at once, since three of them decode gzip. The Mesh additions for P1 and P3 also start on day one.
 
 ### Founder, first
 
@@ -391,7 +392,7 @@ Four lanes run in parallel. A lane is a group of related tasks, not a queue. Ins
 
 ### Lane B. Mesh gates on the data path
 
-- [ ] T0.3.6 Native package gate, first, because three other gates use `mesh-codec`.
+- [ ] T0.3.6 Compression gate, first, because three other gates decode gzip.
 - [ ] T0.3.1 Gateway gate.
 - [ ] T0.3.2 Loader gate, then T0.3.3 if it fails.
 - [ ] T0.3.4 R2 gate.
@@ -420,7 +421,7 @@ These tasks start as soon as their lane's gates pass.
 
 - [ ] T1.1.1 `RawRecord`.
 - [ ] T1.1.3 The `logs` DDL.
-- [ ] T1.2.1 gzip and zstd in `mesh-codec`.
+- [ ] T1.2.1 gzip and zstd in Mesh.
 - [ ] T1.3.1 `POST /v1/batch` with a single hard-coded project key.
 - [ ] T1.3.5 Streams and the grouped R2 write.
 - [ ] T1.4.0 The loading protocol model and its simulator, before any loader code.
@@ -429,7 +430,7 @@ These tasks start as soon as their lane's gates pass.
 
 ### What exists at the end of the two weeks
 
-- [ ] `docs/gates/summary.md` with a result for every gate, and a decision on `mesh-logkernel`, on the backup target and on the object store for the cold volume.
+- [ ] `docs/gates/summary.md` with a result for every gate, and a decision on the Mesh speed work that the loader gate calls for, on the backup target and on the object store for the cold volume.
 - [ ] A Node script that calls the SDK, and a `SELECT` on staging ClickHouse that returns its log line.
 - [ ] A list of every Mesh defect found, each with a reproduction and either a merged fix or a filed workaround.
 - [ ] The final ClickHouse DDL and its measured compression ratio, which section 16's cost model takes as an input.

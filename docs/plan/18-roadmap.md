@@ -90,7 +90,7 @@ Two models build the product, each on the kind of work the founder assigned it (
 | Work | Model and setting | Covers |
 | --- | --- | --- |
 | Design and visual work: anything a person sees or interacts with | Claude Opus 5.5, effort `xhigh` | `web/`, the admin console, and the layout and visual design of the docs site, the pricing page and the security page |
-| Everything else | GPT-6.2 Sol, reasoning effort `xhigh` | `services/`, `lib/`, `native/`, Mesh migrations, the Mesh gates, every fix in `vendor/mesh`, `bind-oss` (SDKs, CLI, spec, TypeScript and Swift runtimes), `infra/`, ClickHouse DDL and roles, `evals/`, benchmarks, runbooks, docs text, and the message templates for email and Slack in `templates/` |
+| Everything else | GPT-6.2 Sol, reasoning effort `xhigh` | `services/`, `lib/`, Mesh migrations, the Mesh gates, every fix in `vendor/mesh`, `bind-oss` (SDKs, CLI, spec, TypeScript and Swift runtimes), `infra/`, ClickHouse DDL and roles, `evals/`, benchmarks, runbooks, docs text, and the message templates for email and Slack in `templates/` |
 
 - **The directory decides.** A task's model follows from where its code lives. Section 21 tags every task, so no subagent has to judge it.
 - **Visual work splits off.** A Mesh service that serves a page is Sol's work. The page is Opus's work. They are two pull requests.
@@ -111,11 +111,11 @@ Each track owns its directories, so two subagents never edit the same files. A t
 
 | Track | Phases | Owns | Mostly built by |
 | --- | --- | --- | --- |
-| Structuring | P2, P3, P4, P9 | `services/loader`, `lib/registry`, `lib/llm`, `native/mesh-treesitter`, worker jobs for indexing and structuring | Sol |
+| Structuring | P2, P3, P4, P9 | `services/loader`, `lib/registry`, `lib/llm`, worker jobs for indexing and structuring | Sol |
 | Query and web | P5, P6, P7, P8 | `lib/query`, `web/`, worker jobs for dashboards and alerts, chat in `services/api` | Sol for `lib/` and `services/`, Opus for `web/` |
 | Commercial | P10 | Accounts, billing, settings and admin in `services/api` and `web/` | Sol for `services/`, Opus for `web/` |
 | SDKs | P1, P3, P9 | `bind-oss` | Sol |
-| Mesh | Continuous | `vendor/mesh`, upstream pull requests | Sol |
+| Mesh | Continuous | `vendor/mesh`, upstream pull requests, and every Mesh addition Bind needs (D21) | Sol |
 | Infrastructure | P0, P11 | `infra/`, runbooks, monitoring | Sol |
 | Evaluation | P2 onward | `evals/`, benchmark corpora, CI gates | Sol |
 
@@ -125,8 +125,8 @@ These are the largest sets of tasks in section 21 that have no dependency on eac
 
 | Phase | Tasks that can run at once |
 | --- | --- |
-| P0 | The repos, the staging infrastructure code and the storage spike on day one. Once the toolchain image exists, the native package gate, and then the other seven Mesh gates together, since three of them use `mesh-codec`. |
-| P1 | `mesh-codec`, the gateway endpoints, the loader model and simulator, accounts, the Node SDK, the Swift SDK, the web shell and the demo apps. Eight streams. |
+| P0 | The repos, the staging infrastructure code and the storage spike on day one. Once the toolchain image exists, the compression gate, and then the other seven Mesh gates together, since three of them decode gzip. The Mesh additions that P1 and P3 need start on day one too. |
+| P1 | gzip, zstd and protobuf in Mesh, the gateway endpoints, the loader model and simulator, accounts, the Node SDK, the Swift SDK, the web shell and the demo apps. Eight streams. |
 | P2 | The spec schema and vectors, three runtimes, the matcher, the miner, the registry and the benchmark generator |
 | P3 | The GitHub App, repo fetch, the four grammars and their skeleton rules per language, and SDK capture |
 | P5 | Ten query kinds, eighteen primitives, the dashboard store and the builder. Over thirty subagents. |
@@ -147,30 +147,42 @@ Partners start before dashboards exist on purpose. Their repos and logs are the 
 
 ## The Mesh track
 
-Bind dogfoods Mesh (D2b), so every item here is fixed in Mesh, improvements included. M1 to M16 are gaps found in the source review (`.audit/research/mesh-lang.md`). M17 onward are gaps that Bind's own code found, and agents add a row whenever they find another. "Workaround" is what the plan does until the fix lands. A phase never waits on an item marked as an improvement.
+Bind dogfoods Mesh (D2b), so every item here is fixed in Mesh, improvements included. M1 to M16 are gaps found in the source review (`.audit/research/mesh-lang.md`). M17 to M20 are gaps that Bind's own code found. M21 to M32 replace the Rust packages and the Envoy proxy that an earlier version of this plan used (D21). Agents add a row whenever they find another gap. "Workaround" is what the plan does until the fix lands. A phase never waits on an item marked as an improvement.
 
 | ID | Mesh change | Needed by | Kind | Workaround until then |
 | --- | --- | --- | --- | --- |
 | M1 | Follow the newest `main`: vendor it as a submodule, move it with an hourly bump job, and build the toolchain reproducibly in CI for Linux x86_64 (D19) | P0 | Blocker | None |
-| M2 | Configurable HTTP request body limit | P1 | Improvement | SDK batches stay under 256 KiB compressed. Envoy rejects larger bodies. |
-| M3 | HTTP/1.1 keep-alive in the server | P1 | Improvement | Envoy opens a connection per request to Mesh on the private network. |
-| M4 | Non-blocking socket I/O in the HTTP server | P11 | Improvement | Envoy caps concurrency per node below the worker count. |
+| M2 | Configurable HTTP request body limit, per route | P3 | Blocker | SDK batches stay under 256 KiB compressed, inside today's 1 MiB cap. The GitHub webhook route needs 25 MB (section 11). |
+| M3 | HTTP/1.1 keep-alive in the server | P11 | Blocker | Every request from Cloudflare opens a new TLS connection, which staging traffic tolerates. |
+| M4 | Non-blocking socket I/O in the HTTP server | P11 | Improvement | The admission limit (M29) caps concurrency per node below the worker count. |
 | M5 | Streamed HTTP responses | P7 | Improvement | Chat and live tail use WebSocket. |
 | M6 | HTTP client: total timeout above 120 seconds, an error channel for stream callbacks | P4 | Improvement | Model calls are sized to finish well inside 120 seconds. Slow endpoints are excluded from the allow list. |
 | M7 | Regex without the process-wide mutex and the 64-pattern cache limit | P1 | Improvement | The scrubber's detectors and the parser runtime are hand-written lexers and use no regex (section 14). |
-| M8 | File append and writes past 16 MiB | P3 | Improvement | Repo tarballs unpack inside `mesh-archive`. |
+| M8 | File append and writes past 16 MiB | P3 | Blocker | None. The repo unpack writes files of any size (section 11). |
 | M9 | Public `LISTEN` and `NOTIFY` in the Postgres driver | P2 | Improvement | The loader polls the registry snapshot version. |
 | M10 | A metrics API and exporter | P1 | Blocker for P11 | A hand-written `/metrics` handler with counters held in an actor. |
-| M11 | A subprocess API | P3 | Improvement | The SwiftSyntax fallback, if needed, runs as an HTTP sidecar. |
+| M11 | A subprocess API | P3 | Improvement | None needed. If the SwiftSyntax fallback of section 4 triggers, M11 is built first. |
 | M12 | `BytesBuilder` beyond 64 KiB | P1 | Improvement | Large bodies are built with `Bytes.concat`. |
 | M13 | Soak test and fixes for durable `Jobs` | P2 | Blocker | None. Backfills in P2, and every agent after it, run on durable jobs. The soak itself runs in P0. |
 | M14 | `meshc test --coverage` | P11 | Improvement | Coverage is not measured for Mesh code. Behavior tests and end-to-end tests carry the proof. |
-| M15 | WebSocket binary frames and a verified `Ws.serve_tls` | P7 | Improvement | Text frames only. TLS ends at Envoy. |
+| M15 | WebSocket binary frames and a verified `Ws.serve_tls` | P7 | Blocker | Text frames only. No workaround for TLS, which must end in the Mesh process. |
 | M16 | A per-job handler timeout above the 60-second default, verified on the newest `main` | P4 | Blocker | None. One model call can take 74 seconds at P90 and cannot be split, so a 60-second limit would kill and repeat it. |
 | M17 | Laws over `String` and `Bytes`, and every other form a Bind law needs that `meshc verify` reports as unsupported (D20) | P2 | Improvement | The law waits in `laws-pending/` and its `meshc test` regression test runs (section 17). |
 | M18 | Garbage collection of by-value sum types. Under `MESH_GC_STRESS=1`, a nested sum stores a live string pointer at an offset the collector skips (`lib/parser/README.md`). | P2 | Blocker | None. Upstream merged an alignment fix in pull request #46 on 2026-11-27, after the commit `vendor/mesh` records today. The first bump takes it, and the parser and loader checks run again on it. |
 | M19 | Builds at `--opt-level 2` on macOS fail or abort on several parser suites (`lib/parser/README.md`) | P2 | Improvement | Local checks run at `--opt-level 0`. |
 | M20 | A consumer of `bind-parser` must import `JsonValue` from `RecordJson` by hand, or the compiler cannot lay out the JSON variant in a field result (`lib/parser/README.md`) | P2 | Improvement | The consumer's entry module imports it. |
+| M21 | gzip and zstd, with streaming decode and a size limit that refuses a decompression bomb | P0 | Blocker | None. The gateway gate decodes gzip posts. |
+| M22 | Protobuf decoding, enough for OTLP logs | P1 | Blocker | None. |
+| M23 | A tree-sitter module, with grammar packages for TypeScript, TSX, JavaScript and Swift in `mesh-lang` | P3 | Blocker | None. |
+| M24 | RSA PKCS#1 v1.5 signing and verification (RS256) in `Crypto` | P3 | Blocker | None. The GitHub App JWT needs it. |
+| M25 | A streaming tar reader that rejects absolute paths, `..` segments and links that leave the root | P3 | Blocker | None. |
+| M26 | Compiler and runtime speed for byte and string scanning, driven by the loader gate | P1 | Blocker only if the loader gate fails | The loader runs at the speed it reaches, on more cores. |
+| M27 | Client certificate checks in `HTTP.serve_tls`, for Cloudflare's Authenticated Origin Pulls | P11 | Improvement | The host firewall admits only Cloudflare's address ranges on 443. |
+| M28 | HTTP/2 through ALPN and gRPC in the HTTP server, for OTLP `LogsService/Export` | P1 | Improvement | OTLP/gRPC is not offered. Exporters use OTLP over HTTP. |
+| M29 | An admission limit: a concurrency cap per listener that answers 503 with `Retry-After` before the accept queue fills | P1 | Improvement | `gateway` counts its requests in flight in an actor and answers 503 above 400. |
+| M30 | Two instances sharing one port during a deploy, through `SO_REUSEPORT` or systemd socket activation | P1 | Improvement | A deploy drains the host from Cloudflare's load balancer first (section 15). |
+| M31 | WebSocket upgrades on the HTTP server's own port | P7 | Improvement | The WebSocket server keeps its own port, which Cloudflare reaches through its own hostname. |
+| M32 | Multi-host Postgres URLs with `target_session_attrs=read-write`, so the pool follows the leader | P11 | Improvement | Failover is a runbook that changes the URL and restarts the units (section 15). |
 
 Rules for the track. Bind dogfoods Mesh, so a broken language gets fixed, not routed around.
 
@@ -186,8 +198,8 @@ P0 measures two things (A6).
 
 | Gate | Target | If it fails |
 | --- | --- | --- |
-| `gateway` behind Envoy | 2,000 requests per second per node with P99 under 250 ms before the R2 write and no 503. A second run holds requests as grouped acknowledgement does and reports the highest rate with no refusal. Section 6 expects about 1,300 for that run. | Fix the HTTP server first (M3, M4) and measure again. Between 500 and 2,000 requests per second, add nodes, because `gateway` holds no state. Below 500, the founder chooses between more runtime work and moving the accept path into a native package. |
-| `loader` match and extract | 50,000 lines per second per core | Move the per-batch kernel into the `mesh-logkernel` native package. Mesh keeps the actors, the R2 and ClickHouse I/O and the registry logic. |
+| `gateway` on the Mesh HTTP server | 2,000 requests per second per node with P99 under 250 ms before the R2 write and no 503. A second run holds requests as grouped acknowledgement does and reports the highest rate with no refusal. Section 6 expects about 1,300 for that run. | Fix the HTTP server first (M3, M4) and measure again. Between 500 and 2,000 requests per second, add nodes, because `gateway` holds no state. Below 500, the HTTP server gets more runtime work in Mesh until it reaches the target. D21 rules out moving the accept path out of Mesh. |
+| `loader` match and extract | 50,000 lines per second per core | Profile the kernel and fix the Mesh compiler and runtime where the time goes (M26). Until it reaches the target, the loader runs on more cores. |
 
 Neither fallback changes any other component, because `gateway` and the loader kernel sit behind the interfaces in section 6. Neither changes the backend language, which D2b rules out.
 
