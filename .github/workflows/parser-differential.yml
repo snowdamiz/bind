@@ -78,6 +78,11 @@ jobs:
           test "$(git -C .build/oss-runtime rev-parse HEAD)" = 12ccdcb5d12bf14eb16a7d1bf4ff0b8e4ae0bcf8
           git -C .build/oss-runtime fetch --depth 1 origin ffc78700fe0ed132e442f4ad79bbe432828d228a
           test "$(git -C .build/oss-runtime rev-parse FETCH_HEAD:spec/vectors)" = "$(git -C .build/oss-runtime rev-parse HEAD:spec/vectors)"
+          spec_rev=$(git -C .build/oss-runtime rev-parse FETCH_HEAD)
+          runtime_rev=$(git -C .build/oss-runtime rev-parse HEAD)
+          test "$spec_rev" = ffc78700fe0ed132e442f4ad79bbe432828d228a
+          test "$runtime_rev" = 12ccdcb5d12bf14eb16a7d1bf4ff0b8e4ae0bcf8
+          echo "BIND_OSS_REF=corpus:$spec_rev+pr6:$runtime_rev" >> "$GITHUB_ENV"
           npm --prefix .build/oss-runtime/runtime-ts ci --ignore-scripts
           npm --prefix .build/oss-runtime/runtime-ts run build
           (cd .build/oss-runtime/runtime-ts; npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP")

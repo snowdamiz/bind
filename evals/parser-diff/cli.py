@@ -46,8 +46,8 @@ from runners import (
 )
 
 DEFAULT_BIND_OSS_REF = (
-    "corpus:ed0782a03ed46844b7904807c7d56a2e4a4caa05"
-    "+pr6:526f0affccc48b2c8a720d116229cfef6526afd3"
+    "corpus:ffc78700fe0ed132e442f4ad79bbe432828d228a"
+    "+pr6:12ccdcb5d12bf14eb16a7d1bf4ff0b8e4ae0bcf8"
 )
 
 
