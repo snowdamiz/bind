@@ -1,16 +1,11 @@
-# Environment Secret Files
+# Encrypted environment documents
 
-Real environment secret files are NOT committed during initial scaffolding (T0.4.4).
+There are **no real credential files** here. Founder approval, distinct staging
+and production age recipients, and the actual provider/role credentials are
+required before deployment. See [the operator contract](../README.md).
 
-Once the founder generates dedicated `age` keypairs (one offline recovery key, one staging deploy key, and one production deploy key — keeping production keys strictly separate from agent credentials per section 14):
-
-1. Add the real `age1...` public keys under `creation_rules` in `infra/secrets/.sops.yaml` for:
-   - `^environments/staging\.sops\.yaml$`
-   - `^environments/production\.sops\.yaml$`
-2. Copy `infra/secrets/examples/staging.schema.example.yaml` to a temporary file outside the repository (or use `sops --config infra/secrets/.sops.yaml infra/secrets/environments/staging.sops.yaml`), populate real secret values, and encrypt with SOPS + `age`.
-3. Verify the encrypted file with:
-   ```sh
-   python3 infra/secrets/scripts/audit-secrets.py
-   ```
-
-Only `*.sops.yaml`, `*.sops.yml`, or `*.sops.json` files encrypted with SOPS are permitted in this directory. Unencrypted files are ignored by `infra/secrets/.gitignore` and rejected by `audit-secrets.py`.
+Only `staging.sops.json` and `production.sops.json` may be added here, and
+both must pass the structural audit and actual SOPS MAC verification on their
+authorized controller. The strict JSON format (rather than permissive YAML)
+makes duplicate keys, types, metadata, and exact required fields auditable with
+Python's standard library. Never write decrypted input here.

@@ -1,108 +1,253 @@
-# Bind Secrets Management (`infra/secrets/`)
+# Bind secrets — T0.4.4
 
-Implements **T0.4.4** per sections 14 and 15 of the Bind plan:
+Secret source documents are encrypted in Git using SOPS + age. The deploy
+controller decrypts and validates the complete document **in memory**, selects
+one reviewed destination profile, and sends only the credentials required by
+that destination. On the destination, root uses `systemd-creds encrypt
+--with-key=host --name=<credential>` to write host- and name-bound ciphertext.
+Each service receives its own files through `LoadCredentialEncrypted=` and
+systemd's `$CREDENTIALS_DIRECTORY`. No plaintext credential is an environment
+variable, an environment file, a command-line argument, or a deploy artifact.
 
-- Secrets live **encrypted in Git** using **SOPS + `age`** (no secret manager daemon runs at launch).
-- At deploy time, the configuration/deploy tool decrypts SOPS in memory and delivers each secret to its target host as a **host-encrypted systemd credential** (`systemd-creds encrypt` -> `LoadCredentialEncrypted=`).
-- Each Bind process reads its credentials from `$CREDENTIALS_DIRECTORY/<name>` (held by systemd in non-swappable memory, restricted to the unit's user) into Mesh's zeroized `Secret` type.
-- **No process reads any secret from an `EnvironmentFile=` or `Environment=` variable.**
+This is a contract and synthetic verification deliverable, not a staging
+deployment. The current recovered health-only binaries do not yet consume
+these files. Consumer names below are from the integrated historical release
+`6459afa` (including the GitHub App client secret improvement `9829396`), the
+plan §§14–15, and the direct Mesh TLS topology in #48 (`0c9a011`). Restoring
+and qualifying consumers, direct Mesh TLS, DB role grants, and provider access
+is independent work. Do not start public traffic based on this check.
 
 ## Layout
 
-| Path | Purpose |
+| File | Contract |
 | --- | --- |
-| `.sops.yaml` | SOPS + `age` creation rules (encrypts all leaf values by default; fails closed for real environments until founder adds real `age1...` public keys). |
-| `manifest.json` | Single source of truth mapping SOPS paths to systemd unit credentials, `$CREDENTIALS_DIRECTORY` filenames, rotation periods, and `bind-worker-sandbox` isolation rules. |
-| `systemd/<unit>.d/20-credentials.conf` | Generated systemd drop-in fragments using `LoadCredentialEncrypted=` only (kept in sync with `manifest.json` via `scripts/render-dropins.py`). |
-| `examples/staging.schema.example.yaml` | Unencrypted schema template with non-secret placeholders showing every key path in `manifest.json`. |
-| `examples/staging.example.sops.yaml` | Real SOPS + `age` encrypted example generated from `staging.schema.example.yaml` with a discarded ephemeral test key (no real secrets). |
-| `environments/` | Destination for real `staging.sops.yaml` and `production.sops.yaml` (not committed in T0.4.4). |
-| `scripts/render-dropins.py` | Renders or verifies (`--check`) `systemd/*/20-credentials.conf` from `manifest.json`. |
-| `scripts/deliver-credentials.py` | Decrypts SOPS (or reads decrypted JSON from stdin over SSH) and atomically writes `0400` `systemd-creds` `.cred` files into `/etc/credstore.encrypted/<unit>/` (`0700`). |
-| `scripts/audit-secrets.py` | Audits `infra/secrets/` and any systemd unit directory (`--systemd-dir`) for T0.4.4 compliance: no `EnvironmentFile=`, no secret `Environment=`, no unencrypted `LoadCredential=`, valid SOPS encryption, no leaked private keys, and strict `bind-worker-sandbox` isolation. |
-| `scripts/roundtrip-test.sh` | End-to-end test using freshly generated ephemeral `age` keys + `sops` + `systemd-creds`. |
-| `scripts/run-roundtrip-docker.sh` | Runs `scripts/roundtrip-test.sh` inside Ubuntu 24.04 (`systemd` 255, `age`, SHA-256-verified `sops` v3.13.3). |
+| `manifest.json` | Version 2: unit identity, exact active SOPS paths, formats, destination profiles, rotation intervals and future credential inventory. |
+| `examples/staging.schema.example.json` | Placeholder-only exact active schema. Not usable secret material. |
+| `.sops.yaml` | All-leaf encryption rules. Actual environment recipient rules are intentionally disabled. |
+| `environments/` | Only the two fixed encrypted JSON source filenames may be added after founder setup. |
+| `systemd/*/20-credentials.conf` | Generated checked-in drop-ins; no inline secrets. |
+| `scripts/secret_contract.py` | Shared strict JSON schema, manifest, SOPS metadata and host-wire validation. |
+| `scripts/deliver-credentials.py` | Controller-only prepare; destination-only receive/rollback. |
+| `scripts/render-dropins.py` | Deterministic generation and parity check. |
+| `scripts/audit-secrets.py` | Structural SOPS audit and strict audit of rendered service units/drop-ins. |
+| `tests/test_contract.py` | Focused synthetic tests, no keys or network. |
+| `scripts/roundtrip-test.sh` | Opt-in real SOPS/name-bound encryption/systemd test, on a fresh disposable VM only. |
 
-## Units and Credential Matrix (Sections 14 & 15)
+The historical YAML examples and direct full-document SSH pipe are superseded.
+Version 2 deliberately uses **SOPS JSON**, so the controller and audit can
+reject duplicate keys, nulls, lists, unexpected fields, and plaintext leaves
+without a permissive YAML parser or additional dependency. SOPS metadata must
+contain age recipients, authenticated ciphertext and a MAC, with no alternate
+key backends or plaintext-selection rules. The static audit checks structure,
+not ciphertext authenticity; the prepare step invokes SOPS with its ordinary
+MAC verification enabled. PEM validation checks framing/base64 only, not
+certificate/key pairing, expiry, trust or algorithm. The host gate must check
+those separately with the Mesh listener and real (disposable synthetic) TLS.
 
-| Service / Unit | User | Credentials (`$CREDENTIALS_DIRECTORY/<name>`) | Rotation |
-| --- | --- | --- | --- |
-| `bind-gateway@.service` (`a`, `b`) | `bind-gateway` | `postgres_password`, `r2_segments_access_key_id`, `r2_segments_secret_access_key`, `column_wrap_key` | DB/wrap 180d; R2 90d |
-| `bind-loader@.service` (`0`, ...) | `bind-loader` | `postgres_password`, `clickhouse_password`, `r2_segments_access_key_id`, `r2_segments_secret_access_key`, `column_wrap_key` | DB/wrap 180d; R2 90d |
-| `bind-api@.service` (`a`, `b`) | `bind-api` | `postgres_password`, `clickhouse_password`, `openrouter_api_key`, `github_oauth_client_secret`, `github_webhook_secret`, `stripe_api_key`, `stripe_webhook_secret`, `email_api_key`, `bundle_signing_key`, `column_wrap_key` | DB/wrap 180d; OpenRouter/bundle 90d (re-sign every 60d); GitHub/Stripe/email 365d |
-| `bind-worker.service` | `bind-worker` | `postgres_password`, `clickhouse_password`, `openrouter_api_key`, `github_app_private_key_pem`, `r2_segments_{access_key_id,secret_access_key}`, `r2_exports_{access_key_id,secret_access_key}`, `r2_backups_{access_key_id,secret_access_key}`, `stripe_api_key`, `email_api_key`, `column_wrap_key` | DB/wrap 180d; OpenRouter/R2 90d; GitHub/Stripe/email 365d |
-| `bind-worker-sandbox.service` | `bind-worker-sandbox` | **`postgres_password` ONLY** | 180d |
+## Destination and unit inventory
 
-### Least-Privilege Separation
+The staging host profile names match #48's OpenTofu `servers` keys, not arbitrary
+SSH hostnames. The operator pairs each profile with its pinned SSH host
+identity in the approved public inventory. There is no `--all`, arbitrary
+unit selection, or target-side SOPS decryption. Prepare and receive must both
+use the same profile and manifest digest. Production host expansion (edge/app/
+dedicated sandbox) requires a reviewed explicit mapping change; the current
+two-host schema is not a production inventory.
 
-- **Per-process & per-bucket tokens:** `bind-gateway` holds a write-only R2 token for `segments`, `bind-loader` holds a read-only R2 token for `segments`, and `bind-worker` holds separate tokens for janitor (`segments`), `exports`, and `backups`. `bind-api` and `bind-worker` each hold their own OpenRouter API key.
-- **Sandbox isolation (section 14):** `bind-worker-sandbox` runs untrusted tarball unpacking (`mesh-archive`) and tree-sitter parsing. It receives ONLY its restricted Postgres role password (job tables and call-site tables) and is explicitly blocked from receiving `github_app_private_key_pem`, `clickhouse_password`, `openrouter_api_key`, any R2 key, Stripe/email keys, or `column_wrap_key`. Both `deliver-credentials.py` and `audit-secrets.py` enforce this invariant.
+| Profile | Unit | Active credential set |
+| --- | --- | --- |
+| gateway | `bind-gateway@.service` | `gateway_pg_url`, `stream_register_token`, segment R2 ID/secret, origin TLS certificate/private key |
+| gateway | `bind-loader@.service` | `loader_database_url`, `stream_register_database_url`, `stream_register_token`, its own segment R2 ID/secret |
+| api | `bind-api@.service` | `auth_database_url`, separate chat metering DSN, dashboard/chat short/long ClickHouse reader passwords, API OpenRouter key, OAuth client secret, GitHub App connect client secret, webhook secret, email API key, origin TLS certificate/private key |
+| api | `bind-worker.service` | separate app-profile, field-stats, dashboard-runs, GitHub-redelivery and notifications DB DSNs (including appropriate queue DSNs), dashboard/field-stats ClickHouse reader passwords, worker OpenRouter/email keys, GitHub App private key |
+| api | `bind-worker-sandbox.service` | **only** `postgres_password` for the restricted sandbox role |
 
-## Key Management & Operator Onboarding
+The single explicitly shared value is the authenticated stream registration
+token; the loader receives no ClickHouse write credential because the recovered
+loader delegates write authority to a separately qualified dispatcher. The logs
+reader in the recovered API uses `clickhouse_password` for `bind_dash`, not an
+admin/writer role. API GitHub user OAuth and App connect secrets are distinct;
+only trusted worker holds the App private key. Sandbox must run under its own
+UID/GID, without shared private-key reader groups. The tarball extraction
+helper itself must receive no credentials. Service-scoped external tokens
+must have the least permissions needed for the respective consumer. In
+particular, approve segment deletion separately from ordinary reads/writes.
 
-1. **Generate separate `age` keypairs (founder only):**
-   - One **founder offline recovery key** (stored offline / hardware-backed backup).
-   - One **staging deploy key** (control node only; never stored on target servers).
-   - One **production deploy key** (founder-controlled only; agent credentials never reach production keys per section 14).
+The old planned Stripe keys, bundle signing key, environment column wrap
+key, worker maintenance ClickHouse and R2 keys remain tracked under
+`future_credentials` with rotation metadata: no recovered active consumer
+was found. They are **not** accepted in this version's source document or
+delivered simply because they were in the old manifest. Promote each to the
+active schema only in the change restoring its consumer and role. The sandbox
+password is retained from the plan even though the current sandbox worker stub
+does not read it.
+
+Every active field is required and must be a nonempty string with valid
+format. PostgreSQL DSNs contain user/password and specify
+`sslmode=verify-full` (supply the approved internal CA as needed); actual
+authority, trust, hostname, and separate principal checks belong to the
+database/consumer gates. Secret-bearing DSNs are encrypted credentials, not
+public settings or separate password environment variables. The entire source
+is validated before *any* host payload is emitted. Optional feature activation
+and authority are controlled separately by explicit public runtime config.
+
+## Integration contract for T0.4.3 and T0.4.5
+
+- Install only each host's base units and generated drop-ins (plus any approved
+  instance/public-config drop-ins). Keep dedicated `User=` / `Group=` in base
+  units, and use explicit allowlisted `Environment=` settings for nonsecret
+  ports, hostnames, public IDs, feature flags and public CA paths. Do **not**
+  use `EnvironmentFile=`, `PassEnvironment=`, `ImportCredential=`, plaintext
+  `LoadCredential=`, or inline `SetCredential*` for Bind.
+- The generated API drop-in sets
+  `BIND_AUTH_DATABASE_URL_FILE=%d/auth_database_url`, required by the recovered
+  API server. To enable app profiles explicitly set
+  `BIND_APP_PROFILE_DATABASE_URL_FILE=%d/app_profile_database_url` in the
+  trusted worker's public drop-in along with the provider and budget settings.
+  The long-range chat override is
+  `BIND_CHAT_LONG_CLICKHOUSE_PASSWORD_FILE=%d/clickhouse_chat_long_password`.
+  Other approved path overrides are in `optional_file_env` in the manifest;
+  they may reference only their matching unit credential via systemd's `%d`.
+- Direct TLS handoff for gateway/API: the generated drop-ins carry
+  `BIND_TLS_CERT=%d/tls_certificate_pem` and
+  `BIND_TLS_KEY_PATH=%d/tls_private_key_pem`. These names are a **pending
+  direct Mesh TLS integration contract**, not a claim that the historical
+  HTTP/health binaries honor them. Neither an intermediary proxy nor a shared
+  origin private key file is authorized. Internal CA and Cloudflare origin-pull
+  CA certificates are public files; database-server private keys, WireGuard
+  host keys and pgBackRest key provisioning are separate OS/infrastructure
+  consumers, not credentials for every Bind service. Their founder-approved
+  installation and role setup remain open.
+- Provision a root-only (0700) encrypted credstore on the qualified encrypted
+  host volume and ensure the systemd host credential key at
+  `/var/lib/systemd/credential.secret` is LUKS-backed, then initialize it
+  (Ubuntu 24.04, systemd 255). No age private key on a target. The credential scripts
+  and manifest must be root-owned, not writable by service users, and
+  installed at the same version on controller and target. Do not reuse a root
+  used by the old per-file writer without migrating it on a drained host.
+
+### Founder/controller preparation (not yet performed)
+
+1. Generate separate age keypairs: offline founder recovery; staging controller;
+   production controller (never available to agents). Keep private keys out of
+   the repo and out of host service processes. Add *public* recipients to the
+   two disabled environment creation rules.
+2. Obtain real role-scoped credentials, separate origin keys/certificates for
+   the two public services, provider credentials and the shared registration
+   token. Populate the exact placeholder schema on the authorized controller
+   using an in-memory editor or controlled private temporary storage (not Git,
+   shell history, logs, or an environment file). Encrypt all fields with SOPS;
+   for example the following command takes JSON from a private pipe, not from
+   a repo plaintext file:
+
    ```sh
-   age-keygen -o ~/.config/bind/age/staging-deploy.agekey
-   chmod 0600 ~/.config/bind/age/staging-deploy.agekey
-   ```
-2. **Register public keys in `infra/secrets/.sops.yaml`:**
-   Uncomment the `environments/staging.sops.yaml` and `environments/production.sops.yaml` rules and insert the real `age1...` public keys.
-3. **Create encrypted environment files:**
-   ```sh
-   sops --config infra/secrets/.sops.yaml \
-     --encrypt \
-     --filename-override infra/secrets/environments/staging.sops.yaml \
-     --input-type yaml --output-type yaml \
-     /path/outside/repo/staging.plain.yaml \
-     > infra/secrets/environments/staging.sops.yaml
-   shred -u /path/outside/repo/staging.plain.yaml
-   ```
-4. **Verify before committing:**
-   ```sh
-   python3 infra/secrets/scripts/audit-secrets.py
+   # Run from infra/secrets with the approved founder-created creation rules.
+   # <private JSON pipe> is the operator's secure input mechanism, not a file in Git.
+   sops --config .sops.yaml --encrypt --input-type json --output-type json \
+     --filename-override environments/staging.sops.json /dev/stdin \
+     > environments/staging.sops.json
    ```
 
-## Delivery Integration (Consumed by T0.4.3 / T0.4.5)
+   Validate and review ciphertext before publication; never commit failed or
+   partial output. The only checked-in example is a placeholder schema; the
+   disposable gate generates and encrypts its own synthetic values.
+3. Run the repository audit and controller `--prepare --dry-run` for both
+   profiles on the approved controller. Dry run never emits values.
 
-Host configuration (Ansible, T0.4.3) and deployment (T0.4.5) integrate with `infra/secrets/` without storing any `age` private key on target hosts:
+### Delivery
 
-1. **Host prerequisite (once per host during T0.4.3 provisioning):**
-   - Ensure LUKS-backed `/var/lib/systemd/credential.secret` is initialized (`systemd-creds setup`).
-   - Install `infra/secrets/systemd/<unit>.d/20-credentials.conf` into `/etc/systemd/system/<unit>.d/20-credentials.conf` for the units hosted on that server and run `systemctl daemon-reload`.
-2. **Control-node decrypt -> SSH stdin pipe -> host `systemd-creds encrypt`:**
-   ```sh
-   SOPS_AGE_KEY_FILE=~/.config/bind/age/staging-deploy.agekey \
-     sops --config infra/secrets/.sops.yaml \
-       --decrypt --output-type json \
-       infra/secrets/environments/staging.sops.yaml \
-   | ssh root@<host> \
-       python3 /opt/bind/secrets/deliver-credentials.py \
-         --manifest /opt/bind/secrets/manifest.json \
-         --from-stdin-json \
-         --unit bind-gateway --unit bind-api \
-         --with-key auto \
-         --prune
-   ```
-   - Plaintext never touches disk on the control node or the target host.
-   - `.cred` files are atomically installed at `/etc/credstore.encrypted/<unit>/<name>.cred` (`0400`, directory `0700`), bound to both the host key and the exact credential name (`--name=<name>`).
-   - Restart or roll over the target unit (`bind-gateway@a`/`b`, etc.) so systemd decrypts the updated credentials into `$CREDENTIALS_DIRECTORY`.
-3. **CI / Host Audit:**
-   Run `audit-secrets.py --systemd-dir <ansible-or-host-systemd-dir>` to verify no Bind unit reads a secret from `EnvironmentFile=` or `Environment=`.
+The following is the **operator interface** (no SSH or deployment is performed
+by the implementation/tests). Set the shell to fail on any broken pipe, never
+enable shell tracing or log stdin/stdout, use authenticated SSH with a pinned
+host identity and no port-forwarding or agent forwarding. Verify the
+controller's profile-to-host mapping before sending. Example only:
 
-## Verification
+```sh
+set -o pipefail
+python3 infra/secrets/scripts/deliver-credentials.py --host gateway --prepare \
+  --sops-file infra/secrets/environments/staging.sops.json \
+  --sops-age-key-file /secure/controller/staging.agekey \
+| ssh -T -o StrictHostKeyChecking=yes -o ForwardAgent=no -o ClearAllForwardings=yes \
+    root@<approved-gateway-ssh-alias> \
+    python3 /opt/bind/secrets/scripts/deliver-credentials.py \
+      --host gateway --from-stdin-json
+```
 
-- **On Ubuntu 24.04 with `sops`, `age`, `systemd-creds`, `python3`:**
-  ```sh
-  ./infra/secrets/scripts/roundtrip-test.sh
-  ```
-- **On macOS or any Linux host with Docker (runs inside Ubuntu 24.04):**
-  ```sh
-  ./infra/secrets/scripts/run-roundtrip-docker.sh
-  ```
-- **Static repo and drop-in audit (Python 3 stdlib only, no Docker/SOPS required):**
-  ```sh
-  python3 infra/secrets/scripts/audit-secrets.py
-  ```
+Repeat with the reviewed API host alias and `--host api` on both ends. Never
+pipe raw `sops --decrypt` to SSH. The receive path rejects the full document,
+wrong profile/digest, missing/extra unit or credential, malformed types and
+scope mismatch before writing anything. Plaintext stdout/stdin is restricted to
+a pipe/socket, never a regular file or a terminal. That cannot protect a
+malicious receiver or a misdirected SSH connection: authentication and mapping
+verification are mandatory. Plaintext is in controller/receiver process
+memory; the CLI disables core dumps, but Python does not guarantee secure zeroization. No environment file,
+plaintext intermediate file, or stderr from tools containing input is used.
+The actual Mesh `Secret` lifecycle still needs consumer qualification.
+
+### Rotation and rollback
+
+On approval (§15 level 2), drain/coordinate restarts and inhibit service
+starts across the credential generation switch. Each host receiver takes an
+exclusive lock and validates all credentials before writing. It writes a
+complete private generation of name-bound, host-encrypted 0400 files into a
+0700 directory, fsyncs files/directories, then atomically renames one
+`bind-current` symlink. The drop-ins always reference
+`/etc/credstore.encrypted/bind-current/<unit>/<name>.cred`; the pointer never
+exposes a partially encrypted generation. Any failure before that rename
+preserves the previous active snapshot. If interrupted after the rename, the
+complete new snapshot may already be active; inspect before restarting.
+Systemd reads credential files separately at unit start, so the host must
+prevent starts/restarts during rotation to avoid a unit reading across the
+switch. Existing processes keep their already-loaded credentials.
+
+Restart/roll each service with the new snapshot and perform the corresponding
+auth/provider/TLS health checks before revoking the prior external credential.
+If any check fails, while drained, root can restore the previous snapshot with
+`deliver-credentials.py --host <profile> --rollback` and restart the affected
+units. The previous snapshot is immutable, encrypted and host-specific.
+Rollback validates both generations' layout and manifest digest; schema
+updates need a separate coordinated migration. Retain old encrypted
+generations only for the approved rollback window, and remove inactive
+generations under the same delivery lock after rollback is no longer needed.
+This tool does not revoke provider credentials, alter DB passwords, restart
+services, prune live files, or coordinate cross-host transactions. External
+rotation and any previous credential validity window remain operator actions.
+If an old external credential was revoked, reverting the files alone cannot
+restore service. The shared registration token rotates on the staging gateway/
+loader host as one snapshot; any future cross-host mapping needs coordinated
+rotation.
+
+## Qualification evidence
+
+Fast, synthetic and standard-library-only:
+
+```sh
+python3 -B -m unittest discover -s infra/secrets/tests -v
+python3 -B infra/secrets/scripts/render-dropins.py --check
+python3 -B infra/secrets/scripts/audit-secrets.py
+# After T0.4.3 renders real (or synthetic) base units + generated drop-ins:
+python3 -B infra/secrets/scripts/audit-secrets.py --systemd-only \
+  --host gateway --systemd-dir /path/to/rendered/gateway/systemd
+python3 -B infra/secrets/scripts/audit-secrets.py --systemd-only \
+  --host api --systemd-dir /path/to/rendered/api/systemd
+```
+
+Static unit audit checks explicit allowlisted nonsecret configuration, generated
+drop-in parity, credential path/name grants, template/instance/inherited
+credential overrides, and base unit identity. It is not a complete systemd
+parser, nor can it infer whether an arbitrary public-setting *value* is a
+credential. Inspect the effective systemd configuration and service identities
+on the qualified host too; do not put any secret in public settings.
+
+The later **disposable Ubuntu 24.04 systemd VM** gate is
+`scripts/roundtrip-test.sh --disposable-host` (root; tools already installed).
+It generates fresh synthetic age keys/values, checks authorized and
+unauthorized SOPS decryption, stages two host generations, rolls back, and
+verifies name binding and credential visibility through real transient
+systemd services. Do not run it on the actual staging or production hosts.
+After that, verify actual rendered units with `systemd-analyze verify`,
+`systemctl cat/show` and actual unit users, sandbox absence of trusted/runtime
+keys, direct Mesh TLS with the correct origin cert, DB and R2 role restrictions,
+and no secret in service environment or logs. Capture redacted evidence in
+the parent gate report. Neither the disposable host gate nor founder
+credential setup was run in this implementation pass.

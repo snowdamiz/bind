@@ -177,7 +177,7 @@ One spec, four executors.
 
 | Runtime | Language | Where it runs | Notes |
 | --- | --- | --- | --- |
-| Loader runtime | Mesh, or the `mesh-logkernel` native package if the benchmark requires it | Hosted `loader` | Matching and extraction happen in one pass, because the prefix tree binds holes as it walks. |
+| Loader runtime | Mesh | Hosted `loader` | Matching and extraction happen in one pass, because the prefix tree binds holes as it walks. |
 | SQL compiler | Mesh, emitting ClickHouse SQL | `worker` backfills | Each hole class except `json` maps to a fixed RE2 fragment inside `extractGroups`. Transforms map to ClickHouse functions. A fixed regular expression cannot match balanced brackets, so a spec with a `json` hole is not compiled. The worker backfills it with the Mesh runtime instead (section 6). |
 | TypeScript runtime | TypeScript | `@bind/node` edge mode and `@bind/cli` | Hand-written segment scanner. No dependence on JavaScript regex semantics. |
 | Swift runtime | Swift | `Bind` Swift package edge mode, on devices and Linux | Hand-written segment scanner. Swift source only. |
