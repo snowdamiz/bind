@@ -81,7 +81,7 @@ The work is run by a coordinator that hands tasks to subagents (D18). Its one jo
 | Real dependencies | A backfill needs the registry | The dependency graph above, and "Depends on" in each section's build units |
 | Founder steps | Accounts, secrets, production approvals | Listed below. The coordinator asks for all of them on day one and never blocks other work on one. |
 | Wall-clock steps | A 14-day keep rate cannot be hurried | Listed below. Started as early as their inputs allow. |
-| The Mesh pin | Every Mesh task builds against one compiler commit | A Mesh fix lands upstream, then one pull request moves the pin and reruns the suite. Tasks keep running on the old pin meanwhile. |
+| The Mesh version | Every Mesh task builds against the commit that `vendor/mesh` records | `vendor/mesh` follows the newest upstream `main`, and the hourly bump job moves it (D19). A Mesh fix reaches every task with the next bump. Tasks keep running while a bump is tested. |
 
 ### Which model does what
 
@@ -97,7 +97,7 @@ Three models build the product, each on the kind of work the founder assigned it
 - **Mesh wins a tie.** A Mesh service that serves a page is Mesh work. The page is visual work. They are two pull requests.
 - **Message text goes to Gemini.** Emails, Slack messages, webhook payload text and CLI output are written by Gemini. Email and Slack messages are template files, and the Mesh code that fills and sends a template is Sol's. Text inside a screen, such as a label or an empty state, is written with the screen, because it lives in the component.
 - **Review comes from the other two.** The model that wrote a change never reviews it. Each pull request is reviewed by the two other families, so every change is read by three models in total.
-- **A model that fails a task twice hands it over.** The task goes to the next family in the order Sol, Opus, Gemini, and the swap is recorded on the task. In the review of this plan, Gemini 4 Neon failed once on a brief that asked it to read the whole plan, and its narrower second run was cancelled before it reported. Briefs for it therefore name only the sections a task needs, which every section being its own file makes possible. It builds 55 of the 188 tasks in section 21 alone, so the coordinator watches its failure rate from the first day.
+- **A model that fails a task twice hands it over.** The task goes to the next family in the order Sol, Opus, Gemini, and the swap is recorded on the task. In the review of this plan, Gemini 4 Neon failed once on a brief that asked it to read the whole plan, and its narrower second run was cancelled before it reported. Briefs for it therefore name only the sections a task needs, which every section being its own file makes possible. It builds 55 of the 190 tasks in section 21 alone, so the coordinator watches its failure rate from the first day.
 
 In Acid, these are the `delegate_task` targets on the machine the plan was written on. Provider instance IDs differ per machine, so the coordinator reads them from `orchestrator_capabilities`.
 
@@ -149,11 +149,11 @@ Partners start before dashboards exist on purpose. Their repos and logs are the 
 
 ## The Mesh track
 
-Each item is a gap found in the source review (`.audit/research/mesh-lang.md`). "Workaround" is what the plan does until the fix lands. A phase never waits on an item marked as an improvement.
+Bind dogfoods Mesh (D2b), so every item here is fixed in Mesh, improvements included. M1 to M16 are gaps found in the source review (`.audit/research/mesh-lang.md`). M17 onward are gaps that Bind's own code found, and agents add a row whenever they find another. "Workaround" is what the plan does until the fix lands. A phase never waits on an item marked as an improvement.
 
 | ID | Mesh change | Needed by | Kind | Workaround until then |
 | --- | --- | --- | --- | --- |
-| M1 | Pin a `main` commit, vendor it, and build the toolchain reproducibly in CI for Linux x86_64 | P0 | Blocker | None |
+| M1 | Follow the newest `main`: vendor it as a submodule, move it with an hourly bump job, and build the toolchain reproducibly in CI for Linux x86_64 (D19) | P0 | Blocker | None |
 | M2 | Configurable HTTP request body limit | P1 | Improvement | SDK batches stay under 256 KiB compressed. Envoy rejects larger bodies. |
 | M3 | HTTP/1.1 keep-alive in the server | P1 | Improvement | Envoy opens a connection per request to Mesh on the private network. |
 | M4 | Non-blocking socket I/O in the HTTP server | P11 | Improvement | Envoy caps concurrency per node below the worker count. |
@@ -168,14 +168,19 @@ Each item is a gap found in the source review (`.audit/research/mesh-lang.md`). 
 | M13 | Soak test and fixes for durable `Jobs` | P2 | Blocker | None. Backfills in P2, and every agent after it, run on durable jobs. The soak itself runs in P0. |
 | M14 | `meshc test --coverage` | P11 | Improvement | Coverage is not measured for Mesh code. Behavior tests and end-to-end tests carry the proof. |
 | M15 | WebSocket binary frames and a verified `Ws.serve_tls` | P7 | Improvement | Text frames only. TLS ends at Envoy. |
-| M16 | A per-job handler timeout above the 60-second default, verified on the pinned commit | P4 | Blocker | None. One model call can take 74 seconds at P90 and cannot be split, so a 60-second limit would kill and repeat it. |
+| M16 | A per-job handler timeout above the 60-second default, verified on the newest `main` | P4 | Blocker | None. One model call can take 74 seconds at P90 and cannot be split, so a 60-second limit would kill and repeat it. |
+| M17 | Laws over `String` and `Bytes`, and every other form a Bind law needs that `meshc verify` reports as unsupported (D20) | P2 | Improvement | The law waits in `laws-pending/` and its `meshc test` regression test runs (section 17). |
+| M18 | Garbage collection of by-value sum types. Under `MESH_GC_STRESS=1`, a nested sum stores a live string pointer at an offset the collector skips (`lib/parser/README.md`). | P2 | Blocker | None. Upstream merged an alignment fix in pull request #46 on 2026-11-27, after the commit `vendor/mesh` records today. The first bump takes it, and the parser and loader checks run again on it. |
+| M19 | Builds at `--opt-level 2` on macOS fail or abort on several parser suites (`lib/parser/README.md`) | P2 | Improvement | Local checks run at `--opt-level 0`. |
+| M20 | A consumer of `bind-parser` must import `JsonValue` from `RecordJson` by hand, or the compiler cannot lay out the JSON variant in a field result (`lib/parser/README.md`) | P2 | Improvement | The consumer's entry module imports it. |
 
-Rules for the track:
+Rules for the track. Bind dogfoods Mesh, so a broken language gets fixed, not routed around.
 
-1. An agent that hits a Mesh defect writes a minimal reproduction in `vendor/mesh` first.
+1. An agent that hits a Mesh defect fixes it as part of its task. It writes a minimal reproduction in `vendor/mesh` first, then the fix with a Mesh test, and laws where the fix touches pure code.
 2. The fix is a pull request to `mesh-lang`. The founder merges it as the maintainer.
-3. `bind` moves its pin in a separate pull request that runs the full test suite.
-4. A fix that would take longer than its workaround is filed and the workaround ships.
+3. Until the fix merges, the task's branch may point `vendor/mesh` at the fix commit, rebased on the newest `main`. Once it merges, the next bump returns `vendor/mesh` to `main`.
+4. A workaround ships first only when the fix is too large for the task. The fix then becomes its own Mesh track task that starts at once, and the workaround is deleted when the fix lands.
+5. `vendor/mesh` follows the newest `main` (D19). A bump that breaks Bind becomes the top Mesh track task and is fixed forward, in Mesh when Mesh is wrong and in Bind when Bind is wrong. Until then, Bind stays on the last commit that passed, and no other work waits for it. Bind never stays on an old commit to avoid a fix.
 
 ## The fallback if a Mesh gate fails
 

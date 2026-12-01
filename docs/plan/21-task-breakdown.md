@@ -8,7 +8,8 @@ This section turns the roadmap in section 18 into epics and tasks that an agent 
 2. Read the plan section named in the epic heading before you write code.
 3. Stay inside the directories your track owns (section 18). A task marked **shared** adds to a schema directory or changes `RawRecord`. Each migration and each DDL change is its own new file with a timestamp in its name, so shared tasks run together. The coordinator orders two shared tasks only when both change the same table or both change `RawRecord`.
 4. A task is done when its check ran against the real artifact and the pull request links the evidence: a test run, a log line, a screenshot, a report file. A passing compile is not a check.
-5. If Mesh is the obstacle, follow the Mesh track rules in section 18. Write the reproduction first.
+5. If Mesh is the obstacle, fix Mesh. Bind dogfoods the language, so a broken part of Mesh is fixed as part of the task that found it. Follow the Mesh track rules in section 18, and write the reproduction first.
+6. If the task adds pure decision logic in Mesh, add its law in the same pull request and keep its `meshc test` tests (section 17). The check runs both.
 
 Sizes are S (a single small change), M (a feature with tests) and L (several linked changes, still one reviewable unit). Split anything larger.
 
@@ -33,12 +34,14 @@ The coordinator starts every task whose inputs exist, at once, each as its own s
 ### E0.1 Repos and toolchain (section 3)
 
 - [ ] **T0.1.1** (S, Gemini) Create the private `bind` repo and the public `bind-oss` repo with the directory layout from section 3. Check. CI runs a no-op job on both.
-- [ ] **T0.1.2** (S, Sol) Fetch `mesh-lang`, choose a `main` commit, and add it as the `vendor/mesh` submodule. Record the SHA and the reason in `docs/mesh-pin.md`. Check. `git submodule status` prints that SHA.
-- [ ] **T0.1.3** (M, Sol) Build `meshc` from the submodule in CI with Rust and LLVM 21 for Linux x86_64, and cache the result (M1). Check. The `toolchain` job uploads `meshc`, and `meshc --version` prints the pinned SHA.
+- [ ] **T0.1.2** (S, Sol) Add `mesh-lang` as the `vendor/mesh` submodule at the newest `main`, with `branch = main` in `.gitmodules`. Record the policy of D19 in `docs/mesh-pin.md`. Check. `git submodule status` prints the commit that upstream `main` pointed at when the task ran.
+- [ ] **T0.1.3** (M, Sol) Build `meshc` from the submodule in CI with Rust and LLVM 21 for Linux x86_64, and cache the result (M1). Check. The `toolchain` job uploads `meshc` keyed by the commit that `vendor/mesh` records, and the uploaded `meshc --version` runs.
 - [ ] **T0.1.4** (S, Sol) Publish a build image that holds the toolchain. Check. `docker run bind-build meshc --version` works on a clean machine.
 - [ ] **T0.1.5** (S, Sol) Add a Mesh service with `GET /healthz` and one test. Check. CI starts it and `curl` returns 200.
-- [ ] **T0.1.6** (S, Gemini) Write `AGENTS.md`: track ownership, the shared-file rule, the Mesh fix procedure, the done rule above, the model for each kind of work, and the rule to start every unblocked task at once (section 18). Check. The file exists and CI fails a pull request that edits two tracks' directories without the `shared` label.
+- [ ] **T0.1.6** (S, Gemini) Write `AGENTS.md`: track ownership, the shared-file rule, the Mesh fix procedure, the done rule above, the model for each kind of work, the rule to start every unblocked task at once (section 18), the dogfooding rule that a broken part of Mesh gets fixed in Mesh, the rule that Bind builds on the newest Mesh `main` (D19), and the rule that pure Mesh logic gets laws and keeps its tests (D20). Check. The file exists and CI fails a pull request that edits two tracks' directories without the `shared` label.
 - [ ] **T0.1.7** (S, Gemini) Add CI gates: `meshc fmt` and `meshc lint`, secret scanning, `cargo audit` for `native/`, and a license check. Check. A seeded secret fails the build.
+- [ ] **T0.1.8** (S, Sol) The Mesh bump job (D19, M1). Every hour, CI compares `vendor/mesh` with upstream `main`. When `main` has moved, the job opens a pull request that moves the submodule, builds the toolchain and runs the full suite with the law checks. It merges the pull request when everything passes. A bump changes only the submodule commit, so it needs no model review. A failing bump opens a Mesh track task with the failing output. Check. A bump to a new upstream commit merges with no human step, and a bump to a commit that breaks a test stays open and opens the task.
+- [ ] **T0.1.9** (S, Sol) Law checks in CI (D20, section 17). On every pull request, run `meshc verify . --json` in each Mesh package, and run `--preserve` against a baseline that the trusted compiler builds from the base branch outside the candidate's checkout. Nightly, run `--verdict --emit-proof` and replay the artifacts with `meshc replay --project`. Add the OTLP retry rule of section 6 to `lib/`, for the module that sends Bind's own logs (section 15), with its law and its `meshc test` regression test, as the first pair. Check. A pull request that deletes a law fails. So does one that changes a law without the `law-change` label. A seeded bug in the retry rule fails both `meshc verify` and `meshc test`.
 
 ### E0.2 Local environment (section 6)
 
@@ -47,7 +50,7 @@ The coordinator starts every task whose inputs exist, at once, each as its own s
 
 ### E0.3 Mesh gates (sections 6 and 18)
 
-Each gate writes a report to `docs/gates/<name>.md` with the command, the machine, the numbers and a pass or fail line.
+Each gate writes a report to `docs/gates/<name>.md` with the command, the machine, the Mesh commit, the numbers and a pass or fail line.
 
 - [ ] **T0.3.1** (M, Sol) Gateway gate. A Mesh handler behind Envoy accepts 64 KiB gzip JSON posts and decodes them. Drive it at 2,000 requests per second for 10 minutes. Run it a second time with each request held as section 6 groups them: until a 500 ms timer, 8 MB, or 350 held requests on the node. Check. The report shows P50, P99 and the 503 rate against the target in section 18, and the highest rate the second run sustains with no refusal.
 - [ ] **T0.3.2** (M, Sol) Loader gate. A pure-Mesh tokenizer, prefix tree and extractor run over a generated corpus of 1 million lines and 500 templates. Check. The report shows lines per second per core against the 50,000 target.
@@ -89,17 +92,17 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 - [ ] **T1.3.1** (M, Sol) `POST /v1/batch` with ingest key lookup from an in-memory copy of the key table. Check. A valid key returns 200, an unknown key 401, a revoked key 401 within 10 seconds of revocation.
 - [ ] **T1.3.2** (M, Sol) `POST /otlp/v1/logs` for protobuf and JSON, with `partial_success`. Check. The OpenTelemetry Node and Swift exporters deliver logs in an integration test.
 - [ ] **T1.3.3** (S, Gemini) Envoy configuration: HTTP/2 from Cloudflare, the gRPC bridge, body and concurrency limits. Check. An OTLP/gRPC export succeeds end to end.
-- [ ] **T1.3.4** (M, Sol) Per-project token buckets and daily quotas in actors. Check. A flood from one project gets 429 with `Retry-After` while a second project is unaffected.
-- [ ] **T1.3.5** (L, Sol) Streams and grouped flush (section 6). One stream per shard at `segments/<shard>/<gateway_id>/<boot_id>/<n>`, one PUT in flight per stream, flush at 500 ms, 8 MB or 350 held requests on the node, a trailer in every segment, a heartbeat segment after 30 idle seconds, and a `closed` segment on a clean stop. A failed PUT closes the stream and opens a new one. Check. Killing R2 access makes requests return 503, no request gets 200 for data that is not in the bucket, and no object name is ever written twice.
+- [ ] **T1.3.4** (M, Sol) Per-project token buckets and daily quotas in actors. Check. A flood from one project gets 429 with `Retry-After` while a second project is unaffected. Its laws in section 17 verify, and its `meshc test` tests pass.
+- [ ] **T1.3.5** (L, Sol) Streams and grouped flush (section 6). One stream per shard at `segments/<shard>/<gateway_id>/<boot_id>/<n>`, one PUT in flight per stream, flush at 500 ms, 8 MB or 350 held requests on the node, a trailer in every segment, a heartbeat segment after 30 idle seconds, and a `closed` segment on a clean stop. A failed PUT closes the stream and opens a new one. Check. Killing R2 access makes requests return 503, no request gets 200 for data that is not in the bucket, and no object name is ever written twice. Its laws in section 17 verify, and its `meshc test` tests pass.
 - [ ] **T1.3.6** (S, Sol) `batch_id` deduplication for 10 minutes. Check. A repeated batch is acknowledged and written once.
 - [ ] **T1.3.7** (S, Sol) The in-memory enforcement counter, accept and reject counts in each segment trailer, and the `/metrics` handler. Check. Trailer totals equal the bytes sent by a test client.
 
 ### E1.4 `loader` (section 6)
 
-- [ ] **T1.4.0** (L, Sol) An executable model of the loading protocol of section 6 and a schedule simulator. The model covers streams, segments, ordinals, load units, chunks, partitions, completion marks, the lease epoch, pinned snapshots, `batches_seen`, the ledger, generations, the deletion journal and rollups. The simulator injects crashes, pauses, retries, late writes, backfills, deletions and restores at every step and checks the six invariants. Build it before any other loader task, and fix section 6 wherever the model shows it wrong. Check. One million random schedules run with no violation, and each defect that the three review rounds found is a named schedule that fails when its fix is removed.
+- [ ] **T1.4.0** (L, Sol) An executable model of the loading protocol of section 6 and a schedule simulator. The model covers streams, segments, ordinals, load units, chunks, partitions, completion marks, the lease epoch, pinned snapshots, `batches_seen`, the ledger, generations, the deletion journal and rollups. The simulator injects crashes, pauses, retries, late writes, backfills, deletions and restores at every step and checks the six invariants. State each invariant that fits the Mesh checker as a theorem over the model and prove it (section 17). Build it before any other loader task, and fix section 6 wherever the model shows it wrong. Check. One million random schedules run with no violation, `meshc verify` proves the invariants stated as theorems, and each defect that the three review rounds found is a named schedule that fails when its fix is removed.
 - [ ] **T1.4.1** (L, Sol) Stream discovery, segment claim and the shard lease (section 6). The loader lists streams, claims segments with an ordinal from one Postgres sequence shared by all shards, ends dead streams, and computes the watermark. Every Postgres write is conditional on the lease epoch. Check. With two gateways and one delayed PUT, every segment gets one ordinal, the watermark never passes an unloaded segment, and an instance that lost the lease cannot write.
 - [ ] **T1.4.2** (L, Sol) Load units (section 6). Record the unit, its segments and its pinned snapshot before any insert. Deduplicate batches through `batches_seen`. Drop out-of-window records by segment flush time. Insert chunks cut by record index with a token of unit, chunk and table, after a lease check. Record a completion mark per chunk and table. Before inserting an unmarked chunk, run the recovery check on `rec_seq` for each partition the chunk touches and insert only the missing partitions. Check. Killing the loader inside an insert that spans 20 daily partitions, killing it between the `logs` insert and the `events` insert, and replaying after the deduplication window has passed, all yield exact row counts with each `rec_seq` once per table. A batch that arrives in two segments is loaded once.
-- [ ] **T1.4.3** (M, Sol) The finish transaction, the janitor and quarantine. Mark segments `done`, write `usage_ledger` rows and trailer counts, record the unit's row counts, and advance the watermark in one transaction. Delete segment objects 7 days after their unit is done. Quarantine a single record that fails to decode or insert, and a whole object only when it cannot be decompressed. Isolate a record that crashes the process. Check. A replayed unit adds no ledger row, one bad record among 1,000 leaves the other 1,000 loaded, a quarantined object is never deleted, and an unloaded segment is never deleted.
+- [ ] **T1.4.3** (M, Sol) The finish transaction, the janitor and quarantine. Mark segments `done`, write `usage_ledger` rows and trailer counts, record the unit's row counts, and advance the watermark in one transaction. Delete segment objects 7 days after their unit is done. Quarantine a single record that fails to decode or insert, and a whole object only when it cannot be decompressed. Isolate a record that crashes the process. Check. A replayed unit adds no ledger row, one bad record among 1,000 leaves the other 1,000 loaded, a quarantined object is never deleted, and an unloaded segment is never deleted. Its laws in section 17 verify, and its `meshc test` tests pass.
 - [ ] **T1.4.4** (M, Sol) Lag and throughput metrics, the alert on the oldest unclaimed segment, the systemd watchdog on the lease, and the daily duplicate scan that removes extra copies of a `rec_seq` and marks rollup ranges dirty. Check. The lag metric rises when ClickHouse is stopped and falls after it returns, a segment left unclaimed for 10 minutes raises the alert, a loader stopped with SIGSTOP is killed within 60 seconds, and a duplicate block inserted by hand is found and removed.
 
 ### E1.5 Accounts in `api` (section 13)
@@ -142,7 +145,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 - [ ] **T2.1.1** (M, Gemini) JSON Schema for `ParserSpec` and the event type schema in `bind-oss/spec`. Check. The example in section 5 validates, and ten malformed specs fail with clear messages.
 - [ ] **T2.1.2** (M, Gemini) Golden vectors for every hole class and transform. Check. At least 300 vectors, each with a spec, an input and the expected output.
-- [ ] **T2.1.3** (L, Sol) The Mesh runtime. Check. Every golden vector passes.
+- [ ] **T2.1.3** (L, Sol) The Mesh runtime. Write a law for each hole-class lexer. A law the checker cannot take yet waits in `laws-pending/` under M17. Check. Every golden vector passes.
 - [ ] **T2.1.4** (L, Gemini) The TypeScript runtime in `runtime-ts`. Check. Every golden vector passes.
 - [ ] **T2.1.5** (L, Sol) The SQL compiler, for `text` specs without a `json` hole, and for `object` and `args` specs. It refuses a spec with a `json` hole with a clear error. Check. For every golden vector it supports, the compiled ClickHouse expression returns the expected values, and each `json` vector is refused.
 - [ ] **T2.1.6** (M, Gemini) The differential fuzzer across the Mesh, TypeScript and SQL runtimes, 10 minutes per pull request and one hour nightly. Check. A nightly run finds no disagreement, and a seeded bug in one runtime is caught.
@@ -233,7 +236,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 ### E4.1 `llm` module (sections 10 and 14)
 
 - [ ] **T4.1.1** (Founder) Open the OpenRouter Business plan and apply the account and guardrail settings in section 14.
-- [ ] **T4.1.2** (M, Sol) The client for `us.openrouter.ai` with the provider fields, tiers, retries and a timeout under 120 seconds. Check. An integration test receives a schema-valid reply, and a request with an empty allow list fails closed.
+- [ ] **T4.1.2** (M, Sol) The client for `us.openrouter.ai` with the provider fields, tiers, retries and a timeout under 120 seconds. Check. An integration test receives a schema-valid reply, and a request with an empty allow list fails closed. Its laws in section 17 verify, and its `meshc test` tests pass.
 - [ ] **T4.1.3** (M, Sol) Metering to `llm_calls`, per-project budgets and the circuit breaker. Check. A project over budget gets no further calls, and the admin console shows the cost.
 - [ ] **T4.1.4** (L, Sol) The redaction guard with typed placeholders and the fail-closed rule. Check. The seeded corpus never reaches the fake model endpoint unmasked, and a forced detector error blocks the call.
 - [ ] **T4.1.5** (S, Gemini) The nightly redaction canary scan over R2 segments, `logs`, `events` and captured model requests (section 17). Check. A canary planted on purpose is found and fails the run.
@@ -293,8 +296,8 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 - [ ] **T6.2** (M, Sol) The app profile job. Check. The profile for the demo repo names what the app does and its main entities.
 - [ ] **T6.3** (L, Sol) The archetype catalog and the candidate generator. Check. One test per archetype with its trigger condition.
 - [ ] **T6.4** (L, Sol) Ranking, the planning call, patch operations and validation. Check. A blank demo project gets its first pages, and every item passes the health check.
-- [ ] **T6.5** (M, Sol) Clutter control: budgets, deduplication, minimum score and retirement. Check. Running the agent ten times on unchanged data adds nothing.
-- [ ] **T6.6** (L, Sol and Opus) Ownership enforcement, the suggestions inbox and negative signals. Check. An agent run never changes a pinned or user-edited path, and a reverted change is not proposed again.
+- [ ] **T6.5** (M, Sol) Clutter control: budgets, deduplication, minimum score and retirement. Check. Running the agent ten times on unchanged data adds nothing. Its laws in section 17 verify, and its `meshc test` tests pass.
+- [ ] **T6.6** (L, Sol and Opus) Ownership enforcement, the suggestions inbox and negative signals. Check. An agent run never changes a pinned or user-edited path, and a reverted change is not proposed again. Its laws in section 17 verify, and its `meshc test` tests pass.
 - [ ] **T6.7** (M, Sol) Triggers, debouncing, the change budget and the autonomy setting. Check. In suggest-only mode the dashboard changes only when a user accepts.
 - [ ] **T6.8** (M, Opus) The changelog page. Check. Each entry shows what changed, why, and a working revert.
 - [ ] **T6.9** (M, Gemini) The rubric eval on the demo apps, judge calibration, and keep-rate instrumentation. The founder scores 30 dashboards to calibrate the judge. Check. `make eval-dashboard` prints the rubric score, the judge agrees with the founder on 80% of criteria, and the admin console shows the live keep rate.
@@ -311,7 +314,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 ## P8. Alerts (section 12)
 
 - [ ] **T8.1** (M, Sol, **shared**) Migrations and the rule API. Check. Every rule type validates.
-- [ ] **T8.2** (L, Sol) The evaluator with batching and the state machine. Check. Time-travel tests drive each rule type through all four states.
+- [ ] **T8.2** (L, Sol) The evaluator with batching and the state machine. Check. Time-travel tests drive each rule type through all four states. Its laws in section 17 verify, and its `meshc test` tests pass.
 - [ ] **T8.3** (M, Sol) Incidents, acknowledgement, silences and maintenance windows. Check. A silenced rule fires no notification and still records state.
 - [ ] **T8.4** (M, Sol) Email, Slack and signed webhook channels through the outbox, filling the templates of T8.7. Check. A retried notification is delivered once.
 - [ ] **T8.5** (M, Opus) The alert pages, test firing and history. Check. A browser test creates a rule, test-fires it, and sees the incident.
@@ -332,11 +335,11 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 ## P10. Commercial surface (section 13)
 
-- [ ] **T10.1** (M, Sol) The usage pipeline from the loader's `usage_ledger` to `usage_hourly` to Stripe meter events, with reconciliation against rollups. Check. A month of synthetic usage produces the expected invoice, and a replayed segment adds nothing to it.
+- [ ] **T10.1** (M, Sol) The usage pipeline from the loader's `usage_ledger` to `usage_hourly` to Stripe meter events, with reconciliation against rollups. Check. A month of synthetic usage produces the expected invoice, and a replayed segment adds nothing to it. Its laws in section 17 verify, and its `meshc test` tests pass.
 - [ ] **T10.2** (Founder) Open and verify Stripe, and register for sales tax.
 - [ ] **T10.3** (L, Sol and Opus) Stripe products, checkout, the customer portal, webhooks, failed-payment handling and tax. Check. Test-mode runs cover upgrade, downgrade, failure and recovery.
-- [ ] **T10.4** (M, Sol) Quotas, soft and hard caps, spend alerts and the fair-use cap on AI use. Check. A project at its hard cap gets 429 at the gateway and a banner in the app.
-- [ ] **T10.5** (L, Sol) Teams, roles, the permission table and API tokens. Check. A test per role and route.
+- [ ] **T10.4** (M, Sol) Quotas, soft and hard caps, spend alerts and the fair-use cap on AI use. Check. A project at its hard cap gets 429 at the gateway and a banner in the app. Its laws in section 17 verify, and its `meshc test` tests pass.
+- [ ] **T10.5** (L, Sol) Teams, roles, the permission table and API tokens. Check. A test per role and route. Its laws in section 17 verify, and its `meshc test` tests pass.
 - [ ] **T10.6** (L, Opus) Settings pages for projects and organizations. Check. Each setting changes behavior in an end-to-end test.
 - [ ] **T10.7** (L, Sol) Retention enforcement and deletion (sections 6 and 14): the deletion journal, lightweight deletes for a project and for one person, the loader's journal check, the second pass after in-flight units and generations finish, the deletion epoch in the cache key, and the monthly job that removes hidden rows from disk. Check. Deleted rows vanish from queries and from cached results at once, a load unit that was in flight during the request does not bring them back, a segment replay does not either, and after the monthly job they are gone from ClickHouse parts, Postgres and R2.
 - [ ] **T10.8** (L, Opus and Sol) The admin console. Check. It shows margin per project and can stop a project's ingest and model calls.
@@ -370,19 +373,20 @@ Four lanes run in parallel. A lane is a group of related tasks, not a queue. Ins
 
 - [ ] Open the OVHcloud US account and order two Rise servers for staging (T0.4.1). Order on day one, because delivery time is unknown.
 - [ ] Open the Cloudflare account, register the domain, and create the three R2 buckets in the `us` jurisdiction (T0.4.1).
-- [ ] Bring the local `mesh-lang` checkout up to date. It is 333 commits behind `origin/main`.
-- [ ] Choose the Mesh commit to pin (T0.1.2).
+- [ ] Merge the Mesh pull requests that agents open. Bind takes each one with the next hourly bump (D19).
 - [ ] Write down the names of five candidate design partners.
 
 ### Lane A. Toolchain and repos
 
 - [ ] T0.1.1 Create both repos.
-- [ ] T0.1.2 Add the submodule and record the pin.
+- [ ] T0.1.2 Add the submodule at the newest `main`.
 - [ ] T0.1.3 Build `meshc` in CI.
 - [ ] T0.1.4 Publish the build image.
 - [ ] T0.1.5 Ship the hello service.
 - [ ] T0.1.6 Write `AGENTS.md`.
 - [ ] T0.1.7 Add the CI gates.
+- [ ] T0.1.8 Start the hourly Mesh bump job.
+- [ ] T0.1.9 Add the law checks to CI.
 - [ ] T0.2.1 Make `make dev` work.
 - [ ] T0.2.2 Add the migration directories.
 

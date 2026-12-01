@@ -96,7 +96,7 @@ Three shared modules are compiled into more than one process.
 | R2 | Three buckets in the `us` jurisdiction. `segments` is the write-ahead log and seven-day replay buffer. `backups` holds ClickHouse and Postgres backups. `exports` holds customer exports and the paid long-retention archive. |
 | Mesh native packages | Rust static archives linked through `@native`. `mesh-codec` (gzip, zstd, OTLP protobuf decode), `mesh-treesitter` (call-site extraction for TypeScript, JavaScript and Swift), `mesh-rs256` (JWT signing and verification), `mesh-archive` (tar and gzip unpack for repo tarballs). A fifth, `mesh-logkernel`, exists only if the benchmark in section 6 shows that pure Mesh misses the throughput target. |
 | SDKs and CLI | `@bind/node`, the `Bind` Swift package, and `@bind/cli`. Open source under Apache-2.0 in a separate public repo. |
-| Vendored Mesh | The Mesh repo is a git submodule at `vendor/mesh`, pinned to a commit. Agents fix Mesh there and open pull requests upstream. |
+| Vendored Mesh | The Mesh repo is a git submodule at `vendor/mesh` that follows the newest upstream `main` (D19). Bind dogfoods Mesh, so agents fix what they find broken there and open pull requests upstream. |
 
 ## Data ownership
 

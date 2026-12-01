@@ -277,7 +277,7 @@ Each limit is from the Mesh research (research: mesh-lang.md).
 | A durable job handler times out at 60 seconds by default, with 20 attempts. | The `structure` queue sets 150 seconds and 4 attempts. One attempt makes one model call. If Mesh cannot set the timeout per queue, that is a task for the Mesh workstream. |
 | Each attempt is a fresh OS process. | Nothing is cached in memory between turns. Loop state lives in Postgres. |
 | A secret cannot cross an actor mailbox. | The attempt that makes the call loads the OpenRouter key itself. |
-| Durable `Jobs` exist on `main` only. | The pinned commit carries them, and section 17 runs the `structure` queue under a soak test. |
+| Durable `Jobs` exist on `main` only. | Bind builds on the newest `main`, which carries them, and section 17 runs the `structure` queue under a soak test. |
 
 ## Every call writes one `llm_calls` row
 

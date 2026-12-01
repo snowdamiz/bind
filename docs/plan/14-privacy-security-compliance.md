@@ -240,7 +240,7 @@ No secret manager runs at launch. Secrets live as encrypted files in the infrast
 
 | Component | Control |
 | --- | --- |
-| Mesh toolchain | The `vendor/mesh` submodule is pinned to a commit. CI builds `meshc` from source with pinned Rust and LLVM 21 and caches the toolchain by commit hash (research: mesh-lang.md). |
+| Mesh toolchain | The `vendor/mesh` submodule follows upstream `main` (D19), and each Bind commit records the exact Mesh commit. Only the founder merges to `mesh-lang`, so the hourly bump takes in only code the founder merged. CI builds `meshc` from source with pinned Rust and LLVM 21 and caches the toolchain by commit hash (research: mesh-lang.md). |
 | Native packages | `mesh.toml` records the SHA-256 of each static archive, and `meshc` verifies it and never runs a build script (research: mesh-lang.md). The archives are built in CI from vendored crates with a committed `Cargo.lock`. Each exported function catches panics and returns an error, because a native fault kills the whole process. |
 | tree-sitter grammars | Pinned by commit. The Swift grammar does not check in `parser.c`, so CI generates it with a pinned tree-sitter CLI (research: swift.md). |
 | `@bind/node`, `@bind/cli` | The SDK has no runtime dependency and no install script, because it runs inside customer processes and its supply chain becomes the customer's. The CLI keeps a lockfile and the smallest dependency set. CI publishes both with npm provenance, which links a package to its source and build (https://docs.npmjs.com/generating-provenance-statements). |
