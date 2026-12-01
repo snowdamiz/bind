@@ -60,7 +60,10 @@ jobs:
         run: |
           set -euo pipefail
           curl -fsSL --retry 3 https://www.postgresql.org/media/keys/ACCC4CF8.asc -o "$RUNNER_TEMP/pgdg.asc"
-          fingerprint=$(gpg --batch --show-keys --with-colons "$RUNNER_TEMP/pgdg.asc" | awk -F: '$1=="fpr"{print $10;exit}')
+          # Require exactly one primary key and its expected fingerprint.
+          # Signing subkeys belonging to that primary remain allowed.
+          fingerprint=$(gpg --batch --show-keys --with-colons "$RUNNER_TEMP/pgdg.asc" |
+            awk -F: '$1=="pub"{primary=1;next} $1=="fpr" && primary{print $10;primary=0}')
           test "$fingerprint" = B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
           sudo install -m 644 "$RUNNER_TEMP/pgdg.asc" /usr/share/keyrings/bind-pgdg.asc
           echo 'deb [signed-by=/usr/share/keyrings/bind-pgdg.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' |
@@ -80,4 +83,4 @@ jobs:
         with:
           name: jobs-gate-receipt
           path: .build/jobs/soak-*/result.json
-          if-no-files-found: warn
+          if-no-files-found: error
