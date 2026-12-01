@@ -67,6 +67,33 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected storage"):
             verify_lifecycle("segments", response(rule))
 
+    def test_only_explicit_well_formed_multipart_cleanup_is_allowed(self):
+        optional_empty = deepcopy(ABORT)
+        optional_empty["deleteObjectsTransition"] = None
+        optional_empty["storageClassTransitions"] = []
+        for role in ROLES:
+            verify_lifecycle(role, response(optional_empty))
+        for key in ("id", "conditions", "abortMultipartUploadsTransition"):
+            malformed = deepcopy(ABORT)
+            del malformed[key]
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                verify_lifecycle("segments", response(malformed))
+        for value in (None, False, 0, "", {}, [None]):
+            malformed = deepcopy(ABORT)
+            malformed["storageClassTransitions"] = value
+            with self.subTest(transition=value), self.assertRaises(ValueError):
+                verify_lifecycle("segments", response(malformed))
+        for fields in (
+            {"id": ""}, {"id": None}, {"extraAction": {}},
+            {"conditions": {"prefix": "", "tag": "ignored"}},
+            {"abortMultipartUploadsTransition": {"condition": {"type": "Age", "maxAge": 604800.0}}},
+        ):
+            malformed = {**ABORT, **fields}
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                verify_lifecycle("segments", response(malformed))
+        with self.assertRaises(ValueError):
+            verify_lifecycle("segments", response(ABORT, ABORT))
+
 
 if __name__ == "__main__":
     unittest.main()

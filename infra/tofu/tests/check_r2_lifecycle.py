@@ -20,31 +20,46 @@ def verify_lifecycle(role, response):
     if not isinstance(result, dict) or not isinstance(result.get("rules"), list):
         raise ValueError("Missing lifecycle rules array")
     default_abort = False
+    rule_ids = set()
+    allowed_fields = {
+        "id", "enabled", "conditions", "deleteObjectsTransition",
+        "storageClassTransitions", "abortMultipartUploadsTransition",
+    }
     for rule in result["rules"]:
-        if not isinstance(rule, dict) or type(rule.get("enabled")) is not bool:
+        if (
+            not isinstance(rule, dict)
+            or type(rule.get("enabled")) is not bool
+            or not isinstance(rule.get("id"), str)
+            or not rule["id"].strip()
+            or rule["id"] in rule_ids
+            or not isinstance(rule.get("conditions"), dict)
+            or set(rule) - allowed_fields
+        ):
             raise ValueError("Malformed lifecycle rule")
+        rule_ids.add(rule["id"])
         # Staging's initial policy permits no object expiry, even disabled
         # expiration rules (which could be re-enabled). Never mistake the
         # distinct incomplete multipart upload action for object expiry.
         if rule.get("deleteObjectsTransition") is not None:
             raise ValueError("Object expiration is not permitted")
-        if rule.get("storageClassTransitions"):
+        if "storageClassTransitions" in rule and rule["storageClassTransitions"] != []:
             raise ValueError("Unexpected storage class transition")
         abort = rule.get("abortMultipartUploadsTransition")
-        if abort is not None:
-            conditions = rule.get("conditions")
-            if not isinstance(abort, dict) or not isinstance(conditions, dict):
-                raise ValueError("Malformed multipart upload abort rule")
-            condition = abort.get("condition")
-            if (
-                not isinstance(condition, dict)
-                or condition.get("type") != "Age"
-                or condition.get("maxAge") != 604800
-                or conditions.get("prefix") != ""
-                or not rule["enabled"]
-            ):
-                raise ValueError("Unexpected multipart upload abort policy")
-            default_abort = True
+        if not isinstance(abort, dict) or set(abort) != {"condition"}:
+            raise ValueError("Malformed multipart upload abort rule")
+        condition = abort["condition"]
+        if (
+            not isinstance(condition, dict)
+            or set(condition) != {"type", "maxAge"}
+            or condition["type"] != "Age"
+            or type(condition["maxAge"]) is not int
+            or condition["maxAge"] != 604800
+            or rule["conditions"] != {"prefix": ""}
+            or not rule["enabled"]
+            or default_abort
+        ):
+            raise ValueError("Unexpected multipart upload abort policy")
+        default_abort = True
     # An empty segments lifecycle is safe. The backup/export buckets should
     # retain the default cleanup of incomplete uploads.
     if role != "segments" and not default_abort:
