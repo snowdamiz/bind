@@ -19,9 +19,8 @@ Each task names its model after its size, as in `(M, Sol)`. Section 18 gives the
 
 | Tag | Model | Builds |
 | --- | --- | --- |
-| Sol | GPT-6.2 Sol at `xhigh` | Anything Mesh: the four services, the Mesh modules, Mesh native packages, Mesh migrations, and fixes to Mesh itself |
-| Opus | Claude Opus 5.5 at `xhigh` | Anything a person sees or interacts with: the web app, the admin console, and the layout of public pages |
-| Gemini | Gemini 4 Neon at `xhigh` | Everything else: SDKs, the CLI, infrastructure, ClickHouse DDL, evals, benchmarks, docs text, and the text of emails and Slack messages |
+| Opus | Claude Opus 5.5 at `xhigh` | Design and visual work, meaning anything a person sees or interacts with: the web app, the admin console, and the layout of public pages |
+| Sol | GPT-6.2 Sol at `xhigh` | Everything else: the four services, the Mesh modules, Mesh native packages, Mesh migrations, fixes to Mesh itself, SDKs, the CLI, infrastructure, ClickHouse DDL, evals, benchmarks, docs text, and the text of emails and Slack messages |
 
 A task tagged with two models is two pull requests, split at the directory boundary. The first model named owns the task's check.
 
@@ -33,19 +32,19 @@ The coordinator starts every task whose inputs exist, at once, each as its own s
 
 ### E0.1 Repos and toolchain (section 3)
 
-- [ ] **T0.1.1** (S, Gemini) Create the private `bind` repo and the public `bind-oss` repo with the directory layout from section 3. Check. CI runs a no-op job on both.
+- [ ] **T0.1.1** (S, Sol) Create the private `bind` repo and the public `bind-oss` repo with the directory layout from section 3. Check. CI runs a no-op job on both.
 - [ ] **T0.1.2** (S, Sol) Add `mesh-lang` as the `vendor/mesh` submodule at the newest `main`, with `branch = main` in `.gitmodules`. Record the policy of D19 in `docs/mesh-pin.md`. Check. `git submodule status` prints the commit that upstream `main` pointed at when the task ran.
 - [ ] **T0.1.3** (M, Sol) Build `meshc` from the submodule in CI with Rust and LLVM 21 for Linux x86_64, and cache the result (M1). Check. The `toolchain` job uploads `meshc` keyed by the commit that `vendor/mesh` records, and the uploaded `meshc --version` runs.
 - [ ] **T0.1.4** (S, Sol) Publish a build image that holds the toolchain. Check. `docker run bind-build meshc --version` works on a clean machine.
 - [ ] **T0.1.5** (S, Sol) Add a Mesh service with `GET /healthz` and one test. Check. CI starts it and `curl` returns 200.
-- [ ] **T0.1.6** (S, Gemini) Write `AGENTS.md`: track ownership, the shared-file rule, the Mesh fix procedure, the done rule above, the model for each kind of work, the rule to start every unblocked task at once (section 18), the dogfooding rule that a broken part of Mesh gets fixed in Mesh, the rule that Bind builds on the newest Mesh `main` (D19), and the rule that pure Mesh logic gets laws and keeps its tests (D20). Check. The file exists and CI fails a pull request that edits two tracks' directories without the `shared` label.
-- [ ] **T0.1.7** (S, Gemini) Add CI gates: `meshc fmt` and `meshc lint`, secret scanning, `cargo audit` for `native/`, and a license check. Check. A seeded secret fails the build.
+- [ ] **T0.1.6** (S, Sol) Write `AGENTS.md`: track ownership, the shared-file rule, the Mesh fix procedure, the done rule above, the model for each kind of work, the rule to start every unblocked task at once (section 18), the dogfooding rule that a broken part of Mesh gets fixed in Mesh, the rule that Bind builds on the newest Mesh `main` (D19), and the rule that pure Mesh logic gets laws and keeps its tests (D20). Check. The file exists and CI fails a pull request that edits two tracks' directories without the `shared` label.
+- [ ] **T0.1.7** (S, Sol) Add CI gates: `meshc fmt` and `meshc lint`, secret scanning, `cargo audit` for `native/`, and a license check. Check. A seeded secret fails the build.
 - [ ] **T0.1.8** (S, Sol) The Mesh bump job (D19, M1). Every hour, CI compares `vendor/mesh` with upstream `main`. When `main` has moved, the job opens a pull request that moves the submodule, builds the toolchain and runs the full suite with the law checks. It merges the pull request when everything passes. A bump changes only the submodule commit, so it needs no model review. A failing bump opens a Mesh track task with the failing output. Check. A bump to a new upstream commit merges with no human step, and a bump to a commit that breaks a test stays open and opens the task.
 - [ ] **T0.1.9** (S, Sol) Law checks in CI (D20, section 17). On every pull request, run `meshc verify . --json` in each Mesh package, and run `--preserve` against a baseline that the trusted compiler builds from the base branch outside the candidate's checkout. Nightly, run `--verdict --emit-proof` and replay the artifacts with `meshc replay --project`. Add the OTLP retry rule of section 6 to `lib/`, for the module that sends Bind's own logs (section 15), with its law and its `meshc test` regression test, as the first pair. Check. A pull request that deletes a law fails. So does one that changes a law without the `law-change` label. A seeded bug in the retry rule fails both `meshc verify` and `meshc test`.
 
 ### E0.2 Local environment (section 6)
 
-- [ ] **T0.2.1** (M, Gemini) `make dev` starts ClickHouse, Postgres, MinIO, Envoy and four stub processes. Check. `make smoke` posts one record and reads it back from MinIO.
+- [ ] **T0.2.1** (M, Sol) `make dev` starts ClickHouse, Postgres, MinIO, Envoy and four stub processes. Check. `make smoke` posts one record and reads it back from MinIO.
 - [ ] **T0.2.2** (M, Sol, **shared**) Add the Postgres migration directory and a versioned ClickHouse DDL directory with one apply command. Every migration and every DDL change is its own file with a timestamp in its name, so tasks that run in parallel never edit the same file. Check. Running `make migrate` twice changes nothing the second time, and two branches that each add a migration merge with no conflict.
 
 ### E0.3 Mesh gates (sections 6 and 18)
@@ -59,19 +58,19 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 - [ ] **T0.3.5** (S, Sol) ClickHouse insert gate. Insert blocks of 100,000 rows over HTTP from Mesh with a deduplication token, then replay the same blocks. Check. The row count does not change on replay.
 - [ ] **T0.3.6** (M, Sol) Native package gate. Build a `mesh-codec` skeleton with a zstd round trip as a static archive and call it through `@native`. Check. The test passes in CI on Linux x86_64.
 - [ ] **T0.3.7** (M, Sol) Jobs soak (M13). Run 100,000 durable jobs with injected failures and killed workers. Each job increments a counter idempotently. Check. Every counter equals 1, and no job is stuck.
-- [ ] **T0.3.8** (L, Gemini) Storage spike. Apply the `logs` and `events` DDL from section 6 on the pinned ClickHouse version and load 100 GB of synthetic data. Check. The report gives the compression ratio, confirms the column-based TTL and the `text` index work, and compares a slot-column query with the same query on a map column. It also proves the tenant mechanism of section 9: a row policy on a custom setting, sent with `readonly=1`, returns one project's rows and refuses a statement that tries to change the setting. The final DDL is committed.
-- [ ] **T0.3.9** (M, Gemini) Backup gate. Run `BACKUP ... TO S3` against R2 and restore into an empty node. Check. Row counts match. If the gate fails, repeat it against OVHcloud object storage and record the outcome.
-- [ ] **T0.3.12** (M, Gemini) Cold volume gate. Put the `events` table's `cold` volume on an R2 disk in the `us` jurisdiction. Move 60-day-old parts, merge them, read them through the cache, run a lightweight delete and then `APPLY DELETED MASK` on a table that mixes many projects, and restore from a backup. Count the R2 requests each step makes. Check. Every step succeeds, and the report gives the latency of a 13-month field query, the latency of a dashboard page whose items compare with the previous period, and the request counts, which section 16 takes as inputs. If R2 fails, repeat on OVHcloud object storage, then on Backblaze B2, and record which store ships. If none passes, flag the founder decision in section 6.
+- [ ] **T0.3.8** (L, Sol) Storage spike. Apply the `logs` and `events` DDL from section 6 on the pinned ClickHouse version and load 100 GB of synthetic data. Check. The report gives the compression ratio, confirms the column-based TTL and the `text` index work, and compares a slot-column query with the same query on a map column. It also proves the tenant mechanism of section 9: a row policy on a custom setting, sent with `readonly=1`, returns one project's rows and refuses a statement that tries to change the setting. The final DDL is committed.
+- [ ] **T0.3.9** (M, Sol) Backup gate. Run `BACKUP ... TO S3` against R2 and restore into an empty node. Check. Row counts match. If the gate fails, repeat it against OVHcloud object storage and record the outcome.
+- [ ] **T0.3.12** (M, Sol) Cold volume gate. Put the `events` table's `cold` volume on an R2 disk in the `us` jurisdiction. Move 60-day-old parts, merge them, read them through the cache, run a lightweight delete and then `APPLY DELETED MASK` on a table that mixes many projects, and restore from a backup. Count the R2 requests each step makes. Check. Every step succeeds, and the report gives the latency of a 13-month field query, the latency of a dashboard page whose items compare with the previous period, and the request counts, which section 16 takes as inputs. If R2 fails, repeat on OVHcloud object storage, then on Backblaze B2, and record which store ships. If none passes, flag the founder decision in section 6.
 - [ ] **T0.3.10** (S, Sol) Postgres gate. Run 200 concurrent transactions over TLS through the Mesh pool. Check. Zero errors, latency in the report.
 - [ ] **T0.3.11** (S, Sol) WebSocket gate. Hold 1,000 connections through Envoy and stream text frames to each. Check. Zero dropped connections in 10 minutes.
 
 ### E0.4 Staging infrastructure (section 15)
 
 - [ ] **T0.4.1** (Founder) Open the OVHcloud US and Cloudflare accounts, register the domain, and create the R2 buckets in the `us` jurisdiction.
-- [ ] **T0.4.2** (M, Gemini) Write the OpenTofu project for a two-server staging footprint with vRack, firewall rules and DNS. Check. `tofu plan` is empty after `tofu apply`.
-- [ ] **T0.4.3** (M, Gemini) Configure hosts: admin access over WireGuard, disk encryption, ClickHouse, Postgres and Envoy. Check. `make smoke ENV=staging` passes.
-- [ ] **T0.4.4** (S, Gemini) Store secrets encrypted in the repo and deliver them as systemd credentials. Check. No process reads a secret from an environment file in plain text.
-- [ ] **T0.4.5** (M, Gemini) Write the deploy command: build, upload, switch the systemd unit, health check, roll back on failure. Check. A deliberately broken build rolls back by itself on staging.
+- [ ] **T0.4.2** (M, Sol) Write the OpenTofu project for a two-server staging footprint with vRack, firewall rules and DNS. Check. `tofu plan` is empty after `tofu apply`.
+- [ ] **T0.4.3** (M, Sol) Configure hosts: admin access over WireGuard, disk encryption, ClickHouse, Postgres and Envoy. Check. `make smoke ENV=staging` passes.
+- [ ] **T0.4.4** (S, Sol) Store secrets encrypted in the repo and deliver them as systemd credentials. Check. No process reads a secret from an environment file in plain text.
+- [ ] **T0.4.5** (M, Sol) Write the deploy command: build, upload, switch the systemd unit, health check, roll back on failure. Check. A deliberately broken build rolls back by itself on staging.
 
 ## P1. Ingest to log viewer
 
@@ -79,7 +78,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 - [ ] **T1.1.1** (S, Sol, **shared**) Define `RawRecord` once in `lib/record` with JSON encode and decode. Check. Round-trip tests cover every field, including an object body.
 - [ ] **T1.1.2** (M, Sol, **shared**) Postgres migrations for organizations, users, memberships, sessions, projects, environments, ingest keys and the audit log. Check. Migration tests run up and down.
-- [ ] **T1.1.3** (S, Gemini, **shared**) ClickHouse DDL for `logs` and `template_counts_1m` from the storage spike. Check. `make migrate` applies it on a clean node.
+- [ ] **T1.1.3** (S, Sol, **shared**) ClickHouse DDL for `logs` and `template_counts_1m` from the storage spike. Check. `make migrate` applies it on a clean node.
 
 ### E1.2 `mesh-codec` (section 6)
 
@@ -91,7 +90,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 - [ ] **T1.3.1** (M, Sol) `POST /v1/batch` with ingest key lookup from an in-memory copy of the key table. Check. A valid key returns 200, an unknown key 401, a revoked key 401 within 10 seconds of revocation.
 - [ ] **T1.3.2** (M, Sol) `POST /otlp/v1/logs` for protobuf and JSON, with `partial_success`. Check. The OpenTelemetry Node and Swift exporters deliver logs in an integration test.
-- [ ] **T1.3.3** (S, Gemini) Envoy configuration: HTTP/2 from Cloudflare, the gRPC bridge, body and concurrency limits. Check. An OTLP/gRPC export succeeds end to end.
+- [ ] **T1.3.3** (S, Sol) Envoy configuration: HTTP/2 from Cloudflare, the gRPC bridge, body and concurrency limits. Check. An OTLP/gRPC export succeeds end to end.
 - [ ] **T1.3.4** (M, Sol) Per-project token buckets and daily quotas in actors. Check. A flood from one project gets 429 with `Retry-After` while a second project is unaffected. Its laws in section 17 verify, and its `meshc test` tests pass.
 - [ ] **T1.3.5** (L, Sol) Streams and grouped flush (section 6). One stream per shard at `segments/<shard>/<gateway_id>/<boot_id>/<n>`, one PUT in flight per stream, flush at 500 ms, 8 MB or 350 held requests on the node, a trailer in every segment, a heartbeat segment after 30 idle seconds, and a `closed` segment on a clean stop. A failed PUT closes the stream and opens a new one. Check. Killing R2 access makes requests return 503, no request gets 200 for data that is not in the bucket, and no object name is ever written twice. Its laws in section 17 verify, and its `meshc test` tests pass.
 - [ ] **T1.3.6** (S, Sol) `batch_id` deduplication for 10 minutes. Check. A repeated batch is acknowledged and written once.
@@ -111,21 +110,21 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 - [ ] **T1.5.2** (M, Sol) Email magic links through the email provider's HTTP API. Check. A link works once and expires.
 - [ ] **T1.5.3** (M, Sol) Sessions, CSRF protection and sign-in rate limits. Check. A cross-site post is rejected, and the eleventh attempt in a minute is blocked.
 - [ ] **T1.5.4** (M, Sol) Organizations, projects, environments and ingest key creation and rotation, each writing the audit log. Check. API tests cover every route and its audit row.
-- [ ] **T1.5.5** (S, Gemini) The `templates/` directory and the first message templates: the magic link email and the member invitation. A template is a text file with named slots that Mesh code fills. Check. Each template renders with fixture data and matches a stored snapshot.
+- [ ] **T1.5.5** (S, Sol) The `templates/` directory and the first message templates: the magic link email and the member invitation. A template is a text file with named slots that Mesh code fills. Check. Each template renders with fixture data and matches a stored snapshot.
 
 ### E1.6 Node SDK v0 (section 6, in `bind-oss`)
 
-- [ ] **T1.6.1** (M, Gemini) Queue, batching, gzip, retry with backoff, bounded memory with drop counts. Check. Tests against a fake server cover 429, 503, timeouts and a full queue.
-- [ ] **T1.6.2** (M, Gemini) The tagged-template and structured `log` API. Check. A record carries literal parts and typed values separately.
-- [ ] **T1.6.3** (M, Gemini) `console` patching, and pino and winston transports. Check. Each route delivers records in an example app.
-- [ ] **T1.6.4** (S, Gemini) Publish a prerelease to npm with ESM and CommonJS builds. Check. A fresh project installs and sends a log on Node 20, Bun and Deno.
+- [ ] **T1.6.1** (M, Sol) Queue, batching, gzip, retry with backoff, bounded memory with drop counts. Check. Tests against a fake server cover 429, 503, timeouts and a full queue.
+- [ ] **T1.6.2** (M, Sol) The tagged-template and structured `log` API. Check. A record carries literal parts and typed values separately.
+- [ ] **T1.6.3** (M, Sol) `console` patching, and pino and winston transports. Check. Each route delivers records in an example app.
+- [ ] **T1.6.4** (S, Sol) Publish a prerelease to npm with ESM and CommonJS builds. Check. A fresh project installs and sends a log on Node 20, Bun and Deno.
 
 ### E1.7 Swift SDK v0 (section 6, in `bind-oss`)
 
-- [ ] **T1.7.1** (M, Gemini) The `Bind.log` API with the custom interpolation type and call-site capture. Check. A unit test reads literal parts, values, `#fileID` and `#line` from a call.
-- [ ] **T1.7.2** (M, Gemini) Batching, the offline queue, lifecycle flush, and budgets. Check. A simulator test goes offline, logs, comes back, and the server receives every record once.
-- [ ] **T1.7.3** (S, Gemini) The swift-log backend as a separate product. Check. A Vapor example on Linux delivers records in CI.
-- [ ] **T1.7.4** (S, Gemini) `PrivacyInfo.xcprivacy` and a Linux and iOS CI matrix. Check. Both targets build and test in CI.
+- [ ] **T1.7.1** (M, Sol) The `Bind.log` API with the custom interpolation type and call-site capture. Check. A unit test reads literal parts, values, `#fileID` and `#line` from a call.
+- [ ] **T1.7.2** (M, Sol) Batching, the offline queue, lifecycle flush, and budgets. Check. A simulator test goes offline, logs, comes back, and the server receives every record once.
+- [ ] **T1.7.3** (S, Sol) The swift-log backend as a separate product. Check. A Vapor example on Linux delivers records in CI.
+- [ ] **T1.7.4** (S, Sol) `PrivacyInfo.xcprivacy` and a Linux and iOS CI matrix. Check. Both targets build and test in CI.
 
 ### E1.8 Web shell (sections 7 and 13)
 
@@ -136,19 +135,19 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 ### E1.9 Canary and demos (section 17)
 
-- [ ] **T1.9.1** (M, Gemini) A demo Node app and a demo Swift app with scripted traffic. Check. Both send logs to staging on a schedule.
+- [ ] **T1.9.1** (M, Sol) A demo Node app and a demo Swift app with scripted traffic. Check. Both send logs to staging on a schedule.
 - [ ] **T1.9.2** (S, Sol) The canary: send one marked record each minute and assert it is queryable in 30 seconds. Check. Stopping the loader makes the canary alert.
 
 ## P2. Templates without a model
 
 ### E2.1 Parser spec and runtimes (section 5)
 
-- [ ] **T2.1.1** (M, Gemini) JSON Schema for `ParserSpec` and the event type schema in `bind-oss/spec`. Check. The example in section 5 validates, and ten malformed specs fail with clear messages.
-- [ ] **T2.1.2** (M, Gemini) Golden vectors for every hole class and transform. Check. At least 300 vectors, each with a spec, an input and the expected output.
+- [ ] **T2.1.1** (M, Sol) JSON Schema for `ParserSpec` and the event type schema in `bind-oss/spec`. Check. The example in section 5 validates, and ten malformed specs fail with clear messages.
+- [ ] **T2.1.2** (M, Sol) Golden vectors for every hole class and transform. Check. At least 300 vectors, each with a spec, an input and the expected output.
 - [ ] **T2.1.3** (L, Sol) The Mesh runtime. Write a law for each hole-class lexer. A law the checker cannot take yet waits in `laws-pending/` under M17. Check. Every golden vector passes.
-- [ ] **T2.1.4** (L, Gemini) The TypeScript runtime in `runtime-ts`. Check. Every golden vector passes.
+- [ ] **T2.1.4** (L, Sol) The TypeScript runtime in `runtime-ts`. Check. Every golden vector passes.
 - [ ] **T2.1.5** (L, Sol) The SQL compiler, for `text` specs without a `json` hole, and for `object` and `args` specs. It refuses a spec with a `json` hole with a clear error. Check. For every golden vector it supports, the compiled ClickHouse expression returns the expected values, and each `json` vector is refused.
-- [ ] **T2.1.6** (M, Gemini) The differential fuzzer across the Mesh, TypeScript and SQL runtimes, 10 minutes per pull request and one hour nightly. Check. A nightly run finds no disagreement, and a seeded bug in one runtime is caught.
+- [ ] **T2.1.6** (M, Sol) The differential fuzzer across the Mesh, TypeScript and SQL runtimes, 10 minutes per pull request and one hour nightly. Check. A nightly run finds no disagreement, and a seeded bug in one runtime is caught.
 
 ### E2.2 Matcher (section 6)
 
@@ -170,7 +169,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 ### E2.5 Events and backfill (section 6)
 
-- [ ] **T2.5.1** (S, Gemini, **shared**) DDL for `events` and `event_counts_1m`. Check. Applied by `make migrate`.
+- [ ] **T2.5.1** (S, Sol, **shared**) DDL for `events` and `event_counts_1m`. Check. Applied by `make migrate`.
 - [ ] **T2.5.2** (M, Sol) The loader writes `events` rows with slots, `actor` and `account`. Check. A typed query over slot columns returns the values a spec test expects.
 - [ ] **T2.5.3** (L, Sol) Generations, the two visibility lists, the frontier, and the rollup job (section 6). The loader records, at claim time, the frontier for each registry snapshot version. The `query` module applies pending generations and superseded versions to `events`. A worker job fills `event_counts_1m` from visible rows behind the watermark and refills every range in `rollup_dirty`. Check. Two templates of one event type and two live versions of one template are all visible in one query, a registry version that no unit pinned still gets a frontier, and after any dirty range drains, `event_counts_1m` equals the same query on `events`.
 - [ ] **T2.5.4** (L, Sol) The fill job for a new or changed spec: rows below the frontier, written under a pending generation in day chunks with completion marks, verified, then cut over in one transaction, with the SQL path and the worker path for specs with a `json` hole. Check. Under steady traffic with late records, and with the job killed mid-chunk, each record of the template has exactly one visible `events` row, and `event_counts_1m` reports the same count before, during and after the cutover.
@@ -179,7 +178,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 - [ ] **T2.6.1** (M, Opus) The templates page: counts, samples, first and last seen. Check. A browser test opens a template and sees its samples.
 - [ ] **T2.6.2** (L, Opus) The spec editor with validation and an in-page test runner. Check. A user writes a spec by hand, publishes it, and sees typed events.
-- [ ] **T2.6.3** (L, Gemini) The benchmark generator and the grouping scorer (section 17). It reads `CallSite` JSON, so it does not wait for the indexer. Check. `make eval-grouping` prints the four grouping metrics for Drain.
+- [ ] **T2.6.3** (L, Sol) The benchmark generator and the grouping scorer (section 17). It reads `CallSite` JSON, so it does not wait for the indexer. Check. `make eval-grouping` prints the four grouping metrics for Drain.
 - [ ] **T2.6.4** (M, Sol) Brain from its paper behind the miner interface, and the miner comparison report (section 17). Check. `docs/gates/miner.md` gives both miners' scores over 5 shuffles and states which one ships.
 
 ## P3. Code intelligence
@@ -221,15 +220,15 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 ### E3.6 SDK capture (section 6)
 
-- [ ] **T3.6.1** (M, Gemini) Node: sampled stack capture with source-map lookup. Check. A TypeScript example reports the `.ts` file and line, and the overhead benchmark stays under its budget.
-- [ ] **T3.6.2** (M, Gemini) Swift: the opt-in `OSLogStore` poller. Check. An iOS simulator test delivers `os.Logger` entries with format strings.
-- [ ] **T3.6.3** (M, Gemini) Swift: the `#log` macro product. Check. A record carries the source text of each interpolated expression.
+- [ ] **T3.6.1** (M, Sol) Node: sampled stack capture with source-map lookup. Check. A TypeScript example reports the `.ts` file and line, and the overhead benchmark stays under its budget.
+- [ ] **T3.6.2** (M, Sol) Swift: the opt-in `OSLogStore` poller. Check. An iOS simulator test delivers `os.Logger` entries with format strings.
+- [ ] **T3.6.3** (M, Sol) Swift: the `#log` macro product. Check. A record carries the source text of each interpolated expression.
 
 ### E3.7 Web and evaluation
 
 - [ ] **T3.7.1** (M, Opus) Source links on templates and log lines, and the repo settings page. Check. A link opens the exact line at the indexed commit.
-- [ ] **T3.7.2** (L, Gemini) Call-site resolution evaluation on the benchmark repos for both languages, with the tree-sitter-swift parse-failure report. Check. `make eval-callsites` prints the rates, and `docs/gates/swift-parser.md` records the SwiftSyntax decision.
-- [ ] **T3.7.3** (M, Gemini) The captured-lines runner and the two-commit lineage set (section 17). Check. Captured lines from one repo's test suite are scored, and reworded statements between two commits are listed as lineage ground truth.
+- [ ] **T3.7.2** (L, Sol) Call-site resolution evaluation on the benchmark repos for both languages, with the tree-sitter-swift parse-failure report. Check. `make eval-callsites` prints the rates, and `docs/gates/swift-parser.md` records the SwiftSyntax decision.
+- [ ] **T3.7.3** (M, Sol) The captured-lines runner and the two-commit lineage set (section 17). Check. Captured lines from one repo's test suite are scored, and reworded statements between two commits are listed as lineage ground truth.
 
 ## P4. Structuring agent
 
@@ -239,7 +238,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 - [ ] **T4.1.2** (M, Sol) The client for `us.openrouter.ai` with the provider fields, tiers, retries and a timeout under 120 seconds. Check. An integration test receives a schema-valid reply, and a request with an empty allow list fails closed. Its laws in section 17 verify, and its `meshc test` tests pass.
 - [ ] **T4.1.3** (M, Sol) Metering to `llm_calls`, per-project budgets and the circuit breaker. Check. A project over budget gets no further calls, and the admin console shows the cost.
 - [ ] **T4.1.4** (L, Sol) The redaction guard with typed placeholders and the fail-closed rule. Check. The seeded corpus never reaches the fake model endpoint unmasked, and a forced detector error blocks the call.
-- [ ] **T4.1.5** (S, Gemini) The nightly redaction canary scan over R2 segments, `logs`, `events` and captured model requests (section 17). Check. A canary planted on purpose is found and fails the run.
+- [ ] **T4.1.5** (S, Sol) The nightly redaction canary scan over R2 segments, `logs`, `events` and captured model requests (section 17). Check. A canary planted on purpose is found and fails the run.
 
 ### E4.2 Structuring workflow (section 10)
 
@@ -256,24 +255,24 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 ### E4.4 Evaluation (section 17)
 
-- [ ] **T4.4.1** (L, Gemini) The gold set labeling tool and the first labeled set. Check. At least 500 labeled fields across the benchmark repos.
-- [ ] **T4.4.2** (M, Gemini) Field extraction and field-semantic accuracy runs, and the model selection run for both tiers. Check. `make eval-structuring` prints accuracy and cost per tier, and the chosen models are recorded in `docs/gates/models.md`.
-- [ ] **T4.4.3** (S, Gemini) A regression gate in CI on a fixed subset. Check. A deliberately worse prompt fails the gate.
+- [ ] **T4.4.1** (L, Sol) The gold set labeling tool and the first labeled set. Check. At least 500 labeled fields across the benchmark repos.
+- [ ] **T4.4.2** (M, Sol) Field extraction and field-semantic accuracy runs, and the model selection run for both tiers. Check. `make eval-structuring` prints accuracy and cost per tier, and the chosen models are recorded in `docs/gates/models.md`.
+- [ ] **T4.4.3** (S, Sol) A regression gate in CI on a fixed subset. Check. A deliberately worse prompt fails the gate.
 - [ ] **T4.4.4** (Founder) Onboard the first design partners.
 
 ## P5. Query layer and primitives
 
 ### E5.1 Query IR (section 7)
 
-- [ ] **T5.1.1** (M, Gemini) JSON Schema for the IR and `ItemSpec`. Check. The examples in section 7 validate.
+- [ ] **T5.1.1** (M, Sol) JSON Schema for the IR and `ItemSpec`. Check. The examples in section 7 validate.
 - [ ] **T5.1.2** (L, Sol, one task per kind) Compile each of the ten query kinds, with ID-to-slot resolution, the tenant predicate and the two visibility predicates of section 6. Check. Golden SQL tests, and each compiled query runs on the demo dataset.
 - [ ] **T5.1.3** (M, Sol) Limits and the result cache keyed by query hash and time bucket. Check. A second identical request is served from cache and says how old it is.
 
 ### E5.2 Logical SQL (section 9)
 
-- [ ] **T5.2.1** (M, Gemini) The ClickHouse read role, row policy and settings constraints. Check. The isolation test fails every attempt to read another project.
+- [ ] **T5.2.1** (M, Sol) The ClickHouse read role, row policy and settings constraints. Check. The isolation test fails every attempt to read another project.
 - [ ] **T5.2.2** (M, Sol) The view prelude and the `EXPLAIN AST` check. Check. A query that names a base table is rejected before it runs.
-- [ ] **T5.2.3** (M, Gemini) The isolation case generator, built from the `api` route table and the chat tool registry, and the SQL attack corpus with its nightly mutator (section 17). Check. A new route with no isolation case fails CI.
+- [ ] **T5.2.3** (M, Sol) The isolation case generator, built from the `api` route table and the chat tool registry, and the SQL attack corpus with its nightly mutator (section 17). Check. A new route with no isolation case fails CI.
 
 ### E5.3 Primitives (section 7)
 
@@ -300,7 +299,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 - [ ] **T6.6** (L, Sol and Opus) Ownership enforcement, the suggestions inbox and negative signals. Check. An agent run never changes a pinned or user-edited path, and a reverted change is not proposed again. Its laws in section 17 verify, and its `meshc test` tests pass.
 - [ ] **T6.7** (M, Sol) Triggers, debouncing, the change budget and the autonomy setting. Check. In suggest-only mode the dashboard changes only when a user accepts.
 - [ ] **T6.8** (M, Opus) The changelog page. Check. Each entry shows what changed, why, and a working revert.
-- [ ] **T6.9** (M, Gemini) The rubric eval on the demo apps, judge calibration, and keep-rate instrumentation. The founder scores 30 dashboards to calibrate the judge. Check. `make eval-dashboard` prints the rubric score, the judge agrees with the founder on 80% of criteria, and the admin console shows the live keep rate.
+- [ ] **T6.9** (M, Sol) The rubric eval on the demo apps, judge calibration, and keep-rate instrumentation. The founder scores 30 dashboards to calibrate the judge. Check. `make eval-dashboard` prints the rubric score, the judge agrees with the founder on 80% of criteria, and the admin console shows the live keep rate.
 
 ## P7. Chat agent (section 9)
 
@@ -309,7 +308,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 - [ ] **T7.3** (L, Sol) Result references, value substitution and the number checker. Check. A reply that contains an invented number is rejected and retried.
 - [ ] **T7.4** (L, Opus) The chat panel: streaming, inline primitives, inspect, and save to a page. Check. A browser test asks a question, sees a chart, and saves it.
 - [ ] **T7.5** (M, Sol) Rate limits, budgets and prompt-injection tests with hostile log and code content. Check. Injected instructions in a log line change no tool call.
-- [ ] **T7.6** (M, Gemini) The question set and latency measurements. Check. `make eval-chat` prints correctness and latency against the section 9 targets.
+- [ ] **T7.6** (M, Sol) The question set and latency measurements. Check. `make eval-chat` prints correctness and latency against the section 9 targets.
 
 ## P8. Alerts (section 12)
 
@@ -319,18 +318,18 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 - [ ] **T8.4** (M, Sol) Email, Slack and signed webhook channels through the outbox, filling the templates of T8.7. Check. A retried notification is delivered once.
 - [ ] **T8.5** (M, Opus) The alert pages, test firing and history. Check. A browser test creates a rule, test-fires it, and sees the incident.
 - [ ] **T8.6** (S, Sol) The starter set and agent suggestions. Check. A new project has the two starter rules.
-- [ ] **T8.7** (S, Gemini) Message templates for email and Slack: alert firing, alert resolved, drift finding, quota threshold, and ingestion stopped (sections 11 and 12). No template carries a log body. Check. Each template renders with fixture data and matches a stored snapshot.
+- [ ] **T8.7** (S, Sol) Message templates for email and Slack: alert firing, alert resolved, drift finding, quota threshold, and ingestion stopped (sections 11 and 12). No template carries a log body. Check. Each template renders with fixture data and matches a stored snapshot.
 
 ## P9. Drift, edge mode and export
 
 - [ ] **T9.1** (L, Sol) The drift analyzer on pull request events (section 11). Check. A pull request that changes a log statement in the demo repo produces a finding with the affected fields and items.
 - [ ] **T9.2** (M, Opus and Sol) The drift inbox and notifications. Check. The finding appears in the web app and in Slack.
 - [ ] **T9.3** (M, Sol) Pre-computed specs that activate when the commit lands. Check. The first record from the new release parses with the new spec.
-- [ ] **T9.4** (L, Gemini) The CLI: `login`, `pull`, `push`, `test`, `drift`, `suggest`, `doctor`, `tail`. Check. Each command has an end-to-end test against staging, and `bind drift` returns the documented exit codes.
+- [ ] **T9.4** (L, Sol) The CLI: `login`, `pull`, `push`, `test`, `drift`, `suggest`, `doctor`, `tail`. Check. Each command has an end-to-end test against staging, and `bind drift` returns the documented exit codes.
 - [ ] **T9.5** (L, Sol) Logging rewrite suggestions as diffs. Check. `bind suggest --apply` produces a patch that compiles in the demo repo.
-- [ ] **T9.6** (M, Sol and Gemini) Signed bundles from `GET /v1/config`: an Ed25519 online key that lasts 90 days, signed by one of two offline root keys that the SDKs pin (section 5). Check. A tampered bundle is rejected by both SDKs, and a bundle signed by a rotated online key is accepted without an SDK update.
-- [ ] **T9.7** (L, Gemini) Edge mode in the Node SDK. Check. With strict mode on, a packet capture shows no body text leaving the process.
-- [ ] **T9.8** (L, Gemini) The Swift runtime and edge mode in the Swift SDK. Check. The golden vectors pass on iOS and Linux, and the fuzzer includes Swift.
+- [ ] **T9.6** (M, Sol) Signed bundles from `GET /v1/config`: an Ed25519 online key that lasts 90 days, signed by one of two offline root keys that the SDKs pin (section 5). Check. A tampered bundle is rejected by both SDKs, and a bundle signed by a rotated online key is accepted without an SDK update.
+- [ ] **T9.7** (L, Sol) Edge mode in the Node SDK. Check. With strict mode on, a packet capture shows no body text leaving the process.
+- [ ] **T9.8** (L, Sol) The Swift runtime and edge mode in the Swift SDK. Check. The golden vectors pass on iOS and Linux, and the fuzzer includes Swift.
 - [ ] **T9.9** (M, Sol) Gateway and loader handling of edge-parsed records: scrub `edge.fields`, turn inner tokens into final tags, validate field types, apply PII transforms to fields that hold no token, and write `edge` 1 on the row (sections 5 and 14). Check. A record with a wrong field type is rejected and counted, a raw email in an edge field is masked before the R2 write, and the same address sent through edge mode and through the hosted path gets one tag.
 
 ## P10. Commercial surface (section 13)
@@ -338,7 +337,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 - [ ] **T10.1** (M, Sol) The usage pipeline from the loader's `usage_ledger` to `usage_hourly` to Stripe meter events, with reconciliation against rollups. Check. A month of synthetic usage produces the expected invoice, and a replayed segment adds nothing to it. Its laws in section 17 verify, and its `meshc test` tests pass.
 - [ ] **T10.2** (Founder) Open and verify Stripe, and register for sales tax.
 - [ ] **T10.3** (L, Sol and Opus) Stripe products, checkout, the customer portal, webhooks, failed-payment handling and tax. Check. Test-mode runs cover upgrade, downgrade, failure and recovery.
-- [ ] **T10.4** (M, Sol) Quotas, soft and hard caps, spend alerts and the fair-use cap on AI use. Check. A project at its hard cap gets 429 at the gateway and a banner in the app. Its laws in section 17 verify, and its `meshc test` tests pass.
+- [ ] **T10.4** (M, Sol and Opus) Quotas, soft and hard caps, spend alerts and the fair-use cap on AI use. Opus builds the in-app banner. Check. A project at its hard cap gets 429 at the gateway and a banner in the app. Its laws in section 17 verify, and its `meshc test` tests pass.
 - [ ] **T10.5** (L, Sol) Teams, roles, the permission table and API tokens. Check. A test per role and route. Its laws in section 17 verify, and its `meshc test` tests pass.
 - [ ] **T10.6** (L, Opus) Settings pages for projects and organizations. Check. Each setting changes behavior in an end-to-end test.
 - [ ] **T10.7** (L, Sol) Retention enforcement and deletion (sections 6 and 14): the deletion journal, lightweight deletes for a project and for one person, the loader's journal check, the second pass after in-flight units and generations finish, the deletion epoch in the cache key, and the monthly job that removes hidden rows from disk. Check. Deleted rows vanish from queries and from cached results at once, a load unit that was in flight during the request does not bring them back, a segment replay does not either, and after the monthly job they are gone from ClickHouse parts, Postgres and R2.
@@ -346,22 +345,22 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 ## P11. Hardening (sections 14, 15, 17, 19)
 
-- [ ] **T11.1** (L, Gemini) The production footprint in OpenTofu: two ClickHouse replicas, three Keeper nodes, a Postgres replica. Check. Killing any one server loses no acknowledged record and keeps queries running.
-- [ ] **T11.2** (M, Gemini) Scheduled backups and an automated monthly restore drill. Check. The drill restores into a scratch node and compares counts.
-- [ ] **T11.3** (M, Gemini) Metrics, dashboards, paging, the canary in production, and the status page. Check. Each page-worthy alert in section 15 fires in a game day.
-- [ ] **T11.4** (L, Gemini) Load tests against every design target in section 6. Check. `docs/gates/load.md` shows each target met.
-- [ ] **T11.5** (L, Gemini) Failure tests: ClickHouse down, R2 down, a poisoned segment, a crashed loader, a full disk. Check. Each test's expected behavior is observed and recorded.
+- [ ] **T11.1** (L, Sol) The production footprint in OpenTofu: two ClickHouse replicas, three Keeper nodes, a Postgres replica. Check. Killing any one server loses no acknowledged record and keeps queries running.
+- [ ] **T11.2** (M, Sol) Scheduled backups and an automated monthly restore drill. Check. The drill restores into a scratch node and compares counts.
+- [ ] **T11.3** (M, Sol) Metrics, dashboards, paging, the canary in production, and the status page. Check. Each page-worthy alert in section 15 fires in a game day.
+- [ ] **T11.4** (L, Sol) Load tests against every design target in section 6. Check. `docs/gates/load.md` shows each target met.
+- [ ] **T11.5** (L, Sol) Failure tests: ClickHouse down, R2 down, a poisoned segment, a crashed loader, a full disk. Check. Each test's expected behavior is observed and recorded.
 - [ ] **T11.6** (Founder) Book the penetration test. Approve the terms, privacy policy and data processing agreement.
-- [ ] **T11.7** (L, Gemini) Close penetration test findings. Publish the security page and the sub-processor list. Check. No open finding above low severity.
-- [ ] **T11.8** (L, Gemini and Opus) The docs site with the quickstarts and the reference set in section 19. Check. A new developer follows each quickstart to a first dashboard in a recorded test.
+- [ ] **T11.7** (L, Sol and Opus) Close penetration test findings. Publish the security page and the sub-processor list. Sol writes the text and Opus lays out the page. Check. No open finding above low severity.
+- [ ] **T11.8** (L, Sol and Opus) The docs site with the quickstarts and the reference set in section 19. Check. A new developer follows each quickstart to a first dashboard in a recorded test.
 - [ ] **T11.9** (M, Opus) Measure and tune onboarding. Check. Time to first dashboard on the demo repos is under 15 minutes.
-- [ ] **T11.10** (M, Gemini) Runbooks that an agent can execute with narrow permissions. Check. Each runbook is run once in staging.
+- [ ] **T11.10** (M, Sol) Runbooks that an agent can execute with narrow permissions. Check. Each runbook is run once in staging.
 
 ## P12. Public launch (section 19)
 
 - [ ] **T12.1** (M, Opus) The pricing page and open sign-up. Check. A new account reaches a paid plan without help.
 - [ ] **T12.2** (Founder) Work through the public launch checklist in section 19.
-- [ ] **T12.3** (S, Gemini) The support inbox with agent-drafted replies for approval. Check. A test message produces a draft.
+- [ ] **T12.3** (S, Sol) The support inbox with agent-drafted replies for approval. Check. A test message produces a draft.
 
 ## The first two weeks
 

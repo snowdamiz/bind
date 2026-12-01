@@ -85,19 +85,18 @@ The work is run by a coordinator that hands tasks to subagents (D18). Its one jo
 
 ### Which model does what
 
-Three models build the product, each on the kind of work the founder assigned it (D18).
+Two models build the product, each on the kind of work the founder assigned it (D18).
 
 | Work | Model and setting | Covers |
 | --- | --- | --- |
-| Mesh | GPT-6.2 Sol, reasoning effort `xhigh` | `services/`, `lib/`, `native/`, Mesh migrations, the Mesh gates, and every fix in `vendor/mesh` |
-| What a person sees or interacts with | Claude Opus 5.5, effort `xhigh` | `web/`, the admin console, and the layout and visual design of the docs site, the pricing page and the security page |
-| Everything else | Gemini 4 Neon at `xhigh` | `bind-oss` (SDKs, CLI, spec, TypeScript and Swift runtimes), `infra/`, ClickHouse DDL and roles, `evals/`, benchmarks, runbooks, docs text, and the message templates for email and Slack in `templates/` |
+| Design and visual work: anything a person sees or interacts with | Claude Opus 5.5, effort `xhigh` | `web/`, the admin console, and the layout and visual design of the docs site, the pricing page and the security page |
+| Everything else | GPT-6.2 Sol, reasoning effort `xhigh` | `services/`, `lib/`, `native/`, Mesh migrations, the Mesh gates, every fix in `vendor/mesh`, `bind-oss` (SDKs, CLI, spec, TypeScript and Swift runtimes), `infra/`, ClickHouse DDL and roles, `evals/`, benchmarks, runbooks, docs text, and the message templates for email and Slack in `templates/` |
 
 - **The directory decides.** A task's model follows from where its code lives. Section 21 tags every task, so no subagent has to judge it.
-- **Mesh wins a tie.** A Mesh service that serves a page is Mesh work. The page is visual work. They are two pull requests.
-- **Message text goes to Gemini.** Emails, Slack messages, webhook payload text and CLI output are written by Gemini. Email and Slack messages are template files, and the Mesh code that fills and sends a template is Sol's. Text inside a screen, such as a label or an empty state, is written with the screen, because it lives in the component.
-- **Review comes from the other two.** The model that wrote a change never reviews it. Each pull request is reviewed by the two other families, so every change is read by three models in total.
-- **A model that fails a task twice hands it over.** The task goes to the next family in the order Sol, Opus, Gemini, and the swap is recorded on the task. In the review of this plan, Gemini 4 Neon failed once on a brief that asked it to read the whole plan, and its narrower second run was cancelled before it reported. Briefs for it therefore name only the sections a task needs, which every section being its own file makes possible. It builds 55 of the 190 tasks in section 21 alone, so the coordinator watches its failure rate from the first day.
+- **Visual work splits off.** A Mesh service that serves a page is Sol's work. The page is Opus's work. They are two pull requests.
+- **Message text goes to Sol.** Emails, Slack messages, webhook payload text and CLI output are written by Sol. Email and Slack messages are template files in `templates/`. Text inside a screen, such as a label or an empty state, is written by Opus with the screen, because it lives in the component.
+- **Review follows the same split.** A fresh Opus subagent reviews each visual pull request, and a fresh Sol subagent reviews every other pull request. The subagent that wrote a change never reviews it. A task tagged with both models is two pull requests, and each gets its own model's review.
+- **A task that fails twice restarts fresh.** It goes to a new subagent of the same model with the full brief and the notes from both failures, and the restart is recorded on the task. Briefs name only the sections a task needs, which every section being its own file makes possible. The coordinator watches each model's failure rate from the first day.
 
 In Acid, these are the `delegate_task` targets on the machine the plan was written on. Provider instance IDs differ per machine, so the coordinator reads them from `orchestrator_capabilities`.
 
@@ -105,7 +104,6 @@ In Acid, these are the `delegate_task` targets on the machine the plan was writt
 | --- | --- |
 | GPT-6.2 Sol | An enabled Codex instance, model `gpt-6.2-sol`, `reasoningEffort=xhigh` |
 | Claude Opus 5.5 | `claudeAgent`, model `claude-opus-5-5`, `effort=xhigh` |
-| Gemini 4 Neon | `antigravity`, model `gemini-4-neon-xhigh` |
 
 ### Tracks
 
@@ -116,10 +114,10 @@ Each track owns its directories, so two subagents never edit the same files. A t
 | Structuring | P2, P3, P4, P9 | `services/loader`, `lib/registry`, `lib/llm`, `native/mesh-treesitter`, worker jobs for indexing and structuring | Sol |
 | Query and web | P5, P6, P7, P8 | `lib/query`, `web/`, worker jobs for dashboards and alerts, chat in `services/api` | Sol for `lib/` and `services/`, Opus for `web/` |
 | Commercial | P10 | Accounts, billing, settings and admin in `services/api` and `web/` | Sol for `services/`, Opus for `web/` |
-| SDKs | P1, P3, P9 | `bind-oss` | Gemini |
+| SDKs | P1, P3, P9 | `bind-oss` | Sol |
 | Mesh | Continuous | `vendor/mesh`, upstream pull requests | Sol |
-| Infrastructure | P0, P11 | `infra/`, runbooks, monitoring | Gemini |
-| Evaluation | P2 onward | `evals/`, benchmark corpora, CI gates | Gemini |
+| Infrastructure | P0, P11 | `infra/`, runbooks, monitoring | Sol |
+| Evaluation | P2 onward | `evals/`, benchmark corpora, CI gates | Sol |
 
 ### How wide each phase can run
 
