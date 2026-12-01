@@ -49,19 +49,19 @@ These `api` calls to `github.com`, and the sign-in calls in section 13, are the 
 | Credential | Made by | Lifetime | Held where |
 | --- | --- | --- | --- |
 | App private key (PEM) | The founder, in the app settings | Until rotated | Secret store (section 14). Only the `worker` loads it. |
-| App JWT | `mesh-rs256`, RS256 | 9 minutes | Memory of one job attempt |
+| App JWT | RS256 in Mesh's `Crypto` (M24) | 9 minutes | Memory of one job attempt |
 | Installation token | `POST /app/installations/{id}/access_tokens` | 1 hour (research: platform-facts.md) | Memory of one job attempt, in a Mesh `Secret` |
 | Webhook secret | The founder, in the app settings | Until rotated | Secret store. Only the `api` loads it. |
 | User access token | OAuth web flow | 8 hours by default (source: S7) | Memory of one request, then dropped |
 
-- **JWT claims.** `iss` is the app's client ID. `iat` is 60 seconds in the past to absorb clock drift. `exp` is at most 10 minutes ahead (source: S1). Mesh has no RSA PKCS#1 v1.5 signing, which is why `mesh-rs256` exists (research: mesh-lang.md).
+- **JWT claims.** `iss` is the app's client ID. `iat` is 60 seconds in the past to absorb clock drift. `exp` is at most 10 minutes ahead (source: S1). Mesh has no RSA PKCS#1 v1.5 signing yet (research: mesh-lang.md), so Bind adds it to Mesh's `Crypto` module (M24).
 - **Scope.** Every token request names one repository in `repository_ids` and narrows `permissions` to what the job reads, for example `{"contents":"read"}` for a sync (research: platform-facts.md). A leaked token then reads one repository for at most one hour.
 - **No token cache.** Each durable job attempt is a fresh OS process (research: mesh-lang.md). The attempt creates its token, and the token is gone when the process exits. No token reaches Postgres, job arguments or logs. A job that runs past 50 minutes creates a new one.
 - **Token format.** GitHub is rolling out a `ghs_APPID_JWT` format, so a token is no longer 40 characters (research: platform-facts.md). No code checks a token's length or shape. The scrubber's GitHub-token detector in section 14 matches the `ghs_` and `ghu_` prefixes up to the next character outside the token alphabet.
 
 ## The worker gets code over HTTPS with no git binary
 
-Mesh has no subprocess API and no tar or gzip support (research: mesh-lang.md). The `worker` therefore uses three REST calls and the `mesh-archive` native package.
+Mesh has no subprocess API and no tar or gzip support (research: mesh-lang.md). The `worker` therefore uses three REST calls, and Bind adds streaming gzip, a tar reader and streamed file writes to Mesh (M21, M25, M8).
 
 | Operation | GitHub calls | Used when |
 | --- | --- | --- |
@@ -76,11 +76,11 @@ Every call names a commit SHA, never a branch, so each `CallSite` row ties to an
 Full sync runs in these steps:
 
 1. The `worker` calls the tarball endpoint with redirects off and reads the `Location` header. The link for a private repository expires after five minutes (research: platform-facts.md), so the download starts at once.
-2. `Http.stream_bytes` delivers the archive in 8 KiB chunks. The callback hands each chunk to `mesh-archive` through an `Int` handle. The package gunzips, walks the tar entries, and writes the kept files to disk itself. The archive never sits in Mesh memory, because a buffered response caps at 64 MiB and `File.write_bytes` reaches only the first 16 MiB of a file (research: mesh-lang.md).
-3. The stream callback has no error channel (research: mesh-lang.md). `mesh-archive` stores the first error in the handle, the callback returns `"stop"`, and the job reads the error from the closing call.
+2. `Http.stream_bytes` delivers the archive in 8 KiB chunks. The callback feeds each chunk to Mesh's streaming gunzip and tar reader, which hand back one entry at a time. The job writes each kept file with streamed file writes. The archive never sits in memory whole, because a buffered response caps at 64 MiB (research: mesh-lang.md).
+3. The stream callback has no error channel yet (M6, research: mesh-lang.md). The tar reader keeps the first error, the callback returns `"stop"`, and the job reads the error when it closes the reader.
 4. The indexer of section 4 parses the checkout and writes `CallSite` rows.
 
-`mesh-archive` enforces these limits. They are starting values.
+The unpack step enforces these limits. They are starting values.
 
 | Limit | Value | Reason |
 | --- | --- | --- |
@@ -100,7 +100,7 @@ Checkouts live at `checkouts/<repository_id>/<sha>/` on the worker's local disk.
 
 GitHub marks a delivery failed after 10 seconds, never retries, and promises no ordering (research: platform-facts.md). The handler therefore does little, and every job reads current state from the API.
 
-1. Envoy routes `POST /v1/webhooks/github` to the `api`.
+1. Cloudflare sends `POST /v1/webhooks/github` to the `api`.
 2. The `api` computes `Crypto.hmac_sha256_tag` over the raw body with the webhook secret and compares it to `X-Hub-Signature-256` with `Bytes.secure_equals`. A mismatch returns 401 and increments a counter.
 3. The `api` reads the event name, the delivery ID, `action`, the installation ID, the repository ID, and a few identifiers per event: the ref and head SHA of a push, the number of a pull request, the ID of a deployment. It stores no commit message, author name or email.
 4. In one Postgres transaction, the `api` inserts into `github_deliveries` with `ON CONFLICT (delivery_id) DO NOTHING` and enqueues the job. The durable `Jobs` runtime supports transactional enqueue (research: mesh-lang.md). A duplicate delivery inserts nothing and enqueues nothing.
@@ -120,7 +120,7 @@ Two scheduled jobs close the gaps:
 - **`github.redeliver`, every 15 minutes.** It calls `GET /app/hook/deliveries?status=failure` with the app JWT and requests redelivery through `POST /app/hook/deliveries/{delivery_id}/attempts` for any `guid` that `github_deliveries` lacks, at most three times per `guid` (source: S5). A redelivery keeps the same delivery ID, so step 4 still deduplicates (research: platform-facts.md).
 - **`github.reconcile`, daily per installation.** It lists repositories, compares each tracked branch head with the last indexed SHA, lists open pull requests, and enqueues what is missing. It covers events GitHub never creates, such as a push of more than 5,000 branches, and an outage longer than the redelivery window. The research gives that window as 3 days, unverified (research: platform-facts.md).
 
-The Mesh server rejects a body over 1 MiB, and a GitHub payload can reach 25 MB (research: mesh-lang.md, platform-facts.md). Envoy answers 413 to an oversized delivery. `github.redeliver` does not ask for it again. It reads `event` and `repository_id` from the failed delivery's record and enqueues the matching job, which needs only those identifiers.
+A GitHub payload can reach 25 MB, and the Mesh server rejects a body over 1 MiB until the configurable limit lands (M2, research: mesh-lang.md, platform-facts.md). The `api` then sets 25 MB on this route only. Until then, the server answers 413 to an oversized delivery. `github.redeliver` does not ask for it again. It reads `event` and `repository_id` from the failed delivery's record and enqueues the matching job, which needs only those identifiers.
 
 ## The worker stays inside GitHub's rate limits by design
 
@@ -141,7 +141,7 @@ Drift is a change to a logging call that changes what the registry, a dashboard 
 
 1. A `pull_request` event enqueues `drift.analyze`. A newer head SHA supersedes a running analysis, because each attempt checks the current head before it publishes.
 2. The `worker` lists the changed files, 100 per page and at most 3,000 in total (source: S4). It keeps source files inside a mapped service. If none remain, it publishes an empty report and makes no further call.
-3. It indexes each kept file at the head commit with `mesh-treesitter`. It takes the base call sites from the index at the merge base, and indexes those files at the merge base when the index lacks that commit.
+3. It indexes each kept file at the head commit with Mesh's tree-sitter module. It takes the base call sites from the index at the merge base, and indexes those files at the merge base when the index lacks that commit.
 4. It pairs base and head call sites per file. Equal skeleton hashes pair first. Then call sites in the same enclosing symbol pair by the token similarity of section 4, above 0.5 as a starting value. A file with status `renamed` pairs through `previous_filename` (source: S4). What is left is added or removed.
 5. It classifies each pair into the findings below.
 6. It resolves impact. Each base call site maps to its `Template`, its `EventType` and its fields. A reference index, written when a dashboard revision or an alert rule is saved, returns every `ItemSpec` and alert rule that uses those IDs.
@@ -227,7 +227,7 @@ A suggestion is a unified diff against one file at one blob SHA, with a reason a
 | `split_template` | Two call sites share one skeleton | Add a literal that tells them apart |
 
 - **Generation.** A syntax rewrite in plain code produces `capture_template`. The `fast` tier writes the other kinds through the `llm` module and its redaction guard.
-- **Validation.** The patched file must parse with `mesh-treesitter` and add no error node. The diff may touch only the logging statement and one import line. The new skeleton must keep every hole expression of the old one. The analysis never compiles code (section 4), so a suggestion can still fail type checking. The page says so.
+- **Validation.** The patched file must parse with Mesh's tree-sitter module and add no error node. The diff may touch only the logging statement and one import line. The new skeleton must keep every hole expression of the old one. The analysis never compiles code (section 4), so a suggestion can still fail type checking. The page says so.
 - **Budget.** A project shows at most 20 open suggestions, ranked by the call site's record volume over 7 days. A dismissed pair of call site and kind is not proposed again.
 - **Apply.** The web app offers **Copy diff** and **Copy as agent prompt**, since developers hand such fixes to coding agents (research: market-and-pricing.md). `bind suggest --apply` hashes each working-tree file as git does, applies a diff only when the hash equals the suggestion's blob SHA, and reports every skip. It never stages, commits or pushes. `--id`, `--path` and `--dry-run` narrow it.
 - **Closing.** After a push, a call site that shows the suggested skeleton marks the suggestion `applied`. A changed blob that the diff no longer fits marks it `stale`.
@@ -279,10 +279,10 @@ Users install from the app's public page, which needs no listing (research: plat
 | Unit | Size | Depends on |
 | --- | --- | --- |
 | Spike: the unverified GitHub facts above (return parameters, fork head reads, long streams) | S | A registered test app |
-| `mesh-rs256`, the app JWT and installation tokens | S | The native package toolchain |
-| Webhook endpoint, `github_deliveries`, job routing | S | Envoy route, durable `Jobs` |
+| RS256 in Mesh, the app JWT and installation tokens | S | M24 in Mesh |
+| Webhook endpoint, `github_deliveries`, job routing | S | The `api` route, durable `Jobs` |
 | Install flow, claim check, repository picker | M | Sessions (section 13) |
-| `mesh-archive` streamed unpack and full sync | M | The native package toolchain |
+| Streamed unpack and full sync | M | M8, M21 and M25 in Mesh |
 | Incremental sync, sweep, budget row and slots | S | Full sync, the indexer (section 4) |
 | `github.redeliver` and `github.reconcile` | S | Webhook endpoint |
 | Drift analyzer, reference index, reports | L | The index (section 4), sections 7 and 12 |

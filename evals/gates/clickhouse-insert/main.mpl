@@ -97,5 +97,5 @@ fn main() do
     "part log (query ID, rows, outcome)",
     "SELECT query_id, rows, if(error = 0, 'committed', errorCodeToName(error)) FROM system.part_log WHERE database = 'default' AND table = 'insert_gate' AND event_type = 'NewPart' ORDER BY query_id FORMAT TabSeparated",
     expected_parts)
-  println("PASS ClickHouse insert gate")
+  println("PASS ClickHouse insert assertions")
 end

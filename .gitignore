@@ -1,4 +1,5 @@
 .DS_Store
+.build/
 .audit/*.todo.md
 .audit/*brief*.md
 .audit/mermaid/
