@@ -1,9 +1,11 @@
+from Port import valid_port
+
 pub fn serve_health(service_name :: String, default_port :: Int) do
   let port = case String.to_int(Env.get("HTTP_PORT", "#{default_port}")) do
     Some(value) -> value
     None -> 0
   end
-  if port < 1 || port > 65535 do
+  if !valid_port(port) do
     io_eprintln("#{service_name}: HTTP_PORT must be an integer from 1 to 65535")
     Process.exit(1)
   end
