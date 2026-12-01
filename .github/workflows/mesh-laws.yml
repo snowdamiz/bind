@@ -1,0 +1,187 @@
+name: Mesh laws
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        type: string
+        default: ''
+      baseline_ref:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    uses: ./.github/workflows/mesh-toolchain.yml
+    with:
+      checkout_ref: ${{ inputs.checkout_ref || github.sha }}
+      artifact_suffix: '-laws-candidate'
+
+  trusted:
+    if: github.event_name == 'pull_request' || inputs.baseline_ref != ''
+    uses: ./.github/workflows/mesh-toolchain.yml
+    with:
+      checkout_ref: ${{ inputs.baseline_ref || github.event.pull_request.base.sha }}
+      artifact_suffix: '-laws-base'
+
+  laws:
+    needs: [candidate, trusted]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BASE_SHA: ${{ inputs.baseline_ref || github.event.pull_request.base.sha }}
+      LAW_CHANGE: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'law-change') }}
+      NIGHTLY: ${{ github.event_name != 'pull_request' && inputs.baseline_ref == '' }}
+    steps:
+      - name: Require both compiler jobs
+        env:
+          CANDIDATE_RESULT: ${{ needs.candidate.result }}
+          TRUSTED_RESULT: ${{ needs.trusted.result }}
+        run: |
+          test "$CANDIDATE_RESULT" = success
+          if [[ -n "$BASE_SHA" ]]; then test "$TRUSTED_RESULT" = success; fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: 'mesh-toolchain-*-linux-x86_64-laws-candidate.tar.gz'
+          path: ${{ runner.temp }}/mesh-candidate-artifact
+          merge-multiple: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.BASE_SHA != ''
+        with:
+          pattern: 'mesh-toolchain-*-linux-x86_64-laws-base.tar.gz'
+          path: ${{ runner.temp }}/mesh-base-artifact
+          merge-multiple: true
+
+      - name: Validate compilers and construct trusted inventory
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/mesh-candidate"
+          mkdir "$candidate"
+          pin=$(git rev-parse HEAD:vendor/mesh)
+          tar -xzf "$RUNNER_TEMP/mesh-candidate-artifact/mesh-toolchain-$pin-linux-x86_64-laws-candidate.tar.gz" -C "$candidate"
+          (cd "$candidate"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$pin")
+          echo "CANDIDATE_MESHC=$candidate/bin/meshc" >> "$GITHUB_ENV"
+          echo "MESH_RT_LIB_PATH=$candidate/lib/libmesh_rt.a" >> "$GITHUB_ENV"
+          echo "MESH_TEST_RT_LIB_PATH=$candidate/lib/libmesh_test_rt.a" >> "$GITHUB_ENV"
+
+          if [[ -z "$BASE_SHA" ]]; then
+            echo "LAW_GATE=$PWD/scripts/ci/mesh-laws.py" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          base_source="$RUNNER_TEMP/mesh-trusted-source"
+          base_compiler="$RUNNER_TEMP/mesh-trusted-compiler"
+          mkdir "$base_source" "$base_compiler"
+          git archive "$BASE_SHA" | tar -xf - -C "$base_source"
+          base_pin=$(git rev-parse "$BASE_SHA:vendor/mesh")
+          tar -xzf "$RUNNER_TEMP/mesh-base-artifact/mesh-toolchain-$base_pin-linux-x86_64-laws-base.tar.gz" -C "$base_compiler"
+          (cd "$base_compiler"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$base_pin")
+
+          gate="$RUNNER_TEMP/mesh-trusted-gate.py"
+          if [[ -f "$base_source/scripts/ci/mesh-laws.py" ]]; then
+            cp "$base_source/scripts/ci/mesh-laws.py" "$gate"
+          else
+            # First installation only: the base has no gate or policy laws.
+            # A base with existing policy files must never fall back.
+            if find "$base_source" -type f -name '*.law' -print -quit | grep -q . ||
+                grep -R -E '^[[:space:]]*logic([[:space:]]|$)' --include='*.mpl' "$base_source"; then
+              echo '::error::Trusted base contains policy laws but no trusted gate'
+              exit 1
+            fi
+            cp scripts/ci/mesh-laws.py "$gate"
+          fi
+          echo "LAW_GATE=$gate" >> "$GITHUB_ENV"
+          MESH_RT_LIB_PATH="$base_compiler/lib/libmesh_rt.a" MESH_TEST_RT_LIB_PATH="$base_compiler/lib/libmesh_test_rt.a" \
+            python3 "$gate" --root "$base_source" --meshc "$base_compiler/bin/meshc" inventory --output "$RUNNER_TEMP/mesh-law-baseline"
+
+      - name: Check candidate and preserve trusted laws
+        run: |
+          set -euo pipefail
+          args=(--root "$PWD" --meshc "$CANDIDATE_MESHC" check)
+          if [[ -n "$BASE_SHA" ]]; then args+=(--baseline "$RUNNER_TEMP/mesh-law-baseline"); fi
+          if [[ "$LAW_CHANGE" == true ]]; then
+            echo '::notice::law-change label present; founder and independent reviewers must approve the changed requirement.'
+            args+=(--law-change)
+          fi
+          if [[ "$NIGHTLY" == true ]]; then args+=(--proof-directory "$RUNNER_TEMP/mesh-proofs"); fi
+          python3 "$LAW_GATE" "${args[@]}"
+
+      - name: Exercise the gate runner
+        run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/test-mesh-laws.py
+
+      - name: Prove real retry test and law failure controls
+        if: hashFiles('lib/otlp_retry/mesh.toml') != ''
+        run: python3 scripts/ci/test-retry-mutation.py "$CANDIDATE_MESHC" lib/otlp_retry
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.NIGHTLY == 'true'
+        with:
+          name: mesh-nightly-proofs
+          path: ${{ runner.temp }}/mesh-proofs
+          if-no-files-found: error
+
+  conformance:
+    needs: [candidate]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.3.72.6
+        env:
+          CLICKHOUSE_SKIP_USER_SETUP: '1'
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-interval 10s --health-timeout 5s --health-retries 12
+    steps:
+      - name: Require candidate compiler job
+        env:
+          CANDIDATE_RESULT: ${{ needs.candidate.result }}
+        run: test "$CANDIDATE_RESULT" = success
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: snowdamiz/bind-oss
+          ref: 779799466dbfad1067d53ed52637a83e9f455a1c
+          path: .build/oss-golden
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: 'mesh-toolchain-*-linux-x86_64-laws-candidate.tar.gz'
+          path: ${{ runner.temp }}/mesh-artifact
+          merge-multiple: true
+      - name: Qualify Mesh and ClickHouse parser against the same public vectors
+        run: |
+          set -euo pipefail
+          pin=$(git rev-parse HEAD:vendor/mesh)
+          compiler="$RUNNER_TEMP/mesh-conformance"
+          mkdir "$compiler"
+          tar -xzf "$RUNNER_TEMP/mesh-artifact/mesh-toolchain-$pin-linux-x86_64-laws-candidate.tar.gz" -C "$compiler"
+          (cd "$compiler"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$pin")
+          export MESH_RT_LIB_PATH="$compiler/lib/libmesh_rt.a"
+          export MESH_TEST_RT_LIB_PATH="$compiler/lib/libmesh_test_rt.a"
+          scripts/ci/check-parser-conformance "$compiler/bin/meshc" .build/oss-golden/spec/vectors/suites http://127.0.0.1:8123
+          # M18: re-run the parser on the alignment-fix candidate under GC stress.
+          MESH_GC_STRESS=1 "$compiler/bin/meshc" test lib/parser
