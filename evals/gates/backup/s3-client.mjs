@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { loopbackHttpRequest } from './loopback-http.mjs';
 
 function sha256Hex(data) {
   return crypto.createHash('sha256').update(data).digest('hex');
@@ -38,6 +39,7 @@ export async function signedS3Request({
   accessKeyId,
   secretAccessKey,
   body = '',
+  localOnly = false,
 }) {
   const parsed = new URL(url);
   const now = new Date();
@@ -73,7 +75,8 @@ export async function signedS3Request({
 
   const authorization = `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
 
-  const response = await fetch(parsed, {
+  const request = localOnly ? loopbackHttpRequest : fetch;
+  const response = await request(parsed, {
     method,
     redirect: 'error',
     signal: AbortSignal.timeout(60_000),
@@ -96,6 +99,7 @@ export async function ensureBucket({
   accessKeyId,
   secretAccessKey,
   maxAttempts = 15,
+  localOnly = false,
 }) {
   const url = `${endpoint.replace(/\/+$/, '')}/${bucket}`;
   let lastRes = null;
@@ -106,6 +110,7 @@ export async function ensureBucket({
       region,
       accessKeyId,
       secretAccessKey,
+      localOnly,
     });
     lastRes = res;
     if (res.status === 200 || res.status === 204) {
@@ -138,6 +143,7 @@ export async function listPrefixStats({
   prefix,
   accessKeyId,
   secretAccessKey,
+  localOnly = false,
 }) {
   const baseUrl = `${endpoint.replace(/\/+$/, '')}/${bucket}`;
   let continuationToken = null;
@@ -160,6 +166,7 @@ export async function listPrefixStats({
       region,
       accessKeyId,
       secretAccessKey,
+      localOnly,
     });
     if (!res.ok) {
       throw new Error(

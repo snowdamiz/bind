@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import http from 'node:http';
+import { Readable } from 'node:stream';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -28,10 +31,13 @@ import {
   computeVerdict,
   expectedDeletedRows,
   expectedFixture,
+  failWithCleanup,
   hashOrderedRows,
   localDocker,
 } from './harness.mjs';
 import { ensureBucket, listPrefixStats } from './s3-client.mjs';
+import { createDockerResources } from './resources.mjs';
+import { loopbackHttpRequest } from './loopback-http.mjs';
 
 const execFileAsync = promisify(execFile);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -481,4 +487,334 @@ test('new disposable bucket creation may not mistake a conflict for success (moc
     endpoint: 'http://example.invalid', region: 'us-east-1', bucket: 'dummy',
     accessKeyId: 'dummy-key', secretAccessKey: 'dummy-secret',
   }), /HTTP 409/);
+});
+
+// A synthetic Docker state machine; none of these controls invokes the CLI,
+// contacts a daemon, allocates a resource, or performs any real deletion.
+function mockResourceDocker() {
+  const commands = [];
+  const objects = new Map();
+  const faults = {};
+  let sequence = 0;
+  const invoke = async (args) => {
+    commands.push(args);
+    const [kind, verb] = args;
+    const id = args.at(-1);
+    if (verb === 'create') {
+      const name = kind === 'network' ? args.at(-1) : args[args.indexOf('--name') + 1];
+      if (faults.createName === name) throw new Error('Synthetic name already in use');
+      const labels = {};
+      args.forEach((arg, i) => {
+        if (arg !== '--label') return;
+        const value = args[i + 1];
+        const at = value.indexOf('=');
+        labels[value.slice(0, at)] = value.slice(at + 1);
+      });
+      const assignedId = (++sequence).toString(16).padStart(64, '0');
+      objects.set(assignedId, { kind, name, id: assignedId, labels, imageId: kind === 'container' ? args.at(-1) : null });
+      if (faults.afterCreate) await faults.afterCreate(kind);
+      return { ok: true, stdout: faults.invalidId ? 'unconfirmed ID' : assignedId };
+    }
+    const object = objects.get(id);
+    assert.ok(object, 'operations must use an ID returned by a successful create');
+    assert.equal(object.kind, kind);
+    if (verb === 'inspect') {
+      if (faults.inspectId === id) throw new Error('Synthetic inspection unavailable');
+      const result = [object.id, object.labels['bind.gate'], object.labels['bind.run_id'], object.labels['bind.run_owner']];
+      if (kind === 'container') result.push(object.imageId);
+      return { ok: true, stdout: JSON.stringify(result) };
+    }
+    if (verb === 'start') {
+      if (faults.start) throw new Error('Synthetic start failure');
+      return { ok: true, stdout: id };
+    }
+    if (verb === 'rm') {
+      if (faults.removeId === id) throw new Error('Synthetic removal not found');
+      objects.delete(id);
+      return { ok: true, stdout: id };
+    }
+    assert.fail('Unexpected mock Docker command: ' + args.join(' '));
+  };
+  return { invoke, commands, objects, faults };
+}
+
+const fakeImageId = 'sha256:' + 'd'.repeat(64);
+const noLog = () => {};
+const removals = (mock) => mock.commands.filter((args) => args[1] === 'rm');
+
+test('resource ledger witnesses successful creates and removes only inspected full IDs', async () => {
+  const mock = mockResourceDocker();
+  const logs = [];
+  const resources = createDockerResources(mock.invoke, 'same-run', (line) => logs.push(line));
+  assert.deepEqual(resources.evidence(), { networkEvidence: undefined, containerEvidence: {} });
+  const networkId = await resources.createNetwork('synthetic-network');
+  const sourceId = await resources.createContainer('synthetic-source', networkId, fakeImageId, [fakeImageId]);
+  const { networkEvidence, containerEvidence } = resources.evidence();
+  const witness = containerEvidence['synthetic-source'];
+  assert.equal(networkEvidence.networkId, networkId);
+  assert.equal(witness.containerId, sourceId);
+  assert.equal(witness.imageId, fakeImageId);
+  assert.equal(witness.labels['bind.run_id'], 'same-run');
+  assert.match(witness.labels['bind.run_owner'], /^[0-9a-f-]{36}$/);
+  assert.deepEqual(witness.labels, networkEvidence.labels);
+  const createArgs = mock.commands.find((args) => args[0] === 'container' && args[1] === 'create');
+  assert.equal(createArgs[createArgs.indexOf('--network') + 1], networkId);
+  assert.ok(logs.some((line) => line.includes(networkId) && line.includes(witness.labels['bind.run_owner'])));
+  await resources.removeContainer(sourceId);
+  await resources.close();
+  await resources.close();
+  assert.deepEqual(removals(mock), [
+    ['container', 'rm', '-f', '-v', sourceId],
+    ['network', 'rm', networkId],
+  ]);
+  for (const removal of removals(mock)) {
+    const prior = mock.commands[mock.commands.indexOf(removal) - 1];
+    assert.deepEqual([prior[0], prior[1], prior.at(-1)], [removal[0], 'inspect', removal.at(-1)]);
+  }
+  assert.equal(mock.objects.size, 0);
+  const anotherMock = mockResourceDocker();
+  const another = createDockerResources(anotherMock.invoke, 'same-run', noLog);
+  await another.createNetwork('synthetic-network');
+  assert.notEqual(another.evidence().networkEvidence.labels['bind.run_owner'], witness.labels['bind.run_owner']);
+  await another.close();
+});
+
+test('unsuccessful network creation records no ID and never cleans up by name', async () => {
+  const mock = mockResourceDocker();
+  const logs = [];
+  const resources = createDockerResources(mock.invoke, 'run', (line) => logs.push(line));
+  mock.faults.createName = 'already-used-network';
+  await assert.rejects(() => resources.createNetwork('already-used-network'), /name already in use/);
+  await assert.rejects(() => resources.close(), /Unconfirmed creation.*no new ID recorded/);
+  assert.equal(resources.evidence().networkEvidence, undefined);
+  assert.equal(mock.commands.length, 1);
+  assert.ok(logs.some((line) => /already-used-network.*run owner.*no name-based cleanup/.test(line)));
+});
+
+test('unsuccessful container creation never records the colliding name or removes its resource', async () => {
+  const mock = mockResourceDocker();
+  const resources = createDockerResources(mock.invoke, 'run', noLog);
+  const networkId = await resources.createNetwork('synthetic-network');
+  const owned = await resources.createContainer('owned-container', networkId, fakeImageId, [fakeImageId]);
+  mock.faults.createName = 'already-used-container';
+  await assert.rejects(() => resources.createContainer('already-used-container', networkId, fakeImageId, [fakeImageId]), /name already in use/);
+  assert.deepEqual(Object.keys(resources.evidence().containerEvidence), ['owned-container']);
+  await assert.rejects(() => resources.close(), /Unconfirmed creation of container already-used-container/);
+  assert.deepEqual(removals(mock), [
+    ['container', 'rm', '-f', '-v', owned],
+    ['network', 'rm', networkId],
+  ]);
+});
+
+test('successful create with unconfirmed ID fails closed without a name lookup', async () => {
+  const mock = mockResourceDocker();
+  const resources = createDockerResources(mock.invoke, 'run', noLog);
+  mock.faults.invalidId = true;
+  await assert.rejects(() => resources.createNetwork('synthetic-network'), /Missing or non-unique full ID/);
+  await assert.rejects(() => resources.close(), /Unconfirmed creation/);
+  assert.equal(resources.evidence().networkEvidence, undefined);
+  assert.equal(mock.commands.length, 1);
+});
+
+test('start failure keeps the successful container create ID available for verified cleanup', async () => {
+  const mock = mockResourceDocker();
+  const resources = createDockerResources(mock.invoke, 'run', noLog);
+  const networkId = await resources.createNetwork('synthetic-network');
+  mock.faults.start = true;
+  await assert.rejects(() => resources.createContainer('synthetic-container', networkId, fakeImageId, [fakeImageId]), /start failure/);
+  const containerId = resources.evidence().containerEvidence['synthetic-container'].containerId;
+  await resources.close();
+  assert.deepEqual(removals(mock), [
+    ['container', 'rm', '-f', '-v', containerId],
+    ['network', 'rm', networkId],
+  ]);
+});
+
+test('uncertain ownership or inspection refuses cleanup of that resource and retains its witness', async () => {
+  const changes = [
+    (record) => { record.id = '9'.repeat(64); },
+    (record) => { record.labels['bind.gate'] = 'other'; },
+    (record) => { record.labels['bind.run_id'] = 'other-run'; },
+    (record) => { delete record.labels['bind.run_owner']; },
+    (record) => { record.imageId = 'sha256:' + 'e'.repeat(64); },
+    (_record, mock, id) => { mock.faults.inspectId = id; },
+  ];
+  for (const change of changes) {
+    const mock = mockResourceDocker();
+    const resources = createDockerResources(mock.invoke, 'run', noLog);
+    const networkId = await resources.createNetwork('synthetic-network');
+    const id = await resources.createContainer('synthetic-container', networkId, fakeImageId, [fakeImageId]);
+    change(mock.objects.get(id), mock, id);
+    await assert.rejects(() => resources.close(), /Unconfirmed removal of container synthetic-container/);
+    assert.ok(mock.objects.has(id));
+    assert.ok(!removals(mock).some((args) => args.at(-1) === id));
+    assert.equal(resources.evidence().containerEvidence['synthetic-container'].containerId, id);
+  }
+  const mock = mockResourceDocker();
+  const resources = createDockerResources(mock.invoke, 'run', noLog);
+  const networkId = await resources.createNetwork('synthetic-network');
+  delete mock.objects.get(networkId).labels['bind.run_owner'];
+  await assert.rejects(() => resources.close(), /Cannot verify ownership of network/);
+  assert.deepEqual(removals(mock), []);
+  assert.equal(resources.evidence().networkEvidence.networkId, networkId);
+});
+
+test('initial unconfirmed ownership prevents start and reinspection must prove ownership before removal', async () => {
+  const mock = mockResourceDocker();
+  const resources = createDockerResources(mock.invoke, 'run', noLog);
+  const networkId = await resources.createNetwork('synthetic-network');
+  mock.faults.afterCreate = (kind) => {
+    if (kind === 'container') {
+      const [id] = [...mock.objects.keys()].slice(-1);
+      delete mock.objects.get(id).labels['bind.run_owner'];
+    }
+  };
+  await assert.rejects(() => resources.createContainer('synthetic-container', networkId, fakeImageId, [fakeImageId]), /Cannot verify ownership/);
+  const id = resources.evidence().containerEvidence['synthetic-container'].containerId;
+  assert.ok(!mock.commands.some((args) => args[1] === 'start'));
+  await assert.rejects(() => resources.close(), /Cannot verify ownership/);
+  assert.ok(!removals(mock).some((args) => args.at(-1) === id));
+});
+
+test('failed gate preserves and redacts the original failure as well as cleanup diagnostics', async () => {
+  const logs = [];
+  const gateError = new Error('synthetic gate error: dummy-key');
+  const cleanupError = new Error('synthetic cleanup error: dummy-secret');
+  const secrets = ['dummy-key', 'dummy-secret'];
+  const log = (message) => logs.push(message);
+  await assert.rejects(
+    () => failWithCleanup(gateError, async () => { throw cleanupError; }, secrets, log),
+    (err) => {
+      assert.equal(err.message, 'synthetic gate error: <REDACTED>\nCleanup failed: synthetic cleanup error: <REDACTED>');
+      return true;
+    },
+  );
+  assert.deepEqual(logs, ['[backup-gate] Failure: synthetic gate error: <REDACTED>']);
+  await assert.rejects(() => failWithCleanup(cleanupError, async () => { throw cleanupError; }, secrets, noLog),
+    (err) => err.message === 'synthetic cleanup error: <REDACTED>');
+  await assert.rejects(() => failWithCleanup(gateError, async () => {}, secrets, noLog),
+    (err) => err.message === 'synthetic gate error: <REDACTED>');
+});
+
+test('unconfirmed early removal is retained as a failure even if later cleanup runs', async () => {
+  const mock = mockResourceDocker();
+  const resources = createDockerResources(mock.invoke, 'run', noLog);
+  const networkId = await resources.createNetwork('synthetic-network');
+  const containerId = await resources.createContainer('synthetic-container', networkId, fakeImageId, [fakeImageId]);
+  mock.faults.removeId = containerId;
+  await assert.rejects(() => resources.removeContainer(containerId), /Unconfirmed removal.*not found/);
+  delete mock.faults.removeId;
+  await assert.rejects(() => resources.close(), /Unconfirmed removal.*not found/);
+  assert.equal(removals(mock).filter((args) => args.at(-1) === containerId).length, 1);
+  assert.ok(mock.objects.has(containerId));
+});
+
+test('cleanup waits for an in-flight create response and will not start another container', async () => {
+  const mock = mockResourceDocker();
+  const resources = createDockerResources(mock.invoke, 'run', noLog);
+  const networkId = await resources.createNetwork('synthetic-network');
+  let finishCreate;
+  let creating;
+  const createStarted = new Promise((resolve) => { creating = resolve; });
+  mock.faults.afterCreate = () => {
+    creating();
+    return new Promise((resolve) => { finishCreate = resolve; });
+  };
+  const createResult = resources.createContainer('synthetic-container', networkId, fakeImageId, [fakeImageId]);
+  const interrupted = assert.rejects(createResult, /Interrupted after container creation/);
+  await createStarted;
+  const cleanup = resources.close();
+  assert.deepEqual(removals(mock), []);
+  assert.throws(() => resources.createNetwork('another-network'), /cleanup has begun/);
+  finishCreate();
+  await interrupted;
+  await cleanup;
+  const containerId = resources.evidence().containerEvidence['synthetic-container'].containerId;
+  assert.deepEqual(removals(mock), [
+    ['container', 'rm', '-f', '-v', containerId],
+    ['network', 'rm', networkId],
+  ]);
+  assert.equal(mock.commands.filter((args) => args[1] === 'start').length, 0);
+});
+
+test('explicit keep-on-fail retains recorded IDs without requesting removal', async () => {
+  const mock = mockResourceDocker();
+  const resources = createDockerResources(mock.invoke, 'run', noLog);
+  const networkId = await resources.createNetwork('synthetic-network');
+  const id = await resources.createContainer('synthetic-container', networkId, fakeImageId, [fakeImageId]);
+  await resources.close({ retain: true });
+  assert.deepEqual(removals(mock), []);
+  assert.equal(resources.evidence().containerEvidence['synthetic-container'].containerId, id);
+});
+
+test('local loopback HTTP and signed MinIO requests use an explicit direct agent with synthetic proxy settings', async (t) => {
+  // All HTTP operations, including fetch, are stubbed. No sockets, DNS or
+  // endpoints (including loopback) are contacted.
+  const proxySettings = {
+    HTTP_PROXY: 'http://proxy.invalid:1234',
+    HTTPS_PROXY: 'http://proxy.invalid:1234',
+    ALL_PROXY: 'http://proxy.invalid:1234',
+    http_proxy: 'http://proxy.invalid:1234',
+    https_proxy: 'http://proxy.invalid:1234',
+    all_proxy: 'http://proxy.invalid:1234',
+    NO_PROXY: '',
+    no_proxy: '',
+    NODE_USE_ENV_PROXY: '1',
+  };
+  const originalEnv = Object.fromEntries(Object.keys(proxySettings).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, proxySettings);
+  t.after(() => {
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  t.mock.method(globalThis, 'fetch', async () => assert.fail('Local HTTP must not use global fetch'));
+  const calls = [];
+  const pages = [
+    [200, 'Ok.\n'],
+    [200, '1\talpha\n2\tbeta\n'],
+    [200, ''],
+    [200, '<ListBucketResult><Contents><Size>4</Size></Contents><IsTruncated>false</IsTruncated></ListBucketResult>'],
+    [302, 'redirect'],
+  ];
+  t.mock.method(http, 'request', (url, options, respond) => {
+    assert.equal(url.hostname, '127.0.0.1');
+    assert.equal(url.protocol, 'http:');
+    assert.ok(options.agent instanceof http.Agent);
+    assert.notEqual(options.agent, http.globalAgent);
+    assert.deepEqual(options.agent.options.proxyEnv, {});
+    const request = new EventEmitter();
+    request.end = (body) => {
+      calls.push({ url, options, body });
+      const [status, content] = pages.shift();
+      const response = Readable.from([Buffer.from(content)]);
+      response.statusCode = status;
+      response.headers = status === 302 ? { location: 'http://example.invalid' } : {};
+      respond(response);
+    };
+    return request;
+  });
+  const base = 'http://127.0.0.1:12345';
+  assert.equal(await (await loopbackHttpRequest(base + '/ping')).text(), 'Ok.\n');
+  const query = await loopbackHttpRequest(base, { method: 'POST', body: 'SELECT synthetic' });
+  const digest = await hashOrderedRows(query.body);
+  assert.equal(digest.rows, 2);
+  assert.equal(calls[1].options.headers['Content-Length'], Buffer.byteLength('SELECT synthetic'));
+  assert.equal(calls[1].body, 'SELECT synthetic');
+  const config = {
+    localOnly: true, endpoint: base, region: 'us-east-1', bucket: 'dummy',
+    prefix: 'synthetic/', accessKeyId: 'dummy-key', secretAccessKey: 'dummy-secret',
+  };
+  assert.deepEqual(await ensureBucket(config), { created: true, status: 200 });
+  assert.deepEqual(await listPrefixStats(config), { objectCount: 1, totalBytes: 4, maxObjectBytes: 4 });
+  assert.equal(calls[2].options.method, 'PUT');
+  assert.equal(calls[3].options.method, 'GET');
+  for (const call of calls.slice(2, 4)) {
+    assert.match(call.options.headers.Authorization, /^AWS4-HMAC-SHA256 Credential=dummy-key\//);
+  }
+  await assert.rejects(() => loopbackHttpRequest(base + '/ping'), /Unexpected redirect/);
+  await assert.rejects(() => ensureBucket({ ...config, endpoint: 'http://example.invalid' }), /require an explicit IPv4 loopback/);
+  assert.equal(calls.length, 5);
+  for (const [key, value] of Object.entries(proxySettings)) assert.equal(process.env[key], value);
 });

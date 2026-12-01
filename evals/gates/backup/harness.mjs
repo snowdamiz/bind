@@ -18,6 +18,8 @@ import {
   renderClickHouseUsersConfigXml,
 } from './config.mjs';
 import { ensureBucket, listPrefixStats } from './s3-client.mjs';
+import { createDockerResources } from './resources.mjs';
+import { loopbackHttpRequest } from './loopback-http.mjs';
 
 const execFileAsync = promisify(execFile);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -65,11 +67,11 @@ export async function localDocker(env = process.env, invoke = dockerCommand) {
   return (args, options = {}) => invoke(['--host', endpoint, ...args], { ...options, env: fixedEnv });
 }
 
-async function getPublishedPort(docker, containerName, containerPort) {
-  const { stdout } = await docker(['port', containerName, `${containerPort}/tcp`]);
+async function getPublishedPort(docker, containerId, containerPort) {
+  const { stdout } = await docker(['port', containerId, `${containerPort}/tcp`]);
   const match = /^127\.0\.0\.1:(\d+)$/.exec(stdout);
   if (!match || Number(match[1]) < 1 || Number(match[1]) > 65535) {
-    throw new Error(`Expected one IPv4 loopback published port for ${containerName}:${containerPort}.`);
+    throw new Error(`Expected one IPv4 loopback published port for ${containerId}:${containerPort}.`);
   }
   return Number(match[1]);
 }
@@ -79,7 +81,8 @@ async function waitForHttpOk(url, { timeoutMs = 60_000, intervalMs = 500, label 
   let lastErr = null;
   while (Date.now() < deadline) {
     try {
-      const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(3_000) });
+      const res = await loopbackHttpRequest(url, { signal: AbortSignal.timeout(3_000) });
+      await res.text();
       if (res.ok) return;
       lastErr = `HTTP ${res.status}`;
     } catch (err) {
@@ -98,9 +101,8 @@ async function chQuery(baseUrl, sql, { format = null, params = {} } = {}) {
   for (const [k, v] of Object.entries(params)) {
     url.searchParams.set(k, String(v));
   }
-  const res = await fetch(url, {
+  const res = await loopbackHttpRequest(url, {
     method: 'POST',
-    redirect: 'error',
     signal: AbortSignal.timeout(1_800_000),
     body: sql,
   });
@@ -141,13 +143,15 @@ export async function hashOrderedRows(chunks) {
 }
 
 async function capturePayload(baseUrl, database, table) {
-  const res = await fetch(baseUrl, {
+  const res = await loopbackHttpRequest(baseUrl, {
     method: 'POST',
-    redirect: 'error',
     signal: AbortSignal.timeout(1_800_000),
     body: `SELECT * FROM ${database}.${table} ORDER BY rec_seq FORMAT TabSeparated`,
   });
-  if (!res.ok) throw new Error(`Failed to read ordered ${table} payload (HTTP ${res.status}).`);
+  if (!res.ok) {
+    res.body.destroy();
+    throw new Error(`Failed to read ordered ${table} payload (HTTP ${res.status}).`);
+  }
   return hashOrderedRows(res.body);
 }
 
@@ -636,7 +640,7 @@ export async function collectProvenance() {
   const git = async (...args) => (await execFileAsync('git', ['-C', HERE, ...args], { timeout: 10_000 })).stdout.trim();
   const bindRevision = await git('rev-parse', 'HEAD');
   const meshGitlink = await git('rev-parse', `${bindRevision}:vendor/mesh`);
-  const files = ['config.mjs', 'harness.mjs', 'run.mjs', 's3-client.mjs', 'schema.sql', 'test.mjs'];
+  const files = ['config.mjs', 'harness.mjs', 'run.mjs', 's3-client.mjs', 'resources.mjs', 'loopback-http.mjs', 'schema.sql', 'test.mjs'];
   const sourceSha256 = Object.fromEntries(await Promise.all(files.map(async (name) => [
     name,
     crypto.createHash('sha256').update(await fs.readFile(path.join(HERE, name))).digest('hex'),
@@ -650,6 +654,21 @@ export function formatBytes(bytes) {
   if (n < 1024 ** 2) return `${(n / 1024).toFixed(2)} KiB`;
   if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(2)} MiB`;
   return `${(n / 1024 ** 3).toFixed(2)} GiB`;
+}
+
+// Preserve both errors if failure handling itself fails; never let cleanup
+// replace the original observation or leak the gate's credential values.
+export async function failWithCleanup(err, cleanup, secretValues, log) {
+  const original = redactSecrets(err.message, secretValues);
+  log(`[backup-gate] Failure: ${original}`);
+  try {
+    await cleanup();
+  } catch (cleanupErr) {
+    if (cleanupErr !== err) {
+      throw new Error(`${original}\nCleanup failed: ${redactSecrets(cleanupErr.message, secretValues)}`);
+    }
+  }
+  throw new Error(original);
 }
 
 export async function runBackupGate({
@@ -710,50 +729,34 @@ export async function runBackupGate({
   const serverXmlPath = path.join(tempDir, 'bind_backup_s3.xml');
   const usersXmlPath = path.join(tempDir, 'bind_backup_settings.xml');
 
-  const cleanupContainers = new Set();
-  const containerEvidence = {};
-  let networkAttempted = false;
+  const resources = createDockerResources(docker, runId, log);
   let succeeded = false;
-  let cleaned = false;
-  const removeContainer = async (name) => {
-    const result = await docker(['rm', '-f', '-v', name], { allowFail: true });
-    if (!result.ok && !/No such container/i.test(result.stderr)) {
-      throw new Error(`Could not confirm removal of container ${name} and its anonymous volumes.`);
-    }
-    cleanupContainers.delete(name);
-  };
-  const verifyContainer = async (name, expectedId) => {
-    const { stdout } = await docker(['container', 'inspect', '--format', '{{.Id}} {{.Image}}', name]);
-    const [containerId, imageId] = stdout.split(' ');
-    if (!/^[a-f0-9]{64}$/.test(containerId) || imageId !== expectedId) {
-      throw new Error(`Container ${name} does not use the preflight image ID.`);
-    }
-    containerEvidence[name] = { containerId, imageId };
-  };
-  const cleanup = async () => {
-    if (cleaned) return;
-    cleaned = true;
-    if (!succeeded && keepOnFail) {
-      log(`[backup-gate] --keep-on-fail active; retaining run containers and ${tempDir}`);
-      return;
-    }
-    const failures = [];
-    for (const name of cleanupContainers) {
-      try { await removeContainer(name); } catch (err) { failures.push(err.message); }
-    }
-    if (networkAttempted) {
-      const result = await docker(['network', 'rm', networkName], { allowFail: true });
-      if (!result.ok && !/not found|No such network/i.test(result.stderr)) failures.push(`Could not remove ${networkName}`);
-    }
-    try { await fs.rm(tempDir, { recursive: true, force: true }); }
-    catch { failures.push('Could not remove temporary configuration directory'); }
-    if (failures.length) throw new Error(failures.join('; '));
+  let interrupted = false;
+  let cleanupPromise;
+  const cleanup = () => {
+    if (!cleanupPromise) cleanupPromise = (async () => {
+      const retain = !succeeded && keepOnFail;
+      try {
+        await resources.close({ retain });
+        if (retain) {
+          log(`[backup-gate] --keep-on-fail active; retaining run containers and ${tempDir}`);
+        } else {
+          await fs.rm(tempDir, { recursive: true, force: true });
+        }
+      } catch (err) {
+        log(`[backup-gate] Cleanup unconfirmed; retaining failure evidence at ${tempDir} (restricted configuration, may contain credentials).`);
+        throw err;
+      }
+    })();
+    return cleanupPromise;
   };
 
   const onSignal = async () => {
-    log('[backup-gate] Interrupted, cleaning up disposable containers...');
+    interrupted = true;
+    succeeded = false;
+    log('[backup-gate] Interrupted; waiting for in-flight resource operations before cleanup...');
     try { await cleanup(); }
-    catch (err) { log(`[backup-gate] Cleanup failed: ${err.message}`); }
+    catch (err) { log(`[backup-gate] Cleanup failed: ${redactSecrets(err.message, secretValues)}`); }
     process.exit(130);
   };
   process.once('SIGINT', onSignal);
@@ -773,25 +776,12 @@ export async function runBackupGate({
     log(`[backup-gate] Cached image IDs: ${JSON.stringify({ clickhouseImage, clickhouseImageId, minioImageId })}`);
     log(`[backup-gate] Target: ${targetConfig.providerLabel} (${targetConfig.endpointDisplay}/${targetConfig.bucket}/${targetConfig.prefix})`);
     log(`[backup-gate] Creating isolated Docker network ${networkName}...`);
-    networkAttempted = true;
-    await docker(['network', 'create', '--label', 'bind.gate=backup', '--label', `bind.run_id=${runId}`, networkName]);
+    const networkId = await resources.createNetwork(networkName);
 
     let hostS3Endpoint = targetConfig.endpoint;
     if (targetConfig.target === 'minio') {
       log(`[backup-gate] Starting disposable MinIO (${minioImage})...`);
-      cleanupContainers.add(minioContainer);
-      await docker([
-        'run',
-        '--pull=never',
-        '-d',
-        '--name',
-        minioContainer,
-        '--network',
-        networkName,
-        '--label',
-        'bind.gate=backup',
-        '--label',
-        `bind.run_id=${runId}`,
+      const minioId = await resources.createContainer(minioContainer, networkId, minioImageId, [
         '-p',
         '127.0.0.1::9000',
         '-e',
@@ -801,18 +791,18 @@ export async function runBackupGate({
         '-e', 'MINIO_UPDATE=off',
         '-e', 'NO_PROXY=*',
         '-e', 'no_proxy=*',
-        minioImage,
+        minioImageId,
         'server',
         '/data',
       ]);
-      await verifyContainer(minioContainer, minioImageId);
-      const minioPort = await getPublishedPort(docker, minioContainer, 9000);
+      const minioPort = await getPublishedPort(docker, minioId, 9000);
       hostS3Endpoint = `http://127.0.0.1:${minioPort}`;
       await waitForHttpOk(`${hostS3Endpoint}/minio/health/ready`, {
         timeoutMs: 45_000,
         label: 'MinIO /minio/health/ready',
       });
       await ensureBucket({
+        localOnly: true,
         endpoint: hostS3Endpoint,
         region: targetConfig.region,
         bucket: targetConfig.bucket,
@@ -823,19 +813,7 @@ export async function runBackupGate({
     }
 
     const startClickHouse = async (containerName) => {
-      cleanupContainers.add(containerName);
-      await docker([
-        'run',
-        '--pull=never',
-        '-d',
-        '--name',
-        containerName,
-        '--network',
-        networkName,
-        '--label',
-        'bind.gate=backup',
-        '--label',
-        `bind.run_id=${runId}`,
+      const id = await resources.createContainer(containerName, networkId, clickhouseImageId, [
         '-p',
         '127.0.0.1::8123',
         '-e',
@@ -845,17 +823,16 @@ export async function runBackupGate({
         `${serverXmlPath}:/etc/clickhouse-server/config.d/bind_backup_s3.xml:ro`,
         '-v',
         `${usersXmlPath}:/etc/clickhouse-server/users.d/zz_bind_backup_settings.xml:ro`,
-        clickhouseImage,
+        clickhouseImageId,
       ]);
-      await verifyContainer(containerName, clickhouseImageId);
-      const httpPort = await getPublishedPort(docker, containerName, 8123);
+      const httpPort = await getPublishedPort(docker, id, 8123);
       const url = `http://127.0.0.1:${httpPort}`;
       await waitForHttpOk(`${url}/ping`, { timeoutMs: 60_000, label: `${containerName} /ping` });
-      return url;
+      return { id, url };
     };
 
     log(`[backup-gate] Starting source ClickHouse node (${clickhouseImage})...`);
-    const sourceUrl = await startClickHouse(sourceContainer);
+    const { id: sourceId, url: sourceUrl } = await startClickHouse(sourceContainer);
     const sourceVersion = assertPinnedClickHouseVersion(await chQuery(sourceUrl, 'SELECT version()'));
     const verifyEmptyNode = async (url) => {
       // Count all user tables, not just the chosen restore database.
@@ -865,6 +842,7 @@ export async function runBackupGate({
       return tables;
     };
     const prefixStats = (prefix) => listPrefixStats({
+      localOnly: targetConfig.target === 'minio',
       endpoint: hostS3Endpoint, region: targetConfig.region, bucket: targetConfig.bucket,
       prefix, accessKeyId: targetConfig.accessKeyId, secretAccessKey: targetConfig.secretAccessKey,
     });
@@ -908,14 +886,7 @@ export async function runBackupGate({
     // Full backup to S3.
     log(`[backup-gate] Running FULL backup: ${sqlOps.fullBackup}`);
     const fullBackup = await runAsyncBackupOrRestore(sourceUrl, sqlOps.fullBackup, 'BACKUP_CREATED');
-    const fullS3Stats = await listPrefixStats({
-      endpoint: hostS3Endpoint,
-      region: targetConfig.region,
-      bucket: targetConfig.bucket,
-      prefix: `${targetConfig.prefix}/full/`,
-      accessKeyId: targetConfig.accessKeyId,
-      secretAccessKey: targetConfig.secretAccessKey,
-    });
+    const fullS3Stats = await prefixStats(`${targetConfig.prefix}/full/`);
     log(
       `[backup-gate] Full backup created in ${fullBackup.durationMs}ms (S3 objects=${fullS3Stats.objectCount}, S3 bytes=${formatBytes(fullS3Stats.totalBytes)}, max object=${formatBytes(fullS3Stats.maxObjectBytes)}, multipart uploads=${fullBackup.s3Profile.s3CreateMultipartUpload}).`,
     );
@@ -964,14 +935,7 @@ export async function runBackupGate({
       sqlOps.incrementalBackup,
       'BACKUP_CREATED',
     );
-    const incrS3Stats = await listPrefixStats({
-      endpoint: hostS3Endpoint,
-      region: targetConfig.region,
-      bucket: targetConfig.bucket,
-      prefix: `${targetConfig.prefix}/incremental/`,
-      accessKeyId: targetConfig.accessKeyId,
-      secretAccessKey: targetConfig.secretAccessKey,
-    });
+    const incrS3Stats = await prefixStats(`${targetConfig.prefix}/incremental/`);
     log(
       `[backup-gate] Incremental backup created in ${incrBackup.durationMs}ms (S3 objects=${incrS3Stats.objectCount}, S3 bytes=${formatBytes(incrS3Stats.totalBytes)}).`,
     );
@@ -982,8 +946,8 @@ export async function runBackupGate({
     }
     // Destroy the source before restoring. Restore each chain into a separate,
     // newly created node with no prior data or tables.
-    await removeContainer(sourceContainer);
-    const fullTargetUrl = await startClickHouse(fullTargetContainer);
+    await resources.removeContainer(sourceId);
+    const { id: fullTargetId, url: fullTargetUrl } = await startClickHouse(fullTargetContainer);
     const fullTargetVersion = assertPinnedClickHouseVersion(await chQuery(fullTargetUrl, 'SELECT version()'));
     const fullTargetInitialTables = await verifyEmptyNode(fullTargetUrl);
     log(`[backup-gate] Restoring FULL backup into fresh node: ${sqlOps.restoreFull}`);
@@ -994,9 +958,9 @@ export async function runBackupGate({
     if (!fullFixture.ok || !fullComparison.ok) {
       throw new Error([...fullFixture.diffs, ...fullComparison.diffs].join('\n'));
     }
-    await removeContainer(fullTargetContainer);
+    await resources.removeContainer(fullTargetId);
 
-    const incrementalTargetUrl = await startClickHouse(incrementalTargetContainer);
+    const { url: incrementalTargetUrl } = await startClickHouse(incrementalTargetContainer);
     const incrementalTargetVersion = assertPinnedClickHouseVersion(await chQuery(incrementalTargetUrl, 'SELECT version()'));
     const incrementalTargetInitialTables = await verifyEmptyNode(incrementalTargetUrl);
     log(`[backup-gate] Restoring incremental chain into separate fresh node: ${sqlOps.restoreIncremental}`);
@@ -1028,6 +992,7 @@ export async function runBackupGate({
       throw new Error('Gate source or Git provenance changed during execution.');
     }
 
+    if (interrupted) throw new Error('Backup gate interrupted.');
     succeeded = true;
 
     const result = {
@@ -1039,7 +1004,7 @@ export async function runBackupGate({
       command: redactSecrets(commandDisplay, secretValues),
       machine,
       provenance,
-      containerEvidence,
+      ...resources.evidence(),
       clickhouse: {
         pinnedLine: PINNED_CLICKHOUSE_LINE,
         image: clickhouseImage,
@@ -1143,17 +1108,16 @@ export async function runBackupGate({
     };
 
     await cleanup();
+    if (interrupted) throw new Error('Backup gate interrupted.');
     result.completedAtUtc = new Date().toISOString();
     result.timingsMs.total = Date.now() - startedAt.getTime();
     result.checks.cleanupConfirmed = true;
     return result;
   } catch (err) {
-    err.message = redactSecrets(err.message, secretValues);
-    throw err;
+    await failWithCleanup(err, cleanup, secretValues, log);
   } finally {
     process.removeListener('SIGINT', onSignal);
     process.removeListener('SIGTERM', onSignal);
-    await cleanup();
   }
 }
 
@@ -1251,10 +1215,11 @@ export function renderMarkdownReport(result, { jsonSha256 = null } = {}) {
     ...(result.target.minioImage ? [`| MinIO pinned image | \`${result.target.minioImage}\` (image ID \`${result.target.minioImageId}\`) |`] : []),
     `| S3 backup settings | \`allow_s3_native_copy=${result.target.allowS3NativeCopy}\`, \`s3_strict_upload_part_size=${result.target.strictUploadPartSize}\`, \`s3_max_single_part_upload_size=${result.target.maxSinglePartUploadSize}\`, \`s3_disable_checksum=${result.target.disableChecksum ? 1 : 0}\`, \`s3_check_objects_after_upload=${result.target.checkObjectsAfterUpload ? 1 : 0}\` |`,
     '',
-    '## Disposable container witnesses',
+    '## Disposable resource witnesses',
     '',
+    `- Network \`${result.networkEvidence.name}\`: ID \`${result.networkEvidence.networkId}\`, labels \`${JSON.stringify(result.networkEvidence.labels)}\``,
     ...Object.entries(result.containerEvidence).map(([name, witness]) =>
-      `- \`${name}\`: container \`${witness.containerId}\`, image \`${witness.imageId}\``),
+      `- \`${name}\`: container \`${witness.containerId}\`, image \`${witness.imageId}\`, labels \`${JSON.stringify(witness.labels)}\``),
     '',
     '## Workload & Backup/Restore Telemetry',
     '',
