@@ -19,8 +19,11 @@ mkdir -m 0700 "$work/home"
 systemd-creds setup >/dev/null
 age-keygen -o "$work/authorized.agekey" 2>"$work/keygen.log"
 age-keygen -o "$work/unauthorized.agekey" 2>"$work/wrong-keygen.log"
-recipient="$(awk '/^# public key: / { print $NF }' "$work/keygen.log")"
-[[ "$recipient" == age1* ]]
+# Derive the recipient from the generated *synthetic* identity with age's
+# supported conversion command; stderr wording is not an API.
+recipient="$(age-keygen -y "$work/authorized.agekey")"
+[[ "$recipient" =~ ^age1[0-9a-z]+$ ]] || { echo "Synthetic recipient derivation failed." >&2; exit 1; }
+echo "PASS: disposable age identities generated"
 # Check the checked-in generated drop-ins without opening environment documents.
 python3 -B "$scripts/render-dropins.py" --check
 python3 -B -m unittest discover -s "$root/tests"
