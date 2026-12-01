@@ -1,0 +1,71 @@
+name: Storage spike qualification
+
+on:
+  pull_request:
+    paths:
+      - 'db/migrations/clickhouse/**'
+      - 'evals/storage/**'
+      - 'scripts/migrate'
+      - .github/workflows/storage-spike.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bounded-storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    services:
+      postgres:
+        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: bind-disposable
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.4'
+          cache: false
+      - name: Go benchmark and offline regression tests
+        run: |
+          set -euo pipefail
+          (cd evals/storage/bench && GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off go test -race ./...)
+          python3 -B -m unittest discover -s evals/storage -p 'test_*.py' -v
+      - name: Verify disposable PostgreSQL client
+        run: |
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql-client
+          fi
+          psql --version
+      - name: Canonical migration history and bounded live storage witnesses
+        env:
+          DATABASE_URL: postgresql://postgres:bind-disposable@localhost:${{ job.services.postgres.ports[5432] }}/postgres
+        run: |
+          # Disposable 0.01 GB CI run only: retain 5 GiB free after the conservative peak estimate.
+          # The normal/full-scale benchmark retains its 25 GiB reserve.
+          bash evals/storage/run_spike.sh --execute --canonical-migrate --raw-gb 0.01 --map-max-gb 0.002 --min-free-gb 5 --workers 2 --batch-rows 10000 --out-dir "$RUNNER_TEMP/storage-receipt"
+      - name: Require the bound comparator cap and exact matched rowset
+        run: |
+          python3 -B - "$RUNNER_TEMP/storage-receipt/bench_0.01gb.json" <<'PYTHON'
+          import json, sys
+          result = json.load(open(sys.argv[1], encoding="utf-8"))["slot_vs_map_on_loaded"]
+          assert result["project_1001_events_rows"] > result["row_cap"] > 0, result
+          assert result["slot_table_rows"] == result["map_table_rows"] == result["row_cap"], result
+          assert result["exact_same_rowset"] is True and result["exact_result_match"] is True, result
+          print("Binding cap and exact slot/map equivalence verified")
+          PYTHON
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bounded-storage-receipts
+          path: ${{ runner.temp }}/storage-receipt/
+          if-no-files-found: error

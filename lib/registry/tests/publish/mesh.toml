@@ -1,0 +1,7 @@
+[package]
+name = "bind-registry-publish-test"
+version = "0.1.0"
+
+[dependencies]
+bind-registry = { path = "../.." }
+bind-registry-snapshot = { path = "../../snapshot" }
