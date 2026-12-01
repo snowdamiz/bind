@@ -1,13 +1,14 @@
 # Bind Agent Guide
 
-Operating rules for agents working in the `bind` repository. Every rule here derives from [docs/plan/18-roadmap.md](docs/plan/18-roadmap.md), [docs/plan/21-task-breakdown.md](docs/plan/21-task-breakdown.md), and [docs/plan/03-tech-stack.md](docs/plan/03-tech-stack.md).
+Operating rules for agents working in the `bind` repository. Every rule here derives from [docs/plan/18-roadmap.md](docs/plan/18-roadmap.md), [docs/plan/21-task-breakdown.md](docs/plan/21-task-breakdown.md), [docs/plan/03-tech-stack.md](docs/plan/03-tech-stack.md), and [docs/plan/17-testing-evaluation.md](docs/plan/17-testing-evaluation.md). Decision IDs refer to [docs/plan.md](docs/plan.md).
 
 ## 1. How to run a task
 
 1. **One task, one pull request.** Take a single task from `docs/plan/21-task-breakdown.md` unless it explicitly splits across models or fans out. Sizes are `S` (one small change), `M` (feature with tests), and `L` (linked changes in one reviewable unit); split anything larger.
 2. **Read only the sections your task needs.** Read the plan section named in the epic heading before writing code (and `docs/plan/02-architecture.md`, `05`, `06`, or `07` when touching core shapes). Do not load the entire plan into one brief.
-3. **Stay inside your track's directories.** Do not edit another track's files without coordinating via the `shared` label (section 4).
+3. **Stay inside your track's directories.** Do not edit another track's files without coordinating via the `shared` label (sections 4–5).
 4. **Done rule.** A task is done only when its check has run against the real artifact and the pull request links the evidence: a test run, a log line, a screenshot, or a report file (`docs/gates/<name>.md`). A passing compile is not a check.
+5. **Dogfood Mesh and verify pure logic.** Fix Mesh defects as part of the task that finds them (section 6). Add laws or proofs for new pure decision logic in the same PR, and keep its regression tests (section 8).
 
 ## 2. Parallel execution: start every unblocked task at once
 
@@ -22,20 +23,20 @@ The coordinator maximizes width and never queues work that can start:
 7. **Replace stalled subagents.** If a subagent makes no observable progress for its task size, stop it and launch a replacement with the full brief.
 8. **Never block on founder-only or wall-clock steps.** Request founder steps on day one and start wall-clock measurements as early as inputs allow, without holding unrelated work.
 
-## 3. Model assignment and review
+## 3. Model assignment and review (D18)
 
 | Kind of work | Model and setting | Owns |
 | --- | --- | --- |
-| Mesh | GPT-6.2 Sol (`reasoningEffort=xhigh`) | `services/`, `lib/`, `native/`, Mesh migrations, Mesh gates, and fixes in `vendor/mesh` |
-| User-facing UI | Claude Opus 5.5 (`effort=xhigh`) | `web/`, admin console, and visual layout of docs, pricing, and security pages |
-| Everything else | Gemini 4 Neon (`xhigh`) | `bind-oss` (SDKs, CLI, spec, TS/Swift runtimes), `infra/`, ClickHouse DDL and roles, `evals/`, benchmarks, runbooks, docs text, and email/Slack copy in `templates/` |
+| Design and visual work | Claude Opus 5.5 (`effort=xhigh`) | `web/`, admin console, and visual layout of docs, pricing, and security pages |
+| Everything else | GPT-6.2 Sol (`reasoningEffort=xhigh`) | `services/`, `lib/`, Mesh migrations, Mesh gates, upstream Mesh fixes and additions, `bind-oss` (SDKs, CLI, spec, TypeScript/Swift runtimes), `infra/`, ClickHouse DDL and roles, `evals/`, benchmarks, runbooks, docs text, and email/Slack copy in `templates/` |
 
 Rules:
 - **Directory decides.** Section 21 tags every task; follow the directory boundary.
-- **Mesh wins a tie.** A Mesh endpoint serving a page is Sol's PR; the page itself is Opus's PR.
-- **Message text belongs to Gemini.** Email, Slack, webhook payload copy, and CLI text live in `templates/` or `bind-oss` and are written by Gemini; the Mesh code that renders and sends them is Sol's. In-screen UI copy lives in the component with Opus.
-- **Cross-family review.** The model family that authored a PR never reviews it. Each PR is reviewed by the other two families.
-- **Handoff on repeat failure.** A model that fails a task twice hands it off to the next family in the order `Sol -> Opus -> Gemini`, recorded on the task. Keep Gemini briefs scoped to only the plan sections required.
+- **Visual work splits off.** A Mesh endpoint serving a page is Sol's PR; the page itself is Opus's PR.
+- **Message text belongs to Sol.** Email, Slack, webhook payload copy and CLI text are Sol's work. Email and Slack templates live in `templates/`; CLI output lives in `bind-oss`. In-screen UI copy lives in the component with Opus.
+- **Review follows the same split.** A fresh Opus subagent reviews visual PRs; a fresh Sol subagent reviews all other PRs. The authoring subagent never reviews its own change. Each PR of a two-model task gets its own review. The automated, gitlink-only Mesh bump is exempt from model review (T0.1.8).
+- **Restart after two failures.** Start a fresh subagent of the same model with the full brief and notes from both failures. Record the restart on the task; the coordinator tracks each model's failure rate.
+- **Acid targets:** discover the configured provider instance IDs via `orchestrator_capabilities`. Delegate Sol to an enabled Codex instance, model `gpt-6.2-sol`, with `reasoningEffort=xhigh`; delegate Opus to `claudeAgent`, model `claude-opus-5-5`, with `effort=xhigh`.
 
 ## 4. Track ownership
 
@@ -43,14 +44,20 @@ Tracks are ownership boundaries, not serial queues. Multiple subagents work conc
 
 | Track | Phases | Owned paths in `bind` | Primary builder |
 | --- | --- | --- | --- |
-| `structuring` | P2, P3, P4, P9 (plus P1 ingest backend) | `services/loader/`, `services/gateway/`, `lib/registry/`, `lib/llm/`, `lib/redact/`, `native/` (`mesh-treesitter`, `mesh-codec`, `mesh-rs256`, `mesh-archive`, `mesh-logkernel`), `services/worker/` (indexing, structuring, drift, backfill, rollups, and worker core) | Sol |
-| `query-and-web` | P5, P6, P7, P8 | `lib/query/`, `web/` (excluding commercial subpaths), `services/api/` (chat, query, dashboards, alerts, and api core), `services/worker/` (`dashboard`/`dashboards`, `alert`/`alerts`, `notifications`/`notify`) | Sol (`lib/`, `services/`), Opus (`web/`) |
-| `commercial` | P10 (plus P1 accounts) | Commercial subpaths (`accounts`, `auth`, `sessions`, `billing`, `stripe`, `settings`, `admin`, `orgs`/`organizations`, `teams`, `usage`, `retention`, `audit`, `tokens`/`api_tokens`, `pricing`, `checkout`) under `services/api/`, `web/`, and `services/worker/` (`billing`, `stripe`, `usage`, `metering`, `retention`, `deletion`) | Sol (`services/`), Opus (`web/`) |
-| `sdks` | P1, P3, P9 | `bind-oss` (separate public repo: `sdk-node/`, `sdk-swift/`, `cli/`, `spec/`, `runtime-ts/`, `examples/`) | Gemini |
-| `mesh` | Continuous | `vendor/mesh` (git submodule), `docs/mesh-pin.md`, and upstream PRs to `mesh-lang` | Sol |
-| `infrastructure` | P0, P11 | `infra/`, `runbooks/`, `docs/runbooks/`, `monitoring/` | Gemini |
-| `evaluation` | P2 onward | `evals/`, `benchmarks/`, CI gates (`.github/workflows/`, `.github/actions/`, `scripts/ci/`, `scripts/check-track-ownership*`) | Gemini |
-| `templates` | P1, P8 | `templates/` (email and Slack message templates) | Gemini |
+| `structuring` | P2, P3, P4, P9 (plus P1 ingest backend) | `services/loader/`, `services/gateway/`, `lib/registry/` (including resolution and slots), `lib/parser/`, `lib/parser_sql/`, `lib/matcher/`, `lib/miner/`, `lib/llm/`, `lib/redact/`, `lib/ingest/`, `lib/ingestquota/`, `lib/gatewaybatch/`, `lib/segment/`, `lib/objectstore/`, `lib/streamdiscovery/`, `lib/loadmeta/`, `lib/loadplan/`, `lib/loadrun/`, `lib/loadwrite/`, `lib/loadfinish/`, `lib/loadjanitor/`, `lib/github_app/`, `lib/indexing/`; GitHub App and drift API subpaths; `services/worker/` (indexing, structuring, drift, backfill, rollups, and worker core, excluding the other tracks' jobs) | Sol |
+| `query-and-web` | P5, P6, P7, P8 (plus P1 common web shell and log viewer) | `lib/query/`, `web/` (excluding commercial subpaths), `services/api/` (chat, query, dashboards, alerts, log viewer, onboarding status, registry viewer and API core, excluding commercial and structuring subpaths), `services/worker/` (`dashboard`/`dashboards`, `alert`/`alerts`, `notification`/`notifications`/`notify`) | Sol (`lib/`, `services/`), Opus (`web/`) |
+| `commercial` | P10 (plus P1 accounts) | `lib/oauth/`, `lib/session/`, `lib/magiclink/`, `lib/projects/`; commercial subpaths (`account`/`accounts`, `auth`, `session`/`sessions`, `oauth`, `magiclink`/`magic_link`, `billing`, `stripe`, `settings`, `admin`, `org`/`orgs`/`organization`/`organizations`, `team`/`teams`, `usage`, `retention`, `audit`, `token`/`tokens`/`api_token`/`api_tokens`, `pricing`, `checkout`, `project`/`projects`, `environment`/`environments`, `ingest_key`/`ingest_keys`) under `services/api/` and `web/`; account onboarding, deletion API and account web paths described below; `services/worker/` (`billing`, `stripe`, `usage`, `metering`, `retention`, `deletion`) | Sol (`lib/`, `services/`), Opus (`web/`) |
+| `sdks` | P1, P3, P9 | `bind-oss` (separate public repo: `sdk-node/`, `sdk-swift/`, `cli/`, `spec/`, `runtime-ts/`, `examples/`) | Sol |
+| `mesh` | Continuous | `vendor/mesh` (git submodule), `.gitmodules`, `docs/mesh-pin.md`, and upstream PRs to `mesh-lang` for every Mesh fix or addition | Sol |
+| `infrastructure` | P0, P11 | `infra/`, `runbooks/`, `docs/runbooks/`, `monitoring/`, `lib/health/`, `services/health/` (health stub), `lib/otlp_retry/` (Bind's internal observability), `scripts/migrate`, `scripts/migrate.md`, `scripts/dev-services`, `scripts/smoke-storage` | Sol |
+| `evaluation` | P0 onward | `evals/`, `benchmarks/`, `tests/`, `db/tests/`, CI gates and build scripts (`.github/workflows/`, `.github/actions/`, `scripts/ci/`, `scripts/check-track-ownership*`, `scripts/build-mesh`, `scripts/build-services`, `services/smoke-health`, `.gitleaks.toml`, `.gitleaksignore`, `deny.toml`) | Sol |
+| `templates` | P1, P8 | `templates/` (email and Slack message templates) | Sol |
+
+**Feature subpaths and existing filenames.** In the API, web and worker feature directories, the ownership checker matches the feature name or a filename/subdirectory stem beginning with that name followed by `_` or `-` (e.g. `auth_github.mpl`, `auth_email.mpl`, `auth_session.mpl`, `dashboard_run.mpl`). API wrappers such as `src/`, `routes/`, `handlers/` and `tests/` do not change ownership. Account `onboarding` and `deletion` API paths are commercial. Within API tests, `oauth/`, `mock_github.py`, `verify_auth.py`, `verify_github_browser.mjs` and `verify_project_deletion.py` are commercial; the GitHub App's `github/`, `github_app/` and `verify_github_connect`, `verify_github_repositories`, `verify_github_webhook` test stems, and `drift/`, are structuring. GitHub App integration is distinct from user OAuth sign-in.
+
+**T1.8.1 web shell boundary.** All visual changes under `web/` belong to Opus, but not necessarily the same track. The account/auth/session clients and components, login/sign-in/sign-out, project/team account UI, `web/src/pages/{confirm,github-confirm,home,new}.*`, `web/src/shell/{project-switcher,team-switcher,sign-out-button}.*`, `web/src/lib/{last-project,return-to}.*`, `web/src/api/onboarding.*`, `web/src/onboarding/new-form.*` and sign-in/GitHub-sign-in/project-switcher E2E tests belong to commercial. The router, general API client, project layout/frame, navigation and context, common UI/styles, generic failure/notification screens, install UI and remaining web paths belong to query-and-web except for the feature carve-outs in the table. A T1.8.1 PR that edits both the account UI and the general shell requires the exact `shared` label, even though one visual model owns the whole PR. No task or model exemption overrides track ownership.
+
+**New paths.** Unknown paths are not neutral. Extend the documented ownership map and checker with review when introducing a new package or repository path; `shared` alone cannot assign an owner.
 
 ### Ownership exceptions (neutral paths)
 
@@ -58,6 +65,7 @@ The following repo-wide paths do not belong to a single track and do not cause a
 - `AGENTS.md`, `README.md`, `LICENSE*`, `.gitignore`, `.gitattributes`, `.editorconfig`, `Makefile`
 - `docs/gates/**` (every gate writes its own report to `docs/gates/<name>.md`)
 - `docs/plan.md`, `docs/plan/**`, `.audit/**`, and general `docs/**` outside `docs/runbooks/**` (`infrastructure`) and `docs/mesh-pin.md` (`mesh`)
+- Bootstrap placeholders `lib/.gitkeep`, `services/.gitkeep` and general `services/README.md`
 
 ## 5. Shared-file rule and timestamped migrations
 
@@ -67,8 +75,8 @@ Only three shared areas exist in `bind`:
 3. **ClickHouse DDL directory** (`migrations/clickhouse/`, `db/migrations/clickhouse/`, `db/clickhouse/migrations/`, `ddl/`, `ddl/clickhouse/`, `clickhouse/ddl/`, `clickhouse/migrations/`, `schema/clickhouse/`)
 
 Rules:
-- **Timestamped migration exception.** Every new Postgres migration and ClickHouse DDL change MUST be its own newly added file with a valid UTC timestamp prefix in its name (canonical format: `YYYYMMDDHHMMSS_<slug>.sql` or `.mpl`, e.g. `20261126143000_create_events.sql`). Adding a new timestamped migration or DDL file does **not** require the `shared` label and may run in parallel with other tasks.
-- **When the `shared` label is required.** A pull request MUST carry the exact `shared` label if it:
+- **Timestamped migration exception.** Every new Postgres migration and ClickHouse DDL change MUST be its own newly added file with a valid UTC timestamp prefix in its name (canonical format: `YYYYMMDDHHMMSS_<slug>.up.sql` and its matching `.down.sql` for reversible SQL migrations, as in `db/migrations/postgres/`; standalone `.sql` or `.mpl` timestamped files are also recognized, e.g. `20261126143000_create_events.sql`). Adding a new timestamped migration or DDL file does **not** itself require the `shared` label and may run in parallel with other tasks. Both new files in an up/down pair qualify independently. A move from outside a schema directory also creates a new destination; ordinary ownership applies to the source. Moving an existing schema file still requires the lock. Other shared-lock and cross-track rules still apply.
+- **When the `shared` label is required.** A pull request MUST carry the exact, case- and whitespace-sensitive `shared` label if it:
   - edits files belonging to **two or more tracks** (including renames across tracks),
   - touches **`lib/record/`** (`RawRecord`), or
   - **modifies, renames, or deletes** an existing file in a schema directory, or adds a **non-timestamped** file (e.g. `schema.sql`, `001_init.sql`, runner scripts) to a schema directory.
@@ -76,7 +84,9 @@ Rules:
 
 ### CI enforcement
 
-[`.github/workflows/track-ownership.yml`](.github/workflows/track-ownership.yml) runs [`scripts/check-track-ownership.mjs`](scripts/check-track-ownership.mjs) on pull requests (`opened`, `synchronize`, `reopened`, `labeled`, `unlabeled`, `ready_for_review`). Adding or removing the `shared` label automatically reruns the check.
+[`.github/workflows/track-ownership.yml`](.github/workflows/track-ownership.yml) runs [`scripts/check-track-ownership.mjs`](scripts/check-track-ownership.mjs) on pull requests (`opened`, `synchronize`, `reopened`, `labeled`, `unlabeled`, `ready_for_review`). Adding or removing the `shared` label automatically reruns the check. The gate also rejects additions or modifications of stale `native/` paths and Envoy implementation/configuration paths (section 6), even with `shared`. It permits removal of those paths and legitimate documentation; review also checks for forbidden implementations embedded in generically named files.
+
+**Protected governance and CI changes.** Changes to `AGENTS.md`, CI workflows/actions, `scripts/ci/` or the ownership checker and its self-tests require a fresh independent Sol review **and founder approval** before merge, including changes that relax ownership or alter the gate itself. The gate runs the candidate's own code, so its passing status is not evidence that it has not weakened its rules. The founder must enforce protected-path review through repository rules or merge approval outside the candidate-controlled workflow; the `shared` label and self-tests do not substitute for that approval. The gitlink-only automated Mesh bump exemption is unchanged.
 
 Run locally before pushing:
 
@@ -88,11 +98,25 @@ node scripts/check-track-ownership.mjs --base main --head HEAD --labels shared
 node --test scripts/check-track-ownership.test.mjs
 ```
 
-## 6. Mesh fix procedure
+## 6. Mesh dogfooding and newest pin (D2b, D19, D21)
 
-The backend language is Mesh (decision D2b); switching backend languages is out of scope. When an agent hits a Mesh compiler, stdlib, or runtime defect:
+Mesh is the backend language. When a language, compiler, runtime, standard library or package capability is missing or broken, add or fix it in Mesh itself, not in Bind.
 
-1. **Reproduce first.** Write a minimal reproduction inside `vendor/mesh`.
-2. **Fix upstream.** Open a pull request against `mesh-lang`. The founder merges upstream PRs as maintainer.
-3. **Move the pin separately.** Once merged upstream, open a separate PR in `bind` that updates only `vendor/mesh` (and `docs/mesh-pin.md`) and runs the full test suite. Other tasks continue on the existing pin meanwhile.
-4. **Ship workarounds when faster.** If a Mesh fix takes longer than the documented workaround in `docs/plan/18-roadmap.md` (items M1–M16), file the defect and ship the workaround. Never block a phase on an item marked `Improvement`.
+- **No Bind-native packages or front proxy.** No `native/` directory, Rust kernel, Envoy or other front proxy in Bind. gzip/zstd, protobuf, tar, RS256, tree-sitter and HTTP server improvements belong upstream in `mesh-lang` (M21–M32); an upstream Mesh module may wrap existing C or Rust libraries. Cloudflare connects directly to `gateway` and `api`, with TLS terminating in Mesh. Profile and speed up Mesh if the loader misses its throughput target; run on more cores or add gateway nodes as specified in section 18 rather than move the work out of Mesh.
+- **Reproduce first.** The agent that discovers a Mesh defect fixes it as part of the task. Write a minimal reproduction in `vendor/mesh`, then the fix with its Mesh test and laws where the fix touches pure code. Upstream additions also ship with tests, and any C/Rust wrappers get upstream fuzz targets (section 17); Bind keeps integration tests calling the upstream additions.
+- **Fix upstream.** Open a PR to `mesh-lang`; the founder merges it as maintainer. Until it merges, the feature branch may point `vendor/mesh` at the fix commit rebased on the newest upstream `main`. The next successful hourly bump returns it to `main`.
+- **Temporary workarounds only for oversized fixes.** If the fix is too large for the task, start a separate Mesh track task immediately, record the gap in section 18, and remove the workaround when its fix lands. Improvements do not block a phase, but are still fixed in Mesh.
+- **Stay current.** `vendor/mesh` follows the newest upstream `main` (with `branch = main` in `.gitmodules`). Build the toolchain from the exact recorded commit for reproducibility. Each hour the bump job checks upstream and opens a gitlink-only PR when it advances; automatically merge it only when the toolchain builds and the full suite, including law checks, passes (T0.1.8). If a bump fails, leave Bind on the last passing commit, make the failure the top Mesh track task, and fix forward in Mesh or Bind, whichever is wrong. Do not hold the pin back to avoid a fix or block unrelated tasks while it is tested.
+
+## 7. Durable background work (D22)
+
+All background queues in `worker` (repo sync, indexing, structuring, backfills, dashboards, alerts, notifications, metering, rollups and retention) use Mesh's Postgres-backed durable `Jobs`. Do not build a separate queue table, notification outbox or homegrown runner. Use `notify.send` jobs for notification delivery.
+
+Use the built-in transactional enqueue (`Jobs.enqueue_in`), uniqueness, request and effect keys, per-job `timeout_ms`, `retry_after` and `snooze`, cron, post-commit wake-ups, queue control and runner events as appropriate. Run untrusted tar unpacking and tree-sitter parsing in separate OS-process job attempts. The P0 Jobs soak (T0.3.7) must verify the features Bind relies on; fix any gaps in Mesh. The loader is an ordered sequencer with one owner per shard, not a job queue.
+
+## 8. Laws and tests (D20)
+
+- Every pure Mesh decision function gets a law or proof in the same PR, and a `meshc test` regression test of the compiled function. The section 17 loading invariants fit into named theorems where possible; the simulator covers the rest. Keep unit, integration and end-to-end behavior tests; laws do not replace tests of effects, actors, I/O or native calls.
+- Use `[verify] law_roots = ["laws"]` in each Mesh package's `mesh.toml`. CI runs `meshc verify . --json` and `--preserve` against a baseline built from the base branch by the trusted compiler outside the candidate checkout. A deleted law or a failed verification blocks the merge; a deliberate changed requirement needs the exact `law-change` label and explicit review approval of the change (section 17). Nightly, run `meshc verify . --verdict --emit-proof` and replay the artifacts with `meshc replay --project`.
+- For a new law the checker genuinely reports as unsupported, keep it in `laws-pending/` outside the verification root, keep its regression test running, and open a Mesh track task under M17 to support it. Move it into `laws/` once supported. Do not change the function merely to satisfy the checker. A previously passing law that regresses, checker crash, disagreement or other checker defect is a Mesh fix, not a reason to hide an active law in `laws-pending/`.
+- Checks run against the recorded Mesh commit, updated by D19. Use section 17's test/eval/gate schedule and real artifacts for task evidence.

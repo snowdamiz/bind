@@ -1,5 +1,10 @@
 name: Track Ownership
 
+# This pull_request workflow tests candidate code, including changes to itself.
+# Changes to governance, workflows/actions, scripts/ci/ or the ownership checker
+# (including its self-tests) require independent Sol review and founder approval
+# enforced outside this workflow by repository rules/merge approval. Neither a
+# green gate nor the exact shared label constitutes that approval.
 on:
   pull_request:
     types:
@@ -35,7 +40,10 @@ jobs:
       - name: Run track ownership gate self-tests
         run: node --test scripts/check-track-ownership.test.mjs
 
-      - name: Check pull request track ownership
+      # Do not filter by path: labels and architecture violations must be
+      # evaluated for the complete PR, including both sides of renames.
+      # The checker compares label names literally, including case/whitespace.
+      - name: Check pull request track ownership and Mesh architecture
         if: github.event_name == 'pull_request'
         run: |
           node scripts/check-track-ownership.mjs \

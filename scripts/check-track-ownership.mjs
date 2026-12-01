@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Track ownership and shared-file pull request gate for Bind.
+// Track ownership, shared-file and Mesh architecture pull request gate for Bind.
 // Enforces docs/plan/18-roadmap.md and docs/plan/21-task-breakdown.md (T0.1.6).
 
 import { execFileSync } from "node:child_process";
@@ -38,44 +38,119 @@ const EXEMPT_EXACT_FILES = new Set([
 	".editorconfig",
 	"Makefile",
 	"docs/plan.md",
+	"lib/.gitkeep",
+	"services/.gitkeep",
+	"services/README.md",
+]);
+
+// Package names are explicit, not a neutral lib/ fallback. Include packages
+// present in the historical implementation refs as well as the current tree.
+const COMMERCIAL_LIB_PACKAGES = new Set(["oauth", "session", "magiclink", "projects"]);
+const STRUCTURING_LIB_PACKAGES = new Set([
+	"registry", "parser", "parser_sql", "matcher", "miner", "llm", "redact",
+	"ingest", "ingestquota", "gatewaybatch", "segment", "objectstore", "streamdiscovery",
+	"loadmeta", "loadplan", "loadrun", "loadwrite", "loadfinish", "loadjanitor",
+	"github_app", "indexing",
 ]);
 
 const COMMERCIAL_WEB_SEGMENTS = new Set([
 	"accounts",
 	"account",
 	"auth",
-	"billing",
-	"settings",
-	"admin",
-	"orgs",
-	"organizations",
-	"teams",
-	"team",
-	"usage",
-	"retention",
-	"pricing",
-	"checkout",
-]);
-
-const COMMERCIAL_API_SEGMENTS = new Set([
-	"accounts",
-	"account",
-	"auth",
+	"session",
 	"sessions",
 	"billing",
 	"stripe",
 	"settings",
 	"admin",
 	"orgs",
+	"org",
 	"organizations",
+	"organization",
 	"teams",
 	"team",
 	"usage",
 	"retention",
 	"audit",
 	"tokens",
+	"token",
 	"api_tokens",
+	"api_token",
+	"pricing",
+	"checkout",
+	"oauth",
+	"magiclink",
+	"magic_link",
+	"login",
+	"sign-in",
+	"sign-out",
+	"projects",
+	"project",
+	"environments",
+	"environment",
+	"ingest_keys",
+	"ingest_key",
 ]);
+
+const COMMERCIAL_API_SEGMENTS = new Set([
+	"accounts",
+	"account",
+	"auth",
+	"session",
+	"sessions",
+	"billing",
+	"stripe",
+	"settings",
+	"admin",
+	"orgs",
+	"org",
+	"organizations",
+	"organization",
+	"teams",
+	"team",
+	"usage",
+	"retention",
+	"audit",
+	"tokens",
+	"token",
+	"api_tokens",
+	"api_token",
+	"pricing",
+	"checkout",
+	"projects",
+	"project",
+	"environments",
+	"environment",
+	"ingest_keys",
+	"ingest_key",
+	"oauth",
+	"magiclink",
+	"magic_link",
+	"deletion",
+	"onboarding",
+	// Actual API test and fixture stems for E1.5 and T10.7.
+	"mock_github",
+	"verify_auth",
+	"verify_github_browser",
+	"verify_project_deletion",
+]);
+
+const STRUCTURING_API_SEGMENTS = new Set([
+	"github", "github_app", "drift",
+	"verify_github_connect", "verify_github_repositories", "verify_github_webhook",
+]);
+
+// These paths do not all live in a feature-named directory. Account UI
+// belongs to commercial; the router, project layout/frame, common controls,
+// styles, and other noncommercial app shell files belong to query-and-web.
+const COMMERCIAL_WEB_PATHS = [
+	["web/src/pages/", new Set(["confirm", "github-confirm", "home", "new"])],
+	["web/src/shell/", new Set(["project-switcher", "team-switcher", "sign-out-button"])],
+	["web/src/lib/", new Set(["last-project", "return-to"])],
+	["web/src/api/", new Set(["onboarding"])],
+	["web/src/onboarding/", new Set(["new-form"])],
+	["web/e2e/", new Set(["sign-in", "github-sign-in", "project-switcher"])],
+];
 
 const COMMERCIAL_WORKER_SEGMENTS = new Set([
 	"billing",
@@ -97,10 +172,10 @@ const QUERY_WEB_WORKER_SEGMENTS = new Set([
 ]);
 
 const TIMESTAMPED_PATTERNS = [
-	// Canonical: 20261126143000_create_events.sql or .mpl
-	/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})[_-]([a-zA-Z0-9][a-zA-Z0-9._-]*)\.(sql|mpl)$/,
+	// Canonical: 20261126193942_accounts.up.sql / .down.sql, standalone .sql or .mpl.
+	/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})[_-]([a-zA-Z0-9][a-zA-Z0-9._-]*)\.(?:(?:up\.|down\.)?sql|mpl)$/,
 	// Separated date/time: 20261126_143000_slug.sql, 2026-11-26_14-30-00_slug.sql, 20261126T143000Z_slug.sql
-	/^(\d{4})[-_]?(\d{2})[-_]?(\d{2})[T_-](\d{2})[-_]?(\d{2})[-_]?(\d{2})Z?[_-]([a-zA-Z0-9][a-zA-Z0-9._-]*)\.(sql|mpl)$/,
+	/^(\d{4})[-_]?(\d{2})[-_]?(\d{2})[T_-](\d{2})[-_]?(\d{2})[-_]?(\d{2})Z?[_-]([a-zA-Z0-9][a-zA-Z0-9._-]*)\.(?:(?:up\.|down\.)?sql|mpl)$/,
 ];
 
 export function normalizePath(filePath) {
@@ -156,21 +231,40 @@ function segmentStem(segment) {
 	return segment.split(".")[0].toLowerCase();
 }
 
-function matchesSubpathKeyword(relativePath, containerPrefixes, keywordSet) {
+function matchesSubpathKeyword(relativePath, containerPrefixes, keywordSet, matchPrefixedStems = false) {
+	const wrappers = new Set(["src", "routes", "handlers", "tests", "test", "fixtures", "jobs", "features", "components"]);
 	for (const prefix of containerPrefixes) {
 		if (!relativePath.startsWith(prefix)) continue;
 		const rest = relativePath.slice(prefix.length);
 		if (!rest) continue;
-		const firstSegment = rest.split("/")[0];
-		if (keywordSet.has(segmentStem(firstSegment))) {
-			return true;
+		const segments = rest.split("/");
+		// Leading implementation and test wrappers do not change ownership.
+		// Stop at the first non-wrapper, rather than searching arbitrary deep
+		// filenames under an unrelated feature.
+		for (let i = 0; i < segments.length; i++) {
+			const stem = segmentStem(segments[i]);
+			if (keywordSet.has(stem) || (matchPrefixedStems && [...keywordSet].some(
+				(keyword) => stem.startsWith(keyword + "_") || stem.startsWith(keyword + "-"),
+			))) return true;
+			if (i === segments.length - 1 || !wrappers.has(segments[i])) break;
 		}
 	}
 	return false;
 }
 
-export function classifyPath(rawPath) {
-	const p = normalizePath(rawPath);
+function matchesPackage(p, packages) {
+	return p.startsWith("lib/") && packages.has(p.split("/")[1]);
+}
+
+function isProtectedReviewPath(p) {
+	return p === "AGENTS.md" ||
+		p.startsWith(".github/workflows/") ||
+		p.startsWith(".github/actions/") ||
+		p.startsWith("scripts/check-track-ownership") ||
+		p.startsWith("scripts/ci/");
+}
+
+function classifyOwnership(p) {
 
 	// 1. Shared lock: RawRecord definition
 	if (p === "lib/record" || p.startsWith("lib/record/")) {
@@ -194,7 +288,7 @@ export function classifyPath(rawPath) {
 	}
 
 	// 3. Explicit repo-wide ownership exceptions (neutral)
-	if (EXEMPT_EXACT_FILES.has(p) || p.startsWith("LICENSE.")) {
+	if (EXEMPT_EXACT_FILES.has(p) || (p.startsWith("LICENSE") && !p.includes("/"))) {
 		return { kind: "exempt", track: null, reason: "repo-wide governance or root config" };
 	}
 	if (p.startsWith("docs/plan/") || p.startsWith("docs/gates/") || p.startsWith(".audit/")) {
@@ -202,7 +296,7 @@ export function classifyPath(rawPath) {
 	}
 
 	// 4. Mesh track (checked before general docs/ exemption for docs/mesh-pin.md)
-	if (p === "vendor/mesh" || p.startsWith("vendor/mesh/") || p === "docs/mesh-pin.md") {
+	if (p === "vendor/mesh" || p.startsWith("vendor/mesh/") || p === ".gitmodules" || p === "docs/mesh-pin.md") {
 		return { kind: "track", track: "mesh", reason: "Mesh submodule or pin documentation" };
 	}
 
@@ -211,7 +305,11 @@ export function classifyPath(rawPath) {
 		p.startsWith("infra/") ||
 		p.startsWith("runbooks/") ||
 		p.startsWith("docs/runbooks/") ||
-		p.startsWith("monitoring/")
+		p.startsWith("monitoring/") ||
+		p.startsWith("lib/health/") ||
+		p.startsWith("lib/otlp_retry/") ||
+		p.startsWith("services/health/") ||
+		["scripts/migrate", "scripts/migrate.md", "scripts/dev-services", "scripts/smoke-storage"].includes(p)
 	) {
 		return { kind: "track", track: "infrastructure", reason: "infrastructure, runbooks, or monitoring" };
 	}
@@ -225,10 +323,13 @@ export function classifyPath(rawPath) {
 	if (
 		p.startsWith("evals/") ||
 		p.startsWith("benchmarks/") ||
+		p.startsWith("tests/") ||
+		p.startsWith("db/tests/") ||
 		p.startsWith(".github/workflows/") ||
 		p.startsWith(".github/actions/") ||
 		p.startsWith("scripts/ci/") ||
-		p.startsWith("scripts/check-track-ownership")
+		p.startsWith("scripts/check-track-ownership") ||
+		["scripts/build-mesh", "scripts/build-services", "services/smoke-health", ".gitleaks.toml", ".gitleaksignore", "deny.toml"].includes(p)
 	) {
 		return { kind: "track", track: "evaluation", reason: "evals, benchmarks, or CI gates" };
 	}
@@ -238,26 +339,31 @@ export function classifyPath(rawPath) {
 		return { kind: "track", track: "sdks", reason: "bind-oss SDKs, CLI, spec, and runtimes" };
 	}
 
-	// 9. Message templates (Gemini boundary, separate from Mesh senders)
+	// 9. Message templates (Sol, separate track from Mesh senders)
 	if (p.startsWith("templates/")) {
 		return { kind: "track", track: "templates", reason: "email and Slack message templates" };
 	}
 
 	// 10. Commercial subpaths inside web/, services/api/, and services/worker/
 	if (
+		matchesPackage(p, COMMERCIAL_LIB_PACKAGES) ||
+		COMMERCIAL_WEB_PATHS.some(([prefix, stems]) => matchesSubpathKeyword(p, [prefix], stems)) ||
 		matchesSubpathKeyword(
 			p,
 			[
 				"web/",
 				"web/src/",
+				"web/src/api/",
 				"web/src/pages/",
 				"web/src/routes/",
 				"web/src/views/",
 				"web/src/features/",
 				"web/src/components/",
 				"web/tests/",
+				"web/e2e/",
 			],
 			COMMERCIAL_WEB_SEGMENTS,
+			true,
 		) ||
 		matchesSubpathKeyword(
 			p,
@@ -271,6 +377,7 @@ export function classifyPath(rawPath) {
 				"services/api/tests/",
 			],
 			COMMERCIAL_API_SEGMENTS,
+			true,
 		) ||
 		matchesSubpathKeyword(
 			p,
@@ -282,12 +389,25 @@ export function classifyPath(rawPath) {
 				"services/worker/tests/",
 			],
 			COMMERCIAL_WORKER_SEGMENTS,
+			true,
 		)
 	) {
 		return { kind: "track", track: "commercial", reason: "commercial accounts, billing, settings, or admin" };
 	}
 
-	// 11. Query and web track
+	// 11. Structuring API carve-out: GitHub App (P3) and drift (P9),
+	// not GitHub OAuth sign-in (auth_github, commercial).
+	if (matchesSubpathKeyword(
+		p,
+		["services/api/", "services/api/src/", "services/api/routes/", "services/api/src/routes/",
+			"services/api/handlers/", "services/api/src/handlers/", "services/api/tests/"],
+		STRUCTURING_API_SEGMENTS,
+		true,
+	)) {
+		return { kind: "track", track: "structuring", reason: "GitHub App and drift API" };
+	}
+
+	// 12. Query and web track
 	if (
 		p.startsWith("lib/query/") ||
 		p.startsWith("web/") ||
@@ -302,25 +422,58 @@ export function classifyPath(rawPath) {
 				"services/worker/tests/",
 			],
 			QUERY_WEB_WORKER_SEGMENTS,
+			true,
 		)
 	) {
 		return { kind: "track", track: "query-and-web", reason: "query, web, api, or dashboard/alert jobs" };
 	}
 
-	// 12. Structuring track (includes P1 ingest backend and native crates)
+	// 13. Structuring track (includes P1 ingest backend and all server parser runtimes)
 	if (
 		p.startsWith("services/loader/") ||
 		p.startsWith("services/gateway/") ||
-		p.startsWith("lib/registry/") ||
-		p.startsWith("lib/llm/") ||
-		p.startsWith("lib/redact/") ||
-		p.startsWith("native/") ||
+		matchesPackage(p, STRUCTURING_LIB_PACKAGES) ||
 		p.startsWith("services/worker/")
 	) {
-		return { kind: "track", track: "structuring", reason: "structuring, ingest, native, or indexing worker" };
+		return { kind: "track", track: "structuring", reason: "structuring, ingest, parser, or indexing worker" };
 	}
 
 	return { kind: "unowned", track: null, reason: "unclassified repo path" };
+}
+
+// D21: architecture restrictions are independent of the shared-label policy.
+// This is a path gate, not a content scanner. Review must also catch proxies
+// embedded in generically named deployment/configuration files.
+function forbiddenImplementationReason(p, ownership) {
+	if (p === "native" || p.startsWith("native/")) {
+		return "D21 forbids Bind's native/ directory; add the capability upstream in mesh-lang";
+	}
+	// Upstream Mesh may use native libraries. Docs, runbooks, audit research
+	// and historical gate reports may discuss rejected implementations.
+	if (
+		ownership.track === "mesh" ||
+		ownership.kind === "exempt" ||
+		p.startsWith("runbooks/") ||
+		p.startsWith("docs/") ||
+		/\.(?:md|mdx|rst|adoc)$/i.test(p)
+	) {
+		return null;
+	}
+	const proxyImplementationArea =
+		/^(?:infra|services|lib|evals\/gates|scripts|monitoring|\.github)\//.test(p) ||
+		!p.includes("/") ||
+		p.startsWith("envoy/");
+	if (proxyImplementationArea && p.split("/").some((segment) => /(?:^|[._-])envoy(?:$|[._-])/i.test(segment))) {
+		return "D21 forbids Envoy in Bind; TLS and HTTP server capabilities belong in Mesh";
+	}
+	return null;
+}
+
+export function classifyPath(rawPath) {
+	const p = normalizePath(rawPath);
+	const ownership = classifyOwnership(p);
+	const reason = forbiddenImplementationReason(p, ownership);
+	return reason ? { kind: "forbidden", track: ownership.track, reason } : ownership;
 }
 
 export function normalizeLabels(labels) {
@@ -328,16 +481,13 @@ export function normalizeLabels(labels) {
 	const out = [];
 	for (const entry of labels) {
 		const raw = typeof entry === "string" ? entry : entry && typeof entry.name === "string" ? entry.name : null;
-		if (raw !== null) {
-			const trimmed = raw.trim();
-			if (trimmed) out.push(trimmed);
-		}
+		if (raw !== null && raw !== "") out.push(raw);
 	}
 	return out;
 }
 
 export function hasSharedLabel(labels) {
-	return normalizeLabels(labels).some((label) => label.toLowerCase() === SHARED_LABEL);
+	return normalizeLabels(labels).includes(SHARED_LABEL);
 }
 
 export function parseNameStatusZ(output) {
@@ -387,6 +537,7 @@ export function evaluatePullRequest({ changes = [], labels = [], eventName = "pu
 			timestampedMigrations: [],
 			exemptFiles: [],
 			unownedFiles: [],
+			forbiddenFiles: [],
 			reasons: [],
 			notes: [`Track ownership PR gate is not applicable to event "${eventName}".`],
 		};
@@ -397,6 +548,8 @@ export function evaluatePullRequest({ changes = [], labels = [], eventName = "pu
 	const timestampedMigrations = [];
 	const exemptFiles = [];
 	const unownedFiles = [];
+	const forbiddenFiles = [];
+	const protectedReviewFiles = new Set();
 
 	const addTrackFile = (track, filePath) => {
 		if (!trackFileSets.has(track)) {
@@ -405,8 +558,19 @@ export function evaluatePullRequest({ changes = [], labels = [], eventName = "pu
 		trackFileSets.get(track).add(filePath);
 	};
 
-	const inspectEntry = (filePath, effectiveStatus) => {
+	const inspectEntry = (filePath, effectiveStatus, removing = false) => {
+		if (isProtectedReviewPath(filePath)) protectedReviewFiles.add(filePath);
 		const info = classifyPath(filePath);
+
+		if (info.kind === "forbidden") {
+			// Removing or renaming away a stale path is allowed, not recreating
+			// or modifying it. Its ordinary track still counts if it has one.
+			if (info.track) addTrackFile(info.track, filePath);
+			if (!removing) {
+				forbiddenFiles.push({ path: filePath, status: effectiveStatus, reason: info.reason });
+			}
+			return;
+		}
 
 		if (info.kind === "shared-lock") {
 			sharedLockFiles.push({
@@ -434,7 +598,7 @@ export function evaluatePullRequest({ changes = [], labels = [], eventName = "pu
 				sharedLockFiles.push({
 					path: filePath,
 					status: effectiveStatus,
-					reason: `New file in ${info.schemaKind} schema directory is not timestamped (expected YYYYMMDDHHMMSS_<slug>.sql|.mpl); requires the "${SHARED_LABEL}" label`,
+					reason: `New file in ${info.schemaKind} schema directory is not timestamped (expected YYYYMMDDHHMMSS_<slug> with .up.sql, .down.sql, .sql or .mpl); requires the "${SHARED_LABEL}" label`,
 				});
 			}
 			return;
@@ -460,14 +624,17 @@ export function evaluatePullRequest({ changes = [], labels = [], eventName = "pu
 
 		if (status === "R") {
 			if (change.oldPath) {
-				inspectEntry(normalizePath(change.oldPath), "R");
+				inspectEntry(normalizePath(change.oldPath), "R", true);
 			}
-			inspectEntry(targetPath, "R");
+			// A rename removes the source and adds a new destination. Existing
+			// schema files remain locked by the source; a new timestamped SQL
+			// destination from outside the schema does not alter an old file.
+			inspectEntry(targetPath, "A");
 		} else if (status === "C") {
 			// Copy leaves oldPath untouched and creates targetPath as a new file.
 			inspectEntry(targetPath, "A");
 		} else {
-			inspectEntry(targetPath, status);
+			inspectEntry(targetPath, status, status === "D");
 		}
 	}
 
@@ -483,6 +650,16 @@ export function evaluatePullRequest({ changes = [], labels = [], eventName = "pu
 
 	const reasons = [];
 	const notes = [];
+
+	for (const item of forbiddenFiles) {
+		reasons.push(`${item.path} [${item.status}]: ${item.reason}. The "${SHARED_LABEL}" label cannot override D21.`);
+	}
+	for (const filePath of new Set(unownedFiles)) {
+		reasons.push(`${filePath}: unclassified repo path; assign an owner in AGENTS.md and the checker before merging. "${SHARED_LABEL}" does not assign ownership.`);
+	}
+	if (protectedReviewFiles.size > 0) {
+		notes.push(`Protected governance/CI paths changed (${[...protectedReviewFiles].sort().join(", ")}): independent Sol review and founder approval are required; a passing candidate-controlled check is not approval.`);
+	}
 
 	if (timestampedMigrations.length > 0) {
 		notes.push(
@@ -535,6 +712,7 @@ export function evaluatePullRequest({ changes = [], labels = [], eventName = "pu
 		timestampedMigrations,
 		exemptFiles,
 		unownedFiles,
+		forbiddenFiles,
 		reasons,
 		notes,
 	};
@@ -597,7 +775,6 @@ function parseArgs(argv) {
 			const val = argv[++i] ?? "";
 			opts.labels = val
 				.split(",")
-				.map((s) => s.trim())
 				.filter(Boolean);
 		} else if (arg === "--files-json") {
 			opts.filesJson = argv[++i];
@@ -653,7 +830,10 @@ function formatHumanReport(result) {
 		lines.push(`  Ownership exceptions: ${result.exemptFiles.map((e) => e.path).join(", ")}`);
 	}
 	if (result.unownedFiles.length > 0) {
-		lines.push(`  Unowned files (neutral): ${result.unownedFiles.join(", ")}`);
+		lines.push(`  Unowned files (must be assigned): ${result.unownedFiles.join(", ")}`);
+	}
+	if (result.forbiddenFiles.length > 0) {
+		lines.push(`  Forbidden implementation paths: ${result.forbiddenFiles.map((f) => `${f.path} [${f.status}]`).join(", ")}`);
 	}
 	for (const note of result.notes) {
 		lines.push(`  Note: ${note}`);
