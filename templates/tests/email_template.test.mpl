@@ -28,9 +28,8 @@ fn verify_snapshot(name :: String, count :: Int) -> Result<Bool, String> do
   let actual = render_template(template, slots)?
   let email = email_content(actual)?
   let extra = render_template(template, Map.put(slots, "unused_slot", "synthetic"))
-  let missing = List.all(Map.keys(slots), fn key ->
-    Result.is_err(render_template(template, Map.delete(slots, key)))
-  end)
+  let missing = List.all(Map.keys(slots),
+    fn key -> Result.is_err(render_template(template, Map.delete(slots, key))) end)
   Ok(Map.size(slots) == count
     && actual == expected
     && "Subject: #{email.subject}\n\n#{email.body}" == expected
@@ -117,8 +116,29 @@ test("Mesh slot character predicates accept exactly ASCII lowercase head and ASC
   for name in ["a", "z", "aa", "az", "a0", "a9", "a_", "z_09"] do
     assert_eq(render_template("{{" <> name <> "}}", Map.put(Map.new(), name, "ok")), Ok("ok"))
   end
-  for name in ["", "`", "{", "A", "Z", "0", "9", "_", "é", "aA", "a/", "a:",
-    "a^", "a`", "a{", "aé", "a ", "a\t", "a\r", "a\n", "a\0"] do
+  for name in [
+    "",
+    "`",
+    "{",
+    "A",
+    "Z",
+    "0",
+    "9",
+    "_",
+    "é",
+    "aA",
+    "a/",
+    "a:",
+    "a^",
+    "a`",
+    "a{",
+    "aé",
+    "a ",
+    "a\t",
+    "a\r",
+    "a\n",
+    "a\0"
+  ] do
     assert(Result.is_err(render_template("{{" <> name <> "}}", Map.put(Map.new(), name, "bad"))))
   end
 end
