@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+source_dir="$root/vendor/mesh"
+toolchain="$root/.build/toolchain"
+target_dir="$root/.build/mesh-cargo"
+
+if [[ ! -f "$source_dir/Cargo.lock" || ! -f "$source_dir/compiler/meshc/Cargo.toml" ]]; then
+  echo 'Mesh source is missing. Run git submodule update --init -- vendor/mesh.' >&2
+  exit 1
+fi
+
+if [[ -z ${LLVM_SYS_211_PREFIX:-} ]]; then
+  for llvm_config in "$(command -v llvm-config-21 || true)" \
+    /usr/lib/llvm-21/bin/llvm-config \
+    /opt/homebrew/opt/llvm@21/bin/llvm-config \
+    /usr/local/opt/llvm@21/bin/llvm-config \
+    "$(command -v llvm-config || true)"; do
+    if [[ -x "$llvm_config" && $("$llvm_config" --version) == 21.1.* ]]; then
+      LLVM_SYS_211_PREFIX=$("$llvm_config" --prefix)
+      break
+    fi
+  done
+fi
+
+llvm_prefix=${LLVM_SYS_211_PREFIX:?Install LLVM 21.1 or set LLVM_SYS_211_PREFIX to its installation directory.}
+llvm_config="$llvm_prefix/bin/llvm-config"
+if [[ ! -x "$llvm_config" ]] || ! llvm_version=$("$llvm_config" --version) || [[ $llvm_version != 21.1.* ]]; then
+  echo "Expected LLVM 21.1 at $llvm_prefix. Check LLVM_SYS_211_PREFIX." >&2
+  exit 1
+fi
+LLVM_SYS_211_PREFIX=$(cd -- "$llvm_prefix" && pwd)
+export LLVM_SYS_211_PREFIX
+
+cd -- "$source_dir"
+host=$(rustc -vV | sed -n 's/^host: //p')
+cargo_flags=(--locked --release --target "$host" --target-dir "$target_dir")
+
+# Use the release linker for the LLVM archives built with ThinLTO.
+if [[ $host == x86_64-unknown-linux-gnu && -z ${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER:-} &&
+  -x "$LLVM_SYS_211_PREFIX/bin/clang" && -x "$LLVM_SYS_211_PREFIX/bin/ld.lld" ]]; then
+  cargo rustc "${cargo_flags[@]}" -p meshc --bin meshc -- -C "linker=$source_dir/scripts/ci-x86_64-linux-gnu-clang"
+else
+  cargo build "${cargo_flags[@]}" -p meshc
+fi
+
+# Build the runtime archives separately, as Mesh does for its releases.
+cargo build "${cargo_flags[@]}" -p mesh-rt -p mesh-test-rt
+
+release="$target_dir/$host/release"
+mkdir -p "$toolchain/bin" "$toolchain/lib"
+stage=$(mktemp -d "$toolchain/.stage.XXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+install -m 755 "$release/meshc" "$stage/meshc"
+install -m 644 "$release/libmesh_rt.a" "$release/libmesh_test_rt.a" "$stage/"
+mv -f "$stage/libmesh_rt.a" "$stage/libmesh_test_rt.a" "$toolchain/lib/"
+mv -f "$stage/meshc" "$toolchain/bin/meshc"
+printf '%s\n' "$toolchain/bin/meshc"
