@@ -1,73 +1,61 @@
-# ClickHouse Backup & Restore Gate Harness (T0.3.9)
+# ClickHouse backup & restore gate (T0.3.9)
 
-Implements the reproducible ClickHouse backup and restore verification gate specified in:
+This is the recovery of the gate from Bind [#21](https://github.com/snowdamiz/bind/pull/21), with the historical eight-file tree from `6459afa605a0cd822415079fd8a4e872e797e668` as its starting point. The schema is the original synthetic fixture. See the [gate report](../../../docs/gates/backup.md) for historical results and current qualification status.
 
-- `docs/plan/15-reliability-operations.md` (§15 *ClickHouse operations* and *Backups, restore drills and recovery objectives*)
-- `docs/plan/21-task-breakdown.md` (§21 **T0.3.9** *Backup gate*)
-- `docs/plan/06-ingest-storage.md` (§6 ClickHouse schema: `logs`, `events`, `template_counts_1m` + MV, `event_counts_1m`)
+Plan §15 requires a full backup, an incremental backup and a full restore of a multi-GB table against the Cloudflare R2 `us` jurisdiction bucket, then the identical gate on OVHcloud US Object Storage if R2 fails. **A MinIO result is only a local compatibility check, never a T0.3.9 live PASS.** An actual R2/OVH run is not part of the recovery.
 
-## What It Verifies
+## What is checked
 
-1. **Pinned ClickHouse `26.3` LTS line**: Defaults to `clickhouse/clickhouse-server:26.3.72.6` and rejects images/servers outside `26.3.x`.
-2. **Disposable isolated containers**: Spins up an isolated Docker network with a source ClickHouse node, an empty target ClickHouse node, and (in `--target minio` mode) a disposable MinIO container pinned by multi-arch digest. All containers, networks, and temporary credential XML files are automatically cleaned up on exit or signal.
-3. **Full backup (`BACKUP DATABASE ... TO S3(bind_backup_full)`)**: Seeds deterministic multi-tenant data into `logs` (with GA `text` index on `body`, `set` index on `template_id`, column-based `TTL`), `events` (with all typed slot columns `s01..s24`, `i01..i12`, `f01..f12`, `b01..b04`, `t01..t04`, `extra`), `template_counts_1m` (fed by `template_counts_1m_mv`), and `event_counts_1m` (`AggregatingMergeTree` with HyperLogLog `uniqState`).
-4. **Incremental backup (`base_backup = S3(bind_backup_full)`)**: Adds a Phase 2 delta spanning a new partition and executes a synchronous lightweight `DELETE` on `events` (exercising `_row_exists` masks used by Bind deletion requests in §6 / §14), then runs an incremental backup referencing the full backup.
-5. **Restore into an empty node & exact verification**:
-   - Verifies the target node starts with `0` tables in the database.
-   - Restores the standalone full backup into `<db>_full` and asserts exact Phase 1 row counts, `rec_seq` bounds, `groupBitXor(cityHash64(...))` row-content digests, per-project counts, rollup sums, `uniqMerge(distinct_actors)`, and `text` index search counts.
-   - Restores the incremental chain into `<db>` and asserts exact Phase 2 row counts (proving lightweight deletes stay deleted), row-content digests, slot-column aggregates, MV non-duplication (`sum(record_count) == count(logs)`), HLL rollup states, and `text` index hits for both phases.
-6. **Zero credentials in SQL or reports**: Credentials are passed to ClickHouse only through ephemeral named-collection XML files inside a `chmod 700` temporary directory (`bind_backup_full` / `bind_backup_incr`), never inline in `BACKUP`/`RESTORE` SQL or reports.
+- Exact image pins shared with `infra/local/compose.yml`: ClickHouse `26.3.72.6@sha256:19e2bfe7b6509662a1e92d53d6e5bd818525dab1211cb9717f1fd822134d96b7`, MinIO `sha256:35c1d3c16b7c042cf841993813a59533ac5b05638bb0dde72ebef5af8c8104b0`. A floating tag, different patch version or substitute digest is rejected. Check the cached image IDs, actual container IDs/image IDs, and the exact `SELECT version()` of every ClickHouse node.
+- A fresh disposable network, source, and MinIO bucket; loopback-only published ports; a unique run-specific backup prefix (checked empty first). Local MinIO uses a freshly generated password and fixed local endpoints, not ambient MinIO, R2 or S3 configuration. Docker is explicitly opt-in and must use a local Unix socket or named pipe; the resolved socket is fixed for all Docker commands. Images must already be cached; the runner uses `--pull=never`. No production data or persistent host data directories are mounted.
+- Full `BACKUP DATABASE ... TO S3(bind_backup_full)`, then a delta with a synchronous lightweight `DELETE` from the synthetic events baseline and increment, then incremental backup with `base_backup = S3(bind_backup_full)`. Both prefixes must contain objects and bytes. Record the operation IDs, states, durations, object counts/sizes and multipart counters. A multipart claim requires observed create/upload-part events, not an inference from object size.
+- Source is destroyed before restores. Restore the standalone full backup and the incremental chain into two **different fresh ClickHouse nodes**; each must have zero user tables before restore. Verify the exact historical schema's source/restore table lists.
+- Independent arithmetic fixture oracle for both source and restored images: exact row counts, exact distinct `rec_seq` counts, zero out-of-range/wrong-phase/wrong-project identities (one identity per row in this fixture), no identities matching the phase-2 deletion predicate, exact log body bytes, sentinel hit counts and zero deterministic log body mismatches. With the standard preset the expected counts are 100,000 logs and events in phase 1, and 125,000 logs and 123,914 events in phase 2 after exactly 1,086 deletes. A source and restore that agree on a wrong count cannot pass.
+- Stream a SHA-256 fingerprint of **every column** of logs and events in `rec_seq`-ordered, escaped TabSeparated format, counting row lines and bytes; compare source and restore fingerprints for each phase. The historical XOR hashes, typed-slot summaries, per-project counts, rollup sums and distinct-actor aggregate results are also compared. The MV rollup count and bytes must equal the independently expected fixture totals, not merely match an already incorrect source.
+- Clean up run containers (including anonymous volumes), network and temporary XML files; an unconfirmed cleanup prevents success. `--keep-on-fail` deliberately retains resources for debugging and should not be used for ordinary disposable qualification.
 
-## Usage
+**Scope:** The original single-node MergeTree fixture exercises the backup mechanism, typed slots, text-search results, lightweight-delete visibility and preserved aggregate states (the historical event rollup is populated before the delete). This is not the current production DDL, D22 job scheduling, dirty-rollup repair, replicated Keeper insert-dedup-token preservation, writer fencing, deletion journal or acknowledged-record replay protocol. The identity and MV controls detect duplicate restored rows and double-counted rollups in this fixture; they do not qualify production replay deduplication. MinIO cannot certify R2's S3-specific behavior.
 
-### 1. Run unit & preflight tests (no Docker needed)
+## Offline preflight (no Docker, no real credentials or dependencies)
+
+Node.js 20+ and Git for the runtime provenance. On an ordinary local checkout:
 
 ```bash
-node --test evals/gates/backup/test.mjs
+env -i PATH=/usr/bin:/bin "$(command -v node)" --test evals/gates/backup/test.mjs
+node evals/gates/backup/run.mjs --target minio --scale standard --dry-run
 ```
 
-### 2. Local disposable MinIO verification (offline, zero secrets)
+The tests use synthetic counts, payloads, dummy remote configuration and mocked Docker context responses. They exercise rejection of source/restore count agreement on bad counts, equal-count duplicates, deleted identities, corrupt payloads, missing payload evidence, MV double counts, nonlocal Docker sockets, wrong image pins and accidental overwrite of evidence. They are not ClickHouse/S3 execution.
+
+## Explicit local disposable verification (a separate authorized run)
+
+On a machine with a local Docker engine and the exact images **already cached**, use a new evidence directory for every attempt. A dry-run never starts containers; execution requires `--allow-local-run`. Do not point `--write-report` at the checked-in historical report.
 
 ```bash
-# Default standard scale (125k logs + 125k events across full + incremental, exercises multipart upload)
-node evals/gates/backup/run.mjs --target minio --scale standard --write-report docs/gates/backup.md
-
-# Fast smoke preset
-node evals/gates/backup/run.mjs --target minio --scale smoke
+set -euo pipefail
+evidence=$(mktemp -d "${TMPDIR:-/tmp}/bind-backup-local.XXXXXX")
+node evals/gates/backup/run.mjs --target minio --scale standard --allow-local-run \
+  --write-report "$evidence/report.md" --write-json "$evidence/result.json" \
+  >"$evidence/stdout.json" 2>"$evidence/run.log"
 ```
 
-### 3. Eventual live Cloudflare R2 (`us` jurisdiction) gate
+Use `--scale smoke` for a smaller check; it may not exercise multipart. Standard is the historical 125k/125k workload prior to deletes. `--scale multi-gb` is for the live qualification, not required for local smoke.
 
-Requires founder step **T0.4.1** (Cloudflare account + `us` jurisdiction `backups` bucket + API token). Remote writes are blocked unless `--allow-remote-write` is explicitly supplied.
+Keep the whole run log, exact command and exit status, result JSON and report as immutable evidence. Requested output files are created exclusively and never overwrite an earlier result, even if two invocations race. The JSON includes Bind HEAD, recorded Mesh gitlink (**Mesh is not executed**), SHA-256 of gate input files, machine, requested image digests and inspected IDs, workload, all four snapshots, operation IDs, S3 telemetry and cleanup receipt. The Markdown includes the JSON SHA-256; stdout emits the same complete JSON. Only successful runtime assertions and confirmed cleanup return zero; failed attempts must retain their failure log rather than treating expected values as measurements. Update the report index only with a reference to actual evidence, not a substitute or fabricated current pass.
+
+## Future live R2 and OVHcloud fallback (founder-authorized only)
+
+Requires founder step T0.4.1 and storage credentials supplied separately via the environment. See [`.env.example`](.env.example). Neither credentials nor live endpoints are needed for local tests. Both `--allow-local-run` and `--allow-remote-write` are required for the live run. Use a dedicated backup test bucket with least-privilege access; the runner writes only under a run-specific prefix and **does not delete remote backup objects**. Keep the live artifacts in a new evidence directory. Configured prefix overrides are parent prefixes, to which the unique run ID is appended.
+
+The R2 endpoint is required to be the `us` jurisdiction host for a qualifying run, with region `auto`, strict 16 MiB part sizing, native copy disabled by default, and checksum enabled. The `R2_DISABLE_CHECKSUM=1` override is an experiment to record if the default fails. Dry-run uses dummy or empty config for preflight; it makes no network requests.
 
 ```bash
-# Inspect redacted config and SQL without writing remotely
-node evals/gates/backup/run.mjs --target r2 --scale multi-gb --dry-run
-
-# Execute the live multi-GB gate (per §15)
-export R2_ACCOUNT_ID=...
-export R2_BUCKET=backups
-export R2_ACCESS_KEY_ID=...
-export R2_SECRET_ACCESS_KEY=...
-node evals/gates/backup/run.mjs --target r2 --scale multi-gb --allow-remote-write --write-report docs/gates/backup.md
+# After explicit authorization and separate provisioning of R2 test credentials:
+evidence=$(mktemp -d "${TMPDIR:-/tmp}/bind-backup-r2.XXXXXX")
+node evals/gates/backup/run.mjs --target r2 --scale multi-gb \
+  --allow-local-run --allow-remote-write \
+  --write-report "$evidence/report.md" --write-json "$evidence/result.json" \
+  >"$evidence/stdout.json" 2>"$evidence/run.log"
 ```
 
-**R2 compatibility controls** (from `.audit/research/us-hosting.md`):
-- Region is pinned to `auto`.
-- Endpoint defaults to `https://<R2_ACCOUNT_ID>.us.r2.cloudflarestorage.com` and enforces the `us` jurisdiction host.
-- `s3_strict_upload_part_size` defaults to `16777216` (16 MiB) for R2's equal-size multipart requirement (`R2_STRICT_UPLOAD_PART_SIZE`).
-- `allow_s3_native_copy` defaults to `false`.
-- If R2 rejects default checksums, re-run with `R2_DISABLE_CHECKSUM=1` and record the finding in `docs/gates/backup.md`.
-
-### 4. Fallback: Live OVHcloud US Object Storage ($8.11/TB-month per §15, T0.3.9)
-
-If Cloudflare R2 fails the live gate, repeat with `--target ovh` and record the outcome in `docs/gates/backup.md`:
-
-```bash
-export OVH_S3_ENDPOINT=https://s3.us-east-va.io.cloud.ovh.us
-export OVH_S3_REGION=us-east-va
-export OVH_S3_BUCKET=bind-backups
-export OVH_S3_ACCESS_KEY_ID=...
-export OVH_S3_SECRET_ACCESS_KEY=...
-node evals/gates/backup/run.mjs --target ovh --scale multi-gb --allow-remote-write --write-report docs/gates/backup.md
-```
+If R2 fails, retain the failure evidence and repeat with `--target ovh` and the OVHcloud US S3 environment configuration, in a different evidence directory. Report the failed R2 evidence alongside the fallback result. The harness reports a live qualification only when the planned endpoint and the multi-GB preset with at least 2 GB of measured full log body bytes and observed multipart are demonstrated together with all restore assertions. Local MinIO, generic S3, non-US and smaller experiments remain pending for actual T0.3.9, regardless of their compatibility result.

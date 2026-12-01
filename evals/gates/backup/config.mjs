@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 
 export const PINNED_CLICKHOUSE_LINE = '26.3';
-export const DEFAULT_CLICKHOUSE_IMAGE = 'clickhouse/clickhouse-server:26.3.72.6';
+export const PINNED_CLICKHOUSE_VERSION = '26.3.72.6';
+export const DEFAULT_CLICKHOUSE_IMAGE =
+  'clickhouse/clickhouse-server:26.3.72.6@sha256:19e2bfe7b6509662a1e92d53d6e5bd818525dab1211cb9717f1fd822134d96b7';
 export const DEFAULT_MINIO_IMAGE =
   'cgr.dev/chainguard/minio@sha256:35c1d3c16b7c042cf841993813a59533ac5b05638bb0dde72ebef5af8c8104b0';
 
@@ -36,41 +38,41 @@ export const SCALES = {
 
 export function generateRunId(now = new Date()) {
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
-  const suffix = crypto.randomBytes(3).toString('hex');
+  const suffix = crypto.randomBytes(8).toString('hex');
   return `${stamp}-${suffix}`;
 }
 
 export function assertPinnedClickHouseImage(image) {
-  if (typeof image !== 'string' || image.trim().length === 0) {
-    throw new Error('ClickHouse image must be a non-empty string.');
+  if (image !== DEFAULT_CLICKHOUSE_IMAGE) {
+    throw new Error(`ClickHouse image must be the exact current pin: ${DEFAULT_CLICKHOUSE_IMAGE}.`);
   }
-  const trimmed = image.trim();
-  // Match tag portion after the last colon (ignoring port or digest).
-  const withoutDigest = trimmed.split('@')[0];
-  const lastSlash = withoutDigest.lastIndexOf('/');
-  const lastColon = withoutDigest.lastIndexOf(':');
-  if (lastColon <= lastSlash) {
-    throw new Error(
-      `ClickHouse image "${trimmed}" must include an explicit ${PINNED_CLICKHOUSE_LINE}.x tag (plan §15 pins the ${PINNED_CLICKHOUSE_LINE} LTS line).`,
-    );
+  return image;
+}
+
+export function assertPinnedMinioImage(image) {
+  if (image !== DEFAULT_MINIO_IMAGE) {
+    throw new Error(`MinIO image must be the exact current pin: ${DEFAULT_MINIO_IMAGE}.`);
   }
-  const tag = withoutDigest.slice(lastColon + 1);
-  if (!/^26\.3(\.\d+)*(-[a-z0-9._-]+)?$/i.test(tag)) {
-    throw new Error(
-      `ClickHouse image "${trimmed}" has tag "${tag}", which violates the pinned ${PINNED_CLICKHOUSE_LINE} LTS line (docs/plan/15-reliability-operations.md).`,
-    );
-  }
-  return trimmed;
+  return image;
 }
 
 export function assertPinnedClickHouseVersion(versionString) {
   const clean = String(versionString ?? '').trim();
-  if (!clean.startsWith(`${PINNED_CLICKHOUSE_LINE}.`)) {
+  if (clean !== PINNED_CLICKHOUSE_VERSION) {
     throw new Error(
-      `ClickHouse server reported version "${clean}", expected pinned ${PINNED_CLICKHOUSE_LINE}.x LTS line.`,
+      `ClickHouse server reported version "${clean}", expected exact ${PINNED_CLICKHOUSE_VERSION} pin.`,
     );
   }
   return clean;
+}
+
+// Accept only local Docker sockets, not TCP, SSH or remote contexts.
+export function assertLocalDockerEndpoint(endpoint) {
+  if (typeof endpoint !== 'string' ||
+      !/^(unix:\/\/\/[^\r\n]+|npipe:\/\/\/\/\.\/pipe\/[^\r\n]+)$/.test(endpoint)) {
+    throw new Error('Backup gate requires a local Docker socket; refusing non-local Docker endpoint.');
+  }
+  return endpoint;
 }
 
 export function sanitizeIdentifier(name, label = 'identifier') {
@@ -102,8 +104,8 @@ export function xmlEscape(value) {
 
 function parseOptionalInt(value, label) {
   if (value === undefined || value === null || value === '') return undefined;
-  const parsed = Number.parseInt(String(value), 10);
-  if (!Number.isFinite(parsed) || parsed < 0) {
+  const parsed = Number(value);
+  if (!/^\d+$/.test(String(value)) || !Number.isSafeInteger(parsed) || parsed < 0) {
     throw new Error(`Invalid integer for ${label}: "${value}"`);
   }
   return parsed;
@@ -117,14 +119,15 @@ function parseBoolEnv(value, defaultValue = false) {
   return defaultValue;
 }
 
-export function parseCliArgs(argv) {
+export function parseCliArgs(argv, env = process.env) {
   const args = {
     target: 'minio',
     scale: 'standard',
     database: 'bind_backup_gate',
-    clickhouseImage: process.env.CLICKHOUSE_IMAGE || DEFAULT_CLICKHOUSE_IMAGE,
-    minioImage: process.env.MINIO_IMAGE || DEFAULT_MINIO_IMAGE,
+    clickhouseImage: env.CLICKHOUSE_IMAGE || DEFAULT_CLICKHOUSE_IMAGE,
+    minioImage: env.MINIO_IMAGE || DEFAULT_MINIO_IMAGE,
     dryRun: false,
+    allowLocalRun: false,
     allowRemoteWrite: false,
     keepOnFail: false,
     writeReport: null,
@@ -181,6 +184,9 @@ export function parseCliArgs(argv) {
       case '--dry-run':
         args.dryRun = true;
         break;
+      case '--allow-local-run':
+        args.allowLocalRun = true;
+        break;
       case '--allow-remote-write':
         args.allowRemoteWrite = true;
         break;
@@ -201,12 +207,14 @@ export function parseCliArgs(argv) {
   if (!VALID_TARGETS.includes(args.target)) {
     throw new Error(`Invalid --target "${args.target}". Expected one of: ${VALID_TARGETS.join(', ')}`);
   }
-  if (!SCALES[args.scale]) {
+  if (!Object.hasOwn(SCALES, args.scale)) {
     throw new Error(`Invalid --scale "${args.scale}". Expected one of: ${Object.keys(SCALES).join(', ')}`);
   }
 
   args.database = sanitizeIdentifier(args.database, '--database');
+  sanitizeIdentifier(`${args.database}_full`, 'full restore database');
   args.clickhouseImage = assertPinnedClickHouseImage(args.clickhouseImage);
+  args.minioImage = assertPinnedMinioImage(args.minioImage);
 
   const baseScale = SCALES[args.scale];
   args.workload = {
@@ -218,6 +226,17 @@ export function parseCliArgs(argv) {
     payloadBytes: args.overrides.payloadBytes ?? baseScale.payloadBytes,
   };
 
+  // A vacuous fixture must not produce a successful comparison.
+  for (const [key, value] of Object.entries(args.workload)) {
+    if (key !== 'scale' && (!Number.isSafeInteger(value) || value <= 0)) {
+      throw new Error(`Workload ${key} must be a positive safe integer.`);
+    }
+  }
+  for (const table of ['logs', 'events']) {
+    if (!Number.isSafeInteger(args.workload[`${table}Phase1`] + args.workload[`${table}Phase2`])) {
+      throw new Error(`Combined ${table} row count exceeds a safe integer.`);
+    }
+  }
   return args;
 }
 
@@ -228,19 +247,15 @@ export function resolveTargetConfig({ target, runId, minioContainerName }, env =
 
   if (target === 'minio') {
     const containerHost = minioContainerName || `bind-backup-minio-${runId.toLowerCase()}`;
-    const bucket = normalizePrefix(env.MINIO_BUCKET || 'backups') || 'backups';
-    const prefix = normalizePrefix(env.MINIO_PREFIX || prefixDefault);
-    // Disposable local-only credentials scoped to this single ephemeral container.
-    const accessKeyId = env.MINIO_ROOT_USER || 'bindlocalbackup';
-    const secretAccessKey =
-      env.MINIO_ROOT_PASSWORD || `local-${crypto.randomBytes(12).toString('hex')}`;
+    // Never use ambient MinIO/R2/S3 credentials or endpoints for a local run.
+    // The credentials and bucket are scoped to a newly created container.
+    const bucket = 'backups';
+    const prefix = prefixDefault;
+    const accessKeyId = 'bindlocalbackup';
+    const secretAccessKey = `local-${crypto.randomBytes(12).toString('hex')}`;
     const internalEndpoint = `http://${containerHost}:9000`;
-    const strictUploadPartSize =
-      parseOptionalInt(env.MINIO_STRICT_UPLOAD_PART_SIZE, 'MINIO_STRICT_UPLOAD_PART_SIZE') ??
-      5_242_880;
-    const maxSinglePartUploadSize =
-      parseOptionalInt(env.MINIO_MAX_SINGLE_PART_UPLOAD_SIZE, 'MINIO_MAX_SINGLE_PART_UPLOAD_SIZE') ??
-      5_242_880;
+    const strictUploadPartSize = 5_242_880;
+    const maxSinglePartUploadSize = 5_242_880;
 
     return {
       ok: true,
@@ -277,7 +292,7 @@ export function resolveTargetConfig({ target, runId, minioContainerName }, env =
     const bucket = normalizePrefix(env.R2_BUCKET || '');
     const accessKeyId = (env.R2_ACCESS_KEY_ID || '').trim();
     const secretAccessKey = (env.R2_SECRET_ACCESS_KEY || '').trim();
-    const prefix = normalizePrefix(env.R2_PREFIX || prefixDefault);
+    const prefix = normalizePrefix(env.R2_PREFIX || "backup-gate") + "/" + runId;
     const allowNonUs = parseBoolEnv(env.R2_ALLOW_NON_US_ENDPOINT, false);
 
     if (!explicitEndpoint && !accountId) {
@@ -356,7 +371,7 @@ export function resolveTargetConfig({ target, runId, minioContainerName }, env =
     const bucket = normalizePrefix(env.OVH_S3_BUCKET || '');
     const accessKeyId = (env.OVH_S3_ACCESS_KEY_ID || '').trim();
     const secretAccessKey = (env.OVH_S3_SECRET_ACCESS_KEY || '').trim();
-    const prefix = normalizePrefix(env.OVH_S3_PREFIX || prefixDefault);
+    const prefix = normalizePrefix(env.OVH_S3_PREFIX || "backup-gate") + "/" + runId;
 
     if (!endpoint) missingEnv.push('OVH_S3_ENDPOINT');
     if (!region) missingEnv.push('OVH_S3_REGION');
@@ -417,7 +432,7 @@ export function resolveTargetConfig({ target, runId, minioContainerName }, env =
   const bucket = normalizePrefix(env.S3_BUCKET || '');
   const accessKeyId = (env.S3_ACCESS_KEY_ID || '').trim();
   const secretAccessKey = (env.S3_SECRET_ACCESS_KEY || '').trim();
-  const prefix = normalizePrefix(env.S3_PREFIX || prefixDefault);
+  const prefix = normalizePrefix(env.S3_PREFIX || "backup-gate") + "/" + runId;
 
   if (!endpoint) missingEnv.push('S3_ENDPOINT');
   if (!bucket) missingEnv.push('S3_BUCKET');

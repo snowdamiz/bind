@@ -1,6 +1,6 @@
 # 12. Alerts and notifications
 
-This section covers alert rules, how the `worker` evaluates them, the state machine, incidents, silences, channels, the notification outbox, what agents may do, chart annotations, noise control, and the alert history page. It refines flow 5 of section 2. Rules reuse the query IR of section 7.
+This section covers alert rules, how the `worker` evaluates them, the state machine, incidents, silences, channels, the notification jobs, what agents may do, chart annotations, noise control, and the alert history page. It refines flow 5 of section 2. Rules reuse the query IR of section 7.
 
 ## A rule is data built on the query IR
 
@@ -81,7 +81,7 @@ Notes on four types:
 
 ## Evaluation runs once a minute with few queries per project
 
-**Cadence.** A cron entry in the `worker` enqueues `alerts.evaluate` every minute, unique per partition and minute. Mesh cron has five fields, so one minute is the finest cadence (research: mesh-lang.md). One partition serves launch. Partitions split by `hash(project_id)` when one attempt cannot finish in time.
+**Cadence.** A `Jobs` cron schedule in the `worker` enqueues `alerts.evaluate` every minute, unique per partition and minute. Mesh cron has five fields, so one minute is the finest cadence (research: mesh-lang.md). One partition serves launch. Partitions split by `hash(project_id)` when one attempt cannot finish in time.
 
 **Time budget.** Each attempt is a fresh OS process with a 60-second default handler timeout (research: mesh-lang.md). An attempt stops taking new projects after 45 seconds. Rules it did not reach keep their state and go first in the next tick. The evaluator skips a missed tick and never replays it, because every tick evaluates up to the current horizon.
 
@@ -128,7 +128,7 @@ stateDiagram-v2
 | --- | --- | --- | --- |
 | `ok` | `pending` | The condition is true at a horizon | Stores `pending_since` |
 | `pending` | `ok` | The condition is false | Clears `pending_since`. Sends nothing. |
-| `pending` | `firing` | The condition was true at every horizon for `for` | Opens or joins an incident. Writes a `firing` outbox row. |
+| `pending` | `firing` | The condition was true at every horizon for `for` | Opens or joins an incident. Enqueues a `firing` notification job. |
 | `firing` | `resolved` | The recovery condition was true for `resolve_after` | Resolves the incident when its last instance resolves. Writes a `resolved` row. |
 | `resolved` | `firing` | The condition is true again within the 30-minute flap window | Reopens the same incident and counts one flap |
 | `resolved` | `ok` | The flap window passes | Closes the incident for good |
@@ -138,7 +138,7 @@ stateDiagram-v2
 - **Flapping.** Three reopenings in 24 hours mark the rule `flapping`. Its messages then merge into one hourly digest until it stays `ok` for 6 hours.
 - **Event rules.** They move from `ok` to `firing` when the event row arrives. A `new_error_template` incident resolves on acknowledgement or after the template is quiet for 24 hours. A `drift` incident resolves when the pull request closes, when a newer report has no finding at the level, or on acknowledgement in the drift inbox.
 
-Each state change, its outbox rows and its incident update commit in one Postgres transaction.
+Each state change, its notification jobs and its incident update commit in one Postgres transaction, through `Jobs.enqueue_in`.
 
 ## Incidents group firings and carry acknowledgement
 
@@ -167,7 +167,7 @@ A silence stops messages and nothing else. The evaluator still steps a silenced 
 
 **Slack.** The scope grants posting to the one channel the installer picked, and the channel cannot be overridden per message (source: S1). The app holds no bot token and reads nothing. Acknowledgement from inside Slack needs interactivity and waits for a later release. Messages link to the incident page.
 
-**Webhook.** Each request carries `webhook-id`, `webhook-timestamp` and `webhook-signature`. The signature is `v1,` plus the base64 HMAC-SHA256 of `id.timestamp.body`. The secret is 32 random bytes shown once as `whsec_` plus base64 (source: S3). `webhook-id` is the outbox idempotency key and stays the same across retries, so a receiver can drop a repeat. During a secret rotation the header carries two signatures for 24 hours. The body is `{ "type": "incident.firing", "timestamp": ..., "data": {...} }` and stays under 20 KB. Types are `incident.firing`, `incident.resolved`, `incident.acknowledged` and `test`. Mesh has HMAC-SHA256 today. Its base64 encoder is unconfirmed in the research, so the build checks for it first.
+**Webhook.** Each request carries `webhook-id`, `webhook-timestamp` and `webhook-signature`. The signature is `v1,` plus the base64 HMAC-SHA256 of `id.timestamp.body`. The secret is 32 random bytes shown once as `whsec_` plus base64 (source: S3). `webhook-id` is the notification's idempotency key and stays the same across retries, so a receiver can drop a repeat. During a secret rotation the header carries two signatures for 24 hours. The body is `{ "type": "incident.firing", "timestamp": ..., "data": {...} }` and stays under 20 KB. Types are `incident.firing`, `incident.resolved`, `incident.acknowledged` and `test`. Mesh has HMAC-SHA256 today. Its base64 encoder is unconfirmed in the research, so the build checks for it first.
 
 **Outbound safety.** A webhook URL is customer input that the `worker` calls from inside the service network. The sender requires HTTPS, resolves the host, refuses private, loopback, link-local and metadata addresses, connects to the resolved address, follows no redirect, waits at most 10 seconds, and discards the response body. The specification names internal-network access as the main risk (source: S3).
 
@@ -175,15 +175,15 @@ A silence stops messages and nothing else. The evaluator still steps a silenced 
 
 **Later.** PagerDuty comes first after launch. Its Events API v2 takes a routing key and follow-up events that acknowledge or resolve an existing alert (source: S4), which maps onto the incident states. Atlassian stopped selling Opsgenie on 2025-06-04 and shuts it down on 2027-04-05 (source: S5). The plan drops an Opsgenie channel. Jira Service Management is built if a customer asks.
 
-## The outbox makes sending retryable
+## Notifications are durable jobs
 
-`notification_outbox` has one row per message: project, incident, channel, kind (`firing`, `resolved`, `renotify`, `digest`, `test`), payload, status, attempt count and `next_attempt_at`.
+Each message is one `notify.send` job on the `notify` queue of Mesh `Jobs` (D22). Bind keeps no outbox table of its own.
 
-- **Idempotency key.** The key is a hash of incident, channel, kind and sequence number, under a unique index. The evaluator inserts with `ON CONFLICT DO NOTHING` in the transaction that changes state. An evaluator that reruns cannot create a second message.
-- **Sender.** A `notify.drain` job runs after each commit that wrote rows, and once a minute from cron. It claims due rows with `FOR UPDATE SKIP LOCKED`, sends each, and records the result. The table holds the retry schedule, so the design does not depend on the backoff curve of the `Jobs` runtime.
-- **Retries.** Eight attempts at 0 s, 5 s, 30 s, 2 min, 5 min, 15 min, 30 min and 1 h. The Standard Webhooks specification suggests a schedule that spans days (source: S3). An alert that arrives a day late misleads, so this schedule ends after about two hours. Then the row is `dead`, the project's admins get one email, and three dead rows in a row mark the channel `failing`.
-- **Pacing.** Slack allows about one message per second per channel with short bursts, and answers 429 with `Retry-After` (source: S2). The sender spaces Slack rows by one second per channel and honors the header.
-- **Delivery guarantee.** Delivery is at least once. A crash after the provider accepted a message and before the row is marked `sent` sends it again. The key travels as `webhook-id` and as the email provider's idempotency header where one exists, so those receivers can drop the repeat. A Slack webhook cannot. Section 2 says a retry never sends twice. That holds for evaluator retries, not for this crash window.
+- **Idempotency key.** The key is a hash of incident, channel, kind and sequence number. The evaluator enqueues with `Jobs.enqueue_in` in the transaction that changes state, with the key as the job's `unique` key and `request_key`. An evaluator that reruns cannot create a second message, and a rolled-back transaction enqueues nothing.
+- **Sender.** The `notify` runner sets `listen: true`, so it wakes as soon as the transaction commits, and falls back to polling. The handler sends the message and records each attempt in `notification_deliveries`, which the incident page reads. Job rows are pruned, so they are not the history.
+- **Retries.** Eight attempts at 0 s, 5 s, 30 s, 2 min, 5 min, 15 min, 30 min and 1 h, with `max_attempts: 8`. The handler returns `retry_after` with the next delay from this list, so the schedule does not depend on the exponential backoff of `Jobs`. The Standard Webhooks specification suggests a schedule that spans days (source: S3). An alert that arrives a day late misleads, so this schedule ends after about two hours. After the last attempt, the handler enqueues one email to the project's admins and returns `discard`. Three discarded messages in a row mark the channel `failing`.
+- **Pacing.** Slack allows about one message per second per channel with short bursts, and answers 429 with `Retry-After` (source: S2). On a 429 the handler returns `snooze` with the `Retry-After` delay, which keeps the attempt budget. Spacing messages one second apart per channel needs per-key rate limits in `Jobs` (M33).
+- **Delivery guarantee.** Delivery is at least once. A crash after the provider accepted a message and before the job settles sends it again. The key travels as `webhook-id` and as the email provider's idempotency header where one exists, so those receivers can drop the repeat. A Slack webhook cannot. Section 2 says a retry never sends twice. That holds for evaluator retries, not for this crash window.
 
 ## Agents write rules, and plain code evaluates them
 
@@ -227,9 +227,9 @@ Noise is controlled where a rule is saved and where it sends.
 | --- | --- | --- |
 | Actionable rate | Incidents acknowledged or opened by a member before they resolve, over all incidents | 50% or more |
 | Flap rate | Reopenings over incidents | Under 10% |
-| Messages per incident | Median outbox rows per incident | 2 |
+| Messages per incident | Median notification jobs per incident | 2 |
 | Detection delay | From the end of `for` in data time to the provider's acceptance, for a `1m` rollup rule | P95 under 150 seconds |
-| Delivery success | Rows `sent` within 60 seconds of creation | 99.5% |
+| Delivery success | Notification jobs completed within 60 seconds of enqueue | 99.5% |
 | Tick health | Duration of `alerts.evaluate`, and missed ticks | P95 under 20 seconds, zero missed per day |
 | False stops | `ingestion_stopped` incidents that overlap a stale watermark | Zero |
 
@@ -237,7 +237,7 @@ The targets are starting values. The 150 seconds are 60 of `delay`, 60 of cadenc
 
 ## Every rule and channel can be tested, and every incident keeps its history
 
-- **Test a channel.** **Send test** writes a `test` outbox row with a sample payload marked `"test": true`. It takes the same path as a real message, signature included.
+- **Test a channel.** **Send test** enqueues a `test` notification job with a sample payload marked `"test": true`. It takes the same path as a real message, signature included.
 - **Test a rule.** **Evaluate now** runs the rule against the current horizon and shows the value, the condition result, the next state and the backtest. It changes no state. **Fire test incident** opens an incident marked `test` that sends to the rule's channels and resolves after 5 minutes.
 - **History list.** The page lists incidents newest first, with filters for rule, state, severity, service and time.
 - **Incident page.** It shows a `timeseries` of the rule's measure with the threshold or band drawn on it, every transition with its evaluated value, every message with its delivery status and attempts, the silences that applied, and who acknowledged. The chart is recomputed from the rule's query, so the store keeps values at transitions only.
@@ -251,10 +251,10 @@ The targets are starting values. The 150 seconds are 60 of `delay`, 60 of cadenc
 | Evaluator: tick, horizon, batching, state machine | L | Rollups and the shard watermark (section 6), durable `Jobs` |
 | Baselines for `anomaly` | M | Evaluator |
 | Incidents, silences, maintenance windows | M | Evaluator |
-| Outbox and `notify.drain` | S | Durable `Jobs` |
+| The `notify` queue and `notification_deliveries` | S | Durable `Jobs` |
 | Email channel | S | The email provider client (section 13) |
 | Slack channel | S | A registered Slack app |
-| Webhook channel with the address guard | M | Outbox |
+| Webhook channel with the address guard | M | The `notify` queue |
 | Event rules for `drift`, `new_error_template` and `quota` | S | Sections 11 and 13, the registry |
 | Annotations endpoint and `deploys` | S | Section 11 jobs |
 | Backtest, test firing, history and rule pages | M | Evaluator, section 13 pages |

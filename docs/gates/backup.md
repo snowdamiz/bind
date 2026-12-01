@@ -1,3 +1,55 @@
+# Backup gate recovery (T0.3.9)
+
+**Current qualification (2026-12-01): NOT RUN — local Docker gate pending; live R2 gate pending.** The historical MinIO result below is a recorded local pass, not a current execution and never qualification of actual Cloudflare R2. No MinIO/ClickHouse containers, live R2/OVHcloud endpoints or actual storage credentials were accessed for this recovery. No conclusion about the production backup target is justified yet.
+
+## Historical evidence and provenance
+
+- Recovered the eight-file backup gate tree (including this report) from Bind [`6459afa605a0cd822415079fd8a4e872e797e668`](https://github.com/snowdamiz/bind/tree/6459afa605a0cd822415079fd8a4e872e797e668), identical in those paths to [PR #21](https://github.com/snowdamiz/bind/pull/21) at `cf2a0ad5597c0bce968a6e04febf4d73876447ab`.
+- The [original report](https://github.com/snowdamiz/bind/blob/6459afa605a0cd822415079fd8a4e872e797e668/docs/gates/backup.md) has SHA-256 `7f5990e61fec99fb4d8bcc01867d51e0f00ce0ff181de861f8f8a808ae2c0fda` and is retained verbatim after the historical boundary below. The historical record identifies the ClickHouse version and image **tag**, not an inspected ClickHouse digest; the recovery does not retrospectively attribute a digest to that execution.
+- The original synthetic [schema](../../evals/gates/backup/schema.sql) is byte-identical to the historical blob (SHA-256 `2595b75a775850a75ee13b07bbdd5d015b01d9da5f5a2103eca61441cc271c5e`).
+
+## Recovery verification (offline only)
+
+On Linux 6.1.190 x86_64 with Node.js v26.14.0, checkout base `cb8a5432503a5bc86d33648f74f2c75d41a70872` (then-recorded Mesh gitlink `61f423a8a32eff8ab929df84c10411b17e5ff088`; this is a direct ClickHouse/S3 gate, not a Mesh executable):
+
+```bash
+env -i PATH=/usr/bin:/bin HOME=/nonexistent "$(command -v node)" --test evals/gates/backup/test.mjs
+for x in evals/gates/backup/*.mjs; do node --check "$x" || exit; done
+```
+
+**18/18 focused tests passed, exit 0; all four JavaScript modules plus the test module passed syntax checks.** These tests verified exact current image/version pins, argument and local socket guards, fresh MinIO configuration ignoring ambient credentials, dummy-only remote preflight, redaction, unique prefixes, incomplete-listing rejection, evidence overwrite refusal, independent fixture arithmetic, ordered stream digest and truncation checking, and negative cases for mutually wrong counts, same-count duplicate identities, deleted row resurrection, changed payloads and double-counted rollups. All S3 and Docker-context interactions in these tests are mocked or refused before contact. These observations are not a current storage gate pass.
+
+## Current disposable qualification command (not executed during recovery)
+
+The recovered harness now enforces the current pinned images from `infra/local/compose.yml`:
+
+- ClickHouse: `clickhouse/clickhouse-server:26.3.72.6@sha256:19e2bfe7b6509662a1e92d53d6e5bd818525dab1211cb9717f1fd822134d96b7`
+- MinIO: `cgr.dev/chainguard/minio@sha256:35c1d3c16b7c042cf841993813a59533ac5b05638bb0dde72ebef5af8c8104b0`
+
+On a separately authorized **local Docker** machine with these exact images already cached (no pulling by the runner):
+
+```bash
+set -euo pipefail
+evidence=$(mktemp -d "${TMPDIR:-/tmp}/bind-backup-local.XXXXXX")
+node evals/gates/backup/run.mjs --target minio --scale standard --allow-local-run \
+  --write-report "$evidence/report.md" --write-json "$evidence/result.json" \
+  >"$evidence/stdout.json" 2>"$evidence/run.log"
+```
+
+The runner verifies actual inspected image IDs, exact ClickHouse version, previously empty run-specific backup prefix and two independent, empty destination nodes. The source is removed before restoration. For the standard workload, the independently calculated exact row counts are 100,000 logs and 100,000 events for the standalone full backup; 125,000 logs and 123,914 events for the incremental chain (1,086 exact fixture deletes). These are **expected values, not new measured results**. Source and restored snapshots must each independently satisfy row counts, unique identities, membership, log-body length and value, sentinel counts, delete visibility and rollup totals. Sorted all-column payload fingerprints for source and restore must match in both phases. This catches duplicate rows even at unchanged total count, changed values, and MV double counts. The report captures operation IDs, object/byte counts, multipart events and actual container IDs; it is only a successful receipt once checks and resource cleanup succeed.
+
+Keep the immutable JSON, Markdown and run log together with exit status; their recorded revision, Mesh gitlink (not executed), exact gate input hashes and complete JSON SHA-256 identify the observation. The runner refuses to overwrite an existing report or JSON artifact. See the [README](../../evals/gates/backup/README.md) for guarded usage.
+
+The fixture has the historical materialized-view rollup and pre-delete event aggregate states; current dirty-rollup and deletion/replay rules, replicated dedup-token retention, and production recovery remain separate qualifications. The historical report calls `AggregateFunction(uniq, String)` a HyperLogLog state; that is historical wording, not a new algorithm claim. Configured multipart sizing and observed multipart counters do not establish R2's strict multipart or checksum semantics.
+
+**Remaining T0.3.9 check:** founder-authorized live full + incremental backup and full restore of a multi-GB table against R2 `us`; if it fails, keep the failure receipt and repeat against OVHcloud US Object Storage. Do not close the task based on local MinIO (even a current local pass). Actual storage credentials and endpoints must be supplied separately for that future run.
+
+---
+
+## Historical report (verbatim, 2026-11-26)
+
+The following is the original historical report, including its old commands, environment statements and verdict. Its commands are archival only; use the guarded, non-overwriting commands above for any new run.
+
 # Backup Gate Report (T0.3.9)
 
 - **Verdict:** LOCAL PASS (disposable MinIO) / LIVE GATE PENDING (Cloudflare R2 `us` jurisdiction endpoint not provisioned yet; T0.4.1 required)

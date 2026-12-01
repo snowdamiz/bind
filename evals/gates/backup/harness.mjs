@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -8,6 +9,9 @@ import { promisify } from 'node:util';
 import {
   PINNED_CLICKHOUSE_LINE,
   assertPinnedClickHouseVersion,
+  assertPinnedClickHouseImage,
+  assertPinnedMinioImage,
+  assertLocalDockerEndpoint,
   redactSecrets,
   renderBackupSql,
   renderClickHouseServerConfigXml,
@@ -19,10 +23,12 @@ const execFileAsync = promisify(execFile);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_SQL_PATH = path.join(HERE, 'schema.sql');
 
-async function docker(args, { allowFail = false } = {}) {
+async function dockerCommand(args, { allowFail = false, env = process.env } = {}) {
   try {
     const { stdout, stderr } = await execFileAsync('docker', args, {
       maxBuffer: 16 * 1024 * 1024,
+      timeout: 120_000,
+      env,
     });
     return { ok: true, stdout: stdout.trim(), stderr: stderr.trim() };
   } catch (err) {
@@ -39,14 +45,33 @@ async function docker(args, { allowFail = false } = {}) {
   }
 }
 
-async function getPublishedPort(containerName, containerPort) {
-  const { stdout } = await docker(['port', containerName, String(containerPort)]);
-  const firstLine = stdout.split(/\r?\n/)[0]?.trim() || '';
-  const match = /:(\d+)$/.exec(firstLine);
-  if (!match) {
-    throw new Error(`Could not determine published port for ${containerName}:${containerPort} (got "${stdout}")`);
+// Resolve the effective endpoint without contacting a daemon, then bind every
+// subsequent Docker command to that exact socket (including cleanup).
+export async function localDocker(env = process.env, invoke = dockerCommand) {
+  let endpoint;
+  if (env.DOCKER_CONTEXT) {
+    endpoint = (await invoke(['context', 'inspect', env.DOCKER_CONTEXT, '--format', '{{.Endpoints.docker.Host}}'], { env })).stdout;
+  } else if (env.DOCKER_HOST) {
+    endpoint = env.DOCKER_HOST;
+  } else {
+    const context = (await invoke(['context', 'show'], { env })).stdout;
+    endpoint = (await invoke(['context', 'inspect', context, '--format', '{{.Endpoints.docker.Host}}'], { env })).stdout;
   }
-  return Number.parseInt(match[1], 10);
+  assertLocalDockerEndpoint(endpoint);
+  const fixedEnv = { ...env };
+  for (const key of ['DOCKER_CONTEXT', 'DOCKER_HOST', 'DOCKER_TLS', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH']) {
+    delete fixedEnv[key];
+  }
+  return (args, options = {}) => invoke(['--host', endpoint, ...args], { ...options, env: fixedEnv });
+}
+
+async function getPublishedPort(docker, containerName, containerPort) {
+  const { stdout } = await docker(['port', containerName, `${containerPort}/tcp`]);
+  const match = /^127\.0\.0\.1:(\d+)$/.exec(stdout);
+  if (!match || Number(match[1]) < 1 || Number(match[1]) > 65535) {
+    throw new Error(`Expected one IPv4 loopback published port for ${containerName}:${containerPort}.`);
+  }
+  return Number(match[1]);
 }
 
 async function waitForHttpOk(url, { timeoutMs = 60_000, intervalMs = 500, label = url } = {}) {
@@ -54,7 +79,7 @@ async function waitForHttpOk(url, { timeoutMs = 60_000, intervalMs = 500, label 
   let lastErr = null;
   while (Date.now() < deadline) {
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(3_000) });
       if (res.ok) return;
       lastErr = `HTTP ${res.status}`;
     } catch (err) {
@@ -75,6 +100,8 @@ async function chQuery(baseUrl, sql, { format = null, params = {} } = {}) {
   }
   const res = await fetch(url, {
     method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(1_800_000),
     body: sql,
   });
   const text = await res.text();
@@ -92,6 +119,36 @@ async function chQuery(baseUrl, sql, { format = null, params = {} } = {}) {
     return JSON.parse(text);
   }
   return text.trim();
+}
+
+// Stream every column in deterministic rec_seq order. TSV escapes embedded
+// newlines, so a truncated response or appended HTTP query error also fails
+// the independent row-line count. No giant result files or arrays are needed.
+export async function hashOrderedRows(chunks) {
+  const hash = crypto.createHash('sha256');
+  let rows = 0;
+  let bytes = 0;
+  let lastByte = null;
+  for await (const chunk of chunks) {
+    const buffer = Buffer.from(chunk);
+    hash.update(buffer);
+    bytes += buffer.length;
+    for (let i = buffer.indexOf(10); i !== -1; i = buffer.indexOf(10, i + 1)) rows++;
+    if (buffer.length) lastByte = buffer[buffer.length - 1];
+  }
+  if (bytes && lastByte !== 10) throw new Error('Incomplete ordered TSV row stream.');
+  return { sha256: hash.digest('hex'), rows, bytes };
+}
+
+async function capturePayload(baseUrl, database, table) {
+  const res = await fetch(baseUrl, {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(1_800_000),
+    body: `SELECT * FROM ${database}.${table} ORDER BY rec_seq FORMAT TabSeparated`,
+  });
+  if (!res.ok) throw new Error(`Failed to read ordered ${table} payload (HTTP ${res.status}).`);
+  return hashOrderedRows(res.body);
 }
 
 function extractS3ProfileSummary(profileEvents) {
@@ -160,13 +217,13 @@ function splitSqlStatements(sqlText) {
     .filter(Boolean);
 }
 
-function buildPayloadExpr(payloadBytes) {
+function buildPayloadExpr(payloadBytes, number = "number") {
   // Deterministic high-entropy hex string of exact length `payloadBytes`,
   // constructed from sipHash128 so ZSTD does not collapse parts to trivial size.
   const blocks = Math.max(1, Math.ceil(payloadBytes / 32));
   const parts = [];
   for (let b = 0; b < blocks; b += 1) {
-    parts.push(`hex(sipHash128(number, toUInt64(${b + 1}), toUInt64(9001)))`);
+    parts.push(`hex(sipHash128(toUInt64(${number}), toUInt64(${b + 1}), toUInt64(9001)))`);
   }
   return `substring(concat(${parts.join(', ')}), 1, ${payloadBytes})`;
 }
@@ -275,7 +332,32 @@ GROUP BY project_id, event_id, env, minute
   }
 }
 
-async function captureDatabaseSnapshot(baseUrl, database) {
+async function captureDatabaseSnapshot(baseUrl, database, workload, phase) {
+  // rec_seq is globally unique in this synthetic fixture, with each phase
+  // occupying a contiguous range before DELETE. Reconstruct numbers() input
+  // from identities rather than trusting source counts or restored counts.
+  const membership = (table) => {
+    const first = workload[`${table}Phase1`];
+    const last = first + (phase === 2 ? workload[`${table}Phase2`] : 0);
+    const n = `if(rec_seq <= ${first}, rec_seq - 1, rec_seq - ${first} - 1)`;
+    const invalid = [
+      `rec_seq < 1 OR rec_seq > ${last}`,
+      `parser_version != if(rec_seq <= ${first}, 1, 2)`,
+      `project_id != ((${n}) % 5) + 1`,
+    ];
+    if (table === 'events' && phase === 2) invalid.push(`((${n}) % 115) = 92`);
+    return `toUInt64(uniqExact(rec_seq)) AS distinct_rec_seq,
+        toUInt64(countIf(${invalid.join(' OR ')})) AS invalid_identity_count`;
+  };
+  const logN = `if(rec_seq <= ${workload.logsPhase1}, rec_seq - 1, rec_seq - ${workload.logsPhase1} - 1)`;
+  const expectedBody = `concat(
+      'request completed status=', toString(200 + (${logN}) % 5 * 100),
+      ' project=', toString((${logN}) % 5 + 1),
+      if((${logN}) % 10 = 0,
+         if(rec_seq <= ${workload.logsPhase1}, ' BindBackupSentinelAlpha ', ' BindBackupSentinelBeta '), ' '),
+      ${buildPayloadExpr(workload.payloadBytes, logN)}
+    )`;
+
   const tables = await chQuery(
     baseUrl,
     `SELECT name, engine FROM system.tables WHERE database = '${database}' ORDER BY name`,
@@ -286,6 +368,8 @@ async function captureDatabaseSnapshot(baseUrl, database) {
     baseUrl,
     `SELECT
         toUInt64(count()) AS row_count,
+        ${membership('logs')},
+        toUInt64(countIf(body != ${expectedBody})) AS payload_mismatch_count,
         toUInt64(min(rec_seq)) AS min_rec_seq,
         toUInt64(max(rec_seq)) AS max_rec_seq,
         toUInt64(sum(length(body))) AS total_body_bytes,
@@ -310,6 +394,8 @@ async function captureDatabaseSnapshot(baseUrl, database) {
     baseUrl,
     `SELECT
         toUInt64(count()) AS row_count,
+        ${membership('events')},
+        toUInt64(countIf(project_id = 3 AND severity = 9)) AS delete_predicate_count,
         toUInt64(min(rec_seq)) AS min_rec_seq,
         toUInt64(max(rec_seq)) AS max_rec_seq,
         toInt64(sum(coalesce(i01, 0))) AS sum_i01,
@@ -386,15 +472,79 @@ async function captureDatabaseSnapshot(baseUrl, database) {
 
   return {
     tables,
-    logs: { ...logsSummary, by_project: logsByProject },
-    events: { ...eventsSummary, by_project: eventsByProject },
+    logs: { ...logsSummary, by_project: logsByProject, payload: await capturePayload(baseUrl, database, 'logs') },
+    events: { ...eventsSummary, by_project: eventsByProject, payload: await capturePayload(baseUrl, database, 'events') },
     template_counts_1m: { ...templateRollup, by_project: templateRollupByProject },
     event_counts_1m: { ...eventRollup, by_project: eventRollupByProject },
     parts: partsStats,
   };
 }
 
-function compareSnapshots(expected, actual, label) {
+// Independent arithmetic oracle for the generator and deletion predicate.
+// n % 5 = 2 and n % 23 = 0 iff n % 115 = 92.
+export function expectedDeletedRows(count) {
+  return count <= 92 ? 0 : 1 + Math.floor((count - 93) / 115);
+}
+
+export function expectedFixture(workload, phase) {
+  const logs = workload.logsPhase1 + (phase === 2 ? workload.logsPhase2 : 0);
+  const eventsBeforeDelete = workload.eventsPhase1 + (phase === 2 ? workload.eventsPhase2 : 0);
+  const deletedPhase1 = expectedDeletedRows(workload.eventsPhase1);
+  const deletedPhase2 = phase === 2 ? expectedDeletedRows(workload.eventsPhase2) : 0;
+  const deleted = phase === 2 ? deletedPhase1 + deletedPhase2 : 0;
+  const alpha = Math.ceil(workload.logsPhase1 / 10);
+  const beta = phase === 2 ? Math.ceil(workload.logsPhase2 / 10) : 0;
+  // The sentinel replaces one space; each ordinary body has the same
+  // prefix length because the synthetic status and project are fixed width.
+  const bodyBytes = (BigInt(logs) * BigInt('request completed status=200 project=1 '.length + workload.payloadBytes))
+      + BigInt(alpha) * BigInt('BindBackupSentinelAlpha '.length)
+      + BigInt(beta) * BigInt('BindBackupSentinelBeta '.length);
+  return {
+    logs, events: eventsBeforeDelete - deleted, deleted,
+    deletePredicateCount: phase === 1 ? deletedPhase1 : 0,
+    eventsBeforeDelete, alpha, beta, bodyBytes: bodyBytes.toString(),
+    distinctActors: Math.min(500, Math.max(workload.eventsPhase1, phase === 2 ? workload.eventsPhase2 : 0)),
+  };
+}
+
+export function compareFixture(snapshot, workload, phase, label) {
+  const expected = expectedFixture(workload, phase);
+  const diffs = [];
+  const eq = (field, actual, wanted) => {
+    if (String(actual) !== String(wanted)) diffs.push(`${label}.${field}: expected ${wanted}, got ${actual}`);
+  };
+  eq('tables', JSON.stringify(snapshot.tables), JSON.stringify([
+    { name: 'event_counts_1m', engine: 'AggregatingMergeTree' },
+    { name: 'events', engine: 'MergeTree' },
+    { name: 'logs', engine: 'MergeTree' },
+    { name: 'template_counts_1m', engine: 'SummingMergeTree' },
+    { name: 'template_counts_1m_mv', engine: 'MaterializedView' },
+  ]));
+  for (const table of ['logs', 'events']) {
+    const value = snapshot[table];
+    eq(`${table}.row_count`, value.row_count, expected[table]);
+    eq(`${table}.distinct_rec_seq`, value.distinct_rec_seq, expected[table]);
+    eq(`${table}.invalid_identity_count`, value.invalid_identity_count, 0);
+    eq(`${table}.payload.rows`, value.payload?.rows, expected[table]);
+    if (!/^[a-f0-9]{64}$/.test(value.payload?.sha256 ?? '') || !(value.payload?.bytes > 0)) {
+      diffs.push(`${label}.${table}: missing ordered payload evidence`);
+    }
+  }
+  eq('logs.payload_mismatch_count', snapshot.logs.payload_mismatch_count, 0);
+  eq('logs.total_body_bytes', snapshot.logs.total_body_bytes, expected.bodyBytes);
+  eq('logs.alpha_token_hits', snapshot.logs.alpha_token_hits, expected.alpha);
+  eq('logs.beta_token_hits', snapshot.logs.beta_token_hits, expected.beta);
+  eq('events.delete_predicate_count', snapshot.events.delete_predicate_count, expected.deletePredicateCount);
+  eq('template_counts_1m.total_record_count', snapshot.template_counts_1m.total_record_count, expected.logs);
+  eq('template_counts_1m.total_body_bytes', snapshot.template_counts_1m.total_body_bytes, expected.bodyBytes);
+  // This historical fixture holds the pre-delete aggregate states; it is
+  // deliberately not a qualification of the current dirty-rollup protocol.
+  eq('event_counts_1m.total_event_count', snapshot.event_counts_1m.total_event_count, expected.eventsBeforeDelete);
+  eq('event_counts_1m.distinct_actors', snapshot.event_counts_1m.distinct_actors, expected.distinctActors);
+  return { ok: diffs.length === 0, diffs, expected };
+}
+
+export function compareSnapshots(expected, actual, label) {
   const diffs = [];
   const checkEq = (field, exp, act) => {
     const expStr = JSON.stringify(exp);
@@ -406,8 +556,12 @@ function compareSnapshots(expected, actual, label) {
 
   checkEq('tables', expected.tables, actual.tables);
   checkEq('logs.row_count', expected.logs.row_count, actual.logs.row_count);
+  checkEq('logs.distinct_rec_seq', expected.logs.distinct_rec_seq, actual.logs.distinct_rec_seq);
+  checkEq('logs.invalid_identity_count', expected.logs.invalid_identity_count, actual.logs.invalid_identity_count);
+  checkEq('logs.payload', expected.logs.payload, actual.logs.payload);
   checkEq('logs.min_rec_seq', expected.logs.min_rec_seq, actual.logs.min_rec_seq);
   checkEq('logs.max_rec_seq', expected.logs.max_rec_seq, actual.logs.max_rec_seq);
+  checkEq('logs.payload_mismatch_count', expected.logs.payload_mismatch_count, actual.logs.payload_mismatch_count);
   checkEq('logs.total_body_bytes', expected.logs.total_body_bytes, actual.logs.total_body_bytes);
   checkEq('logs.content_hash', expected.logs.content_hash, actual.logs.content_hash);
   checkEq('logs.alpha_token_hits', expected.logs.alpha_token_hits, actual.logs.alpha_token_hits);
@@ -415,6 +569,10 @@ function compareSnapshots(expected, actual, label) {
   checkEq('logs.by_project', expected.logs.by_project, actual.logs.by_project);
 
   checkEq('events.row_count', expected.events.row_count, actual.events.row_count);
+  checkEq('events.distinct_rec_seq', expected.events.distinct_rec_seq, actual.events.distinct_rec_seq);
+  checkEq('events.invalid_identity_count', expected.events.invalid_identity_count, actual.events.invalid_identity_count);
+  checkEq('events.payload', expected.events.payload, actual.events.payload);
+  checkEq('events.delete_predicate_count', expected.events.delete_predicate_count, actual.events.delete_predicate_count);
   checkEq('events.min_rec_seq', expected.events.min_rec_seq, actual.events.min_rec_seq);
   checkEq('events.max_rec_seq', expected.events.max_rec_seq, actual.events.max_rec_seq);
   checkEq('events.sum_i01', expected.events.sum_i01, actual.events.sum_i01);
@@ -459,7 +617,7 @@ function compareSnapshots(expected, actual, label) {
   return { ok: diffs.length === 0, diffs };
 }
 
-export async function collectMachineInfo() {
+export async function collectMachineInfo(docker) {
   const dockerVersionRes = await docker(['version', '--format', '{{.Server.Version}}'], {
     allowFail: true,
   });
@@ -472,6 +630,18 @@ export async function collectMachineInfo() {
     nodeVersion: process.version,
     dockerServerVersion: dockerVersionRes.ok ? dockerVersionRes.stdout : 'unavailable',
   };
+}
+
+export async function collectProvenance() {
+  const git = async (...args) => (await execFileAsync('git', ['-C', HERE, ...args], { timeout: 10_000 })).stdout.trim();
+  const bindRevision = await git('rev-parse', 'HEAD');
+  const meshGitlink = await git('rev-parse', `${bindRevision}:vendor/mesh`);
+  const files = ['config.mjs', 'harness.mjs', 'run.mjs', 's3-client.mjs', 'schema.sql', 'test.mjs'];
+  const sourceSha256 = Object.fromEntries(await Promise.all(files.map(async (name) => [
+    name,
+    crypto.createHash('sha256').update(await fs.readFile(path.join(HERE, name))).digest('hex'),
+  ])));
+  return { bindRevision, meshGitlink, meshExecuted: false, sourceSha256 };
 }
 
 export function formatBytes(bytes) {
@@ -490,69 +660,129 @@ export async function runBackupGate({
   workload,
   targetConfig,
   commandDisplay,
+  allowLocalRun = false,
+  allowRemoteWrite = false,
   keepOnFail = false,
   log = (msg) => console.error(msg),
 }) {
+  if (!allowLocalRun) throw new Error('Refusing to execute Docker without --allow-local-run.');
+  if (targetConfig.isRemote && !allowRemoteWrite) throw new Error('Refusing remote writes without --allow-remote-write.');
+  assertPinnedClickHouseImage(clickhouseImage);
+  assertPinnedMinioImage(minioImage);
   const startedAt = new Date();
   const safeRunTag = runId.toLowerCase().replace(/[^a-z0-9-]/g, '');
   const networkName = `bind-backup-net-${safeRunTag}`;
   const minioContainer = `bind-backup-minio-${safeRunTag}`;
   const sourceContainer = `bind-backup-ch-src-${safeRunTag}`;
-  const targetContainer = `bind-backup-ch-dst-${safeRunTag}`;
+  const fullTargetContainer = `bind-backup-ch-full-${safeRunTag}`;
+  const incrementalTargetContainer = `bind-backup-ch-incr-${safeRunTag}`;
+
+  if (targetConfig.target === 'minio') {
+    const endpoint = `http://${minioContainer}:9000`;
+    if (targetConfig.isRemote || targetConfig.endpoint !== endpoint ||
+        targetConfig.bucket !== 'backups' || targetConfig.prefix !== `backup-gate/${runId}` ||
+        targetConfig.fullUrl !== `${endpoint}/backups/${targetConfig.prefix}/full` ||
+        targetConfig.incrementalUrl !== `${endpoint}/backups/${targetConfig.prefix}/incremental`) {
+      throw new Error('Local target must address only this run’s disposable MinIO.');
+    }
+  }
+  const expectedPhase2 = expectedFixture(workload, 2);
+  if (expectedDeletedRows(workload.eventsPhase1) === 0 || expectedPhase2.deleted === 0) {
+    throw new Error('Fixture must exercise a non-empty delete from the full backup baseline.');
+  }
+
+  // No mutation (including cleanup) may happen until the local socket and
+  // exact cached images have been checked. Never pull images during a gate.
+  const docker = await localDocker();
+  const provenance = await collectProvenance();
+  const machine = await collectMachineInfo(docker);
+  const cachedImageId = async (image) => {
+    const { stdout } = await docker(['image', 'inspect', '--format', '{{.Id}}', image]);
+    if (!/^sha256:[a-f0-9]{64}$/.test(stdout)) throw new Error('Missing exact cached image ID.');
+    return stdout;
+  };
+  const clickhouseImageId = await cachedImageId(clickhouseImage);
+  const minioImageId = targetConfig.target === 'minio' ? await cachedImageId(minioImage) : null;
 
   const secretValues = [targetConfig.accessKeyId, targetConfig.secretAccessKey];
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `bind-backup-gate-${safeRunTag}-`));
   await fs.chmod(tempDir, 0o700);
-
   const serverXmlPath = path.join(tempDir, 'bind_backup_s3.xml');
   const usersXmlPath = path.join(tempDir, 'bind_backup_settings.xml');
 
-  const cleanupContainers = [sourceContainer, targetContainer];
-  if (targetConfig.target === 'minio') {
-    cleanupContainers.push(minioContainer);
-  }
-
+  const cleanupContainers = new Set();
+  const containerEvidence = {};
+  let networkAttempted = false;
   let succeeded = false;
   let cleaned = false;
+  const removeContainer = async (name) => {
+    const result = await docker(['rm', '-f', '-v', name], { allowFail: true });
+    if (!result.ok && !/No such container/i.test(result.stderr)) {
+      throw new Error(`Could not confirm removal of container ${name} and its anonymous volumes.`);
+    }
+    cleanupContainers.delete(name);
+  };
+  const verifyContainer = async (name, expectedId) => {
+    const { stdout } = await docker(['container', 'inspect', '--format', '{{.Id}} {{.Image}}', name]);
+    const [containerId, imageId] = stdout.split(' ');
+    if (!/^[a-f0-9]{64}$/.test(containerId) || imageId !== expectedId) {
+      throw new Error(`Container ${name} does not use the preflight image ID.`);
+    }
+    containerEvidence[name] = { containerId, imageId };
+  };
   const cleanup = async () => {
     if (cleaned) return;
     cleaned = true;
     if (!succeeded && keepOnFail) {
-      log(`[backup-gate] --keep-on-fail active; retaining containers (${cleanupContainers.join(', ')}) and ${tempDir}`);
+      log(`[backup-gate] --keep-on-fail active; retaining run containers and ${tempDir}`);
       return;
     }
+    const failures = [];
     for (const name of cleanupContainers) {
-      await docker(['rm', '-f', name], { allowFail: true });
+      try { await removeContainer(name); } catch (err) { failures.push(err.message); }
     }
-    await docker(['network', 'rm', networkName], { allowFail: true });
-    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+    if (networkAttempted) {
+      const result = await docker(['network', 'rm', networkName], { allowFail: true });
+      if (!result.ok && !/not found|No such network/i.test(result.stderr)) failures.push(`Could not remove ${networkName}`);
+    }
+    try { await fs.rm(tempDir, { recursive: true, force: true }); }
+    catch { failures.push('Could not remove temporary configuration directory'); }
+    if (failures.length) throw new Error(failures.join('; '));
   };
 
-  const onSignal = async (sig) => {
-    log(`[backup-gate] Received ${sig}, cleaning up disposable containers...`);
-    await cleanup();
+  const onSignal = async () => {
+    log('[backup-gate] Interrupted, cleaning up disposable containers...');
+    try { await cleanup(); }
+    catch (err) { log(`[backup-gate] Cleanup failed: ${err.message}`); }
     process.exit(130);
   };
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
 
   try {
-    const machine = await collectMachineInfo();
     const serverXml = renderClickHouseServerConfigXml(targetConfig, { redact: false });
     const usersXml = renderClickHouseUsersConfigXml(targetConfig);
     await fs.writeFile(serverXmlPath, serverXml, { mode: 0o644 });
     await fs.writeFile(usersXmlPath, usersXml, { mode: 0o644 });
 
     log(`[backup-gate] Run ID: ${runId}`);
+    log(`[backup-gate] UTC start: ${startedAt.toISOString()}`);
+    log(`[backup-gate] Command: ${redactSecrets(commandDisplay, secretValues)}`);
+    log(`[backup-gate] Provenance: ${JSON.stringify(provenance)}`);
+    log(`[backup-gate] Machine: ${JSON.stringify(machine)}`);
+    log(`[backup-gate] Cached image IDs: ${JSON.stringify({ clickhouseImage, clickhouseImageId, minioImageId })}`);
     log(`[backup-gate] Target: ${targetConfig.providerLabel} (${targetConfig.endpointDisplay}/${targetConfig.bucket}/${targetConfig.prefix})`);
     log(`[backup-gate] Creating isolated Docker network ${networkName}...`);
+    networkAttempted = true;
     await docker(['network', 'create', '--label', 'bind.gate=backup', '--label', `bind.run_id=${runId}`, networkName]);
 
     let hostS3Endpoint = targetConfig.endpoint;
     if (targetConfig.target === 'minio') {
       log(`[backup-gate] Starting disposable MinIO (${minioImage})...`);
+      cleanupContainers.add(minioContainer);
       await docker([
         'run',
+        '--pull=never',
         '-d',
         '--name',
         minioContainer,
@@ -568,11 +798,15 @@ export async function runBackupGate({
         `MINIO_ROOT_USER=${targetConfig.accessKeyId}`,
         '-e',
         `MINIO_ROOT_PASSWORD=${targetConfig.secretAccessKey}`,
+        '-e', 'MINIO_UPDATE=off',
+        '-e', 'NO_PROXY=*',
+        '-e', 'no_proxy=*',
         minioImage,
         'server',
         '/data',
       ]);
-      const minioPort = await getPublishedPort(minioContainer, 9000);
+      await verifyContainer(minioContainer, minioImageId);
+      const minioPort = await getPublishedPort(docker, minioContainer, 9000);
       hostS3Endpoint = `http://127.0.0.1:${minioPort}`;
       await waitForHttpOk(`${hostS3Endpoint}/minio/health/ready`, {
         timeoutMs: 45_000,
@@ -589,8 +823,10 @@ export async function runBackupGate({
     }
 
     const startClickHouse = async (containerName) => {
+      cleanupContainers.add(containerName);
       await docker([
         'run',
+        '--pull=never',
         '-d',
         '--name',
         containerName,
@@ -604,36 +840,36 @@ export async function runBackupGate({
         '127.0.0.1::8123',
         '-e',
         'CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1',
+        ...(targetConfig.target === 'minio' ? ['-e', 'NO_PROXY=*', '-e', 'no_proxy=*'] : []),
         '-v',
         `${serverXmlPath}:/etc/clickhouse-server/config.d/bind_backup_s3.xml:ro`,
         '-v',
         `${usersXmlPath}:/etc/clickhouse-server/users.d/zz_bind_backup_settings.xml:ro`,
         clickhouseImage,
       ]);
-      const httpPort = await getPublishedPort(containerName, 8123);
+      await verifyContainer(containerName, clickhouseImageId);
+      const httpPort = await getPublishedPort(docker, containerName, 8123);
       const url = `http://127.0.0.1:${httpPort}`;
       await waitForHttpOk(`${url}/ping`, { timeoutMs: 60_000, label: `${containerName} /ping` });
       return url;
     };
 
-    log(`[backup-gate] Starting source and empty target ClickHouse nodes (${clickhouseImage})...`);
-    const [sourceUrl, targetUrl] = await Promise.all([
-      startClickHouse(sourceContainer),
-      startClickHouse(targetContainer),
-    ]);
-
+    log(`[backup-gate] Starting source ClickHouse node (${clickhouseImage})...`);
+    const sourceUrl = await startClickHouse(sourceContainer);
     const sourceVersion = assertPinnedClickHouseVersion(await chQuery(sourceUrl, 'SELECT version()'));
-    const targetVersion = assertPinnedClickHouseVersion(await chQuery(targetUrl, 'SELECT version()'));
-    log(`[backup-gate] ClickHouse versions verified on pinned ${PINNED_CLICKHOUSE_LINE} line: source=${sourceVersion}, target=${targetVersion}`);
-
-    // Verify empty target node starts with zero tables in target database.
-    const targetInitialTables = Number.parseInt(
-      await chQuery(targetUrl, `SELECT count() FROM system.tables WHERE database = '${database}'`),
-      10,
-    );
-    if (targetInitialTables !== 0) {
-      throw new Error(`Expected empty target node to have 0 tables in "${database}", found ${targetInitialTables}`);
-    }
+    const verifyEmptyNode = async (url) => {
+      // Count all user tables, not just the chosen restore database.
+      const tables = Number(await chQuery(url,
+        "SELECT count() FROM system.tables WHERE database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA')"));
+      if (tables !== 0) throw new Error(`Expected fresh restore node with zero user tables; found ${tables}.`);
+      return tables;
+    };
+    const prefixStats = (prefix) => listPrefixStats({
+      endpoint: hostS3Endpoint, region: targetConfig.region, bucket: targetConfig.bucket,
+      prefix, accessKeyId: targetConfig.accessKeyId, secretAccessKey: targetConfig.secretAccessKey,
+    });
+    const beforeBackup = await prefixStats(`${targetConfig.prefix}/`);
+    if (beforeBackup.objectCount !== 0) throw new Error('Run-specific backup prefix is not empty.');
 
     // Apply Bind schema on source node.
     const schemaTemplate = await fs.readFile(SCHEMA_SQL_PATH, 'utf8');
@@ -663,14 +899,9 @@ export async function runBackupGate({
       sentinelToken: 'BindBackupSentinelAlpha',
     });
     const seed1Ms = Date.now() - seed1Start;
-    const phase1Source = await captureDatabaseSnapshot(sourceUrl, database);
-
-    // Sanity check MV populated template_counts_1m with exact logs count.
-    if (String(phase1Source.template_counts_1m.total_record_count) !== String(phase1Source.logs.row_count)) {
-      throw new Error(
-        `Source MV mismatch in Phase 1: template_counts_1m=${phase1Source.template_counts_1m.total_record_count} vs logs=${phase1Source.logs.row_count}`,
-      );
-    }
+    const phase1Source = await captureDatabaseSnapshot(sourceUrl, database, workload, 1);
+    const phase1Fixture = compareFixture(phase1Source, workload, 1, 'phase1_source');
+    if (!phase1Fixture.ok) throw new Error(phase1Fixture.diffs.join('\n'));
 
     const sqlOps = renderBackupSql(database);
 
@@ -713,13 +944,18 @@ export async function runBackupGate({
       ),
       10,
     );
+    if (deletedCandidates !== expectedPhase2.deleted) {
+      throw new Error(`Delete candidates ${deletedCandidates} != independently expected ${expectedPhase2.deleted}.`);
+    }
     await chQuery(
       sourceUrl,
       `DELETE FROM ${database}.events WHERE project_id = 3 AND severity = 9`,
       { params: { lightweight_deletes_sync: 2 } },
     );
     const seed2Ms = Date.now() - seed2Start;
-    const phase2Source = await captureDatabaseSnapshot(sourceUrl, database);
+    const phase2Source = await captureDatabaseSnapshot(sourceUrl, database, workload, 2);
+    const phase2Fixture = compareFixture(phase2Source, workload, 2, 'phase2_source');
+    if (!phase2Fixture.ok) throw new Error(phase2Fixture.diffs.join('\n'));
 
     // Incremental backup to S3 using base_backup.
     log(`[backup-gate] Running INCREMENTAL backup: ${sqlOps.incrementalBackup}`);
@@ -740,44 +976,56 @@ export async function runBackupGate({
       `[backup-gate] Incremental backup created in ${incrBackup.durationMs}ms (S3 objects=${incrS3Stats.objectCount}, S3 bytes=${formatBytes(incrS3Stats.totalBytes)}).`,
     );
 
-    // Restore 1: Standalone full backup into empty target node under `<db>_full`.
-    log(`[backup-gate] Restoring FULL backup into empty target node: ${sqlOps.restoreFull}`);
-    const fullRestore = await runAsyncBackupOrRestore(targetUrl, sqlOps.restoreFull, 'RESTORED');
-    const fullRestoredSnapshot = await captureDatabaseSnapshot(targetUrl, `${database}_full`);
+    if (fullS3Stats.objectCount <= 0 || fullS3Stats.totalBytes <= 0 ||
+        incrS3Stats.objectCount <= 0 || incrS3Stats.totalBytes <= 0) {
+      throw new Error('Expected nonempty full and incremental S3 backup objects.');
+    }
+    // Destroy the source before restoring. Restore each chain into a separate,
+    // newly created node with no prior data or tables.
+    await removeContainer(sourceContainer);
+    const fullTargetUrl = await startClickHouse(fullTargetContainer);
+    const fullTargetVersion = assertPinnedClickHouseVersion(await chQuery(fullTargetUrl, 'SELECT version()'));
+    const fullTargetInitialTables = await verifyEmptyNode(fullTargetUrl);
+    log(`[backup-gate] Restoring FULL backup into fresh node: ${sqlOps.restoreFull}`);
+    const fullRestore = await runAsyncBackupOrRestore(fullTargetUrl, sqlOps.restoreFull, 'RESTORED');
+    const fullRestoredSnapshot = await captureDatabaseSnapshot(fullTargetUrl, `${database}_full`, workload, 1);
+    const fullFixture = compareFixture(fullRestoredSnapshot, workload, 1, 'full_restore');
     const fullComparison = compareSnapshots(phase1Source, fullRestoredSnapshot, 'full_restore');
+    if (!fullFixture.ok || !fullComparison.ok) {
+      throw new Error([...fullFixture.diffs, ...fullComparison.diffs].join('\n'));
+    }
+    await removeContainer(fullTargetContainer);
 
-    // Restore 2: Incremental chain into empty target database `<db>`.
-    log(`[backup-gate] Restoring INCREMENTAL backup chain into empty target node: ${sqlOps.restoreIncremental}`);
-    const incrRestore = await runAsyncBackupOrRestore(targetUrl, sqlOps.restoreIncremental, 'RESTORED');
-    const incrRestoredSnapshot = await captureDatabaseSnapshot(targetUrl, database);
+    const incrementalTargetUrl = await startClickHouse(incrementalTargetContainer);
+    const incrementalTargetVersion = assertPinnedClickHouseVersion(await chQuery(incrementalTargetUrl, 'SELECT version()'));
+    const incrementalTargetInitialTables = await verifyEmptyNode(incrementalTargetUrl);
+    log(`[backup-gate] Restoring incremental chain into separate fresh node: ${sqlOps.restoreIncremental}`);
+    const incrRestore = await runAsyncBackupOrRestore(incrementalTargetUrl, sqlOps.restoreIncremental, 'RESTORED');
+    const incrRestoredSnapshot = await captureDatabaseSnapshot(incrementalTargetUrl, database, workload, 2);
+    const incrFixture = compareFixture(incrRestoredSnapshot, workload, 2, 'incremental_restore');
     const incrComparison = compareSnapshots(phase2Source, incrRestoredSnapshot, 'incremental_restore');
 
-    const multipartExercised =
-      fullBackup.s3Profile.s3CreateMultipartUpload > 0 ||
-      (targetConfig.strictUploadPartSize > 0 &&
-        fullS3Stats.maxObjectBytes > targetConfig.maxSinglePartUploadSize);
-
-    const allChecksPassed =
-      fullComparison.ok &&
-      incrComparison.ok &&
-      deletedCandidates > 0 &&
-      Number(phase2Source.events.row_count) ===
-        workload.eventsPhase1 + workload.eventsPhase2 - deletedCandidates;
-
+    const multipartExercised = fullBackup.s3Profile.s3CreateMultipartUpload > 0 &&
+        fullBackup.s3Profile.s3UploadPart > 0;
+    // A successful compatibility experiment (including MinIO, custom S3,
+    // a smoke run, or a non-US experiment) does NOT close T0.3.9.
+    const liveQualification = {
+      multiGbFullLogs: workload.scale === 'multi-gb' &&
+        BigInt(phase1Source.logs.total_body_bytes) >= 2_000_000_000n,
+      multipartExercised,
+      plannedEndpoint: targetConfig.target === 'r2'
+        ? /^https:\/\/[a-z0-9-]+\.us\.r2\.cloudflarestorage\.com$/i.test(targetConfig.endpoint)
+        : targetConfig.target === 'ovh' &&
+          /^https:\/\/s3\.us-[a-z0-9-]+\.io\.cloud\.ovh\.us$/i.test(targetConfig.endpoint) &&
+          /^us-/i.test(targetConfig.region),
+    };
+    const liveQualified = Object.values(liveQualification).every(Boolean);
+    const allChecksPassed = fullComparison.ok && incrComparison.ok && fullFixture.ok && incrFixture.ok;
     if (!allChecksPassed) {
-      const extraErrs = [];
-      if (deletedCandidates <= 0) {
-        extraErrs.push('lightweight DELETE matched 0 rows');
-      }
-      const expectedAfterDelete = workload.eventsPhase1 + workload.eventsPhase2 - deletedCandidates;
-      if (Number(phase2Source.events.row_count) !== expectedAfterDelete) {
-        extraErrs.push(
-          `phase2 events row_count=${phase2Source.events.row_count} != expected ${expectedAfterDelete} after lightweight DELETE`,
-        );
-      }
-      throw new Error(
-        `Verification mismatch:\n${[...fullComparison.diffs, ...incrComparison.diffs, ...extraErrs].join('\n')}`,
-      );
+      throw new Error(`Verification mismatch:\n${[...incrFixture.diffs, ...incrComparison.diffs].join('\n')}`);
+    }
+    if (JSON.stringify(await collectProvenance()) !== JSON.stringify(provenance)) {
+      throw new Error('Gate source or Git provenance changed during execution.');
     }
 
     succeeded = true;
@@ -790,11 +1038,15 @@ export async function runBackupGate({
       completedAtUtc: new Date().toISOString(),
       command: redactSecrets(commandDisplay, secretValues),
       machine,
+      provenance,
+      containerEvidence,
       clickhouse: {
         pinnedLine: PINNED_CLICKHOUSE_LINE,
         image: clickhouseImage,
         sourceVersion,
-        targetVersion,
+        imageId: clickhouseImageId,
+        targetVersion: fullTargetVersion,
+        incrementalTargetVersion,
       },
       target: {
         id: targetConfig.target,
@@ -810,10 +1062,18 @@ export async function runBackupGate({
         checkObjectsAfterUpload: targetConfig.checkObjectsAfterUpload,
         allowS3NativeCopy: targetConfig.allowS3NativeCopy,
         minioImage: targetConfig.target === 'minio' ? minioImage : null,
+        minioImageId,
       },
       workload,
+      liveQualification,
       checks: {
-        targetStartedEmpty: targetInitialTables === 0,
+        targetStartedEmpty: fullTargetInitialTables === 0 && incrementalTargetInitialTables === 0,
+        fullTargetInitialTables,
+        incrementalTargetInitialTables,
+        phase1Fixture,
+        phase2Fixture,
+        fullFixture,
+        incrFixture,
         pinnedLine263Verified: true,
         lightweightDeleteRowsRemoved: deletedCandidates,
         multipartUploadExercised: multipartExercised,
@@ -833,6 +1093,7 @@ export async function runBackupGate({
       },
       backups: {
         full: {
+          id: fullBackup.id,
           status: fullBackup.status,
           numFiles: Number(fullBackup.num_files || 0),
           totalSizeBytes: Number(fullBackup.total_size || 0),
@@ -844,6 +1105,7 @@ export async function runBackupGate({
           s3Profile: fullBackup.s3Profile,
         },
         incremental: {
+          id: incrBackup.id,
           status: incrBackup.status,
           numFiles: Number(incrBackup.num_files || 0),
           totalSizeBytes: Number(incrBackup.total_size || 0),
@@ -857,12 +1119,14 @@ export async function runBackupGate({
       },
       restores: {
         full: {
+          id: fullRestore.id,
           status: fullRestore.status,
           filesRead: Number(fullRestore.files_read || 0),
           bytesRead: Number(fullRestore.bytes_read || 0),
           s3Profile: fullRestore.s3Profile,
         },
         incremental: {
+          id: incrRestore.id,
           status: incrRestore.status,
           filesRead: Number(incrRestore.files_read || 0),
           bytesRead: Number(incrRestore.bytes_read || 0),
@@ -875,9 +1139,13 @@ export async function runBackupGate({
         phase2Source,
         incrementalRestored: incrRestoredSnapshot,
       },
-      verdict: computeVerdict(targetConfig.target, allChecksPassed),
+      verdict: computeVerdict(targetConfig.target, allChecksPassed, liveQualified),
     };
 
+    await cleanup();
+    result.completedAtUtc = new Date().toISOString();
+    result.timingsMs.total = Date.now() - startedAt.getTime();
+    result.checks.cleanupConfirmed = true;
     return result;
   } catch (err) {
     err.message = redactSecrets(err.message, secretValues);
@@ -889,7 +1157,7 @@ export async function runBackupGate({
   }
 }
 
-export function computeVerdict(targetId, passed) {
+export function computeVerdict(targetId, passed, liveQualified = false) {
   if (!passed) {
     return {
       localExecutionStatus: 'FAIL',
@@ -902,7 +1170,14 @@ export function computeVerdict(targetId, passed) {
       localExecutionStatus: 'PASS',
       overallGateStatus: 'PENDING_LIVE_ENDPOINT',
       summaryLine:
-        'LOCAL PASS (disposable MinIO) / LIVE GATE PENDING (Cloudflare R2 `us` jurisdiction endpoint not provisioned yet; T0.4.1 required)',
+        'LOCAL PASS (disposable MinIO) / LIVE GATE PENDING (Cloudflare R2 `us` jurisdiction not tested in this run)',
+    };
+  }
+  if (!liveQualified || !['r2', 'ovh'].includes(targetId)) {
+    return {
+      localExecutionStatus: 'PASS',
+      overallGateStatus: 'PENDING_LIVE_ENDPOINT',
+      summaryLine: `COMPATIBILITY PASS (${targetId}) / LIVE GATE NOT QUALIFIED (requires planned endpoint and multi-GB run)`,
     };
   }
   if (targetId === 'r2') {
@@ -919,14 +1194,9 @@ export function computeVerdict(targetId, passed) {
       summaryLine: 'PASS (OVHcloud US Object Storage fallback)',
     };
   }
-  return {
-    localExecutionStatus: 'PASS',
-    overallGateStatus: 'PASS_CUSTOM_S3',
-    summaryLine: 'PASS (custom S3-compatible endpoint)',
-  };
 }
 
-export function renderMarkdownReport(result) {
+export function renderMarkdownReport(result, { jsonSha256 = null } = {}) {
   const p1 = result.snapshots.phase1Source;
   const rFull = result.snapshots.fullRestored;
   const p2 = result.snapshots.phase2Source;
@@ -935,12 +1205,12 @@ export function renderMarkdownReport(result) {
   const isLocalOnly = result.target.id === 'minio';
   const r2StatusRow =
     result.target.id === 'r2'
-      ? `**${result.verdict.localExecutionStatus}**`
-      : '**NOT RUN (missing live R2 credentials / bucket — founder step T0.4.1)**';
+      ? `**${result.verdict.overallGateStatus}**`
+      : '**NOT RUN in this invocation**';
   const ovhStatusRow =
     result.target.id === 'ovh'
-      ? `**${result.verdict.localExecutionStatus}**`
-      : '**NOT RUN (fallback only if R2 fails; missing live OVHcloud US Object Storage credentials)**';
+      ? `**${result.verdict.overallGateStatus}**`
+      : '**NOT RUN in this invocation (fallback only if R2 fails)**';
 
   const lines = [
     '# Backup Gate Report (T0.3.9)',
@@ -948,8 +1218,15 @@ export function renderMarkdownReport(result) {
     `- **Verdict:** ${result.verdict.summaryLine}`,
     `- **Plan references:** \`docs/plan/15-reliability-operations.md\` (§15 Backups, restore drills and recovery objectives) and \`docs/plan/21-task-breakdown.md\` (§21 T0.3.9 Backup gate)`,
     `- **Run ID:** \`${result.runId}\``,
-    `- **Timestamp (UTC):** ${result.timestampUtc}`,
+    `- **Timestamp (UTC):** ${result.timestampUtc} — ${result.completedAtUtc}`,
+    `- **Bind revision:** \`${result.provenance.bindRevision}\``,
+    `- **Recorded Mesh gitlink (not executed by this gate):** \`${result.provenance.meshGitlink}\``,
+    ...(jsonSha256 ? [`- **Complete JSON receipt SHA-256:** \`${jsonSha256}\``] : []),
     `- **Command:** \`${result.command}\``,
+    '',
+    '## Exact gate input SHA-256',
+    '',
+    ...Object.entries(result.provenance.sourceSha256).map(([file, sha]) => `- \`${file}\`: \`${sha}\``),
     '',
     '## Target Matrix',
     '',
@@ -968,10 +1245,16 @@ export function renderMarkdownReport(result) {
     `| Docker Engine | ${result.machine.dockerServerVersion} |`,
     `| Node.js | ${result.machine.nodeVersion} |`,
     `| ClickHouse pinned line | \`${result.clickhouse.pinnedLine}\` LTS (\`${result.clickhouse.image}\`) |`,
-    `| ClickHouse source / target version | \`${result.clickhouse.sourceVersion}\` / \`${result.clickhouse.targetVersion}\` |`,
+    `| ClickHouse source / full target / incremental target version | \`${result.clickhouse.sourceVersion}\` / \`${result.clickhouse.targetVersion}\` / \`${result.clickhouse.incrementalTargetVersion}\` |`,
+    `| ClickHouse Docker image ID | \`${result.clickhouse.imageId}\` |`,
     `| S3 target | ${result.target.providerLabel} (\`${result.target.endpoint}/${result.target.bucket}/${result.target.prefix}\`, region \`${result.target.region}\`) |`,
-    ...(result.target.minioImage ? [`| MinIO pinned image | \`${result.target.minioImage}\` |`] : []),
+    ...(result.target.minioImage ? [`| MinIO pinned image | \`${result.target.minioImage}\` (image ID \`${result.target.minioImageId}\`) |`] : []),
     `| S3 backup settings | \`allow_s3_native_copy=${result.target.allowS3NativeCopy}\`, \`s3_strict_upload_part_size=${result.target.strictUploadPartSize}\`, \`s3_max_single_part_upload_size=${result.target.maxSinglePartUploadSize}\`, \`s3_disable_checksum=${result.target.disableChecksum ? 1 : 0}\`, \`s3_check_objects_after_upload=${result.target.checkObjectsAfterUpload ? 1 : 0}\` |`,
+    '',
+    '## Disposable container witnesses',
+    '',
+    ...Object.entries(result.containerEvidence).map(([name, witness]) =>
+      `- \`${name}\`: container \`${witness.containerId}\`, image \`${witness.imageId}\``),
     '',
     '## Workload & Backup/Restore Telemetry',
     '',
@@ -1012,23 +1295,43 @@ export function renderMarkdownReport(result) {
     `| \`template_counts_1m\` MV sum (\`record_count\` / \`body_bytes\`) | ${Number(p2.template_counts_1m.total_record_count).toLocaleString('en-US')} / ${Number(p2.template_counts_1m.total_body_bytes).toLocaleString('en-US')} | ${Number(rIncr.template_counts_1m.total_record_count).toLocaleString('en-US')} / ${Number(rIncr.template_counts_1m.total_body_bytes).toLocaleString('en-US')} | ${p2.template_counts_1m.total_record_count === rIncr.template_counts_1m.total_record_count && p2.template_counts_1m.total_body_bytes === rIncr.template_counts_1m.total_body_bytes ? 'EXACT' : 'MISMATCH'} |`,
     `| \`event_counts_1m\` merged count / \`uniqMerge(actor)\` | ${Number(p2.event_counts_1m.total_event_count).toLocaleString('en-US')} / ${p2.event_counts_1m.distinct_actors} | ${Number(rIncr.event_counts_1m.total_event_count).toLocaleString('en-US')} / ${rIncr.event_counts_1m.distinct_actors} | ${p2.event_counts_1m.total_event_count === rIncr.event_counts_1m.total_event_count && p2.event_counts_1m.distinct_actors === rIncr.event_counts_1m.distinct_actors ? 'EXACT' : 'MISMATCH'} |`,
     '',
-    '### 3. Additional Assertions',
+    '### 3. Independent fixture and exact ordered payload witnesses',
+    '',
+    '| Snapshot | Table | Expected rows | Actual rows | Distinct rec_seq | Invalid identities | Ordered TSV rows / bytes | Ordered TSV SHA-256 |',
+    '| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |',
+    ...[
+      ['Phase 1 source', p1, result.checks.phase1Fixture.expected],
+      ['Full restore', rFull, result.checks.fullFixture.expected],
+      ['Phase 2 source', p2, result.checks.phase2Fixture.expected],
+      ['Incremental restore', rIncr, result.checks.incrFixture.expected],
+    ].flatMap(([label, snapshot, expected]) => ['logs', 'events'].map((table) => {
+      const row = snapshot[table];
+      return `| ${label} | ${table} | ${expected[table]} | ${row.row_count} | ${row.distinct_rec_seq} | ${row.invalid_identity_count} | ${row.payload.rows} / ${row.payload.bytes} | \`${row.payload.sha256}\` |`;
+    })),
+    '',
+    `- Live qualification predicates (all required): ${JSON.stringify(result.liveQualification)}.`,
+    `- Independent phase-1 / phase-2 log body bytes: ${result.checks.phase1Fixture.expected.bodyBytes} / ${result.checks.phase2Fixture.expected.bodyBytes}. Body mismatches: ${p1.logs.payload_mismatch_count} / ${rFull.logs.payload_mismatch_count} / ${p2.logs.payload_mismatch_count} / ${rIncr.logs.payload_mismatch_count} (source/restore in each phase; all must be zero).`,
+    `- Independently expected deleted identities: ${result.checks.phase2Fixture.expected.deleted}; post-delete matching rows: ${p2.events.delete_predicate_count} source / ${rIncr.events.delete_predicate_count} restore (both zero).`,
+    `- Separate restored nodes had ${result.checks.fullTargetInitialTables} / ${result.checks.incrementalTargetInitialTables} user tables before RESTORE; source removed before restore; cleanup confirmed: ${result.checks.cleanupConfirmed}.`,
+    `- Backup operation IDs: \`${result.backups.full.id}\` / \`${result.backups.incremental.id}\`. Restore operation IDs: \`${result.restores.full.id}\` / \`${result.restores.incremental.id}\`.`,
+    '',
+    '### 4. Additional Assertions',
     '',
     `- Empty target node verified before restore (\`system.tables\` count = 0): **${result.checks.targetStartedEmpty ? 'PASS' : 'FAIL'}**`,
     `- ClickHouse \`26.3\` LTS version pin verified on both source and target nodes: **${result.checks.pinnedLine263Verified ? 'PASS' : 'FAIL'}**`,
-    `- Equal-size multipart upload path exercised (\`S3CreateMultipartUpload > 0\`): **${result.checks.multipartUploadExercised ? 'YES' : 'NO (scale below part threshold)'}**`,
+    `- Multipart create/upload-part requests observed: **${result.checks.multipartUploadExercised ? 'YES' : 'NO (not demonstrated)'}**`,
     `- Lightweight \`DELETE\` mask preserved across incremental backup + restore: **PASS** (${result.checks.lightweightDeleteRowsRemoved.toLocaleString('en-US')} rows remained deleted)`,
     `- Materialized View (\`template_counts_1m_mv\`) did not double-count on \`RESTORE\`: **PASS** (${Number(rIncr.template_counts_1m.total_record_count).toLocaleString('en-US')} == ${Number(rIncr.logs.row_count).toLocaleString('en-US')})`,
-    `- HyperLogLog aggregate states (\`AggregateFunction(uniq, String)\` in \`event_counts_1m\`) survived backup + restore: **PASS**`,
+    `- Aggregate states (\`AggregateFunction(uniq, String)\` in \`event_counts_1m\`) survived backup + restore: **PASS**`,
     '',
     '## Limitations & Missing Live Endpoint Disclosure',
     '',
     ...(isLocalOnly
       ? [
-          '- **Live Cloudflare R2 (`us` jurisdiction) endpoint not tested yet:** No Cloudflare R2 account, `us`-jurisdiction `backups` bucket, or API credentials exist in this environment (founder step **T0.4.1**). Local MinIO validates ClickHouse `26.3.72.6` `BACKUP ... TO S3` / `base_backup` / `RESTORE ... FROM S3`, named collections, strict multipart upload sizing, lightweight-delete masks, `text` index preservation, MV non-duplication, and HLL rollup restoration, **but MinIO cannot certify Cloudflare R2 S3 API quirks** (no tagging/versioning/object lock, composite checksum behavior, 1 write/s per key limit, strict equal-size multipart enforcement).',
-          '- **Live OVHcloud US Object Storage fallback not tested yet:** No OVHcloud US S3 endpoint/credentials exist in this environment. Per §15 and T0.3.9, if the live R2 multi-GB run fails, repeat the exact harness with `--target ovh` and record the outcome here.',
-          '- **Multi-GB scale pending live run:** This local disposable run used the `standard` scale preset to complete deterministically on a developer workstation. Before closing T0.3.9 and entering Private Beta (§15), run `--scale multi-gb` against the live R2 `us` bucket (and OVHcloud fallback if R2 fails).',
-          '- **Single-node `MergeTree` vs production `ReplicatedMergeTree`:** Local disposable verification uses single-node `MergeTree` / `SummingMergeTree` / `AggregatingMergeTree` per §6 ("A single-node ClickHouse container runs the same DDL (A5)"). Production multi-replica Keeper/replication behavior is covered during staging setup (E0.4) and quarterly restore drills (§15).',
+          '- **Live Cloudflare R2 (`us` jurisdiction) endpoint not tested yet:** This invocation did not contact R2 or read R2 credentials. Local MinIO validates ClickHouse `26.3.72.6` `BACKUP ... TO S3` / `base_backup` / `RESTORE ... FROM S3`, named collections, lightweight-delete visibility, text search results, MV non-duplication, and aggregate-state restoration, **but MinIO cannot certify Cloudflare R2 S3 API quirks** (no tagging/versioning/object lock, composite checksum behavior, 1 write/s per key limit, strict equal-size multipart enforcement).',
+          '- **Live OVHcloud US Object Storage fallback not tested yet:** This invocation did not contact OVHcloud. Per §15 and T0.3.9, if the live R2 multi-GB run fails, repeat the exact harness with `--target ovh` and record the outcome here.',
+          '- **Multi-GB scale pending live run:** Local disposable results do not qualify the remote multi-GB gate. Before closing T0.3.9 and entering Private Beta (§15), run `--scale multi-gb` against the live R2 `us` bucket (and OVHcloud fallback if R2 fails).',
+          '- **Single-node `MergeTree` vs production `ReplicatedMergeTree`:** Local disposable verification uses single-node `MergeTree` / `SummingMergeTree` / `AggregatingMergeTree` per §6 ("A single-node ClickHouse container runs the same DDL (A5)"). This historical fixture (including its MV and pre-delete event rollup) is not the current production DDL, dirty-rollup/replay protocol, token-deduplication state, or multi-replica recovery qualification.',
         ]
       : [
           `- Executed against **${result.target.providerLabel}** (\`${result.target.endpoint}/${result.target.bucket}/${result.target.prefix}\`).`,
@@ -1041,16 +1344,16 @@ export function renderMarkdownReport(result) {
     '',
     '```bash',
     '# 1. Local disposable MinIO verification (no credentials, fully offline):',
-    'node evals/gates/backup/run.mjs --target minio --scale standard --write-report docs/gates/backup.md',
+    'node evals/gates/backup/run.mjs --target minio --scale standard --allow-local-run --write-report run-local.md --write-json run-local.json',
     '',
     '# 2. Live Cloudflare R2 (us jurisdiction, multi-GB scale per §15):',
     '#    Export R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY first.',
-    'node evals/gates/backup/run.mjs --target r2 --scale multi-gb --allow-remote-write --write-report docs/gates/backup.md',
+    'node evals/gates/backup/run.mjs --target r2 --scale multi-gb --allow-local-run --allow-remote-write --write-report run-live.md --write-json run-live.json',
     '#    If R2 rejects default AWS SDK checksums, retry with R2_DISABLE_CHECKSUM=1.',
     '',
     '# 3. Fallback: Live OVHcloud US Object Storage ($8.11/TB-month per §15, T0.3.9):',
     '#    Export OVH_S3_ENDPOINT, OVH_S3_REGION, OVH_S3_BUCKET, OVH_S3_ACCESS_KEY_ID, OVH_S3_SECRET_ACCESS_KEY first.',
-    'node evals/gates/backup/run.mjs --target ovh --scale multi-gb --allow-remote-write --write-report docs/gates/backup.md',
+    'node evals/gates/backup/run.mjs --target ovh --scale multi-gb --allow-local-run --allow-remote-write --write-report run-fallback.md --write-json run-fallback.json',
     '```',
     '',
   ];

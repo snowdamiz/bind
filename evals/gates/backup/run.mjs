@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -33,9 +34,10 @@ Options:
   --events-phase2 <N>          Override Phase 2 incremental events row count
   --payload-bytes <N>          Override deterministic log body payload bytes
   --dry-run                    Validate target config and print redacted execution plan only
+  --allow-local-run            Required before executing the disposable gate on a local Docker socket
   --allow-remote-write         Required safety guard before writing to r2, ovh, or s3 targets
-  --write-report <path>        Write Markdown gate report (e.g. docs/gates/backup.md)
-  --write-json <path>          Write structured JSON result artifact
+  --write-report <path>        Create new Markdown evidence file (never overwrite an existing report)
+  --write-json <path>          Create new structured JSON evidence file (never overwrite)
   --keep-on-fail               Keep disposable Docker containers on failure for debugging
   -h, --help                   Show this help text
 `;
@@ -65,6 +67,7 @@ async function main() {
       configReady: resolved.ok,
       missingEnv: resolved.missingEnv,
       errors: resolved.errors,
+      localRunFlagPresent: args.allowLocalRun,
       remoteWriteFlagPresent: args.allowRemoteWrite,
       clickhouseImage: args.clickhouseImage,
       minioImage: args.target === 'minio' ? args.minioImage : null,
@@ -93,7 +96,7 @@ async function main() {
       process.stderr.write(`  - ${err}\n`);
     }
     process.stderr.write(
-      `[backup-gate] No remote requests were made. Use --target minio for disposable local verification, or configure env vars per evals/gates/backup/.env.example.\n`,
+      `[backup-gate] No remote requests were made. Use --target minio --allow-local-run for disposable local verification, or configure env vars per evals/gates/backup/.env.example.\n`,
     );
     process.exitCode = 2;
     return;
@@ -110,7 +113,25 @@ async function main() {
     return;
   }
 
-  const commandDisplay = `node evals/gates/backup/run.mjs ${process.argv.slice(2).join(' ')}`.trim();
+  if (!args.allowLocalRun) {
+    process.stderr.write('[backup-gate] Refusing to execute Docker without --allow-local-run. No Docker or S3 requests were made. Use --dry-run for preflight.\n');
+    process.exitCode = 2;
+    return;
+  }
+
+  const paths = [args.writeReport, args.writeJson].filter(Boolean).map((output) => path.resolve(output));
+  if (new Set(paths).size !== paths.length) throw new Error('Report and JSON evidence paths must be distinct.');
+  for (const output of paths) {
+    try {
+      await fs.lstat(output);
+      throw new Error(`Refusing to overwrite existing evidence: ${output}`);
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+    }
+  }
+  // JSON quoting makes whitespace in paths and arguments unambiguous.
+  const commandDisplay = `node evals/gates/backup/run.mjs ${process.argv.slice(2).map((arg) => JSON.stringify(arg)).join(' ')}`.trim();
+
   const result = await runBackupGate({
     runId,
     database: args.database,
@@ -119,42 +140,35 @@ async function main() {
     workload: args.workload,
     targetConfig: resolved.config,
     commandDisplay,
+    allowLocalRun: args.allowLocalRun,
+    allowRemoteWrite: args.allowRemoteWrite,
     keepOnFail: args.keepOnFail,
   });
 
-  const markdown = renderMarkdownReport(result);
+  const json = `${JSON.stringify(result, null, 2)}\n`;
+  const jsonSha256 = crypto.createHash('sha256').update(json).digest('hex');
+  const markdown = renderMarkdownReport(result, { jsonSha256 });
 
-  if (args.writeReport) {
-    const reportPath = path.resolve(args.writeReport);
-    await fs.mkdir(path.dirname(reportPath), { recursive: true });
-    await fs.writeFile(reportPath, markdown, 'utf8');
-    process.stderr.write(`[backup-gate] Wrote Markdown report to ${args.writeReport}\n`);
-  }
-
+  // The preflight check avoids wasted work; exclusive writes also prevent a
+  // concurrent process from overwriting an already recorded observation.
   if (args.writeJson) {
     const jsonPath = path.resolve(args.writeJson);
     await fs.mkdir(path.dirname(jsonPath), { recursive: true });
-    await fs.writeFile(jsonPath, `${JSON.stringify(result, null, 2)}\n`, 'utf8');
-    process.stderr.write(`[backup-gate] Wrote JSON artifact to ${args.writeJson}\n`);
+    await fs.writeFile(jsonPath, json, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    process.stderr.write(`[backup-gate] Created JSON artifact ${args.writeJson} (sha256=${jsonSha256})\n`);
   }
+  if (args.writeReport) {
+    const reportPath = path.resolve(args.writeReport);
+    await fs.mkdir(path.dirname(reportPath), { recursive: true });
+    await fs.writeFile(reportPath, markdown, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    process.stderr.write(`[backup-gate] Created Markdown report ${args.writeReport}\n`);
+  }
+  process.stderr.write(`[backup-gate] Completed UTC ${result.completedAtUtc}; ${result.verdict.summaryLine}; cleanup confirmed; JSON sha256=${jsonSha256}\n`);
+  process.stdout.write(json);
 
-  process.stdout.write(
-    `${JSON.stringify(
-      {
-        runId: result.runId,
-        target: result.target.id,
-        clickhouseVersion: result.clickhouse.sourceVersion,
-        verdict: result.verdict,
-        timingsMs: result.timingsMs,
-        checks: result.checks,
-      },
-      null,
-      2,
-    )}\n`,
-  );
 }
 
 main().catch((err) => {
-  process.stderr.write(`[backup-gate] ERROR: ${err.message}\n`);
+  process.stderr.write(`[backup-gate] FAIL: ${err.message}\n`);
   process.exit(1);
 });

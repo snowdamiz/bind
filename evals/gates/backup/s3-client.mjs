@@ -75,6 +75,8 @@ export async function signedS3Request({
 
   const response = await fetch(parsed, {
     method,
+    redirect: 'error',
+    signal: AbortSignal.timeout(60_000),
     headers: {
       'x-amz-date': amzDate,
       'x-amz-content-sha256': payloadHash,
@@ -106,8 +108,8 @@ export async function ensureBucket({
       secretAccessKey,
     });
     lastRes = res;
-    if (res.status === 200 || res.status === 204 || res.status === 409) {
-      return { created: res.status !== 409, status: res.status };
+    if (res.status === 200 || res.status === 204) {
+      return { created: true, status: res.status };
     }
     if (res.status === 503 && attempt < maxAttempts) {
       await new Promise((r) => setTimeout(r, 400));
@@ -139,6 +141,7 @@ export async function listPrefixStats({
 }) {
   const baseUrl = `${endpoint.replace(/\/+$/, '')}/${bucket}`;
   let continuationToken = null;
+  const seenTokens = new Set();
   let objectCount = 0;
   let totalBytes = 0;
   let maxObjectBytes = 0;
@@ -168,21 +171,26 @@ export async function listPrefixStats({
     let match;
     while ((match = contentsRegex.exec(res.text)) !== null) {
       const sizeMatch = /<Size>(\d+)<\/Size>/.exec(match[1]);
-      if (sizeMatch) {
-        const size = Number.parseInt(sizeMatch[1], 10);
-        objectCount += 1;
-        totalBytes += size;
-        if (size > maxObjectBytes) maxObjectBytes = size;
+      if (!sizeMatch) throw new Error('S3 listing object missing Size.');
+      const size = Number(sizeMatch[1]);
+      if (!Number.isSafeInteger(size) || !Number.isSafeInteger(totalBytes + size)) {
+        throw new Error('S3 listing byte count exceeds safe integer range.');
       }
+      objectCount += 1;
+      totalBytes += size;
+      if (size > maxObjectBytes) maxObjectBytes = size;
     }
 
     const truncatedMatch = /<IsTruncated>(true|false)<\/IsTruncated>/i.exec(res.text);
-    const isTruncated = truncatedMatch && truncatedMatch[1].toLowerCase() === 'true';
+    if (!truncatedMatch) throw new Error('S3 listing missing IsTruncated.');
+    const isTruncated = truncatedMatch[1].toLowerCase() === 'true';
     if (!isTruncated) break;
 
     const tokenMatch = /<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/.exec(res.text);
-    if (!tokenMatch) break;
+    if (!tokenMatch || !tokenMatch[1]) throw new Error('Truncated S3 listing missing continuation token.');
     continuationToken = decodeXmlEntities(tokenMatch[1]);
+    if (seenTokens.has(continuationToken)) throw new Error('Repeated S3 listing continuation token.');
+    seenTokens.add(continuationToken);
   }
 
   return { objectCount, totalBytes, maxObjectBytes };
