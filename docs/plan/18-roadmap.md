@@ -147,7 +147,7 @@ Partners start before dashboards exist on purpose. Their repos and logs are the 
 
 ## The Mesh track
 
-Bind dogfoods Mesh (D2b), so every item here is fixed in Mesh, improvements included. M1 to M16 are gaps found in the source review (`.audit/research/mesh-lang.md`). M17 to M20 are gaps that Bind's own code found. M21 to M32 replace the Rust packages and the Envoy proxy that an earlier version of this plan used (D21). Agents add a row whenever they find another gap. "Workaround" is what the plan does until the fix lands. A phase never waits on an item marked as an improvement.
+Bind dogfoods Mesh (D2b), so every item here is fixed in Mesh, improvements included. M1 to M16 are gaps found in the source review (`.audit/research/mesh-lang.md`). M17 to M20 are gaps that Bind's own code found. M21 to M32 replace the Rust packages and the Envoy proxy that an earlier version of this plan used (D21). M33 comes from moving notifications onto `Jobs` (D22). Agents add a row whenever they find another gap. "Workaround" is what the plan does until the fix lands. A phase never waits on an item marked as an improvement.
 
 | ID | Mesh change | Needed by | Kind | Workaround until then |
 | --- | --- | --- | --- | --- |
@@ -166,7 +166,7 @@ Bind dogfoods Mesh (D2b), so every item here is fixed in Mesh, improvements incl
 | M13 | Soak test and fixes for durable `Jobs` | P2 | Blocker | None. Backfills in P2, and every agent after it, run on durable jobs. The soak itself runs in P0. |
 | M14 | `meshc test --coverage` | P11 | Improvement | Coverage is not measured for Mesh code. Behavior tests and end-to-end tests carry the proof. |
 | M15 | WebSocket binary frames and a verified `Ws.serve_tls` | P7 | Blocker | Text frames only. No workaround for TLS, which must end in the Mesh process. |
-| M16 | A per-job handler timeout above the 60-second default, verified on the newest `main` | P4 | Blocker | None. One model call can take 74 seconds at P90 and cannot be split, so a 60-second limit would kill and repeat it. |
+| M16 | A per-job handler timeout above the 60-second default, verified on the newest `main` | P4 | Blocker | Landed upstream as `timeout_ms` per job. The Jobs soak (T0.3.7) verifies it. One model call can take 74 seconds at P90 and cannot be split, so a 60-second limit would kill and repeat it. |
 | M17 | Laws over `String` and `Bytes`, and every other form a Bind law needs that `meshc verify` reports as unsupported (D20) | P2 | Improvement | The law waits in `laws-pending/` and its `meshc test` regression test runs (section 17). |
 | M18 | Garbage collection of by-value sum types. Under `MESH_GC_STRESS=1`, a nested sum stores a live string pointer at an offset the collector skips (`lib/parser/README.md`). | P2 | Blocker | None. Upstream merged an alignment fix in pull request #46 on 2026-11-27, after the commit `vendor/mesh` records today. The first bump takes it, and the parser and loader checks run again on it. |
 | M19 | Builds at `--opt-level 2` on macOS fail or abort on several parser suites (`lib/parser/README.md`) | P2 | Improvement | Local checks run at `--opt-level 0`. |
@@ -183,6 +183,7 @@ Bind dogfoods Mesh (D2b), so every item here is fixed in Mesh, improvements incl
 | M30 | Two instances sharing one port during a deploy, through `SO_REUSEPORT` or systemd socket activation | P1 | Improvement | A deploy drains the host from Cloudflare's load balancer first (section 15). |
 | M31 | WebSocket upgrades on the HTTP server's own port | P7 | Improvement | The WebSocket server keeps its own port, which Cloudflare reaches through its own hostname. |
 | M32 | Multi-host Postgres URLs with `target_session_attrs=read-write`, so the pool follows the leader | P11 | Improvement | Failover is a runbook that changes the URL and restarts the units (section 15). |
+| M33 | Per-key rate limits in `Jobs`, so jobs that share a key, such as one Slack channel, run at most once per interval | P8 | Improvement | The `notify` handler snoozes on 429 with the `Retry-After` delay (section 12). |
 
 Rules for the track. Bind dogfoods Mesh, so a broken language gets fixed, not routed around.
 
