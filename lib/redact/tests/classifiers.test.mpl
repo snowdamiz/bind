@@ -65,19 +65,20 @@ test("context classifiers locate synthetic named values and keep boundaries") do
       let prefix = name <> ":\t"
       let start = String.length(prefix)
       let stop = start + String.length("fixture")
-      check_context(assignment(input(prefix <> "fixture\nnext"), 0, 0),
-        start, stop, stop, detector)
+      check_context(assignment(input(prefix <> "fixture\nnext"), 0, 0), start, stop, stop, detector)
     end
   end
   assert_eq(key_detector("elapsed"), "")
-  check_context(assignment(input("password=fixture;"), 0, 0),
-    9, 16, 16, "kv_secret")
+  check_context(assignment(input("password=fixture;"), 0, 0), 9, 16, 16, "kv_secret")
   let fixture = "fixture:synthetic"
   for scheme in ["https://", "fixture+v1.test-scheme://"] do
     let start = String.length(scheme)
     let stop = start + String.length(fixture)
     check_context(url_credentials(input(scheme <> fixture <> "@example.test/"), 0),
-      start, stop, stop + 1, "url_credentials")
+      start,
+      stop,
+      stop + 1,
+      "url_credentials")
   end
 end
 
@@ -119,9 +120,11 @@ test("redact configuration and existing canonical tokens retain their contracts"
     end
   end
   let guard = guard_policy()
-  for value in ["<email:0123456789abcdef>",
+  for value in [
+    "<email:0123456789abcdef>",
     "<phone:0123456789abcdef>",
-    "<email:~" <> String.repeat("0123456789abcdef", 4) <> ">"] do
+    "<email:~" <> String.repeat("0123456789abcdef", 4) <> ">"
+  ] do
     assert_eq(List.length(scan_scalar(value, "", false, guard)), 0)
     case scrub_scalar(value, "", false, guard) do
       Ok(clean) -> assert_eq(clean, value)
