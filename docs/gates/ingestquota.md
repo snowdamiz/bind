@@ -196,3 +196,49 @@ The next-pin checks are exploratory, not D19 merge qualification.
 No HTTP load, services, real quotas or credentials were exercised.
 The gateway-level two-project flood and Retry-After acceptance
 remain unqualified, and T1.3.4 remains open.
+
+
+## Checked transition premise on the staged D19 pin
+
+Unpublished follow-up `64ac486d767fb362bfc898c410ae151685295591`
+inherits the isolated D19 #66 candidate and records Mesh
+`284e8485a86bb2f172521bd54f7b6b5b37135090`.
+The source-built compiler was downloaded from exact-head #66 workflow
+[46828641198](https://github.com/snowdamiz/bind/actions/runs/46828641198);
+the published archive SHA-256
+`b33ed6bce9839681aff4d009197afe25cc2d29761ac985db5edfe5c99e530c3b`
+and every inner manifest entry matched.
+
+The actor now checks the documented reachable input domain with the
+same compiled `valid_assess_domain` predicate selected by the
+`assess` law. Valid startup limits and retained state preserve the
+existing decision path; invalid state or sampled clock fails closed.
+The predicate allows older sampled clocks and over-cap retained usage
+and excludes out-of-range credit, retained day, negative bytes and
+invalid configured limits. Its credit multiplication is guarded by
+the signed-safe burst bound. The retained-day maximum follows from
+the existing maximum clock divided by 86,400,000 ms/day.
+
+- All 20 compiled tests passed, including 18 prior cases and two
+  new domain boundary regressions.
+- All five supported active laws verified with independent verdicts
+  and five matching project-bound proof replays, including the new
+  predicate. Predicate requirement digest:
+  `7df963c8bb0e5a5a8e54de5c2a9cfe0cfe0d5af028c830d478a7fb09ee7b09e6`.
+- The actual assess law now inventories with checked source-bound
+  premise; its body is unchanged. Requirement digest:
+  `10bcdc9534f6b571f580eead5e8eff21750a8b8edcb7b84e8f1ba6a8ee662abd`.
+  It remains V0002 at signed division in its reachable helper.
+- The reservation law remains V0002 (BDD node limit); no proof
+  emitted for either failing obligation.
+- The final exact-source pending gate passed on the staged pin.
+
+Logs: `next-premise.log` (`94d69b40235f4fc3253e248e94836c4e35bf4b7095981beb62bd8eb485f926a0`),
+`next-premise-verdict.log` (`fa91549e4506d32fb180406050e85e40b2fd2c2c1b9097d055eb87f023a69119`),
+`next-premise-pending.log` (`1799a5da5e0e647bc8d248ecdf83714ac96d0ed9a81d8b41fbb1d58baea089e0`).
+Five replayable proof artifacts are in the local receipt directory.
+
+The new predicate does not prove reachability, division semantics,
+or the transition itself. Fresh independent review of this
+follow-up, D19 integration and further M17 work remain mandatory.
+No push, live test or hosted qualification is claimed.
