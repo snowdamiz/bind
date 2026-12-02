@@ -2,8 +2,10 @@
 """Inventory and enforce Bind's Mesh laws using separate trusted/candidate trees."""
 
 import argparse
+import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +13,20 @@ import tomllib
 
 NO_LAWS = "No laws found under the effective law roots"
 EXCLUDED = {"vendor", "node_modules", "target"}
+
+# One narrowly pinned migration: actual main before the gate was installed.
+# This is a source-tree fingerprint, not a compiler requirement digest.
+# Every archived path (including hidden paths) and every file's bytes are bound.
+FIRST_INSTALL_BASE = "91948dfa1566154efb569f7fde8b931f16332f42"
+FIRST_INSTALL_PIN = "f8050490b4c5729505fa6028deaa2dd2607fb789"
+FIRST_INSTALL_ARCHIVE = "c6d766c2ddbc0743e1f1d2de701da633435dc4d2cbd8bfb93fffe9abeb198008"
+FIRST_INSTALL_PACKAGE = "bind-health"
+FIRST_INSTALL_PROJECT = Path("lib/health")
+FIRST_INSTALL_MAP = {FIRST_INSTALL_PACKAGE: "0.json"}
+FIRST_INSTALL_TARGET = {
+    "package": FIRST_INSTALL_PACKAGE, "module": "Port", "function": "valid_port",
+    "arity": 1, "signature": "(Int) -> Bool",
+}
 
 
 class GateError(Exception):
@@ -149,8 +165,112 @@ def read_baseline(root, baseline):
     return entries
 
 
-def check(root, meshc, baseline=None, law_change=False, proof_directory=None):
-    trusted = read_baseline(root, baseline) if baseline else {}
+def file_sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def archive_fingerprint(root):
+    """Hash the extracted git archive's paths, entry types and file contents."""
+    entries = []
+
+    def fail(exc):
+        raise exc
+
+    for directory, names, files in os.walk(root, onerror=fail):
+        for name in names + files:
+            path = Path(directory) / name
+            if path.is_symlink() or not (path.is_dir() or path.is_file()):
+                raise GateError(f"Unexpected entry in first-install archive: {path}")
+            entries.append([path.relative_to(root).as_posix(),
+                            "dir" if path.is_dir() else file_sha256(path)])
+    return hashlib.sha256(json.dumps(sorted(entries), separators=(",", ":")).encode()).hexdigest()
+
+
+def first_install_law(report):
+    if (not isinstance(report, dict) or report.get("schema_version") != 1
+            or report.get("law_roots") != ["laws"]
+            or "preservation" not in report or report["preservation"] is not None
+            or not isinstance(report.get("laws"), list) or len(report["laws"]) != 1):
+        raise GateError("Unexpected first-install health law inventory or verdict")
+    law = report["laws"][0]
+    if (not isinstance(law, dict) or law.get("target") != FIRST_INSTALL_TARGET
+            or law.get("access") != "public"
+            or not isinstance(law.get("location"), dict) or law["location"].get("path") != "laws/port.law"
+            or not isinstance(law.get("declaration"), dict) or law["declaration"].get("path") != "port.mpl"
+            or not isinstance(law.get("requirement_digest"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", law["requirement_digest"])):
+        raise GateError("Unexpected first-install health requirement")
+    return law
+
+
+def first_install_inventory(root, baseline):
+    entries = read_baseline(root, baseline)
+    if entries != {name: baseline / filename for name, filename in FIRST_INSTALL_MAP.items()}:
+        raise GateError("First-install baseline must cover exactly bind-health")
+    path = entries[FIRST_INSTALL_PACKAGE]
+    found = json.loads(path.read_text())
+    first_install_law(found)
+    return entries, found
+
+
+def first_install_receipt(entries, found, verdict):
+    listed = first_install_law(found)
+    verified = first_install_law(verdict)
+    if (verified.get("status") != "verified" or verified.get("backend") != "native"
+            or verified.get("assurance") != "native_second_checker"
+            or any(verified.get(key) != value for key, value in listed.items())):
+        raise GateError("First-install base inventory and independent verdict do not match")
+    return {
+        "base_sha": FIRST_INSTALL_BASE,
+        "compiler_pin": FIRST_INSTALL_PIN,
+        "archive_fingerprint": FIRST_INSTALL_ARCHIVE,
+        "inventory_sha256": file_sha256(entries[FIRST_INSTALL_PACKAGE]),
+        "verdict": verdict,
+    }
+
+
+def bootstrap_inventory(root, meshc, output, base_sha, base_pin):
+    """Construct the sole grandfathered baseline from the actual base compiler."""
+    if base_sha != FIRST_INSTALL_BASE or base_pin != FIRST_INSTALL_PIN:
+        raise GateError("Unrecognized first-install base commit or Mesh pin")
+    if archive_fingerprint(root) != FIRST_INSTALL_ARCHIVE:
+        raise GateError("First-install trusted archive does not match the reviewed source tree")
+    if packages(root).get(FIRST_INSTALL_PACKAGE) != FIRST_INSTALL_PROJECT:
+        raise GateError("First-install health project is missing or moved")
+    version = command(meshc, "--version")
+    if version.returncode or f"(git {FIRST_INSTALL_PIN})" not in version.stdout:
+        raise GateError("First-install trusted compiler does not identify the reviewed pin")
+
+    # Inventory EVERY discovered base package, with the usual fail-closed
+    # no-laws diagnostic handling. Only the reviewed health requirement may exist.
+    write_baseline(root, meshc, output)
+    entries, found = first_install_inventory(root, output)
+    verdict = checked_json(command(meshc, "verify", root / FIRST_INSTALL_PROJECT, "--json", "--verdict"))
+    receipt = first_install_receipt(entries, found, verdict)
+    (output / "first-install-receipt.json").write_text(json.dumps(receipt, sort_keys=True))
+
+
+def read_first_install_baseline(root, baseline):
+    protect_external(root, baseline)
+    files = list(baseline.iterdir())
+    if ({path.name for path in files} != {"packages.json", "0.json", "first-install-receipt.json"}
+            or any(path.is_symlink() or not path.is_file() for path in files)):
+        raise GateError("Missing or unexpected first-install baseline receipt files")
+    entries, found = first_install_inventory(root, baseline)
+    receipt = json.loads((baseline / "first-install-receipt.json").read_text())
+    if (not isinstance(receipt, dict)
+            or receipt != first_install_receipt(entries, found, receipt.get("verdict"))):
+        raise GateError("First-install baseline does not match the trusted receipt")
+    return entries
+
+
+def check(root, meshc, baseline=None, law_change=False, proof_directory=None, first_install=False):
+    if first_install:
+        if baseline is None or law_change:
+            raise GateError("First-install requires its trusted baseline, without law-change")
+        trusted = read_first_install_baseline(root, baseline)
+    else:
+        trusted = read_baseline(root, baseline) if baseline else {}
     found = packages(root)
     removed = sorted(trusted.keys() - found.keys())
     if removed:
@@ -203,8 +323,13 @@ def main():
     sub = parser.add_subparsers(dest="operation", required=True)
     baseline = sub.add_parser("inventory")
     baseline.add_argument("--output", required=True, type=Path)
+    bootstrap = sub.add_parser("bootstrap-inventory")
+    bootstrap.add_argument("--output", required=True, type=Path)
+    bootstrap.add_argument("--base-sha", required=True)
+    bootstrap.add_argument("--base-pin", required=True)
     run = sub.add_parser("check")
     run.add_argument("--baseline", type=Path)
+    run.add_argument("--first-install", action="store_true")
     run.add_argument("--law-change", action="store_true")
     run.add_argument("--proof-directory", type=Path)
     args = parser.parse_args()
@@ -213,9 +338,12 @@ def main():
         meshc = args.meshc.resolve(strict=True)
         if args.operation == "inventory":
             write_baseline(root, meshc, args.output.resolve())
+        elif args.operation == "bootstrap-inventory":
+            bootstrap_inventory(root, meshc, args.output.resolve(), args.base_sha, args.base_pin)
         else:
             check(root, meshc, args.baseline.resolve() if args.baseline else None,
-                  args.law_change, args.proof_directory.resolve() if args.proof_directory else None)
+                  args.law_change, args.proof_directory.resolve() if args.proof_directory else None,
+                  args.first_install)
     except (GateError, OSError, ValueError, KeyError, TypeError) as exc:
         print(f"Mesh law gate: {exc}", file=sys.stderr)
         return 1
