@@ -16,8 +16,18 @@ floating ref, or unrelated run receipt substitutes for these calls.
 
 This includes all the ordinary Mesh/toolchain, laws, conformance, parser
 differential, service health, durable Jobs, ClickHouse replay, PostgreSQL TLS,
-registry snapshot, session lifecycle, full loader protocol model, bounded
-loopback MinIO objectstore and local-stack gates. Objectstore uses its
+registry snapshot, session lifecycle, full loader protocol model, native
+matcher throughput, bounded loopback MinIO objectstore and local-stack gates.
+The landed parser conformance workflow runs normal Mesh/SQL and complete
+GC stress independently within their original 40-minute bounds, and
+retains the original mandatory conformance join. Both child results and
+the join must appear in the same-run receipt. The reviewed public selector,
+publication-ready pin, exact candidate and trusted compiler references,
+source/fixture identity checks, and the parent differential duration policy
+are unchanged. The matcher lane retains the installed candidate-pinned
+compiler, both simple and production matrix jobs, optimized build, smoke
+and five full million-line rounds; the simple baseline cannot substitute
+for production qualification. Objectstore uses its
 existing separate source-pinned compiler job, checks the artifact checksums
 and compiler Git revision, and runs only the installed eight-object
 `--hosted-smoke` fixture with disposable local credentials, never live R2.
@@ -70,11 +80,14 @@ expands the local reusable job names, checks each source checkout and both
 trusted-base inputs, rejects non-read-only calls, and compares the static
 caller DAG and image verification against the installed definitions.
 It runs for changes to workflow definitions and again before any automated
-bump PR is created. The loader campaign is the only explicitly classified
-matrix; its typed start values, fail-fast policy, shard size, mandatory
-commands, revision checks and aggregate dependencies are checked. A new
-workflow or job, unclassified or changed matrix, changed checkout route or
-drifted image gate blocks qualification rather than silently omitting work. The hosted runner uses Ruby/Psych (no extra package
+bump PR is created. The loader campaign and matcher throughput are the
+only explicitly classified matrices; their exact typed values, fail-fast
+policy, shard/campaign sizes, mandatory commands, revision checks and
+aggregate dependencies are checked. The public checkout selector is
+admitted only at the reviewed parser sites with the reviewed source/pin
+identity. A new workflow or job, unclassified or changed matrix, changed
+checkout route, changed reviewed source or drifted image gate blocks
+qualification rather than silently omitting work. The hosted runner uses Ruby/Psych (no extra package
 download) to parse the workflow YAML. The exact-attempt job response must
 fit in the complete audited API page (currently well below the 100-job limit);
 a truncated response is a hold.
@@ -118,14 +131,19 @@ an exception or use an actor's bypass privilege.
 1. Merge the source compiler, Mesh law gate, and Parser differential
    qualification first. In particular, Parser differential must be on main
    before this workflow can call it. Independently review the automation
-   against the actual landed dependencies.
+   against the actual landed dependencies. Local source qualification is
+   not the independent protected-path approval or hosted schedule acceptance.
 2. The repository's **Settings → Actions → General → Allow GitHub Actions to
    create and approve pull requests** setting is currently disabled. Founder
    authorization is required for enabling it; this workflow does not require
    a personal access token.
 3. Confirm the repository permits the ordinary integration path after all
    qualification. Do not disable branch protections, required approvals or
-   other acceptance gates to enable the schedule.
+   other acceptance gates to enable the schedule. The absence of configured
+   branch protection is not itself approval or a qualification receipt. The
+   workflow must still require every exact candidate result and the complete
+   same-run receipt; if protection or a branch rule is present, direct
+   integration refuses and the ordinary protected PR path remains necessary.
 4. Run the schedule from main when an exact upstream candidate is available,
    and retain acceptance evidence of automatic success and of a real failing
    candidate staying open with an actionable issue. Do not intentionally break

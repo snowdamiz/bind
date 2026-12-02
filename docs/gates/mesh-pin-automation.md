@@ -629,3 +629,126 @@ skipped, canceled, stale-attempt child or aggregate receipts fail closed.
 Fresh independent protected-path review and actual parent reconciliation
 remain mandatory once #47 lands. Retained staged branches are not pushed,
 retargeted, or accepted for live schedule execution.
+
+## Actual-parent reconciliation after #47 R7 landed
+
+Actual Bind main at reconciliation:
+`2808d0af50f51790d4e0a0f396e3d0a66fbff27a`, tree
+`2afa708641fa40d34fd66f8f90e179fd38fabf14`, exactly the independently
+reviewed #47 head `52cb27e41c57f470080d54d1de11ce514f1ffbae`.
+The recorded gitlink is the actual landed pin
+`ebd49fece6a0d000604eb2c4c7e4b1b20c587469`.
+The on-disk submodule remains deliberately unchanged at
+`26acb0a048f590ed79d419cdee3caa04f71e621c`.
+
+The local source composition commit
+`1e4a6cab538197ba67a387a13225fcef8c03f655` has exact parents
+`2808d0af50f51790d4e0a0f396e3d0a66fbff27a` (actual main) and
+`0afde033c05dfc48ff668fc166a7558be3c0eb60` (preserved staged automation)
+and tree `0bc5885874be2d7b17d2c1e3296decc827fee91d`.
+The graph also preserves the actual still-published #39 head
+`b1523eb846763cb26afad9e2146d39d5cf7b6e20` in ancestry.
+All previous local review/staging refs remain unchanged.
+
+Constructed with a disposable Git index from the **actual main tree**
+plus exactly 28 explicit automation-owned path overlays from the staged
+commit. The [composition manifest](mesh-pin-automation-composition.json)
+records every overlay and blob. The only subsequent changes are this
+receipt, the final runbook clarification and that manifest. The composed
+candidate delta contains no parent-owned parser/matcher/application
+source, law, expected result, schema, plan, AGENTS.md, or gitlink changes.
+In particular, the actual R7 `mesh-laws.yml`, `parser-differential.yml`,
+public pin, helper, wrapper and join tests exactly match landed main.
+The actual matcher source workflow blob is the staged provenance blob
+`a9072d64b4d21c453710daa16238936f9ae51257`; its only automation edits
+remain the seven checkout-related added lines. No prospective parent
+was used to select actual parent source.
+
+### Landed R7 receipt, not #39 hosted acceptance
+
+[#47](https://github.com/snowdamiz/bind/pull/47) is merged at exact
+reviewed head above, with exact `shared` and
+`parser-full-qualification` labels; all 16 applicable checks passed
+after independent integration/evidence review.
+
+- [R7 full differential](https://github.com/snowdamiz/bind/actions/runs/46917458827/job/143589967808):
+  3,619.409 actual seconds, 6,350/6,350 current-seed comparisons,
+  933/933 golden, 500/500 historical, all four seeded controls
+  caught/replayed, zero unexpected disagreements or diagnostic differences.
+  [Receipt](https://github.com/snowdamiz/bind/actions/runs/46917458827/artifacts/15633486510)
+  SHA-256 `5402040efde7d74e92c3c3ba67a0665604ded8381c25b7759403258fe58c12c6`.
+- [R7 laws and conformance](https://github.com/snowdamiz/bind/actions/runs/46917459030):
+  normal Mesh 933/933; SQL 1,425 evaluated, 30 documented refusals,
+  zero failed; GC stress 933/933 plus 49 focused parser tests and compiled
+  consumer. Both child leaves and mandatory aggregate passed. 68 active
+  requirements preserved and verified; 66 genuine pending obligations,
+  not proofs.
+- [Current matcher qualification](https://github.com/snowdamiz/bind/actions/runs/46917458807):
+  production 70,325.688 lines/core/s and simple baseline 261,294.665.
+
+The actual public pin remains
+`72ecfb1734357b3b77696bfd4b8a8f43304a185d` with exact bound trees and
+blobs. Prior #69/#22 and earlier receipts above remain retained. The
+full-duration PR result is not a nightly observation or a successful
+hourly automation run.
+
+### Repository protection and activation observation
+
+Read-only observations on actual main at the above exact base:
+
+- Branch API `protected=false`; protection enabled false, required
+  status checks/contexts empty and enforcement off.
+- Applicable branch rules endpoint returned `[]`.
+- Actions default workflow permissions `read` and
+  `can_approve_pull_request_reviews=false`.
+- Actual remote #39 remained open at `b1523eb8`, with API base branch
+  `bind/parser-differential` and stale `baseRefOid=a9306098...`.
+  Git advertises the parser branch at `52cb27e4...`.
+
+The absence of branch protection is not a protected-path review,
+qualification receipt, or activation authorization. The coordinator's
+standing ordinary in-plan merge authorization does not replace the
+fresh independent protected-path review or actual hosted checks for
+this changed automation. Existing automation integration guards remain
+byte-identical to the staged source: exact same-run qualification,
+candidate/PR/base/head identities, one outstanding candidate, strict
+protection/rules checks, non-force delivery and failed-candidate issue
+reporting. A protected or rule-governed branch refuses direct delivery;
+no bypass or requirement relaxation is introduced.
+
+Actual current-branch hosted qualification of #39 and the named T0.1.8
+successful automatic bump and actual failing-bump/fix-forward acceptance
+are **not run**. Founder-only Actions PR creation activation remains
+separate. After independent review, publish/retarget the existing PR only
+through the coordinator's ordinary process, rechecking actual base/head
+identity and all required current checks. Do not treat local disposable
+success and failure controls as hosted schedule acceptance or mutate
+settings to make a gate pass.
+
+### Actual composed-tree offline qualification
+
+All tests now ran directly in the actual composed checkout, without the
+prior prospective overlay:
+
+- Coverage and receipt controls: 41/41 PASS.
+- Disposable orchestration controls: 26/26 PASS (including local success,
+  failure-issue, stale base/head/attempt and protected/rules refusal).
+- Exact landed R7 offline contract controls: 5/5 PASS (recording stand-ins,
+  not compiler/SQL execution).
+- Ownership self-tests: 33/33 PASS; the actual main delta touches only
+  the evaluation track and neutral documentation.
+- Actual inventory: 27 qualification lanes, 28 required caller dependencies
+  including preparation, 50 exact required job identities including test
+  and prepare. Matcher three identities and both conformance children plus
+  aggregate are present; no prior required identity is lost.
+- Cached, offline Actionlint syntax/expression checks for every installed
+  workflow PASS (shellcheck disabled for that syntax pass; the previous
+  original matcher SC2129 style observation remains unchanged). All 38
+  relevant hourly/R7/matcher Bash run blocks and the exact R7 wrapper
+  parse successfully.
+
+The committed composition manifest retains the full raw required identity
+inventory and test-log SHA-256s. Actual parent source, pin and underlying
+acceptance commands have no diff from landed main. No real automated
+candidate, successful/failing hosted schedule acceptance, live-service
+test, installation, remote publication, or settings change was performed.
