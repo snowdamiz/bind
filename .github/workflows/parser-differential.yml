@@ -27,7 +27,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      FUZZ_SECONDS: ${{ github.event_name == 'schedule' && inputs.checkout_ref == '' && '3600' || '600' }}
+      # Reusable workflows inherit the caller's event; only this workflow's own PR can opt in.
+      FUZZ_SECONDS: ${{ inputs.checkout_ref == '' && (github.event_name == 'schedule' || (github.event_name == 'pull_request' && startsWith(github.workflow_ref, format('{0}/.github/workflows/parser-differential.yml@', github.repository)) && contains(github.event.pull_request.labels.*.name, 'parser-full-qualification'))) && '3600' || '600' }}
       CLICKHOUSE_URL: http://127.0.0.1:8123
     services:
       clickhouse:
