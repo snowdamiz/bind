@@ -166,3 +166,49 @@ version, and fixture output in this receipt. Require the actual
 403/429 checks and the native lifecycle/rolling-window assertions
 before marking T1.5.3 complete; run the trusted D20 baseline
 preservation and nightly proof replay as required by the repository.
+
+
+## Current local exact-pin qualification (2026-12-02)
+
+Prepared source `16867ddf0c19666da6439636ef7f9bcc645673fb`
+integrates main `7afa32d286d41b74163bf958d8f0d82883bd74e3`
+and records Mesh `768c8edf54514d732982a986853ab7a8d55eeb86`.
+Both account and sign-in-attempt migration pairs are byte-identical
+to their historical `6459afa` Git blobs. The account pair is also
+preserved from main.
+
+The checksum-verified Linux/amd64 compiler and runtime ran in a
+network-disabled container on macOS arm64:
+
+| Check | Outcome |
+| --- | --- |
+| Native browser and scalar tests | PASS, 9/9 |
+| Active session-policy laws | PASS, 6/6 |
+| Trusted-base active law preservation | PASS, 32 verified, 26 retained |
+| Python driver tests and real compiler/migration preflight | PASS, 5/5 plus preflight |
+| Native fixture build | PASS |
+| Native loopback readiness and listener check | PASS |
+| PostgreSQL-backed lifecycle and concurrent HTTP qualification | NOT RUN |
+
+The fixture now uses native `HTTP.serve_on("127.0.0.1", port)`;
+the hosted private network namespace remains unchanged. Both the
+original and corrected binaries returned the actual readiness
+response and shut down successfully. The original binary was
+observed listening on the IPv6 wildcard; the correction listened
+only on IPv4 loopback in actual /proc socket tables. This is a
+socket/lifecycle check, not the database/session acceptance gate.
+
+The canonical migrations, policy code, HTTP 403/429 fixture behavior
+and all prior regression expectations are unchanged. Track ownership
+with the existing shared label passed.
+
+Raw receipts: `/tmp/bind-pr63-local-receipts.gpnUqm`.
+
+- `linux.log`: `3194ce76c5627cfea1f46275e7d3e94ab4c42dda4b42a2ba7d6cba5af03cc5d6`
+- `loopback.log`: `9152ea4ef37b775a6a17594d56bfbdc887d51451a038a55b6869ad9a20f4535d`
+- `active-preserve.log`: `ee3929b523b75e0e3871090597e469483e536a6800fbed69d867713ff775ef01`
+- `loopback.py`: `b7fdb218854456786f198063dcb0b09d9d23ad66d656b5a67ca6a8f0a11e0f66`
+
+No real account, credentials or live service were accessed.
+The current PG18.7/session integration and fresh hosted qualification
+remain required; T1.5.3 stays open.
