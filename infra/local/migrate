@@ -31,12 +31,11 @@ def main():
         pg_port, ch_port = published_port(pg, 5432), published_port(ch, 8123)
         pg_env, ch_env = pg["environment"], ch["environment"]
 
-        pg_user = quote(pg_env["POSTGRES_USER"], safe="")
         pg_db = quote(pg_env["POSTGRES_DB"], safe="")
         env = {key: value for key, value in os.environ.items() if not key.startswith("PG")}
         env.update(
-            DATABASE_URL=f"postgresql://{pg_user}@127.0.0.1:{pg_port}/{pg_db}?sslmode=disable&connect_timeout=5",
-            PGPASSWORD=pg_env["POSTGRES_PASSWORD"],
+            DATABASE_URL=f"postgresql://bind_migrator@127.0.0.1:{pg_port}/{pg_db}?sslmode=disable&connect_timeout=5",
+            PGPASSWORD=pg_env["BIND_MIGRATOR_PASSWORD"],
             CLICKHOUSE_URL=f"http://127.0.0.1:{ch_port}",
             CLICKHOUSE_DATABASE=ch_env["CLICKHOUSE_DB"],
             CLICKHOUSE_USER=ch_env["CLICKHOUSE_USER"],

@@ -63,30 +63,61 @@ def wait_for_health(dev):
     raise RuntimeError("make dev did not make all four direct health endpoints ready")
 
 
+def pg_output(query):
+    return output(COMPOSE + ["exec", "-T", "postgres", "sh", "-ec",
+        'PGPASSWORD="$BIND_MIGRATOR_PASSWORD" psql -h 127.0.0.1 -U bind_migrator -d "$POSTGRES_DB" '
+        '-X -w -qAt -v ON_ERROR_STOP=1 -F "$(printf \'\\t\')" -c "$1"', "sh", query])
+
+
+def ch_output(query):
+    return output(COMPOSE + ["exec", "-T", "clickhouse", "sh", "-ec",
+        'clickhouse-client --host 127.0.0.1 --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" '
+        '--database "$CLICKHOUSE_DB" --query "$1"', "sh", query])
+
+
+def postgres_authority():
+    roles = "'bind_migrator', 'bind_api', 'bind_gateway', 'bind_loader', 'bind_load_dispatcher', 'bind_worker', 'bind_worker_sandbox'"
+    assert pg_output(f"""
+        SELECT count(*) = 7 AND bool_and(rolcanlogin AND NOT rolsuper AND NOT rolcreatedb
+            AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls)
+        FROM pg_roles WHERE rolname IN ({roles})
+    """) == "t", "Missing or privileged Bind PostgreSQL roles"
+    assert pg_output("""
+        SELECT current_user = 'bind_migrator'
+            AND pg_get_userbyid(datdba) = current_user
+            AND (SELECT pg_get_userbyid(relowner) = current_user
+                 FROM pg_class WHERE oid = 'public.bind_schema_migrations'::regclass)
+            AND (SELECT pg_get_userbyid(proowner) = current_user
+                 FROM pg_proc WHERE oid = 'public.loader_registry_snapshot(bigint,bigint,bigint)'::regprocedure)
+            AND has_function_privilege('bind_loader', 'public.loader_registry_snapshot(bigint,bigint,bigint)', 'EXECUTE')
+            AND has_table_privilege('bind_loader', 'public.registry_project_snapshots', 'SELECT')
+            AND NOT pg_has_role('bind_loader', 'bind_migrator', 'MEMBER')
+        FROM pg_database WHERE datname = current_database()
+    """) == "t", "Canonical schema ownership or loader grants differ from the restricted role contract"
+    print("PASS restricted PostgreSQL migrator owns schema; runtime roles and snapshot grants present", flush=True)
+
+
 def canonical_history():
     pg_files = sorted((ROOT / "db/migrations/postgres").glob("*.up.sql"))
     ch_files = sorted((ROOT / "db/migrations/clickhouse").glob("*.sql"))
-    # The canonical runner supports a clean scaffold with empty histories.
-    # Later task branches add migrations; compare whatever files are present.
     expected_pg = "\n".join(
         f"{p.name}\t{hashlib.sha256(p.read_bytes()).hexdigest()}\t"
         f"{hashlib.sha256(p.with_name(p.name.replace('.up.sql', '.down.sql')).read_bytes()).hexdigest()}"
         for p in pg_files
     )
     expected_ch = "\n".join(
-        f"{p.name}\t{hashlib.sha256(p.read_bytes()).hexdigest()}" for p in ch_files
+        f"{p.name}\t{hashlib.sha256(p.read_bytes()).hexdigest()}\t{phase}"
+        for p in ch_files for phase in ("started", "applied")
     )
-    pg_query = "SELECT filename, sha256, down_sha256 FROM public.bind_schema_migrations ORDER BY filename COLLATE \"C\""
-    ch_query = "SELECT filename, sha256 FROM bind_schema_migrations WHERE phase = 'applied' ORDER BY filename FORMAT TSVRaw"
-    pg_history = output(COMPOSE + ["exec", "-T", "postgres", "sh", "-ec",
-        'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" '
-        '-X -w -qAt -F "$(printf \'\\t\')" -c "$1"', "sh", pg_query])
-    ch_history = output(COMPOSE + ["exec", "-T", "clickhouse", "sh", "-ec",
-        'clickhouse-client --host 127.0.0.1 --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" '
-        '--database "$CLICKHOUSE_DB" --query "$1"', "sh", ch_query])
+    pg_history = pg_output('SELECT filename, sha256, down_sha256 FROM public.bind_schema_migrations ORDER BY filename COLLATE "C"')
+    ch_history = ch_output("SELECT filename, sha256, phase FROM bind_schema_migrations ORDER BY filename, phase FORMAT TSVRaw")
     assert pg_history == expected_pg, "PostgreSQL migration history differs from canonical files"
     assert ch_history == expected_ch, "ClickHouse migration history differs from canonical files"
     print(f"PASS real canonical migration histories: {len(pg_files)} PostgreSQL pairs, {len(ch_files)} ClickHouse files", flush=True)
+    return (
+        pg_output('SELECT * FROM public.bind_schema_migrations ORDER BY filename COLLATE "C"'),
+        ch_output("SELECT * FROM bind_schema_migrations ORDER BY filename, phase FORMAT TSVRaw"),
+    )
 
 
 def compose_bindings():
@@ -176,11 +207,13 @@ def main():
         try:
             wait_for_health(dev)
             compose_bindings()
-            canonical_history()
+            postgres_authority()
+            history = canonical_history()
             # A second invocation of the real canonical runner must be a no-op.
             config = output(COMPOSE + ["config", "--format", "json"])
             run([ROOT / "infra/local/migrate"], timeout=60, input=config)
-            canonical_history()
+            assert canonical_history() == history, "Migration replay changed history rows"
+            print("PASS full migration histories unchanged on replay", flush=True)
             run(["make", "smoke"], timeout=90)
             run(["make", "smoke"], timeout=90)
             loopback_only = native_bindings()

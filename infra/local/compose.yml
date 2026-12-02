@@ -13,11 +13,13 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-bind}
       POSTGRES_USER: ${POSTGRES_USER:-bind}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bind_local_dev}
+      BIND_MIGRATOR_PASSWORD: ${BIND_MIGRATOR_PASSWORD:-bind_local_migrator}
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
     ports:
       - "127.0.0.1:${BIND_POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql
+      - ./postgres/00-roles.sql:/docker-entrypoint-initdb.d/00-roles.sql:ro
     healthcheck:
       # The bootstrap server is socket-only. Require an authenticated TCP query
       # against the final server rather than merely accepting connections.

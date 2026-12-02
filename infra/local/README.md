@@ -16,6 +16,20 @@ The stack applies **the same versioned migrations** in `db/migrations/` through
 `scripts/migrate`; there is no separate local application schema. The pinned
 MinIO client creates private `segments`, `backups` and `exports` buckets.
 
+On a fresh PostgreSQL volume, the image entrypoint provisions the restricted
+Bind roles before any migration runs. `bind_migrator` owns the local database
+and runs migrations using `BIND_MIGRATOR_PASSWORD`. `POSTGRES_USER` remains the
+bootstrap administrator; do not set it to one of the reserved Bind role names.
+The runtime roles (including `bind_loader`) have no initial passwords or
+administrative privileges; migrations supply their application grants.
+
+The bootstrap runs only on an empty PostgreSQL data directory, so normal
+restarts preserve roles and data. A volume created before this role bootstrap
+cannot safely be migrated by this helper as-is. Keep that volume and use a
+new `COMPOSE_PROJECT_NAME` (and free ports if the old project is running).
+Back up and explicitly migrate any needed local data; no automatic ownership
+transfer or deletion of existing volumes is attempted.
+
 ## Run the stack
 
 Install the pinned Mesh toolchain, Docker Compose v2, Python 3, `psql` and
