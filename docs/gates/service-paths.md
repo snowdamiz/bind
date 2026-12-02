@@ -195,3 +195,28 @@ preservation. Record the compiler revision, actual test results, and law
 diagnostics before marking the task complete. The tests need only the compiler's local
 standard library and the in-memory fixtures; no customer checkout,
 dependency installation, or live service is required.
+
+
+## Current exact ordered restack (2026-12-02)
+
+Source `17e3df76b07a6f924eef69e65f25b800cf19710d`, ordered
+parent `72fb3faebd75c0cf1e6ec28c0e3b5bec3ecaa835` (#25), inherits
+actual main with #63 and the R8 #13 candidate. Mesh
+`284e8485a86bb2f172521bd54f7b6b5b37135090`.
+The original independently reviewed task patch and this restacked
+task patch are byte-identical, SHA-256
+`4714ae13cfc39db7b40646843ea78dafb299dd3449d1a1ca26979b714acac6d1`.
+
+Using the checksum-verified exact-pin Linux compiler/runtime in a
+network-disabled Linux/amd64 container, all 10 native regression
+tests passed. The trusted exact parent gate preserved and verified
+all 54 inherited active requirements; the strict pending gate passed
+with all three service-path targets genuinely unsupported (22 total
+targets in nine executable files). No new proof or changed
+requirement is claimed. Ownership passes for structuring only.
+
+Raw local receipts `/tmp/bind-pr62-ordered-receipts.KqSvz9`:
+`compiled.log` SHA-256 `a6b1a6fada6ed8cada84fd77327dc63bf911c20fc42d465b054a41060a1e2b6e`;
+`active-preserve.log` SHA-256 `34d9214e0b5d1a9e5bd232aa3dda931f04cc7613e910ef82211a9faa1386b2c5`;
+`pending.log` SHA-256 `a757b0f02654995dd2dc348f6425bfe503c83b7166ce1491df3ae34fa4bbf480`.
+Fresh integrated review and hosted qualification remain required.
