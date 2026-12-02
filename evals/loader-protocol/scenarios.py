@@ -1356,6 +1356,218 @@ def metadata_preexisting_move(r):
     metadata_preexisting_damage(r, move=True)
 
 
+def metadata_frozen_damage(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history"))
+    r.load()
+    image = r.call("checkpoint_metadata")
+    uid, part = next(iter(r.m.parts))
+    good = r.m.parts[uid, part]
+    fail_metadata(r, image, complete=True)
+    r.call("remove_part_row", uid, part)
+    r.call("replace_part_rows", uid, part, good)
+    # Back to exact membership without independent repair qualification.
+    assert not r.call("recover_metadata")
+    assert not r.call("recover_metadata")
+    assert r.call("read_watermark", 0) is None
+    r.blocked = "metadata"
+
+
+def metadata_frozen_generation_damage(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history"))
+    r.load()
+    image = r.call("checkpoint_metadata")
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+    gen = r.call("begin_generation", 1, 0, version, 0)
+    day = next(iter(r.m.generations[gen].chunks))
+    assert r.call("fill_generation", gen, day)
+    good = r.m.generated[gen, day]
+    # An admitted late PUT has genuine terminal evidence; it cannot erase
+    # earlier uncertainty about unrelated physical effects.
+    r.call("begin_put", "a", (r.batch("late"),))
+    fail_metadata(r, image, complete=True)
+    r.call("replace_generation_rows", gen, day, good + good)
+    assert not r.call("recover_metadata")
+    r.call("settle_put", "a")
+    r.call("replace_generation_rows", gen, day, good)
+    assert not r.call("recover_metadata")
+    r.blocked = "metadata"
+
+
+def metadata_exact_observation(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history"))
+    r.load()
+    image = r.call("checkpoint_metadata")
+    uid, part = next(iter(r.m.parts))
+    good = r.m.parts[uid, part]
+    fail_metadata(r, image, complete=True)
+    # An identical observation is not a discrepancy on a qualified target.
+    r.call("replace_part_rows", uid, part, good)
+    assert r.call("recover_metadata")
+
+
+def metadata_slot_payload_mismatch(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history"))
+    r.load()
+    image = r.call("checkpoint_metadata")
+    key = ("a", 1)
+    original = r.m.objects[key].batches
+    r.call("replace_slot_batches", key, (r.batch("different"),))
+    fail_metadata(r, image, complete=True)
+    assert not r.call("recover_metadata")
+    r.call("replace_slot_batches", key, original)
+    assert not r.call("recover_metadata")
+    r.blocked = "metadata"
+
+
+def cache_history(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history"))
+    r.load()
+    backup = r.call("backup")
+    assert r.call("cache_result", 1)
+    return backup
+
+
+def cache_publication_authority(r):
+    backup = cache_history(r)
+    assert [(row.version, row.generation) for row in r.call("read_cached_result", 1)] == [(1, 0)]
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+    gen = r.call("begin_generation", 1, 0, version, 0)
+    for day in r.m.generations[gen].chunks:
+        assert r.call("fill_generation", gen, day)
+        assert r.call("mark_generation", gen, day)
+    assert [(row.version, row.generation) for row in r.call("read_cached_result", 1)] == [(1, 0)]
+    assert r.call("cutover", gen)
+    assert r.call("read_cached_result", 1) is None
+    r.restore_from(backup)
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("cache_result", 1)
+    assert [(row.version, row.generation) for row in r.call("read_cached_result", 1)] == [(2, gen)]
+
+
+def cache_restore_authority(r):
+    backup = cache_history(r)
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+    gen = r.generation(version=version)
+    assert r.call("cache_result", 1)
+    assert [(row.version, row.generation) for row in r.call("read_cached_result", 1)] == [(2, gen)]
+    r.restore_from(backup)
+    # Same published membership but a different recovery incarnation.
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("cache_result", 1)
+    assert [(row.version, row.generation) for row in r.call("read_cached_result", 1)] == [(2, gen)]
+
+
+def cache_metadata_authority(r):
+    cache_history(r)
+    image = r.call("checkpoint_metadata")
+    assert r.call("read_cached_result", 1)
+    fail_metadata(r, image, complete=True)
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("recover_metadata")
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("cache_result", 1)
+    assert r.call("read_cached_result", 1)
+
+
+def cache_deletion_authority(r):
+    cache_history(r)
+    assert r.call("read_cached_result", 1)
+    # Even a deletion with no surviving row advances the project's epoch.
+    r.call("delete", 1, "absent")
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("cache_result", 1)
+    assert r.call("read_cached_result", 1)
+    r.call("delete", 1)
+    assert r.call("read_cached_result", 1) is None
+
+
+def randomized_authority(r):
+    rng = r.rng
+    if rng.randrange(2):
+        # Use independently chosen target/table, fault timing, exact probes
+        # and terminal append outcomes, not a selected seed or witness count.
+        r.call("register", "a")
+        r.put("a", r.batch("history", *(Record(r.m.now - i * DAY) for i in range(1 + rng.randrange(4)))))
+        r.load()
+        image = r.call("checkpoint_metadata")
+        uid, part = rng.choice(tuple(r.m.parts))
+        good = r.m.parts[uid, part]
+        damage = rng.choice(((), good + good, good))
+        before_freeze = bool(rng.randrange(2))
+        if before_freeze:
+            # Before the freeze, make the damaged physical rows journal-hidden
+            # so this tests reconciliation rather than an already visible error.
+            r.call("delete", 1, "alice")
+            r.call("replace_part_rows", uid, part, damage)
+        if rng.randrange(2):
+            r.call("begin_put", "a", (r.batch("late"),))
+        fail_metadata(r, image, complete=True)
+        if not before_freeze:
+            r.call("replace_part_rows", uid, part, damage)
+        if rng.randrange(2):
+            r.call("replace_part_rows", uid, part, good)
+        if r.oracle.pending_puts:
+            r.call("settle_put", "a", bool(rng.randrange(2)))
+        r.call("replace_part_rows", uid, part, good)
+        if damage == good:
+            assert r.call("recover_metadata")
+            r.load()
+        else:
+            assert not r.call("recover_metadata")
+            r.blocked = "metadata"
+    else:
+        r.call("register", "a")
+        now = r.m.now
+        r.put("a", r.batch("history", Record(now - DAY), Record(now), Record(now, edge=True)),
+              r.batch("other", project=2))
+        r.load()
+        backup = r.call("backup")
+        for project in (1, 2):
+            assert r.call("cache_result", project)
+            assert r.call("read_cached_result", project)
+        image = r.call("checkpoint_metadata")
+        version = r.call("publish")
+        r.put("a")
+        r.load()
+        gen = r.call("begin_generation", 1, 0, version, 0)
+        days = list(r.m.generations[gen].chunks)
+        rng.shuffle(days)
+        for day in days:
+            assert r.call("fill_generation", gen, day)
+            if rng.randrange(2):
+                assert r.call("read_cached_result", 1)
+            assert r.call("mark_generation", gen, day)
+        assert r.call("cutover", gen)
+        assert r.call("read_cached_result", 1) is None
+        assert r.call("read_cached_result", 2)
+        assert r.call("cache_result", 1)
+        if rng.randrange(2):
+            fail_metadata(r, image, complete=True)
+            assert r.call("recover_metadata")
+            assert r.call("read_cached_result", 1) is None
+            assert r.call("read_cached_result", 2) is None
+        else:
+            r.restore_from(backup)
+            assert r.call("read_cached_result", 1) is None
+            assert r.call("read_cached_result", 2) is None
+        assert r.call("cache_result", 1)
+        assert r.call("read_cached_result", 1)
+        if rng.randrange(2):
+            r.call("delete", 1, rng.choice(("alice", "absent")))
+            assert r.call("read_cached_result", 1) is None
+
+
 def corrupt_backup_prefix(r):
     r.call("register", "a")
     r.put("a", r.batch("history", Record(r.m.now, "alice"), Record(r.m.now, "bob")))
@@ -1488,6 +1700,14 @@ def organization_hard_cap(r):
 
 
 CASES = {
+    "metadata-mismatch-during-freeze-is-monotone": (metadata_frozen_damage, 8),
+    "metadata-frozen-generation-mismatch": (metadata_frozen_generation_damage, 8),
+    "metadata-exact-observation-is-not-damage": (metadata_exact_observation, 8),
+    "metadata-slot-payload-mismatch": (metadata_slot_payload_mismatch, 8),
+    "cache-publication-authority": (cache_publication_authority, 8),
+    "cache-restore-incarnation": (cache_restore_authority, 8),
+    "cache-metadata-incarnation": (cache_metadata_authority, 8),
+    "cache-deletion-epoch": (cache_deletion_authority, 8),
     "base-mark-requires-exact-physical-membership": (base_mark_exact, 8),
     "base-finish-rechecks-marked-physical-membership": (base_finish_exact, 8),
     "metadata-preexisting-hidden-duplicate": (metadata_preexisting_damage, 8),
@@ -1558,6 +1778,9 @@ CASES = {
 
 # An unavailable checkpoint is a safety outcome, not a drained/no-loss run.
 BLOCKED_CASES = {
+    "metadata-mismatch-during-freeze-is-monotone": "metadata",
+    "metadata-frozen-generation-mismatch": "metadata",
+    "metadata-slot-payload-mismatch": "metadata",
     "metadata-preexisting-hidden-duplicate": "metadata",
     "metadata-preexisting-hidden-move": "metadata",
     "metadata-registration": "metadata",
@@ -1585,6 +1808,12 @@ BLOCKED_CASES = {
 # The tuple is (case, invariant, diagnostic prefix, exact checkpoint).
 # All four identify the intended violation rather than an unrelated failure.
 CONTROLS = {
+    "reuse-cache-after-deletion": ("cache-deletion-epoch", 2, "invalidated cached result authority reused", 24),
+    "forget-frozen-mismatch": ("metadata-mismatch-during-freeze-is-monotone", 4, "metadata reopened without complete recovery qualification", 25),
+    "snapshot-slot-recovery": ("metadata-slot-payload-mismatch", 4, "metadata reopened without complete recovery qualification", 24),
+    "reuse-cache-after-publication": ("cache-publication-authority", 2, "superseded cached event visible", 38),
+    "reuse-cache-after-restore": ("cache-restore-incarnation", 2, "invalidated cached result authority reused", 43),
+    "reuse-cache-after-metadata-recovery": ("cache-metadata-incarnation", 2, "invalidated cached result authority reused", 27),
     "inspect-enumerated-part-only": ("base-finish-rechecks-marked-physical-membership", 2, "base repair admitted with misplaced or extra physical rows", 21),
     "set-base-mark": ("base-mark-requires-exact-physical-membership", 1, "base mark lacks exact physical membership", 21),
     "enumerated-base-mark": ("base-mark-requires-exact-physical-membership", 1, "base mark lacks exact physical membership", 18),
@@ -1657,7 +1886,14 @@ CONTROLS = {
 
 def random_schedule(r):
     rng, m = r.rng, r.m
-    profile = rng.randrange(15)
+    profile = rng.randrange(16)
+    if profile == 15:
+        if rng.randrange(4) == 0:
+            rng.choice((metadata_frozen_generation_damage, metadata_slot_payload_mismatch))(r)
+        else:
+            randomized_authority(r)
+        r.done()
+        return profile
     if profile == 14:
         rng.choice((base_mark_exact, base_finish_exact, metadata_preexisting_damage,
                     metadata_preexisting_move, corrupt_backup_prefix, corrupt_restore_target,

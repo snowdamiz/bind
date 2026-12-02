@@ -16,6 +16,8 @@ from Transition import metadata_recovery_allowed
 from Transition import privacy_allowed
 from Transition import known_hosted_origin
 from Transition import capped_charge
+from Transition import recovery_uncertain
+from Transition import cache_authority_current
 
 test("stream_can_end agrees with simulator transition vectors") do
   assert_eq(stream_can_end(false, false), true)
@@ -380,4 +382,41 @@ test("capped_charge agrees with simulator transition vectors") do
   assert_eq(capped_charge(300, 1), 1)
   assert_eq(capped_charge(300, 2), 2)
   assert_eq(capped_charge(300, 300), 300)
+end
+
+test("recovery_uncertain agrees with simulator transition vectors") do
+  assert_eq(recovery_uncertain(false, false), true)
+  assert_eq(recovery_uncertain(false, true), false)
+  assert_eq(recovery_uncertain(true, false), true)
+  assert_eq(recovery_uncertain(true, true), true)
+end
+
+test("cache_authority_current agrees with simulator transition vectors") do
+  assert_eq(cache_authority_current(1, 2, 1, 2, 1, 2), false)
+  assert_eq(cache_authority_current(1, 2, 1, 2, 2, 2), false)
+  assert_eq(cache_authority_current(1, 2, 1, 2, 3, 2), false)
+  assert_eq(cache_authority_current(1, 2, 2, 2, 1, 2), false)
+  assert_eq(cache_authority_current(1, 2, 2, 2, 2, 2), false)
+  assert_eq(cache_authority_current(1, 2, 2, 2, 3, 2), false)
+  assert_eq(cache_authority_current(1, 2, 3, 2, 1, 2), false)
+  assert_eq(cache_authority_current(1, 2, 3, 2, 2, 2), false)
+  assert_eq(cache_authority_current(1, 2, 3, 2, 3, 2), false)
+  assert_eq(cache_authority_current(2, 2, 1, 2, 1, 2), false)
+  assert_eq(cache_authority_current(2, 2, 1, 2, 2, 2), false)
+  assert_eq(cache_authority_current(2, 2, 1, 2, 3, 2), false)
+  assert_eq(cache_authority_current(2, 2, 2, 2, 1, 2), false)
+  assert_eq(cache_authority_current(2, 2, 2, 2, 2, 2), true)
+  assert_eq(cache_authority_current(2, 2, 2, 2, 3, 2), false)
+  assert_eq(cache_authority_current(2, 2, 3, 2, 1, 2), false)
+  assert_eq(cache_authority_current(2, 2, 3, 2, 2, 2), false)
+  assert_eq(cache_authority_current(2, 2, 3, 2, 3, 2), false)
+  assert_eq(cache_authority_current(3, 2, 1, 2, 1, 2), false)
+  assert_eq(cache_authority_current(3, 2, 1, 2, 2, 2), false)
+  assert_eq(cache_authority_current(3, 2, 1, 2, 3, 2), false)
+  assert_eq(cache_authority_current(3, 2, 2, 2, 1, 2), false)
+  assert_eq(cache_authority_current(3, 2, 2, 2, 2, 2), false)
+  assert_eq(cache_authority_current(3, 2, 2, 2, 3, 2), false)
+  assert_eq(cache_authority_current(3, 2, 3, 2, 1, 2), false)
+  assert_eq(cache_authority_current(3, 2, 3, 2, 2, 2), false)
+  assert_eq(cache_authority_current(3, 2, 3, 2, 3, 2), false)
 end

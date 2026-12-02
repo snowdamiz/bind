@@ -13,6 +13,16 @@ from scenarios import BLOCKED_CASES, CASES, CONTROLS, Run, random_schedule
 
 
 CRITICAL_COVERAGE = frozenset({
+    "metadata-first-mismatch-during-freeze",
+    "metadata-recovery-repaired-observation-still-fenced",
+    "metadata-exact-observation-during-freeze",
+    "metadata-preexisting-slot-mismatch",
+    "cache-current-authority-readable",
+    "cache-publication-replaced-captured-identity",
+    "cache-rejected-after-publication",
+    "cache-rejected-after-restore",
+    "cache-rejected-after-metadata-recovery",
+    "cache-rejected-after-deletion",
     "base-mark-physical-mismatch-rejected",
     "base-finish-physical-mismatch-rejected",
     "metadata-preexisting-physical-mismatch",
@@ -123,7 +133,7 @@ CRITICAL_COVERAGE = frozenset({
     "privacy-superseded-restore-replay",
     "privacy-unknown-origin-excluded-at-open",
 })
-REQUIRED_PROFILES = frozenset(range(15))
+REQUIRED_PROFILES = frozenset(range(16))
 SOURCE_FILES = ("decisions.py", "model.py", "oracle.py", "scenarios.py", "verify.py")
 
 

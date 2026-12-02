@@ -74,3 +74,13 @@ def known_hosted_origin(edge, provenance_known):
 
 def capped_charge(eligible_bytes, remaining_bytes):
     return max(0, min(eligible_bytes, remaining_bytes))
+
+
+def recovery_uncertain(previous_uncertainty, exact_observation):
+    return previous_uncertainty or not exact_observation
+
+
+def cache_authority_current(publication, current_publication, deletion, current_deletion,
+                            incarnation, current_incarnation):
+    return (publication == current_publication and deletion == current_deletion
+            and incarnation == current_incarnation)

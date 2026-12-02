@@ -1,8 +1,144 @@
 # Loader protocol simulator (T1.4.0)
 
-**Gate OPEN. R4 focused simulator and exact-pin Mesh checks pass. A fresh independent review, hosted million-schedule campaign, full qualification, and real-loader/store gates remain open.**
+**Gate OPEN. Fresh R5 restart focused simulator and exact-pin Mesh checks pass. A fresh independent review, hosted million-schedule campaign, full qualification, and real-loader/store gates remain open.**
 
 [Model and replay instructions](../../evals/loader-protocol/README.md) · [R3 exact focused output and JSON receipts](../../evals/loader-protocol/evidence/r3-focused.txt) · [R2 focused output (superseded)](../../evals/loader-protocol/evidence/r2-focused.txt) · [Earlier focused output (superseded)](../../evals/loader-protocol/evidence/recovery-focused.txt) · [Mesh package and law scope](../../evals/loader-protocol/mesh/README.md)
+
+## R5 independent review failure and fresh Sol restart (2026-12-02)
+
+R5 failed exact head `0ac02d40054ce44c5600dbaf09c6342bb9c39d9b`
+against `bind/local-development` (`0de35e146705b25090838a899eb476c088f0f109`).
+R4's physical membership, preexisting corruption, expiry and hard-cap
+checks passed. R5 independently found two P1 contract defects. Per the
+two-failure rule, a fresh Sol implementation agent took over after R4 and
+R5. Before editing the implementation it tested both failed premises on
+the unmodified R5 head:
+
+- Equality at the first and last observation of the frozen interval does
+  not establish recovery qualification. A row disappeared and returned
+  during the freeze; the original model reopened at checkpoint 25 and
+  the independent oracle rejected it (I4).
+- Filtering retained results against deletion and event expiry does not
+  establish publication authority. A cached v1/g0 row survived v2/g1
+  cutover and an older-backup restore, and the original oracle missed
+  the stale cache. R5's original case passed 56 checkpoints; a separate
+  minimal reproduction in this restart passed 46, returning the stale
+  row at both reads.
+
+[Unmodified-head premise receipt](../../evals/loader-protocol/evidence/r5-premise.txt).
+
+The replacement domain model makes a frozen recovery interval the owner of
+its evidence and an accumulating uncertainty state. Every modeled
+physical observation during that interval compares the observed effects
+with the retained original evidence, including before and after an
+admitted terminal effect. Once a mismatch is observed, neither a matching
+later physical image, a repeated recovery probe, nor settlement of a
+previously admitted request can independently qualify the earlier
+uncertainty. Only a separately qualified remedy could permit that; no
+such remedy or new durability mechanism is represented. An exact
+unchanged observation does not itself create uncertainty.
+
+The R2 fixture now retains payload and retirement evidence from landed
+appends and retirement dispositions, separate from the namespace it
+observes. It compares exact slot keys, payloads, and retired markers.
+The oracle derives the same obligations independently from its original
+input and disposition journal. The named corrupted same-key payload case
+demonstrates that a snapshot of the surviving namespace cannot qualify
+it, even if the input later appears restored. This does not prove actual
+R2 conditional PUT, listing completeness, durability, marker correctness,
+or how to reconstruct missing original authority. Namespace/marker fault
+injection beyond the modeled settlement and retirement cases, real
+provenance and independent evidence retention, and separately qualified
+remediation remain integration and structural obligations.
+
+Cached event results now carry project publication and deletion revisions
+plus a recovery incarnation that is not part of a rolled-back metadata
+image. Cutover advances the project's publication revision in the same
+transition as exact replacement membership; deletion advances the
+project's deletion revision even when the filter matches no surviving
+row. Successful metadata recovery and ClickHouse restore advance the
+cache incarnation before readers resume. Cache use requires current
+authority, a readable target, and current deletion, event expiry and
+privacy restrictions. Pending generations cannot invalidate a still
+current capture merely by filling or marking. An unrelated project's
+publication does not invalidate a valid capture. There is no new
+historical PII exemption or remedy.
+
+The oracle reconstructs the captured multiset from independently
+admitted event effects, original parser pins, and its exact published
+replacement membership. It tracks invalidation history separately from
+the model's cache tags, and independently probes the actual cached read
+path at each checkpoint. Explicit cache-read actions earn coverage.
+This catches both obsolete versions and otherwise identical results
+whose publication, deletion or recovery authority has expired; a fresh
+capture can read again. It does not qualify production cache placement,
+atomic publication/snapshot fencing, or stored-result disposal.
+
+| Focused check | Result |
+| --- | --- |
+| Named schedules | PASS 73; 3,069 invariant checkpoints (all 65 prior schedules retained) |
+| Negative controls | PASS 73 at exact invariant, diagnostic and checkpoint (52 passing paired baselines; all 67 prior definitions retained) |
+| Unbiased seeded sample `[0, 6000)`, two workers | PASS 6,000; 364,613 checkpoints |
+| First sample outcomes | 4,222 drained, 1,058 metadata-blocked, 720 privacy-blocked |
+| Independent adjacent sample `[6000, 12000)`, two workers | PASS 6,000; 363,270 checkpoints |
+| Second sample outcomes | 4,202 drained, 1,058 metadata-blocked, 740 privacy-blocked |
+| Sample coverage | Each interval independently covers all 16 profiles and 119 required conditions; all 109 prior conditions retained |
+| Receipt mutation and accounting tests | PASS 10 |
+| Vector consistency | PASS 345 vectors |
+| Mesh package, pin `768c8edf54514d732982a986853ab7a8d55eeb86` | PASS 19 compiled tests and 19 active laws |
+| Prior-law preservation and replay | All 17 prior requirements preserved; 19 independent native verdicts and project-bound replays PASS |
+
+The initial consecutive 2,000-seed experiment completed its schedules
+but failed its coverage gate for the preexisting rare
+`metadata-rollback-after-lose_lease` condition. It was not counted as
+qualification. Extend the same consecutive interval to 6,000 without
+selecting or forcing seeds; all profiles and required conditions then
+passed, including two schedules actually reaching that older condition.
+The independent adjacent interval also passed every required condition.
+
+| New named schedule | Checkpoints and outcome |
+| --- | --- |
+| `metadata-mismatch-during-freeze-is-monotone` | 30, metadata-blocked |
+| `metadata-frozen-generation-mismatch` | 43, metadata-blocked after terminal late PUT |
+| `metadata-exact-observation-is-not-damage` | 27, drained |
+| `metadata-slot-payload-mismatch` | 29, metadata-blocked |
+| `cache-publication-authority` | 50, drained |
+| `cache-restore-incarnation` | 49, drained |
+| `cache-metadata-incarnation` | 33, drained |
+| `cache-deletion-epoch` | 32, drained |
+
+| New single-defect control | Detection checkpoint | Invariant and diagnostic |
+| --- | ---: | --- |
+| `forget-frozen-mismatch` | 25 | I4 metadata reopened without complete recovery qualification |
+| `snapshot-slot-recovery` | 24 | I4 metadata reopened without complete recovery qualification |
+| `reuse-cache-after-publication` | 38 (cutover read probe) | I2 superseded cached event visible |
+| `reuse-cache-after-restore` | 43 (reopen read probe) | I2 invalidated cached result authority reused |
+| `reuse-cache-after-metadata-recovery` | 27 (recovery read probe) | I2 invalidated cached result authority reused |
+| `reuse-cache-after-deletion` | 24 (deletion read probe) | I2 invalidated cached result authority reused |
+
+Profile 15 varies the timing and kind of physical corruption and exact
+observations, the partition, the admitted terminal PUT outcome, generation
+fill order, recovery versus restore, and deletion filter. It also selects
+the named frozen-generation and slot-payload cases. No prior profile,
+critical coverage requirement, invariant, or negative control was removed.
+Two scalar decisions for the recovery latch and cache authority add
+31 compiled vectors. The inductive histories and collection/revision
+bindings still require structural encoding under M17 #41; the scalar
+proofs alone cannot prove those bindings.
+
+[Focused source-hashed receipt](../../evals/loader-protocol/evidence/r5-focused.txt) ·
+[Exact-pin Mesh preservation and proof replay](../../evals/loader-protocol/evidence/r5-mesh.txt).
+All corrected-source checks were local, on the exact reviewed head plus
+the working changes. The Mesh artifact was mounted read-only in an
+existing offline Linux runner and checked by SHA-256 and compiler pin.
+No duplicate compiler build, full local million run, live storage or
+production operation was performed.
+
+The canonical protocol plan from #55 remains unchanged. Fresh
+independent review; the four current hosted seed shards and receipt
+aggregation; full candidate/trusted law preservation and conformance;
+and actual R2, metadata durability/fence, ClickHouse restore, privacy and
+real-loader nightly replay remain required. The task and gate stay open.
 
 ## R4 independent review failure and correction (2026-12-02)
 

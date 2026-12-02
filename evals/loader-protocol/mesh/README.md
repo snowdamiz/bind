@@ -21,6 +21,8 @@ conditions), not values computed from those functions.
 | `rollup_install_allowed` | install_rollups | I5 stale revision, restore, missing packet or an unresolved write affecting a packet key forbids install |
 | `metadata_operation_allowed`, `metadata_recovery_allowed` | guarded metadata operations, recover_metadata | I1–I6 freeze during unqualified metadata recovery; a known boundary, exact suffix if needed, terminal drain and external reconciliation are mandatory |
 | `privacy_allowed` | project restriction guards for visible rows, cached results, old units, correction and restore | I1/I2/I5/I6 restricted output requires the current pin, provenance and verified compliance |
+| `recovery_uncertain` | recovery qualification observation | I4 observed uncertainty is monotonic in a frozen interval; matching later observations alone cannot clear it |
+| `cache_authority_current` | read_cached_result | I2/I6 cached project publication/deletion revisions and recovery incarnation must match the current target |
 | `known_hosted_origin` | begin_generation | I2 correction excludes edge and unknown-origin records |
 
 These are scalar universal law obligations for transition functions,
@@ -35,7 +37,7 @@ scalar guards cannot prove that the snapshot floor includes the last
 implicit claim, dirty intent was committed before admission, or the
 unresolved-write fact actually describes all affected buckets. The
 [pending structural theorems](laws-pending/README.md) state those
-stronger obligations. The R4 exact-pin compiler qualifies all 17 scalar laws. It does not establish the independent inputs to metadata recovery or actual output compliance.
+stronger obligations. The R5 exact-pin compiler qualifies all 19 scalar laws and preserves all 17 prior requirements. It does not establish the independent inputs to metadata recovery or actual output compliance.
 
 Run from the repository root with the pinned toolchain:
 

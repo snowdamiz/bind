@@ -16,7 +16,7 @@ python3 -B -m unittest discover -s evals/loader-protocol -p test_aggregate_recei
 python3 -B evals/loader-protocol/verify.py --schedules 1000000 --start 0 --jobs 4
 ```
 
-The campaign runs each integer seed in the interval once. A fresh model and random generator are created for each seed. Worker count does not affect which schedules run. The output gives the profile distribution, operations exercised, how many schedules injected each interruption at each loader boundary, and per-schedule counts of independently observed conditions (not just action calls). Each campaign interval must cover all 15 profiles and every condition in `verify.CRITICAL_COVERAGE` at least once, or it exits nonzero even if no invariant failed. This also applies to each quarter-million seed CI shard. Use `--seed N --trace` for a tiny smoke test or to replay a failure. Run one named case with `--named NAME --trace`.
+The campaign runs each integer seed in the interval once. A fresh model and random generator are created for each seed. Worker count does not affect which schedules run. The output gives the profile distribution, operations exercised, how many schedules injected each interruption at each loader boundary, and per-schedule counts of independently observed conditions (not just action calls). Each campaign interval must cover all 16 profiles and every condition in `verify.CRITICAL_COVERAGE` at least once, or it exits nonzero even if no invariant failed. This also applies to each quarter-million seed CI shard. Use `--seed N --trace` for a tiny smoke test or to replay a failure. Run one named case with `--named NAME --trace`.
 
 For consolidation, each invocation emits a line prefixed `RECEIPT ` containing one JSON object, schema version 1, with the Python version and SHA-256 of each of the five executed simulator source files. Campaign receipts include `status`, half-open `start`/`stop`, counted `schedules` and `checkpoints`, `profiles`, `coverage`, `outcomes`, required/missing profiles and coverage, sorted `actions`, and `interruptions` (objects with `boundary`, `fault`, `schedules`). The `named`, `controls` and `seed` kinds include per-case results, detections with required diagnostics, or single-seed coverage respectively. Require a successful process exit, passing receipt, matching executed source hashes and the intended non-overlapping seed ranges before aggregating campaign counts. No PASS receipt is emitted on an invariant failure; a completed but coverage-insufficient campaign emits a fail receipt and exits nonzero. The Python hashes identify the working source, not a compiler or a proof verdict.
 
@@ -35,9 +35,27 @@ target damage, ordinary event expiry, and the single-organization cap
 fixture. It adds nine required coverage conditions without removing the
 previous 100. The sampler does not exhaust all storage interleavings.
 
+Profile 15 independently randomizes freeze-time physical observations,
+including no-op observations, faults before or during freeze, terminal
+append outcomes, generation fill order, project-local cache invalidation,
+metadata rollback versus restore, and deletion filters. It also selects
+the named frozen-generation and slot-payload regressions. All 109 prior
+coverage requirements remain with ten new requirements.
+
 ## Verification result
 
-**R4 focused result (2026-12-02):** 65 named schedules (2,776 checkpoints),
+**Fresh R5 implementation restart (2026-12-02):** 73 named schedules
+(3,069 checkpoints), 73 exact negative controls (52 passing paired
+baselines), ten receipt tests, and two adjacent 6,000-seed intervals
+(364,613 and 363,270 checkpoints) passed. Each sample independently
+covered all 16 profiles and 119 required conditions. The exact recorded Mesh pin passed 345
+vectors in 19 compiled tests and all 19 active laws, preserving all 17
+prior requirements with 19 independently checked project-bound replays.
+See the [premise test](evidence/r5-premise.txt), [focused receipt](evidence/r5-focused.txt),
+[Mesh receipt](evidence/r5-mesh.txt), and [gate report](../../docs/gates/loader-protocol.md).
+The hosted gate, independent review, and actual store/loader gates remain open.
+
+**R4 focused result (superseded) (2026-12-02):** 65 named schedules (2,776 checkpoints),
 67 exact negative controls (46 passing paired baselines), 10 receipt
 tests, and 2,000 seeds (125,932 checkpoints) passed. All 15 profiles and
 109 required conditions were observed. The recorded Mesh pin
@@ -88,6 +106,21 @@ Privacy edits advance the project's policy requirement and invalidate its result
 | 5. Rollups | Independently determine eligible buckets (including dirty empty keys) and compare counts and log bytes or distinct actor sets to fresh aggregation of checked visible base rows. Admission must record dirty intent, an unresolved write to a packet's bucket prevents installation, and logical expiry invalidates affected keys regardless of unit completion. After drain every eligible bucket must be clean. |
 | 6. Deletion | A journal match is absent at every readable checkpoint, including late inserts, generation cutover, and reopen after restore. During restore the target serves no rows. |
 
+Recovery qualification now belongs to a frozen interval and latches any
+observed physical discrepancy until separately qualified remediation
+(which is not modeled). Exact slot payload/retirement evidence derives
+from admitted appends and disposition inputs rather than the namespace
+observed at rollback. Subsequent exact equality or terminal outcomes
+cannot remove observed uncertainty. The independent oracle compares
+actual physical targets against its original effect history, including
+observations within the freeze. It reconstructs retained event results
+from original admitted effects, parser pins and published replacement
+membership; it tracks publication/deletion invalidations and recovery
+incarnations independently, probes cached reads at checkpoints, and
+credits explicit observed read outcomes. The model rejects stale cache
+authority even where the result's rows are unchanged. Current deletion,
+expiry, privacy restrictions and unreadable targets still fence reads.
+
 ## Named failures
 
 | Plan case | Model schedule |
@@ -117,7 +150,7 @@ Each negative control changes one safeguard in a named schedule. The runner firs
 
 Expiry/backfill, rollup install fencing and rejected snapshot refreshes now have randomized interleavings, but the random profiles still rely on named schedules for stale admission tickets across an epoch change, successor recovery while a predecessor insert is pending, snapshot publication during a unit, partial partition loss and the R3 unexpected-generation-day and post-mark corruption probes. The scheduler groups inspection and submission and does not enumerate all legal interleavings. Hidden fills settle atomically in the model; corruption injections probe exact membership, not the production asynchronous backfill admission/drain implementation. The oracle uses action receipts as linearization points, so it checks state safety and drain progress for these schedules, not all allowed/rejected actions or arbitrary liveness. It reads the simulated public base view and rollup store, probes hidden chunk contents at fill/mark and checks the full physical generation at cutover; it does not exercise real query/cache paths or prove actual parsing, tenant authorization, physical retention, or replica visibility. Rollup comparison permits dirty buckets until drain; the model uses a single abstract revision, one-minute fixture buckets and exact actor sets, with a per-packet affected-bucket write fence. Events have a fixture's original record payload and parser version/generation, not actual typed extracted fields. There is one template to correct and one abstract event per record.
 
-The Mesh package states laws over the scalar transition decisions actually used by the simulator via `decisions.py` and tests their compiled equivalents against generated vectors. [Pending structural obligations](mesh/laws-pending/README.md) enumerate the stronger theorems over lists, sets, maps, identities and schedule history for I1–I6 under M17 #41. The R4 exact-pin proof receipts cover all 17 scalar decision functions. These guards alone do not prove the global invariants.
+The Mesh package states laws over the scalar transition decisions actually used by the simulator via `decisions.py` and tests their compiled equivalents against generated vectors. [Pending structural obligations](mesh/laws-pending/README.md) enumerate the stronger theorems over lists, sets, maps, identities and schedule history for I1–I6 under M17 #41. The R5 exact-pin proof receipts cover all 19 scalar decision functions, preserving all 17 prior requirements. These guards alone do not prove the global invariants.
 
 ## Assumptions and open gates
 

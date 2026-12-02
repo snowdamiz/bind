@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 from copy import deepcopy
 from functools import wraps
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import chain
 from typing import NamedTuple
 
@@ -133,6 +133,26 @@ class Backup(NamedTuple):
     expected_parts: dict[tuple[int, Part], tuple[Row, ...]]
 
 
+class ResultAuthority(NamedTuple):
+    publication: int
+    deletion: int
+    recovery_incarnation: int
+
+
+class CachedResult(NamedTuple):
+    authority: ResultAuthority
+    rows: tuple[Row, ...]
+
+
+@dataclass
+class RecoveryQualification:
+    effects: dict | None
+    uncertain: bool = False
+
+    def observe(self, exact):
+        self.uncertain = d.recovery_uncertain(self.uncertain, exact)
+
+
 class MetadataImage(NamedTuple):
     position: int
     state: dict
@@ -169,6 +189,10 @@ class Model:
         self.streams = {}
         self.objects = {}
         self.retired_slots = set()
+        # Fixtures retain admitted payload/retirement effects independently
+        # of the observed namespace (not a real R2 durability mechanism).
+        self.expected_slots = {}
+        self.expected_retired = set()
         self.discovery = {}
         self.project_shards = {}
         self.units = {}
@@ -209,6 +233,11 @@ class Model:
         self.policies = {}
         self.restrictions = set()
         self.cached_results = {}
+        self.publication_revision = {}
+        self.deletion_revision = {}
+        # A retained cache is outside the rollback image. So is its
+        # recovery fence: installing an older image cannot reuse authority.
+        self.cache_incarnation = 0
         self.metadata_position = 0
         self._metadata_depth = 0
         self.metadata_frozen = False
@@ -221,6 +250,7 @@ class Model:
                 "retention", "watermarks", "frontiers", "owners", "quarantine",
                 "ledger", "hard_cap", "journal", "writes", "generations", "dirty", "revision",
                 "log_ttl_cut", "event_ttl_cut", "policies", "restrictions", "incarnation", "restore",
+                "publication_revision", "deletion_revision",
                 "installed", "restored_generations", "restore_journal", "restore_ttl")
 
     def checkpoint_metadata(self):
@@ -258,8 +288,9 @@ class Model:
     def external_state(self, *, expected_physical=False):
         # Physical payloads, occupied retired slots, target rows and retained
         # results are outside PostgreSQL. Their presence alone is not a certificate.
-        return {"slots": {key: self.payload(obj) for key, obj in self.objects.items()},
-                "retired": set(self.retired_slots),
+        return {"slots": (self.expected_slots.copy() if expected_physical
+                          else {key: self.payload(obj) for key, obj in self.objects.items()}),
+                "retired": set(self.expected_retired if expected_physical else self.retired_slots),
                 "parts": (self.expected_parts if expected_physical else self.parts).copy(),
                 "generations": (self.expected_generated if expected_physical else self.generated).copy(),
                 "rollups": self.rollups.copy(), "cached_results": self.cached_results.copy()}
@@ -274,6 +305,24 @@ class Model:
         return (self.physical_membership(self.parts) == self.physical_membership(self.expected_parts)
                 and self.physical_membership(self.generated) == self.physical_membership(self.expected_generated))
 
+    def external_matches(self, actual, expected):
+        return all(self.physical_membership(actual[key]) == self.physical_membership(expected[key])
+                   if key in ("parts", "generations") else actual[key] == expected[key]
+                   for key in actual)
+
+    def observe_recovery(self):
+        if not self.metadata_frozen:
+            return
+        qualification = self.recovery["qualification"]
+        expected = qualification.effects
+        if expected is None:
+            expected = self.external_state(expected_physical=True)
+        exact = self.external_matches(self.external_state(), expected)
+        # The negative controls retain only the old start-time or current
+        # probe semantics. Normal recovery never resets the latch.
+        if self.defect not in ("forget-preexisting-mismatch", "forget-frozen-mismatch"):
+            qualification.observe(exact)
+
     def rollback_metadata(self, image, *, boundary_known, suffix_complete, effects_verified):
         assert not self.metadata_frozen
         # The trusted position and suffix are abstract *qualification inputs*,
@@ -282,14 +331,20 @@ class Model:
         current = self.checkpoint_metadata()
         effects = (self.external_state(expected_physical=self.defect != "snapshot-corrupt-recovery")
                    if effects_verified else None)
+        if effects is not None and self.defect == "snapshot-slot-recovery":
+            observed = self.external_state()
+            effects["slots"] = observed["slots"]
+            effects["retired"] = observed["retired"]
+        qualification = RecoveryQualification(effects)
+        if self.defect not in ("snapshot-corrupt-recovery", "snapshot-slot-recovery", "forget-preexisting-mismatch"):
+            qualification.observe(self.external_matches(
+                self.external_state(), self.external_state(expected_physical=True)))
         self.recovery = {
             "position": current.position if boundary_known else None,
             "suffix": current if suffix_complete else None,
             # Exact external reconciliation evidence is an independent fault
             # input, not synthesized from the promoted database or row counts.
-            "effects": effects,
-            "preexisting_mismatch": (self.defect not in ("snapshot-corrupt-recovery", "forget-preexisting-mismatch")
-                                      and not self.physical_target_exact()),
+            "qualification": qualification,
             "puts": {name: stream.pending for name, stream in self.streams.items()
                      if stream.pending is not None},
             "writes": set(self.writes), "put_outcomes": [], "write_outcomes": [],
@@ -303,12 +358,11 @@ class Model:
         expected = recovery["position"]
         suffix = recovery["suffix"]
         drained = not recovery["puts"] and not recovery["writes"]
-        effects = recovery["effects"]
-        actual = self.external_state()
-        reconciled = effects is not None and not recovery["preexisting_mismatch"] and all(
-            self.physical_membership(actual[key]) == self.physical_membership(effects[key])
-            if key in ("parts", "generations") else actual[key] == effects[key]
-            for key in actual)
+        qualification = recovery["qualification"]
+        self.observe_recovery()
+        effects = qualification.effects
+        reconciled = (effects is not None and not qualification.uncertain
+                      and self.external_matches(self.external_state(), effects))
         # Each negative control removes just one qualification predicate.
         boundary_known = expected is not None or self.defect == "infer-metadata-boundary"
         complete = suffix is not None or self.defect == "trust-rolled-back-image"
@@ -339,6 +393,8 @@ class Model:
                 unit.phase = "read"
         self.metadata_frozen = False
         self.recovery = None
+        if self.defect != "reuse-cache-after-metadata-recovery":
+            self.cache_incarnation += 1
         self.metadata_position += 1
         return True
 
@@ -365,11 +421,17 @@ class Model:
         self.touch_matching(Delete(project, None))
         return True
 
+    def result_authority(self, project):
+        return ResultAuthority(self.publication_revision.get(project, 0),
+                               self.deletion_revision.get(project, 0),
+                               self.cache_incarnation)
+
     def cache_result(self, project):
         if self.metadata_frozen or self.restore or not self._privacy_allowed(project):
             return False
-        self.cached_results[project] = tuple(row for row in self.visible("events")
-                                             if row.project == project)
+        self.cached_results[project] = CachedResult(
+            self.result_authority(project),
+            tuple(row for row in self.visible("events") if row.project == project))
         return True
 
     def read_cached_result(self, project):
@@ -377,10 +439,23 @@ class Model:
             return None
         if self.defect != "privacy-cache-leak" and not self._privacy_allowed(project):
             return None
-        rows = self.cached_results.get(project)
-        if rows is not None and any(self.deleted(row) or row.record.ts < self.event_ttl_cut for row in rows):
+        entry = self.cached_results.get(project)
+        if entry is None:
             return None
-        return rows
+        current = self.result_authority(project)
+        publication = (current.publication if self.defect == "reuse-cache-after-publication"
+                       else entry.authority.publication)
+        deletion = (current.deletion if self.defect == "reuse-cache-after-deletion"
+                    else entry.authority.deletion)
+        if not d.cache_authority_current(publication, current.publication,
+                                         deletion, current.deletion,
+                                         entry.authority.recovery_incarnation, current.recovery_incarnation):
+            return None
+        # Expiry and restrictions remain live predicates even with a current
+        # authority tag; the tag does not authorize restricted bytes.
+        if any(self.deleted(row) or row.record.ts < self.event_ttl_cut for row in entry.rows):
+            return None
+        return entry.rows
 
     def read_watermark(self, shard):
         if self.metadata_frozen or self.restore:
@@ -420,6 +495,7 @@ class Model:
     def remove_part_row(self, unit_id, part):
         key = unit_id, part
         self.parts[key] = self.parts[key][:-1]
+        self.observe_recovery()
 
     def replace_part_rows(self, unit_id, part, rows):
         # Fault injection only: no manifest, mark or effect evidence changes.
@@ -428,6 +504,13 @@ class Model:
             self.parts.pop(key, None)
         else:
             self.parts[key] = tuple(rows)
+        self.observe_recovery()
+
+    def replace_slot_batches(self, key, batches):
+        # Synthetic payload corruption; it never amends the append evidence
+        # or assigns new slot/ordinal authority.
+        self.objects[key] = replace(self.objects[key], batches=tuple(batches))
+        self.observe_recovery()
 
     def token_eviction(self):
         self.tokens.clear()
@@ -452,13 +535,17 @@ class Model:
         return stream.pending.key
 
     def settle_put(self, name, landed=True):
+        self.observe_recovery()
         if self.metadata_frozen:
             segment = self.recovery["puts"].pop(name)
             if landed:
                 self.objects[segment.key] = segment
-                if self.recovery["effects"] is not None:
-                    self.recovery["effects"]["slots"][segment.key] = self.payload(segment)
+                self.expected_slots[segment.key] = self.payload(segment)
+                effects = self.recovery["qualification"].effects
+                if effects is not None:
+                    effects["slots"][segment.key] = self.expected_slots[segment.key]
             self.recovery["put_outcomes"].append((name, segment, landed))
+            self.observe_recovery()
             return segment.key
         self.metadata_position += 1
         stream = self.streams[name]
@@ -466,6 +553,7 @@ class Model:
         assert segment is not None
         if landed:
             self.objects[segment.key] = segment
+            self.expected_slots[segment.key] = self.payload(segment)
         stream.pending = None
         if segment.closed or not landed:
             stream.closing = True
@@ -718,6 +806,7 @@ class Model:
         return True
 
     def settle_write(self, write, landed=True):
+        self.observe_recovery()
         if self.metadata_frozen:
             self.recovery["writes"].remove(write)
             self.recovery["write_outcomes"].append((write, landed))
@@ -732,8 +821,8 @@ class Model:
             # Repair may resend an identity missing from a partial part. The
             # authoritative expected effect is one copy, never an extra one.
             self.expected_parts[key] = tuple(sorted(set(self.expected_parts.get(key, ())) | set(write.rows)))
-            if self.metadata_frozen and self.recovery["effects"] is not None:
-                expected = self.recovery["effects"]["parts"]
+            if self.metadata_frozen and self.recovery["qualification"].effects is not None:
+                expected = self.recovery["qualification"].effects["parts"]
                 if self.defect == "snapshot-corrupt-recovery":
                     expected[key] = tuple(sorted(expected.get(key, ()) + write.rows))
                 else:
@@ -741,6 +830,7 @@ class Model:
             self.tokens[token] = self.now
             if not self.metadata_frozen:
                 self.touch(write.part.table, write.rows)
+        self.observe_recovery()
         return landed
 
     @metadata_operation
@@ -837,11 +927,14 @@ class Model:
             if segment.done is not None and self.now - segment.done >= WEEK and key not in self.quarantine:
                 del self.objects[key]
                 self.retired_slots.add(key)
+                self.expected_slots.pop(key)
+                self.expected_retired.add(key)
 
     @metadata_operation
     def delete(self, project, actor=None):
         entry = Delete(project, actor)
         self.journal.add(entry)
+        self.deletion_revision[project] = self.deletion_revision.get(project, 0) + 1
         self.touch_matching(entry)
 
     def touch_matching(self, entry):
@@ -993,12 +1086,13 @@ class Model:
         # hidden storage may be damaged before mark or before publication,
         # including in a partition outside the pinned plan. None removes
         # the physical chunk; an empty tuple represents a settled empty fill.
-        job = self.generations[generation]
-        assert job.pending and not self.restore
+        if not self.metadata_frozen:
+            assert self.generations[generation].pending and not self.restore
         if rows is None:
             self.generated.pop((generation, day), None)
         else:
             self.generated[generation, day] = tuple(rows)
+        self.observe_recovery()
 
     @metadata_operation
     def cutover(self, generation):
@@ -1024,6 +1118,7 @@ class Model:
             self.touch("events", (row for row in self.visible("events") if row.seq in rewritten))
             self.touch("events", chain.from_iterable(job.chunks.values()))
         job.pending = False
+        self.publication_revision[job.project] = self.publication_revision.get(job.project, 0) + 1
         return True
 
     def visible(self, table):
@@ -1231,6 +1326,8 @@ class Model:
             return False
         self.restore = None
         self.installed = False
+        if self.defect != "reuse-cache-after-restore":
+            self.cache_incarnation += 1
         self.revision += 1
         self.dirty.update(self.rollups)
         for (unit_id, part), rows in self.parts.items():

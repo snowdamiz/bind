@@ -95,7 +95,6 @@ class Oracle:
         self.last_commit = None
         self.metadata_images = {}
         self.metadata_fault = None
-        self.external_damaged = False
         self.recovered_metadata = False
         self.selected_owners = {}
         self.admissions = set()
@@ -106,6 +105,10 @@ class Oracle:
         self.generation_projects = {}
         self.privacy_probes = set()
         self.cached_projects = set()
+        self.cache_captures = {}
+        # Invalidation is derived from the action journal, not the model's
+        # cache revision tags or the observed visible projection.
+        self.invalidated_captures = defaultdict(set)
         self.unit_manifests = {}
         self.metadata_image_expected = None
         self.external_before_fault = None
@@ -132,6 +135,66 @@ class Oracle:
     def target_matches(self, model):
         return (self.row_multiset(model.parts) == self.row_multiset(self.base_effects)
                 and self.row_multiset(model.generated) == self.row_multiset(self.generation_effects))
+
+    def slots_match(self, model):
+        actual = {key: (obj.flush, obj.batches, obj.corrupt, obj.closed)
+                  for key, obj in model.objects.items()}
+        expected = {key: (segment.flush, segment.batches, segment.corrupt, segment.closed)
+                    for key, segment in self.landed.items() if key not in self.retired}
+        return actual == expected and model.retired_slots == self.retired
+
+    def recovery_target_matches(self, model):
+        return self.target_matches(model) and self.slots_match(model)
+
+    def cache_input(self, project):
+        # Reconstruct rows from independent admitted effects, original
+        # membership and publication history. Include visible unfinished
+        # writes but never a pending or superseded generation.
+        candidates = {row[0]: row[5] for rows in self.candidates.values() for row in rows}
+        physical = [row for (_, part), rows in self.base_effects.items()
+                    if part[0] == "events" for row in rows]
+        physical.extend(row for (generation, _), rows in self.generation_effects.items()
+                        if generation in self.published_chunks for row in rows)
+        return Counter(row for row in physical
+                       if row[1] == project and not self.hidden(project, row[4])
+                       and not self.restricted(project) and row[4].ts >= self.event_ttl_cut
+                       and (row[5], row[6]) == self.corrections.get(row[0], (candidates.get(row[0]), 0)))
+
+    def invalidate_caches(self, projects, reason):
+        for project in projects:
+            if project in self.cache_captures:
+                self.invalidated_captures[project].add(reason)
+
+    def check_cache_read(self, project, result, *, credit=True):
+        capture = self.cache_captures.get(project)
+        if result is not None:
+            require(not self.restoring, 6, "restore exposed retained cached result")
+            require(all(row.project == project and row.record.ts >= self.event_ttl_cut
+                        and not self.hidden(row.project, row.record)
+                        and not self.restricted(row.project) for row in result),
+                    2, "expired or deleted cached event visible")
+            require(capture is not None, 2, "uncaptured cached event visible")
+            base_versions = {row[0]: row[5] for rows in self.candidates.values() for row in rows}
+            for row in result:
+                # A valid original parse may no longer be current even
+                # though it is neither deleted nor expired.
+                require((row.version, row.generation) == self.corrections.get(
+                    row.seq, (base_versions.get(row.seq), 0)), 2, "superseded cached event visible")
+            require(project not in self.invalidated_captures, 2,
+                    "invalidated cached result authority reused")
+            require(Counter(map(tuple, result)) == capture, 2, "cached result differs from captured event history")
+        if capture is not None:
+            valid = (project not in self.invalidated_captures and not self.restoring
+                     and not self.restricted(project)
+                     and all(row[4].ts >= self.event_ttl_cut and not self.hidden(project, row[4])
+                             for row in capture))
+            require((result is not None) == valid, 2, "cache read did not follow independent authority history")
+            if valid and credit:
+                self.coverage.add("cache-current-authority-readable")
+            elif credit and project in self.invalidated_captures and not self.restoring:
+                self.coverage.add("cache-invalidated-authority-rejected")
+                for reason in self.invalidated_captures[project]:
+                    self.coverage.add(f"cache-rejected-after-{reason}")
 
     def expected_group(self, unit_id, group=None):
         return Counter(((unit_id, part), row)
@@ -181,17 +244,22 @@ class Oracle:
     def before(self, model, action):
         self.physical_probe = None
         self.inspect_probe = None
+        self.observed_action = action
         if action == "recover_metadata":
-            self.current_recovery_target_exact = self.target_matches(model)
+            self.current_recovery_target_exact = self.recovery_target_matches(model)
         if action == "rollback_metadata":
-            self.bad_recovery_target = not self.target_matches(model)
-            if self.bad_recovery_target:
+            self.bad_recovery_target = not self.recovery_target_matches(model)
+            if not self.target_matches(model):
                 self.coverage.add("metadata-preexisting-physical-mismatch")
+            if not self.slots_match(model):
+                self.coverage.add("metadata-preexisting-slot-mismatch")
             # These are previously observed external effects, not a source
             # of truth for which metadata ought to have committed.
             self.external_before_fault = (model.parts.copy(), model.generated.copy(),
                                           model.rollups.copy(), model.cached_results.copy(),
                                           set(model.retired_slots))
+            self.external_slots_before_fault = {key: (obj.flush, obj.batches, obj.corrupt, obj.closed)
+                                                for key, obj in model.objects.items()}
             self.rollback_checkpoint = True
 
     def prepared_manifest(self, unit_id):
@@ -256,7 +324,6 @@ class Oracle:
                 self.coverage.add(f"metadata-rollback-after-{self.last_commit}")
             self.metadata_fault = (kwargs["boundary_known"], kwargs["suffix_complete"],
                                    missing, kwargs["effects_verified"])
-            self.external_damaged = False
             if not missing and not kwargs["boundary_known"]:
                 self.coverage.add("metadata-unknown-boundary-consistent-image")
             if any(not any(key[0] == name for key in self.landed)
@@ -288,12 +355,13 @@ class Oracle:
         elif action == "recover_metadata":
             known, complete, missing, effects = self.metadata_fault
             drained = not self.pending_puts and not self.pending_writes
-            reconciled = effects and not self.external_damaged and not self.bad_recovery_target and self.current_recovery_target_exact
+            reconciled = effects and not self.bad_recovery_target and self.current_recovery_target_exact
             allowed = known and (complete or not missing) and drained and reconciled
             require(result is allowed, 4, "metadata reopened without complete recovery qualification")
             if result:
                 self.metadata_fault = None
                 self.recovered_metadata = True
+                self.invalidate_caches(self.cache_captures, "metadata-recovery")
                 self.metadata_effects += 1
                 self.coverage.add("metadata-exact-recovery")
             else:
@@ -303,10 +371,9 @@ class Oracle:
                     self.coverage.add("metadata-recovery-missing-evidence")
                 if not reconciled:
                     self.coverage.add("metadata-recovery-external-unverified")
+                if self.bad_recovery_target and self.current_recovery_target_exact:
+                    self.coverage.add("metadata-recovery-repaired-observation-still-fenced")
         elif self.metadata_fault:
-            if action in ("remove_part_row", "replace_part_rows", "replace_generation_rows"):
-                self.external_damaged = True
-                self.coverage.add("metadata-recovery-external-mismatch")
             if action in self.AUTHORITATIVE:
                 require(result is False, 4, f"metadata-unqualified operation {action}")
                 self.coverage.add(f"metadata-fenced-{action}")
@@ -569,10 +636,8 @@ class Oracle:
         elif action == "read_watermark":
             require(result == (None if self.restoring else self.watermarks.get(args[0])),
                     4, "watermark consumer differs from public bound")
-        elif action == "read_cached_result" and result is not None:
-            require(all(row.record.ts >= self.event_ttl_cut and
-                        not self.hidden(row.project, row.record) for row in result),
-                    2, "expired or deleted cached event visible")
+        elif action == "read_cached_result":
+            self.check_cache_read(args[0], result)
         elif action == "read_ledger":
             require(result == (None if self.restoring else self.ledger),
                     3, "billing consumer differs from authoritative ledger")
@@ -643,11 +708,15 @@ class Oracle:
             if any(self.generation_projects[g] == project for g in self.pending_corrections):
                 self.coverage.add("privacy-restricted-pending-generation")
         elif action == "cache_result" and result:
+            require(not self.restoring and not self.restricted(args[0]), 6, "cache captured on unavailable target")
             self.cached_projects.add(args[0])
+            self.cache_captures[args[0]] = self.cache_input(args[0])
+            self.invalidated_captures.pop(args[0], None)
         elif action == "delete":
             project, *actor = args
             entry = (project, actor[0] if actor else kwargs.get("actor"))
             self.journal.add(entry)
+            self.invalidate_caches((project,), "deletion")
             pinned = set().union(*(identities for _, identities in self.pending_corrections.values()))
             if any(seq in pinned and row_project == project
                    and (entry[1] is None or record.actor == entry[1])
@@ -787,6 +856,11 @@ class Oracle:
             }
             version, identities = self.pending_corrections.pop(args[0])
             self.published_chunks[generation] = self.pinned_chunks.pop(generation)
+            project = self.generation_projects[generation]
+            if project in self.cache_captures:
+                self.invalidate_caches((project,), "publication")
+                if identities.intersection(row[0] for row in self.cache_captures[project]):
+                    self.coverage.add("cache-publication-replaced-captured-identity")
             expired = self.expired_pins.pop(args[0], set())
             if any(seq in expired and not self.hidden(project, record)
                    for rows in self.finished.values()
@@ -856,6 +930,7 @@ class Oracle:
         elif action == "reopen" and result:
             self.physical_probe = "reopen"
             self.restoring = False
+            self.invalidate_caches(self.cache_captures, "restore")
             self.restore_installed = False
             for shard in self.watermarks:
                 self.publish_watermark(shard)
@@ -895,7 +970,17 @@ class Oracle:
                 require((m.parts, m.generated, m.rollups, m.cached_results, m.retired_slots)
                         == self.external_before_fault, 1,
                         "metadata rollback incorrectly rolled external effects back")
+                require({key: (obj.flush, obj.batches, obj.corrupt, obj.closed)
+                         for key, obj in m.objects.items()} == self.external_slots_before_fault,
+                        1, "metadata rollback changed surviving slot payloads")
                 self.rollback_checkpoint = False
+            if not self.recovery_target_matches(m):
+                if not self.bad_recovery_target:
+                    self.coverage.add("metadata-first-mismatch-during-freeze")
+                self.bad_recovery_target = True
+                self.coverage.add("metadata-recovery-external-mismatch")
+            elif (not self.bad_recovery_target and self.observed_action == "replace_part_rows"):
+                self.coverage.add("metadata-exact-observation-during-freeze")
             require(not settled, 1, "unqualified metadata counted as settled")
             require(not m.visible("logs") and not m.visible("events"), 6,
                     "metadata-unqualified target exposed rows")
@@ -1055,6 +1140,11 @@ class Oracle:
         self.previous_clean_rollups = m.rollups.keys() - m.dirty
         if self.generation_probe:
             self.check_generation_probe(m)
+        # Probe the actual read path at every checkpoint, even when a
+        # generated schedule has no explicit cache-read action. Only explicit
+        # reads earn coverage; a stale response fails at first exposure.
+        for project in self.cached_projects - self.restrictions:
+            self.check_cache_read(project, m.read_cached_result(project), credit=False)
         if settled:
             require(not self.restoring and not m.restore and not m.active and not m.writes
                     and not self.pending_writes, 1, "work did not settle")
