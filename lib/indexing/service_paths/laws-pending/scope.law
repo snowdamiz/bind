@@ -1,0 +1,40 @@
+logic
+from PathGlobs import PathGlob
+from PathGlobs import valid_repo_path
+from PathGlobs import matches_glob
+from ServicePaths import ServiceScope
+from ServicePaths import path_in_scope
+
+# The original include-union minus exclude-union reference, expressed
+# recursively instead of relying on the detector's List.any operation.
+fn has_match(globs :: List<PathGlob>, path :: String) -> Bool do
+  case globs do
+    List.nil() -> false
+    List.cons(head, tail) ->
+      if matches_glob(head, path) do
+        true
+      else
+        has_match(tail, path)
+      end
+  end
+end
+
+fn scope_reference(scope :: ServiceScope, path :: String) -> Bool do
+  if valid_repo_path(path) do
+    case scope do
+      ServiceScope.WholeRepository() -> true
+      ServiceScope.MappedScope(include, exclude) ->
+        if has_match(exclude, path) do
+          false
+        else
+          has_match(include, path)
+        end
+    end
+  else
+    false
+  end
+end
+
+theorem path_in_scope_matches_reference(scope :: ServiceScope, path :: String) do
+  path_in_scope(scope, path) == scope_reference(scope, path)
+end

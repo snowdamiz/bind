@@ -1,0 +1,33 @@
+from PathGlobs import valid_repo_path
+from ServicePaths import private compare_text
+
+# Independent path model: inspect segments instead of scanning for an
+# anchored regex pattern. All lengths are in String's code-point domain.
+law valid_repo_path(path :: String) -> Bool do
+  let length = String.length(path)
+  if length == 0 || length > 1024 do
+    return false
+  end
+  let drive = if length >= 2 do
+    String.contains("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", String.slice(path, 0, 1))
+      && String.slice(path, 1, 2) == ":"
+  else
+    false
+  end
+  let segments = String.split(path, "/")
+  !drive && !String.contains(path, "\\") && !String.contains(path, "\0")
+    && List.length(segments) <= 64
+    && List.all(segments, fn segment -> segment != "" && segment != "." && segment != ".." end)
+end
+
+# Service and dependency names sort by the exact String order, never a
+# case-folded name or the order seen in a manifest or map.
+law compare_text(left :: String, right :: String) -> Int do
+  if left == right do
+    0
+  else if right < left do
+    1
+  else
+    -1
+  end
+end
