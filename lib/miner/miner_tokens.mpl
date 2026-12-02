@@ -79,8 +79,22 @@ fn word_end(source :: Input, at :: Int) -> Int do
   if at == source.size || space_width(source, at) > 0 || separator(c) do
     return at
   end
-  if c == 58 && (at + 1 == source.size || space_width(source, at + 1) > 0) do
-    return at
+  if c == 58 do
+    # A colon also separates a named value from a joined number. Recheck
+    # the remainder through the ordinary class lexer (including units).
+    # IP addresses and timestamps have already had first refusal.
+    let next = byte(source, at + 1)
+    let after_sign = byte(source, at + 2)
+    let named = at > 0 && (alpha(byte(source, at - 1)) || byte(source, at - 1) == 95)
+    if at + 1 == source.size
+      || space_width(source, at + 1) > 0
+      || named
+        && (digit(next)
+          || (next == 43 || next == 45)
+            && (digit(after_sign) || after_sign == 46 && digit(byte(source, at + 3)))
+          || next == 46 && digit(after_sign)) do
+      return at
+    end
   end
   word_end(source, at + 1)
 end
@@ -171,9 +185,14 @@ fn bracketed_apache_end(source :: Input, at :: Int) -> Int do
     return at
   end
   let next = byte(source, stop)
-  if stop < source.size && space_width(source, stop) == 0
-    && !separator(next) && next != 59 && next != 58
-    && next != 93 && next != 41 && next != 125 do
+  if stop < source.size
+    && space_width(source, stop) == 0
+    && !separator(next)
+    && next != 59
+    && next != 58
+    && next != 93
+    && next != 41
+    && next != 125 do
     return at
   end
   if Regex.is_match(~r/\A\[(?:0?[1-9]|[12][0-9]|3[01])\/(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\/[0-9]{4}:(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9] [+-](?:[01][0-9]|2[0-3])[0-5][0-9]\]\z/,
@@ -278,7 +297,10 @@ fn next_token(source :: Input, at :: Int, gap :: Bool) -> (Token, Int) do
   ordinary(source, at, gap)
 end
 
-fn scan(source :: Input, at :: Int, reversed :: List<TokenSpan>, mask :: Bool) -> Option<List<TokenSpan>> do
+fn scan(source :: Input,
+  at :: Int,
+  reversed :: List<TokenSpan>,
+  mask :: Bool) -> Option<List<TokenSpan>> do
   let start = skip_space(source, at)
   if start == source.size do
     return Some(List.reverse(reversed))

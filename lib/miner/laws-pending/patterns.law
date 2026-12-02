@@ -14,16 +14,6 @@ from Miner import private prefer
 from Miner import private routes_for
 from MinerTokens import render
 
-# Identity includes token kind (a literal "<*>" is not a wildcard), text,
-# and adjacency. No serialization of the token is used to decide identity.
-law same_token(left :: Token, right :: Token) -> Bool do
-  if left.kind != right.kind || left.space_before != right.space_before do
-    false
-  else
-    left.text == right.text
-  end
-end
-
 # Compare in lexicographic order: matches descending, wildcards descending,
 # then creation ID ascending.
 law prefer(candidate :: Fit, id :: Int, best :: Fit, best_id :: Int) -> Bool do

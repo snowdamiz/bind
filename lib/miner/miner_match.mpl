@@ -205,7 +205,15 @@ fn fits_span(template :: List<Token>,
   let right_gap = right_stop - head.width
   let matches = head.matches + tail.matches
   let words = head.words + tail.words
-  if matches < 3
+  # An explicit terminal delimiter plus two matching words identifies a
+  # variable-width suffix even for a short label. Elsewhere retain the
+  # three-anchor floor; an ordinary short common prefix is not sufficient.
+  let min_matches = if tail.width == 0 && head.width > 0 do
+    2
+  else
+    3
+  end
+  if matches < min_matches
     || words < 2
     || (head.width == 0 && (left_gap != 1 || right_gap != 1 || words < 3)) do
     return None

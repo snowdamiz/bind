@@ -342,6 +342,7 @@ pub fn observe_traced(miner :: Miner,
         first_seen_ns: seen_ns,
         tokens: [Token { kind: TokenKind.Wildcard, text: "", space_before: false }],
         samples: []
-      }, None)
+      },
+      None)
   end
 end

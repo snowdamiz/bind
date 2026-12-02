@@ -1,5 +1,25 @@
-from Miner import Miner, capacity, cluster_count, new_miner, observe, observe_traced, route_count, sample_prefix
-from MinerTokens import Token, TokenKind, TokenSpan, max_body_bytes, render, tokenize, tokenize_spanned, tokenize_with_masking, whitespace_width
+from Miner import (
+  Miner,
+  capacity,
+  cluster_count,
+  new_miner,
+  observe,
+  observe_traced,
+  route_count,
+  sample_prefix
+)
+from MinerMatch import same_token
+from MinerTokens import (
+  Token,
+  TokenKind,
+  TokenSpan,
+  max_body_bytes,
+  render,
+  tokenize,
+  tokenize_spanned,
+  tokenize_with_masking,
+  whitespace_width
+)
 
 fn tokens(body :: String) -> List<Token> do
   case tokenize(body) do
@@ -8,6 +28,14 @@ fn tokens(body :: String) -> List<Token> do
       assert(false)
       []
   end
+end
+
+test("token identity includes kind, exact text and adjacency") do
+  let base = Token { kind: TokenKind.Literal, text: "<*>", space_before: true }
+  assert(same_token(base, base))
+  assert(!same_token(base, Token { kind: TokenKind.Wildcard, text: "<*>", space_before: true }))
+  assert(!same_token(base, Token { kind: TokenKind.Literal, text: "<**>", space_before: true }))
+  assert(!same_token(base, Token { kind: TokenKind.Literal, text: "<*>", space_before: false }))
 end
 
 test("masks numeric, UUID, hex and both IP forms before routing") do
@@ -106,6 +134,17 @@ test("keeps a structured terminal value separate from appended free text") do
   let (miner, first) = observe(new_miner(), "", "worker queue delays retry=12", 1)
   let (_, next) = observe(miner, "", "worker queue delays retry=12 exhausted", 2)
   assert(first.id != next.id)
+end
+
+test("an explicit terminal colon supports a short two-word diagnostic label") do
+  let (state, first) = observe(new_miner(), "", "executor diagnostics: lost", 1)
+  let (state, second) = observe(state, "", "executor diagnostics: connection reset unexpectedly", 2)
+  let (state, third) = observe(state, "", "executor diagnostics: timeout", 3)
+  let (_, assignment) = observe(state, "", "executor diagnostics: timeout phase=3", 4)
+  assert_eq(first.id, second.id)
+  assert_eq(first.id, third.id)
+  assert_eq(render(third.tokens), "executor diagnostics: <*>")
+  assert(assignment.id != first.id)
 end
 
 test("equal similarity chooses the oldest id and merges only disagreements") do
@@ -208,6 +247,32 @@ fn span_text(body :: String, item :: TokenSpan) -> String do
   byte_text(body, item.start, item.stop)
 end
 
+test("colon-joined numeric values retain literal labels and exact unit spans") do
+  let body = "latency:-6.3ms elapsed:+.7µs target:https://example.com"
+  let traced = spans(body, true)
+  let raw = List.map(traced, fn item -> span_text(body, item) end)
+  assert(raw == [
+      "latency",
+      ":",
+      "-6.3",
+      "ms",
+      "elapsed",
+      ":",
+      "+.7",
+      "µs",
+      "target:https://example.com"
+    ])
+  assert(List.get(traced, 2).token.kind == TokenKind.Number)
+  assert(List.get(traced, 6).token.kind == TokenKind.Number)
+  let off = spans(body, false)
+  assert(List.map(off, fn item -> span_text(body, item) end) == raw)
+  assert(List.map(off, fn item -> item.token.text end) == raw)
+  let (state, first) = observe(new_miner(), "", "elapsed:6ms completed", 1)
+  let (_, second) = observe(state, "", "elapsed:-42ms completed", 2)
+  assert_eq(first.id, second.id)
+  assert_eq(render(second.tokens), "elapsed:<*>ms completed")
+end
+
 test("reports exactly original byte spans for class masks and literal neighbors") do
   let body = "é latency=7µs,quoted=\"a b\" payload={\"a\":[1,2]} <*>"
   let traced = spans(body, true)
@@ -215,7 +280,21 @@ test("reports exactly original byte spans for class masks and literal neighbors"
   assert_eq(List.head(traced).start, 0)
   assert_eq(List.head(traced).stop, 2)
   assert_eq((List.get(traced, 1)).start, 4)
-  assert(raw == ["é", "latency", "=", "7", "µs", ",", "quoted", "=", "\"a b\"", "payload", "=", "{\"a\":[1,2]}", "<*>"])
+  assert(raw == [
+      "é",
+      "latency",
+      "=",
+      "7",
+      "µs",
+      ",",
+      "quoted",
+      "=",
+      "\"a b\"",
+      "payload",
+      "=",
+      "{\"a\":[1,2]}",
+      "<*>"
+    ])
   assert(List.get(traced, 3).token.kind == TokenKind.Number)
   assert(List.get(traced, 8).token.kind == TokenKind.Quoted)
   assert(List.get(traced, 11).token.kind == TokenKind.JsonValue)
@@ -294,8 +373,13 @@ test("malformed bracketed Apache candidates are not timestamp masks") do
 end
 
 test("traces cover every non-whitespace byte in order in both mask modes") do
-  for body in ["", "  ", "  é,=é\t🔔 ", "é [26/Nov/2026:14:38:27 +0000]\t7µs",
-    "  quoted=\"a b\" payload={\"a\":[1,2]}\t"] do
+  for body in [
+    "",
+    "  ",
+    "  é,=é\t🔔 ",
+    "é [26/Nov/2026:14:38:27 +0000]\t7µs",
+    "  quoted=\"a b\" payload={\"a\":[1,2]}\t"
+  ] do
     let size = Bytes.length(Bytes.from_utf8(body))
     let masked = spans(body, true)
     let unmasked = spans(body, false)
@@ -365,7 +449,11 @@ test("route references stay bounded even after many evictions and oversized scop
   let (updated, _) = observe(filled, "extra", "job completed", 500)
   assert_eq(route_count(updated), capacity() * 2)
   assert_eq(Map.size(updated.branches), capacity() * 2)
-  let (next, rejected, trace) = observe_traced(updated, String.repeat("a", 4097), "message", 501, true)
+  let (next, rejected, trace) = observe_traced(updated,
+    String.repeat("a", 4097),
+    "message",
+    501,
+    true)
   assert_eq(route_count(next), capacity() * 2)
   assert_eq(cluster_count(next), capacity())
   assert(rejected.samples == [])

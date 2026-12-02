@@ -258,7 +258,7 @@ class NativeReplayTests(unittest.TestCase):
         [unicode] = self.run_records([{"id": 2**70, "body": raw}], "pino")
         self.assertEqual(unicode["id"], 2**70)
         self.assertEqual(unicode["tokens"],
-                         ['"msg":"note', r"\uD83D\uDE80", None, None, "latency", None, 'done"}'])
+                         ['{"msg":"note', r"\uD83D\uDE80", None, None, "latency", None, 'done"}'])
         [separator] = self.run_records([{"id": "line\u2028id", "body": "notice\u2028value=10"}])
         self.assertEqual(separator["id"], "line\u2028id")
         self.assertEqual(separator["tokens"], ["notice", "value", None])

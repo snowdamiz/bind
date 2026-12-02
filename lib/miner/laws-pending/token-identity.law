@@ -1,0 +1,14 @@
+logic
+from MinerMatch import same_token
+
+# Every Token consists of exactly these three fields. The two implications
+# specify both outcomes of the actual compiled equality predicate. Nominal
+# model binding is required rather than a scalar surrogate.
+theorem same_token_fields(
+  left_kind :: TokenKind, left_text :: String, left_gap :: Bool,
+  right_kind :: TokenKind, right_text :: String, right_gap :: Bool
+) do
+  ((left_kind == right_kind && left_text == right_text && left_gap == right_gap) =>
+    same_token(Token.mk(left_kind, left_text, left_gap), Token.mk(right_kind, right_text, right_gap)) == true) && (Not(left_kind == right_kind && left_text == right_text && left_gap == right_gap) =>
+    same_token(Token.mk(left_kind, left_text, left_gap), Token.mk(right_kind, right_text, right_gap)) == false)
+end
