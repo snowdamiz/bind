@@ -1,3 +1,6 @@
+from Transition import part_available
+from Transition import cache_range_current
+from Transition import terminal_receipt_current
 from Transition import stream_can_end
 from Transition import writer_fenced
 from Transition import finish_allowed
@@ -14,6 +17,9 @@ from Transition import metadata_operation_allowed
 from Transition import metadata_recovery_allowed
 from Transition import privacy_allowed
 from Transition import known_hosted_origin
+from Transition import capped_charge
+from Transition import recovery_uncertain
+from Transition import cache_authority_current
 
 # I4: stream closure is permitted only when no late PUT can land and
 # no landed input is unsettled.
@@ -178,5 +184,68 @@ law known_hosted_origin(edge :: Bool, provenance_known :: Bool) -> Bool do
     false
   else
     true
+  end
+end
+
+
+# I3: charge nonnegative eligible bytes, at most the remaining cap.
+law capped_charge(eligible_bytes :: Int, remaining_bytes :: Int) -> Int do
+  if eligible_bytes > 0 && remaining_bytes > 0 do
+    if remaining_bytes <= eligible_bytes do
+      remaining_bytes
+    else
+      eligible_bytes
+    end
+  else
+    0
+  end
+end
+
+
+# I4: observing equality cannot erase uncertainty in the authority interval.
+law recovery_uncertain(previous_uncertainty :: Bool, exact_observation :: Bool) -> Bool do
+  if previous_uncertainty do
+    true
+  else
+    !exact_observation
+  end
+end
+
+# I2/I6: retained results must belong to all current visibility authorities.
+law cache_authority_current(publication :: Int, current_publication :: Int, deletion :: Int, current_deletion :: Int, incarnation :: Int, current_incarnation :: Int) -> Bool do
+  if publication != current_publication || deletion != current_deletion || incarnation != current_incarnation do
+    false
+  else
+    true
+  end
+end
+
+
+# I1/I2: a physical part cannot be probed or newly admitted before settlement.
+law part_available(unresolved :: Bool) -> Bool do
+  if unresolved do
+    false
+  else
+    true
+  end
+end
+
+# I2/I5: no cache hit across ordinary dirty-range changes or unresolved writes.
+law cache_range_current(revision :: Int, current_revision :: Int, unresolved :: Bool) -> Bool do
+  if revision != current_revision || unresolved do
+    false
+  else
+    true
+  end
+end
+
+
+# I1/I2: terminal evidence authorizes only its outstanding admitted attempt
+# and exact target, epoch, physical part and membership (not its dedup token).
+law terminal_receipt_current(receipt_id :: Int, admitted_id :: Int, exact_ticket :: Bool) -> Bool do
+  if receipt_id != admitted_id do
+    false
+  else
+    exact_ticket
   end
 end

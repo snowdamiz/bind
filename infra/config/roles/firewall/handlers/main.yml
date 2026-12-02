@@ -1,0 +1,6 @@
+---
+- name: Reload Bind host firewall
+  ansible.builtin.systemd_service:
+    name: bind-firewall.service
+    daemon_reload: true
+    state: reloaded

@@ -69,3 +69,37 @@ end
 pub fn known_hosted_origin(edge :: Bool, provenance_known :: Bool) -> Bool do
   !edge && provenance_known
 end
+
+
+pub fn capped_charge(eligible_bytes :: Int, remaining_bytes :: Int) -> Int do
+  if eligible_bytes <= 0 || remaining_bytes <= 0 do
+    0
+  else if eligible_bytes < remaining_bytes do
+    eligible_bytes
+  else
+    remaining_bytes
+  end
+end
+
+
+pub fn recovery_uncertain(previous_uncertainty :: Bool, exact_observation :: Bool) -> Bool do
+  previous_uncertainty || !exact_observation
+end
+
+pub fn cache_authority_current(publication :: Int, current_publication :: Int, deletion :: Int, current_deletion :: Int, incarnation :: Int, current_incarnation :: Int) -> Bool do
+  publication == current_publication && deletion == current_deletion && incarnation == current_incarnation
+end
+
+
+pub fn part_available(unresolved :: Bool) -> Bool do
+  !unresolved
+end
+
+pub fn cache_range_current(revision :: Int, current_revision :: Int, unresolved :: Bool) -> Bool do
+  revision == current_revision && !unresolved
+end
+
+
+pub fn terminal_receipt_current(receipt_id :: Int, admitted_id :: Int, exact_ticket :: Bool) -> Bool do
+  receipt_id == admitted_id && exact_ticket
+end

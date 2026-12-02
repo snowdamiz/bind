@@ -13,6 +13,45 @@ from scenarios import BLOCKED_CASES, CASES, CONTROLS, Run, random_schedule
 
 
 CRITICAL_COVERAGE = frozenset({
+    "distinct-attempt-same-token",
+    "dedup-suppressed-terminal-effect",
+    "same-epoch-distinct-part-admitted",
+    "duplicate-terminal-receipt-rejected",
+    "stale-terminal-rejected-during-identical-retry",
+    "mismatched-terminal-receipt-rejected",
+    "stale-epoch-admission-rejected-without-predecessor",
+    "stale-epoch-probe-rejected",
+    "predecessor-terminal-receipt-accepted",
+    "frozen-stale-terminal-receipt-rejected",
+    "stale-incarnation-admission-rejected",
+    "old-incarnation-terminal-receipt-rejected",
+    "cache-rejected-after-late-admission",
+    "cache-rejected-after-write-settlement",
+    "cache-rejected-after-rollup-install",
+    "cache-rejected-after-log-expiry",
+    "cache-rejected-after-event-expiry",
+    "cache-capture-fenced-unresolved-write",
+    "same-epoch-part-probe-rejected",
+    "changed-subset-admission-rejected",
+    "metadata-first-mismatch-during-freeze",
+    "metadata-recovery-repaired-observation-still-fenced",
+    "metadata-exact-observation-during-freeze",
+    "metadata-preexisting-slot-mismatch",
+    "cache-current-authority-readable",
+    "cache-publication-replaced-captured-identity",
+    "cache-rejected-after-publication",
+    "cache-rejected-after-restore",
+    "cache-rejected-after-metadata-recovery",
+    "cache-rejected-after-deletion",
+    "base-mark-physical-mismatch-rejected",
+    "base-finish-physical-mismatch-rejected",
+    "metadata-preexisting-physical-mismatch",
+    "restore-corrupt-retained-prefix-rejected",
+    "restore-physical-mismatch-rejected",
+    "ordinary-event-expiry",
+    "unfinished-event-expiry",
+    "unfinished-event-expiry-after-clean-rollup",
+    "hard-cap-clamped-eligible-finish",
     "committed-log-expiry",
     "delete-pinned-generation-input",
     "expired-before-generation-open",
@@ -114,7 +153,7 @@ CRITICAL_COVERAGE = frozenset({
     "privacy-superseded-restore-replay",
     "privacy-unknown-origin-excluded-at-open",
 })
-REQUIRED_PROFILES = frozenset(range(14))
+REQUIRED_PROFILES = frozenset(range(16))
 SOURCE_FILES = ("decisions.py", "model.py", "oracle.py", "scenarios.py", "verify.py")
 
 

@@ -1,0 +1,194 @@
+---
+- name: Assert Ubuntu 24.04 host OS
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] == 'Ubuntu'
+      - ansible_facts['distribution_version'] == '24.04'
+      - base_config_dir == '/etc/bind'
+    fail_msg: "Bind hosts require Ubuntu 24.04 (section 15)."
+
+- name: Require mounted encrypted data before enabling core dump path
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/bind-assert-encrypted-mount, /srv/bind, bind-data, "{{ disk_encryption_data_device }}", "{{ disk_encryption_luks_uuid }}"]
+  changed_when: false
+
+- name: Install base system packages
+  ansible.builtin.apt:
+    name: "{{ base_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+    policy_rc_d: 101
+
+- name: Create base Bind operational directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ base_config_dir }}", mode: "0755" }
+    - { path: "{{ base_releases_dir }}", mode: "0755" }
+    - { path: "/etc/ssh/auth_principals", mode: "0755" }
+    - { path: "/etc/systemd/journald.conf.d", mode: "0755" }
+
+- name: Install the root-only bounded core pipe collector
+  ansible.builtin.copy:
+    src: bind-collect-core.py
+    dest: /usr/local/sbin/bind-collect-core
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the approved host profile and exact encrypted device for core collection
+  ansible.builtin.template:
+    src: bind-core-collector.json.j2
+    dest: /etc/bind/core-collector.json
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Configure kernel hardening and bounded encrypted core collection
+  ansible.builtin.template:
+    src: 99-bind-hardening.conf.j2
+    dest: /etc/sysctl.d/99-bind-hardening.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload sysctl
+
+- name: Configure 7-day journald retention
+  ansible.builtin.template:
+    src: journald-bind.conf.j2
+    dest: /etc/systemd/journald.conf.d/99-bind.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart journald
+
+- name: Configure weekly OS security patch window
+  ansible.builtin.template:
+    src: 50unattended-upgrades.j2
+    dest: /etc/apt/apt.conf.d/50unattended-upgrades
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create ops-agent account without interactive shell
+  ansible.builtin.user:
+    name: "{{ base_ops_agent_user }}"
+    comment: "Bind operations agent (forced command only)"
+    shell: /usr/sbin/nologin
+    system: true
+    create_home: false
+    state: present
+
+- name: Install SSH trusted user CA public key
+  ansible.builtin.copy:
+    content: "{{ base_ssh_trusted_user_ca_pubkey }}\n"
+    dest: "{{ base_ssh_trusted_user_ca_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: base_ssh_trusted_user_ca_pubkey | length > 0
+  notify: Validate and reload sshd
+
+- name: Configure SSH authorized principals for admin user
+  ansible.builtin.copy:
+    content: "{{ base_admin_principals | join('\n') }}\n"
+    dest: "/etc/ssh/auth_principals/{{ base_admin_user }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Validate and reload sshd
+
+- name: Configure SSH authorized principals for ops-agent
+  ansible.builtin.copy:
+    content: "{{ base_ops_agent_principals | join('\n') }}\n"
+    dest: "/etc/ssh/auth_principals/{{ base_ops_agent_user }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Validate and reload sshd
+
+- name: Configure hardened SSH daemon drop-in
+  ansible.builtin.template:
+    src: sshd-bind.conf.j2
+    dest: /etc/ssh/sshd_config.d/00-bind.conf
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Validate and reload sshd
+
+- name: Install SSH service ordering after the approved WireGuard path
+  ansible.builtin.file:
+    path: /etc/systemd/system/ssh.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Require firewall and WireGuard before SSH daemon startup
+  ansible.builtin.template:
+    src: ssh-bind.service.conf.j2
+    dest: /etc/systemd/system/ssh.service.d/10-bind-network.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Validate the configuration before switching SSH activation
+  ansible.builtin.command: sshd -t
+  changed_when: false
+
+- name: Disable Ubuntu socket activation so ListenAddress controls the listener
+  ansible.builtin.systemd_service:
+    name: ssh.socket
+    enabled: false
+    state: stopped
+    daemon_reload: true
+
+- name: Enable the VPN-bound SSH daemon
+  ansible.builtin.systemd_service:
+    name: ssh.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Finish SSH changes before any other work
+  ansible.builtin.meta: flush_handlers
+
+- name: Install local kill-switch override file if absent
+  ansible.builtin.template:
+    src: overrides.json.j2
+    dest: "{{ base_config_dir }}/overrides.json"
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+
+- name: Install encrypted core-dump 7-day cleanup service
+  ansible.builtin.template:
+    src: bind-coredump-cleanup.service.j2
+    dest: /etc/systemd/system/bind-coredump-cleanup.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Install encrypted core-dump 7-day cleanup timer
+  ansible.builtin.template:
+    src: bind-coredump-cleanup.timer.j2
+    dest: /etc/systemd/system/bind-coredump-cleanup.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Enable encrypted core-dump cleanup timer
+  ansible.builtin.systemd_service:
+    name: bind-coredump-cleanup.timer
+    enabled: true
+    state: started
+    daemon_reload: true

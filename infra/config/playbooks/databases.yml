@@ -1,0 +1,24 @@
+---
+- name: Import preflight playbook
+  ansible.builtin.import_playbook: preflight.yml
+
+- name: Require direct private TLS database ports
+  hosts: api_hosts
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Assert required database handoff ports
+      ansible.builtin.assert:
+        that:
+          - 5432 in peer_tcp_ports
+          - 8443 in peer_tcp_ports
+      tags: [always]
+
+- name: Configure single-node staging databases
+  hosts: api_hosts
+  become: true
+  any_errors_fatal: true
+  roles:
+    - role: tls
+    - role: clickhouse
+    - role: postgres

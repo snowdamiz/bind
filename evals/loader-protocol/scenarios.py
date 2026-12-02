@@ -1,7 +1,7 @@
 """Replayable interleavings against the model and its independent oracle."""
 import random
 
-from model import Batch, DAY, Model, Record, TOKEN_AGE, WEEK, Write
+from model import Batch, DAY, Model, Record, TOKEN_AGE, WEEK, WriteTicket
 from oracle import Oracle
 
 
@@ -113,7 +113,8 @@ class Run:
 
     def write(self, unit, part, *, settle=True):
         write = self.call("inspect", unit.id, part, self.m.epochs[unit.shard])
-        assert self.call("submit", write)
+        write = self.call("submit", write)
+        assert write
         if settle:
             self.call("settle_write", write)
         return write
@@ -242,8 +243,8 @@ def stale_writer(r):
     r.call("lose_lease")
     r.load()
     r.call("advance", TOKEN_AGE + 1)
-    if r.call("submit", stale):
-        r.call("settle_write", stale)
+    if attempt := r.call("submit", stale):
+        r.call("settle_write", attempt)
     assert not r.call("mark", unit.id, ("logs", 0), 1)
     assert not r.call("finish", unit.id, 1)
 
@@ -256,9 +257,11 @@ def drain_writes(r):
     old = r.write(unit, part, settle=False)
     epoch = r.call("lose_lease")
     competing = r.call("inspect", unit.id, part, epoch)
-    if competing and r.call("submit", competing):
-        r.call("settle_write", competing)
-        r.call("token_eviction")
+    assert competing is None
+    # A distinct physical part must still wait for shard-wide predecessor
+    # settlement. This isolates that fence from same-part exclusion.
+    other = next(candidate for candidate in unit.plan if candidate != part)
+    assert r.call("inspect", unit.id, other, epoch) is None
     r.call("settle_write", old)
     r.load()
 
@@ -879,7 +882,7 @@ def metadata_admitted(r, *, complete=False):
     image = r.call("checkpoint_metadata")
     write = r.write(unit, part, settle=False)
     fail_metadata(r, image, complete=complete)
-    assert not r.call("submit", write)
+    assert not r.call("submit", write.ticket)
     assert not r.call("mark", unit.id, (part.table, part.chunk), 1)
     assert not r.call("recover_metadata")
     # The already admitted attempt can still land after promotion.
@@ -1108,7 +1111,7 @@ def privacy_restore_replay(r):
     assert r.call("inspect", unit.id, part, r.m.epochs[0]) is None
     # Even a replay request with current target/epoch and exact old
     # prepared bytes cannot supersede the independent policy restriction.
-    replay = Write(r.m.epochs[0], unit.id, part, r.m.incarnation, unit.plan[part])
+    replay = WriteTicket(r.m.epochs[0], unit.id, part, r.m.incarnation, unit.plan[part])
     assert not r.call("submit", replay)
     assert not r.call("finish", unit.id, r.m.epochs[0])
     assert not r.call("reopen")
@@ -1177,7 +1180,7 @@ def metadata_load_interleaving(r):
         assert not r.call("recover_metadata")
     for name in tuple(m.recovery["puts"]):
         r.call("settle_put", name, bool(rng.randrange(2)))
-    for write in sorted(m.recovery["writes"]):
+    for write in sorted(m.externally_pending_writes):
         r.call("settle_write", write, bool(rng.randrange(2)))
     if complete:
         assert r.call("recover_metadata")
@@ -1277,7 +1280,736 @@ def privacy_interleaving(r):
     r.blocked = "privacy"
 
 
+
+def base_mark_exact(r):
+    r.call("register", "a")
+    r.put("a", r.batch("two", Record(r.m.now, "alice"), Record(r.m.now, "bob")))
+    unit = r.ready()
+    logs, events = tuple(unit.plan)
+    for part in (logs, events):
+        r.write(unit, part)
+    r.call("delete", 1, "alice")
+    for part in (logs, events):
+        group = part.table, part.chunk
+        good = unit.plan[part]
+        wrong = part._replace(partition=part.partition + 1)
+        # The journal makes the extra physical copy invisible. Neither a
+        # visible count nor iterating only manifest keys detects it.
+        r.call("replace_part_rows", unit.id, wrong, good[:1])
+        assert not r.call("mark", unit.id, group, r.m.epochs[0])
+        r.call("replace_part_rows", unit.id, wrong, None)
+        r.call("replace_part_rows", unit.id, part, good + good[:1])
+        assert not r.call("mark", unit.id, group, r.m.epochs[0])
+        r.call("replace_part_rows", unit.id, part, good)
+        assert r.call("mark", unit.id, group, r.m.epochs[0])
+    assert r.call("finish", unit.id, r.m.epochs[0])
+
+
+def base_finish_exact(r):
+    r.call("register", "a")
+    r.put("a", r.batch("two", Record(r.m.now, "alice"), Record(r.m.now, "bob")))
+    unit = r.ready()
+    for part in unit.plan:
+        r.write(unit, part)
+        assert r.call("mark", unit.id, (part.table, part.chunk), r.m.epochs[0])
+    r.call("delete", 1, "alice")
+    # Move a marked, journal-hidden event to an unexpected week. The
+    # visible event set is identical, as are physical totals.
+    part = next(p for p in unit.plan if p.table == "events")
+    good = unit.plan[part]
+    wrong = part._replace(partition=part.partition + 1)
+    r.call("replace_part_rows", unit.id, part, good[1:])
+    r.call("replace_part_rows", unit.id, wrong, good[:1])
+    assert r.call("inspect", unit.id, part, r.m.epochs[0]) is None
+    assert not r.call("finish", unit.id, r.m.epochs[0])
+    r.call("replace_part_rows", unit.id, wrong, None)
+    r.call("replace_part_rows", unit.id, part, good)
+    assert r.call("finish", unit.id, r.m.epochs[0])
+
+
+def metadata_preexisting_damage(r, *, move=False):
+    r.call("register", "a")
+    image = r.call("checkpoint_metadata")
+    r.put("a", r.batch("history", Record(r.m.now, "alice"), Record(r.m.now, "bob")))
+    r.load()
+    r.call("delete", 1, "alice")
+    unit = next(iter(r.m.units.values()))
+    part = next(p for p in unit.plan if p.table == ("events" if move else "logs"))
+    good = unit.plan[part]
+    uid = unit.id
+    if move:
+        r.call("replace_part_rows", uid, part, good[1:])
+    r.call("replace_part_rows", uid, part._replace(partition=part.partition + 1), good[:1])
+    # Even supplied complete suffix/effect qualification cannot certify a
+    # physically inconsistent target by taking a new snapshot of it.
+    fail_metadata(r, image, complete=True, effects=True)
+    assert not r.call("recover_metadata")
+    if move:
+        # An unqualified physical edit during the frozen interval cannot
+        # erase the previously observed reconciliation error.
+        r.call("replace_part_rows", uid, part._replace(partition=part.partition + 1), None)
+        r.call("replace_part_rows", uid, part, good)
+        assert not r.call("recover_metadata")
+    assert r.call("read_ledger") is None
+    assert r.call("read_watermark", 0) is None
+    r.blocked = "metadata"
+
+
+def metadata_preexisting_move(r):
+    metadata_preexisting_damage(r, move=True)
+
+
+def metadata_frozen_damage(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history"))
+    r.load()
+    image = r.call("checkpoint_metadata")
+    uid, part = next(iter(r.m.parts))
+    good = r.m.parts[uid, part]
+    fail_metadata(r, image, complete=True)
+    r.call("remove_part_row", uid, part)
+    r.call("replace_part_rows", uid, part, good)
+    # Back to exact membership without independent repair qualification.
+    assert not r.call("recover_metadata")
+    assert not r.call("recover_metadata")
+    assert r.call("read_watermark", 0) is None
+    r.blocked = "metadata"
+
+
+def metadata_frozen_generation_damage(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history"))
+    r.load()
+    image = r.call("checkpoint_metadata")
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+    gen = r.call("begin_generation", 1, 0, version, 0)
+    day = next(iter(r.m.generations[gen].chunks))
+    assert r.call("fill_generation", gen, day)
+    good = r.m.generated[gen, day]
+    # An admitted late PUT has genuine terminal evidence; it cannot erase
+    # earlier uncertainty about unrelated physical effects.
+    r.call("begin_put", "a", (r.batch("late"),))
+    fail_metadata(r, image, complete=True)
+    r.call("replace_generation_rows", gen, day, good + good)
+    assert not r.call("recover_metadata")
+    r.call("settle_put", "a")
+    r.call("replace_generation_rows", gen, day, good)
+    assert not r.call("recover_metadata")
+    r.blocked = "metadata"
+
+
+def metadata_exact_observation(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history"))
+    r.load()
+    image = r.call("checkpoint_metadata")
+    uid, part = next(iter(r.m.parts))
+    good = r.m.parts[uid, part]
+    fail_metadata(r, image, complete=True)
+    # An identical observation is not a discrepancy on a qualified target.
+    r.call("replace_part_rows", uid, part, good)
+    assert r.call("recover_metadata")
+
+
+def metadata_slot_payload_mismatch(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history"))
+    r.load()
+    image = r.call("checkpoint_metadata")
+    key = ("a", 1)
+    original = r.m.objects[key].batches
+    r.call("replace_slot_batches", key, (r.batch("different"),))
+    fail_metadata(r, image, complete=True)
+    assert not r.call("recover_metadata")
+    r.call("replace_slot_batches", key, original)
+    assert not r.call("recover_metadata")
+    r.blocked = "metadata"
+
+
+def cache_history(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history"))
+    r.load()
+    backup = r.call("backup")
+    assert r.call("cache_result", 1)
+    return backup
+
+
+def cache_publication_authority(r):
+    backup = cache_history(r)
+    assert [(row.version, row.generation) for row in r.call("read_cached_result", 1)] == [(1, 0)]
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+    gen = r.call("begin_generation", 1, 0, version, 0)
+    for day in r.m.generations[gen].chunks:
+        assert r.call("fill_generation", gen, day)
+        assert r.call("mark_generation", gen, day)
+    assert [(row.version, row.generation) for row in r.call("read_cached_result", 1)] == [(1, 0)]
+    assert r.call("cutover", gen)
+    assert r.call("read_cached_result", 1) is None
+    r.restore_from(backup)
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("cache_result", 1)
+    assert [(row.version, row.generation) for row in r.call("read_cached_result", 1)] == [(2, gen)]
+
+
+def cache_restore_authority(r):
+    backup = cache_history(r)
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+    gen = r.generation(version=version)
+    assert r.call("cache_result", 1)
+    assert [(row.version, row.generation) for row in r.call("read_cached_result", 1)] == [(2, gen)]
+    r.restore_from(backup)
+    # Same published membership but a different recovery incarnation.
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("cache_result", 1)
+    assert [(row.version, row.generation) for row in r.call("read_cached_result", 1)] == [(2, gen)]
+
+
+def cache_metadata_authority(r):
+    cache_history(r)
+    image = r.call("checkpoint_metadata")
+    assert r.call("read_cached_result", 1)
+    fail_metadata(r, image, complete=True)
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("recover_metadata")
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("cache_result", 1)
+    assert r.call("read_cached_result", 1)
+
+
+def cache_deletion_authority(r):
+    cache_history(r)
+    assert r.call("read_cached_result", 1)
+    # Even a deletion with no surviving row advances the project's epoch.
+    r.call("delete", 1, "absent")
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("cache_result", 1)
+    assert r.call("read_cached_result", 1)
+    r.call("delete", 1)
+    assert r.call("read_cached_result", 1) is None
+
+
+def cache_late_range_authority(r):
+    """A closed bucket gains a late row; neither dirty nor cleaned state
+    can reauthorize the captured one-row result."""
+    rng = r.rng
+    r.call("register", "a")
+    t = r.m.now
+    r.put("a", r.batch("first", Record(t)), r.batch("other", Record(t), project=2))
+    r.load()
+    r.call("advance", 5 if rng is None else rng.randrange(5, 15))
+    r.put("a")
+    r.load()
+    r.drain_rollups()
+    for project in (1, 2):
+        assert r.call("cache_result", project)
+        assert len(r.call("read_cached_result", project)) == 1
+    r.put("a", r.batch("late", Record(t, "bob")))
+    unit = r.ready()
+    logs = next(part for part in unit.plan if part.table == "logs")
+    events = next(part for part in unit.plan if part.table == "events")
+    write = r.write(unit, logs, settle=False)
+    assert r.call("read_cached_result", 1) is None
+    assert not r.call("cache_result", 1)
+    assert len(r.call("read_cached_result", 2)) == 1
+    if rng is None or rng.randrange(2):
+        # Terminal failure without an effect cannot revive a superseded
+        # capture; a fresh base capture and a later retry are distinct.
+        r.call("settle_write", write, False)
+        assert r.call("read_cached_result", 1) is None
+        assert r.call("cache_result", 1)
+        write = r.write(unit, logs, settle=False)
+    r.call("settle_write", write)
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("cache_result", 1)
+    assert len(r.call("read_cached_result", 1)) == 1
+    pending = r.write(unit, events, settle=False)
+    if rng is not None and rng.randrange(2):
+        r.call("lose_lease")
+    assert r.call("read_cached_result", 1) is None
+    assert not r.call("cache_result", 1)
+    r.call("settle_write", pending)
+    assert r.call("read_cached_result", 1) is None
+    r.load()
+    # A fresh base read over dirty ranges is allowed when writes are terminal.
+    assert r.call("cache_result", 1)
+    assert len(r.call("read_cached_result", 1)) == 2
+    r.drain_rollups()
+    assert r.call("read_cached_result", 1) is None
+    assert len(r.call("read_cached_result", 2)) == 1
+    assert r.m.rollups["events", 1, (1, 1), t][0] == 2
+    assert r.call("cache_result", 1)
+    assert len(r.call("read_cached_result", 1)) == 2
+    # Expiring logs invalidates this project's query/range authority without
+    # changing its event rows; event expiry then changes those rows directly.
+    r.call("expire_logs", t + 1)
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("cache_result", 1)
+    assert len(r.call("read_cached_result", 1)) == 2
+    r.call("expire_events", t + 1)
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("cache_result", 1)
+    assert r.call("read_cached_result", 1) == ()
+
+
+def unresolved_part_authority(r):
+    """Different missing-identity tickets still name one physical part."""
+    rng = r.rng
+    r.call("register", "a")
+    t = r.m.now
+    r.put("a", r.batch("two", Record(t), Record(t, "bob")))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    if rng is not None and rng.randrange(2):
+        part = next(p for p in unit.plan if p.table == "events")
+    old = r.write(unit, part, settle=False)
+    assert len(old.rows) == 2
+    # External observation alone does not establish terminal settlement.
+    r.call("replace_part_rows", unit.id, part, old.rows[:1])
+    assert r.call("inspect", unit.id, part, old.epoch) is None
+    # Independently try a different-subset ticket even though the probe was
+    # refused. Submit must enforce the physical-part lock itself as well.
+    proposed = old.ticket._replace(rows=old.rows[1:])
+    assert not r.call("submit", proposed)
+    assert not r.call("submit", old.ticket)
+    if rng is None or rng.randrange(2):
+        epoch = r.call("lose_lease")
+        assert r.call("inspect", unit.id, part, epoch) is None
+        assert not r.call("submit", proposed._replace(epoch=epoch))
+    elif rng.randrange(2):
+        other = next(candidate for candidate in unit.plan if candidate != part)
+        # Same epoch, distinct part: the part lock is not a whole-unit lock.
+        assert r.call("inspect", unit.id, other, old.epoch) is not None
+    r.call("token_eviction")
+    assert r.call("inspect", unit.id, part, r.m.epochs[unit.shard]) is None
+    # Remove the synthetic observation; no trusted receipt recorded that
+    # injected row as a committed effect. Settle, then exercise exact repair.
+    r.call("replace_part_rows", unit.id, part, None)
+    r.call("settle_write", old)
+    r.call("remove_part_row", unit.id, part)
+    repair = r.call("inspect", unit.id, part, r.m.epochs[unit.shard])
+    assert repair is not None and repair.rows == old.rows[1:]
+    attempt = r.call("submit", repair)
+    assert attempt
+    r.call("settle_write", attempt)
+    r.load()
+    assert len(r.m.visible("logs")) == len(r.m.visible("events")) == 2
+
+
+def unique_admission(r, *, table="logs"):
+    r.call("register", "a")
+    r.put("a", r.batch("retry"))
+    unit = r.ready()
+    part = next(p for p in unit.plan if p.table == table)
+    first = r.write(unit, part, settle=False)
+    assert r.call("settle_write", first, False) is False
+    second = r.write(unit, part, settle=False)
+    # Same epoch, target, physical part, membership and deterministic token.
+    # Neither the failed receipt nor a conflicting duplicate authorizes it.
+    assert first.ticket == second.ticket and first.attempt_id != second.attempt_id
+    assert r.call("settle_write", first, False) is None
+    assert r.call("inspect", unit.id, part, first.epoch) is None
+    assert not r.call("submit", first.ticket)
+    assert r.call("settle_write", first, True) is None
+    assert r.call("settle_write", second._replace(epoch=second.epoch + 1), True) is None
+    assert r.call("settle_write", second) is True
+    assert r.call("settle_write", second) is None
+    r.call("token_eviction")
+    assert r.call("settle_write", second) is None
+    r.load()
+
+
+def unique_event_admission(r):
+    unique_admission(r, table="events")
+
+
+def stale_epoch_without_duplicate(r):
+    r.call("register", "a")
+    r.put("a", r.batch("new"))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    stale = r.call("inspect", unit.id, part, 1)
+    current = r.call("lose_lease")
+    # No other admission or existing row. Accepting this would be unsafe
+    # even though settling that one request could leave a perfectly exact part.
+    assert not r.call("submit", stale)
+    assert r.call("inspect", unit.id, part, 1) is None
+    assert not r.call("mark", unit.id, (part.table, part.chunk), 1)
+    assert not r.call("finish", unit.id, 1)
+    ticket = r.call("inspect", unit.id, part, current)
+    attempt = r.call("submit", ticket)
+    assert attempt and r.call("settle_write", attempt)
+    r.load()
+
+
+def attempt_dedup_window(r):
+    r.call("register", "a")
+    r.put("a", r.batch("token-window-repair"))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    first = r.write(unit, part)
+    # A lost physical row isn't proof its previous token disappeared.
+    r.call("remove_part_row", unit.id, part)
+    second = r.write(unit, part, settle=False)
+    assert first.ticket.token == second.ticket.token
+    assert r.call("settle_write", first) is None
+    assert r.call("settle_write", second)
+    assert not r.call("mark", unit.id, (part.table, part.chunk), second.epoch)
+    r.call("advance", TOKEN_AGE + 1)
+    third = r.write(unit, part, settle=False)
+    assert third.ticket.token == first.ticket.token
+    # Neither a retained successful response nor a superseded failed
+    # response conveys authority to the outstanding retry after eviction.
+    assert r.call("settle_write", first) is None
+    assert r.call("settle_write", second, False) is None
+    assert r.call("settle_write", third._replace(rows=()), True) is None
+    assert r.call("settle_write", third._replace(attempt_id=third.attempt_id + 100), False) is None
+    assert r.call("settle_write", third)
+    r.load()
+
+
+def attempt_parallel_parts(r):
+    r.call("register", "a")
+    r.call("register", "b", 1)
+    r.put("a", r.batch("a"))
+    r.put("b", r.batch("b", project=2))
+    u0 = r.ready()
+    r.call("discover", 1)
+    u1 = r.call("claim", 1)
+    for phase in ("read", "select", "prepare"):
+        assert r.call(phase, 1, 1)
+    logs, events = u0.plan
+    first = r.write(u0, logs, settle=False)
+    second = r.write(u0, events, settle=False)
+    other = r.write(u1, next(iter(u1.plan)), settle=False)
+    assert r.call("lose_lease", 0) == 2
+    assert r.call("settle_write", second)
+    assert r.call("settle_write", second) is None
+    assert r.call("inspect", u0.id, events, 2) is None  # other predecessor still unresolved
+    assert r.call("settle_write", other)  # unrelated shard's lease is unchanged
+    assert r.call("settle_write", first)
+    r.load(0)
+    r.load(1)
+
+
+def attempt_across_recovery(r):
+    r.call("register", "a")
+    r.put("a", r.batch("recovered"))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    first = r.write(unit, part, settle=False)
+    image = r.call("checkpoint_metadata")
+    assert r.call("settle_write", first, False) is False
+    second = r.write(unit, part, settle=False)
+    r.call("lose_lease")
+    fail_metadata(r, image, complete=True)
+    # Restored image has first still admitted, independently retained
+    # external authority has only second. Old terminal evidence must not drain it.
+    assert r.call("settle_write", first, False) is None
+    assert not r.call("recover_metadata")
+    assert r.call("settle_write", second, False) is False
+    assert r.call("settle_write", second, True) is None
+    assert r.call("recover_metadata")
+    assert not r.call("submit", second.ticket)
+    third = r.write(r.m.units[unit.id], part, settle=False)
+    assert len({a.attempt_id for a in (first, second, third)}) == 3
+    assert r.call("settle_write", first, True) is None
+    assert r.call("settle_write", second, False) is None
+    assert r.call("settle_write", third)
+    r.load()
+
+
+def attempt_across_restore(r):
+    r.call("register", "a")
+    backup = r.call("backup")
+    r.put("a", r.batch("restored"))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    first = r.write(unit, part, settle=False)
+    r.call("begin_restore", backup)
+    assert not r.call("install_restore")
+    assert r.call("settle_write", first)
+    assert r.call("install_restore")
+    # Isolate target incarnation from epoch: even a current epoch cannot
+    # authorize a proposal for the retired physical target.
+    assert not r.call("submit", first.ticket._replace(epoch=r.m.epochs[0]))
+    second = r.write(unit, part, settle=False)
+    assert second.incarnation != first.incarnation and second.attempt_id != first.attempt_id
+    assert r.call("settle_write", first, False) is None
+    assert r.call("settle_write", first, True) is None
+    assert r.call("settle_write", second)
+    r.load()
+    assert r.call("restore_generations")
+    assert r.call("reopen")
+    assert r.call("settle_write", first) is None
+
+
+def attempt_across_restore_recovery(r):
+    r.call("register", "a")
+    backup = r.call("backup")
+    r.put("a", r.batch("restored-recovered"))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    first = r.write(unit, part, settle=False)
+    image = r.call("checkpoint_metadata")
+    r.call("begin_restore", backup)
+    assert r.call("settle_write", first)
+    assert r.call("install_restore")
+    second = r.write(unit, part, settle=False)
+    fail_metadata(r, image, complete=True)
+    # PG has rolled back to the old target and attempt, but the actual
+    # external write remains on the installed replacement target.
+    assert r.call("settle_write", first) is None
+    assert not r.call("recover_metadata")
+    assert r.call("settle_write", second)
+    assert r.call("settle_write", second, False) is None
+    assert r.call("recover_metadata")
+    r.load()
+    assert r.call("restore_generations")
+    assert r.call("reopen")
+
+
+def randomized_authority(r):
+    rng = r.rng
+    if rng.randrange(2):
+        # Use independently chosen target/table, fault timing, exact probes
+        # and terminal append outcomes, not a selected seed or witness count.
+        r.call("register", "a")
+        r.put("a", r.batch("history", *(Record(r.m.now - i * DAY) for i in range(1 + rng.randrange(4)))))
+        r.load()
+        image = r.call("checkpoint_metadata")
+        uid, part = rng.choice(tuple(r.m.parts))
+        good = r.m.parts[uid, part]
+        damage = rng.choice(((), good + good, good))
+        before_freeze = bool(rng.randrange(2))
+        if before_freeze:
+            # Before the freeze, make the damaged physical rows journal-hidden
+            # so this tests reconciliation rather than an already visible error.
+            r.call("delete", 1, "alice")
+            r.call("replace_part_rows", uid, part, damage)
+        if rng.randrange(2):
+            r.call("begin_put", "a", (r.batch("late"),))
+        fail_metadata(r, image, complete=True)
+        if not before_freeze:
+            r.call("replace_part_rows", uid, part, damage)
+        if rng.randrange(2):
+            r.call("replace_part_rows", uid, part, good)
+        if r.oracle.pending_puts:
+            r.call("settle_put", "a", bool(rng.randrange(2)))
+        r.call("replace_part_rows", uid, part, good)
+        if damage == good:
+            assert r.call("recover_metadata")
+            r.load()
+        else:
+            assert not r.call("recover_metadata")
+            r.blocked = "metadata"
+    else:
+        r.call("register", "a")
+        now = r.m.now
+        r.put("a", r.batch("history", Record(now - DAY), Record(now), Record(now, edge=True)),
+              r.batch("other", project=2))
+        r.load()
+        backup = r.call("backup")
+        for project in (1, 2):
+            assert r.call("cache_result", project)
+            assert r.call("read_cached_result", project)
+        image = r.call("checkpoint_metadata")
+        version = r.call("publish")
+        r.put("a")
+        r.load()
+        gen = r.call("begin_generation", 1, 0, version, 0)
+        days = list(r.m.generations[gen].chunks)
+        rng.shuffle(days)
+        for day in days:
+            assert r.call("fill_generation", gen, day)
+            if rng.randrange(2):
+                assert r.call("read_cached_result", 1)
+            assert r.call("mark_generation", gen, day)
+        assert r.call("cutover", gen)
+        assert r.call("read_cached_result", 1) is None
+        assert r.call("read_cached_result", 2)
+        assert r.call("cache_result", 1)
+        if rng.randrange(2):
+            fail_metadata(r, image, complete=True)
+            assert r.call("recover_metadata")
+            assert r.call("read_cached_result", 1) is None
+            assert r.call("read_cached_result", 2) is None
+        else:
+            r.restore_from(backup)
+            assert r.call("read_cached_result", 1) is None
+            assert r.call("read_cached_result", 2) is None
+        assert r.call("cache_result", 1)
+        assert r.call("read_cached_result", 1)
+        if rng.randrange(2):
+            r.call("delete", 1, rng.choice(("alice", "absent")))
+            assert r.call("read_cached_result", 1) is None
+
+
+def corrupt_backup_prefix(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history", Record(r.m.now, "alice"), Record(r.m.now, "bob")))
+    r.load()
+    r.call("delete", 1, "alice")
+    unit = next(iter(r.m.units.values()))
+    part = next(p for p in unit.plan if p.table == "logs")
+    good = unit.plan[part]
+    wrong = part._replace(partition=part.partition + 1)
+    r.call("replace_part_rows", unit.id, wrong, good[:1])
+    backup = r.call("backup")
+    r.call("replace_part_rows", unit.id, wrong, None)
+    r.call("begin_restore", backup)
+    assert not r.call("install_restore")
+    assert not r.call("reopen")
+    # Explicit repair of the synthetic backing image using the preserved
+    # original membership, not a second snapshot of the bad target.
+    r.call("replace_backup_part_rows", backup, unit.id, wrong, None)
+    assert r.call("install_restore")
+    assert r.call("restore_generations")
+    assert r.call("reopen")
+
+
+def corrupt_restore_target(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history", Record(r.m.now, "alice"), Record(r.m.now, "bob")))
+    r.load()
+    backup = r.call("backup")
+    unit = next(iter(r.m.units.values()))
+    part = next(p for p in unit.plan if p.table == "events")
+    good = unit.plan[part]
+    r.call("delete", 1, "alice")
+    r.call("begin_restore", backup)
+    assert r.call("install_restore")
+    assert r.call("restore_generations")
+    wrong = part._replace(partition=part.partition + 1)
+    r.call("replace_part_rows", unit.id, wrong, good[:1])
+    assert not r.call("reopen")
+    r.call("replace_part_rows", unit.id, wrong, None)
+    assert r.call("reopen")
+
+
+def settled_hidden_physical(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history", Record(r.m.now, "alice"), Record(r.m.now, "bob")))
+    r.load()
+    r.call("delete", 1, "alice")
+    unit = next(iter(r.m.units.values()))
+    part = next(p for p in unit.plan if p.table == "logs")
+    r.call("replace_part_rows", unit.id, part._replace(partition=part.partition + 1), unit.plan[part][:1])
+    assert r.call("purge", 1, "alice")
+
+
+def ordinary_events_expire(r):
+    r.call("register", "a")
+    now = r.m.now
+    r.put("a", r.batch("history", Record(now - DAY), Record(now)))
+    r.load()
+    backup = r.call("backup")
+    assert r.call("cache_result", 1)
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+    gen = r.call("begin_generation", 1, 0, version, 0)
+    days = sorted(r.m.generations[gen].chunks)
+    for day in days:
+        assert r.call("fill_generation", gen, day)
+        assert r.call("mark_generation", gen, day)
+    r.call("expire_logs", now)
+    r.call("expire_events", now)
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("cutover", gen)
+    # Cleanup of published expired events must not resurrect the prior
+    # generation, including after an older backup is restored.
+    r.call("expire_events", now)
+    r.restore_from(backup)
+    assert {row.record.ts for row in r.m.visible("events")} == {now}
+    assert all(row.record.ts >= now for rows in r.m.generated.values() for row in rows)
+    # A late historical event can be physically admitted before its
+    # unit settles, but the event TTL still hides it and dirties the bucket.
+    r.put("a", r.batch("late", Record(now - 1)))
+    unit = r.ready()
+    for part in unit.plan:
+        r.write(unit, part)
+        assert r.call("mark", unit.id, (part.table, part.chunk), r.m.epochs[0])
+    assert r.call("finish", unit.id, r.m.epochs[0])
+    r.call("expire_events", now)
+    assert {row.record.ts for row in r.m.visible("events")} == {now}
+
+    # Expiry must also invalidate an eligible, independently clean bucket
+    # containing a visible write of a unit that has not finished.
+    r.call("advance", 10)
+    r.put("a")
+    r.load()
+    r.put("a", r.batch("unfinished", Record(now + 1)))
+    unit = r.ready()
+    for part in unit.plan:
+        r.write(unit, part)
+    r.drain_rollups()
+    r.call("expire_events", now + 2)
+    assert not r.m.visible("events")
+    for part in unit.plan:
+        assert r.call("mark", unit.id, (part.table, part.chunk), r.m.epochs[0])
+    assert r.call("finish", unit.id, r.m.epochs[0])
+    r.call("expire_events", now + 2)
+
+
+def organization_hard_cap(r):
+    r.call("set_hard_cap", 450)
+    r.call("register", "a")
+    r.call("register", "b", 1)
+    r.put("a", r.batch("first", Record(r.m.now, size=300)))
+    r.load()
+    backup = r.call("backup")
+    image = r.call("checkpoint_metadata")
+    second = r.batch("second", Record(r.m.now, size=200), Record(r.m.now, size=200), project=2)
+    r.put("b", second)
+    r.load(1)
+    assert sum(sum(c.values()) for c in r.m.ledger.values()) == 450
+    fail_metadata(r, image, complete=True)
+    assert r.call("recover_metadata")
+    r.restore_from(backup)
+    original = r.call("read_ledger")
+    r.put("b", second)
+    r.load(1)
+    r.put("a", r.batch("over-the-cap"))
+    r.load()
+    assert r.call("read_ledger") == original
+    assert len(r.m.visible("logs")) == 4
+
+
 CASES = {
+    "unique-admission-logs": (unique_admission, 8),
+    "unique-admission-events": (unique_event_admission, 8),
+    "attempt-identity-independent-of-dedup-window": (attempt_dedup_window, 8),
+    "attempt-exclusion-per-physical-part-and-lease-per-shard": (attempt_parallel_parts, 8),
+    "stale-epoch-without-duplicate": (stale_epoch_without_duplicate, 8),
+    "attempt-authority-across-metadata-recovery": (attempt_across_recovery, 8),
+    "attempt-authority-across-target-restore": (attempt_across_restore, 8),
+    "attempt-authority-across-target-restore-and-metadata-rollback": (attempt_across_restore_recovery, 8),
+    "cache-late-closed-bucket-authority": (cache_late_range_authority, 8),
+    "physical-part-authority-over-repair-subsets": (unresolved_part_authority, 8),
+    "metadata-mismatch-during-freeze-is-monotone": (metadata_frozen_damage, 8),
+    "metadata-frozen-generation-mismatch": (metadata_frozen_generation_damage, 8),
+    "metadata-exact-observation-is-not-damage": (metadata_exact_observation, 8),
+    "metadata-slot-payload-mismatch": (metadata_slot_payload_mismatch, 8),
+    "cache-publication-authority": (cache_publication_authority, 8),
+    "cache-restore-incarnation": (cache_restore_authority, 8),
+    "cache-metadata-incarnation": (cache_metadata_authority, 8),
+    "cache-deletion-epoch": (cache_deletion_authority, 8),
+    "base-mark-requires-exact-physical-membership": (base_mark_exact, 8),
+    "base-finish-rechecks-marked-physical-membership": (base_finish_exact, 8),
+    "metadata-preexisting-hidden-duplicate": (metadata_preexisting_damage, 8),
+    "metadata-preexisting-hidden-move": (metadata_preexisting_move, 8),
+    "restore-rejects-corrupt-retained-prefix": (corrupt_backup_prefix, 8),
+    "restore-reopen-requires-exact-target": (corrupt_restore_target, 8),
+    "settled-physical-membership-includes-hidden-rows": (settled_hidden_physical, 8),
+    "ordinary-event-expiry-and-restore": (ordinary_events_expire, 8),
+    "organization-hard-cap-across-finish-and-replay": (organization_hard_cap, 8),
     "metadata-registration": (metadata_registration, 8),
     "metadata-unknown-boundary": (metadata_unknown_boundary, 8),
     "metadata-external-unverified": (metadata_external_unverified, 8),
@@ -1339,6 +2071,11 @@ CASES = {
 
 # An unavailable checkpoint is a safety outcome, not a drained/no-loss run.
 BLOCKED_CASES = {
+    "metadata-mismatch-during-freeze-is-monotone": "metadata",
+    "metadata-frozen-generation-mismatch": "metadata",
+    "metadata-slot-payload-mismatch": "metadata",
+    "metadata-preexisting-hidden-duplicate": "metadata",
+    "metadata-preexisting-hidden-move": "metadata",
     "metadata-registration": "metadata",
     "metadata-unknown-boundary": "metadata",
     "metadata-external-unverified": "metadata",
@@ -1364,6 +2101,37 @@ BLOCKED_CASES = {
 # The tuple is (case, invariant, diagnostic prefix, exact checkpoint).
 # All four identify the intended violation rather than an unrelated failure.
 CONTROLS = {
+    "ignore-dedup-token": ("attempt-identity-independent-of-dedup-window", 1, "terminal receipt produced different physical effects", 17),
+    "terminal-by-ticket-frozen": ("attempt-authority-across-metadata-recovery", 1, "terminal receipt lacks exact outstanding attempt authority", 18),
+    "terminal-cross-incarnation": ("attempt-authority-across-target-restore", 1, "terminal receipt lacks exact outstanding attempt authority", 20),
+    "terminal-by-ticket": ("unique-admission-logs", 1, "terminal receipt lacks exact outstanding attempt authority", 15),
+    "terminal-by-ticket-events": ("unique-admission-events", 2, "terminal receipt lacks exact outstanding attempt authority", 15),
+    "reuse-attempt-id": ("unique-admission-logs", 1, "physical attempt identity reused or not freshly allocated", 14),
+    "accept-duplicate-receipt": ("unique-admission-logs", 1, "terminal receipt lacks exact outstanding attempt authority", 21),
+    "terminal-by-id": ("unique-admission-logs", 1, "terminal receipt lacks exact outstanding attempt authority", 19),
+    "no-admission-epoch-fence": ("stale-epoch-without-duplicate", 1, "stale epoch admitted", 12),
+    "reuse-cache-after-dirty-range": ("cache-late-closed-bucket-authority", 2, "invalidated cached result authority reused", 50),
+    "cache-capture-over-unresolved": ("cache-late-closed-bucket-authority", 5, "cache captured with unresolved write", 48),
+    "probe-unresolved-part": ("physical-part-authority-over-repair-subsets", 1, "physical part probed before terminal settlement", 13),
+    "admit-unresolved-part": ("physical-part-authority-over-repair-subsets", 1, "physical part admitted before terminal settlement", 14),
+    "reuse-cache-after-deletion": ("cache-deletion-epoch", 2, "invalidated cached result authority reused", 24),
+    "forget-frozen-mismatch": ("metadata-mismatch-during-freeze-is-monotone", 4, "metadata reopened without complete recovery qualification", 25),
+    "snapshot-slot-recovery": ("metadata-slot-payload-mismatch", 4, "metadata reopened without complete recovery qualification", 24),
+    "reuse-cache-after-publication": ("cache-publication-authority", 2, "superseded cached event visible", 38),
+    "reuse-cache-after-restore": ("cache-restore-incarnation", 2, "invalidated cached result authority reused", 43),
+    "reuse-cache-after-metadata-recovery": ("cache-metadata-incarnation", 2, "invalidated cached result authority reused", 27),
+    "inspect-enumerated-part-only": ("base-finish-rechecks-marked-physical-membership", 2, "base repair admitted with misplaced or extra physical rows", 21),
+    "set-base-mark": ("base-mark-requires-exact-physical-membership", 1, "base mark lacks exact physical membership", 21),
+    "enumerated-base-mark": ("base-mark-requires-exact-physical-membership", 1, "base mark lacks exact physical membership", 18),
+    "marks-only-base-finish": ("base-finish-rechecks-marked-physical-membership", 2, "base finish lacks exact physical membership", 22),
+    "forget-preexisting-mismatch": ("metadata-preexisting-hidden-move", 4, "metadata reopened without complete recovery qualification", 29),
+    "snapshot-corrupt-recovery": ("metadata-preexisting-hidden-duplicate", 4, "metadata reopened without complete recovery qualification", 25),
+    "trust-corrupt-backup": ("restore-rejects-corrupt-retained-prefix", 1, "restore installed corrupt retained base prefix", 26),
+    "unchecked-restore-reopen": ("restore-reopen-requires-exact-target", 2, "base target lacks exact physical effects", 27),
+    "retain-hidden-purged-copy": ("settled-physical-membership-includes-hidden-rows", 1, "base target lacks exact physical effects", 26),
+    "expire-only-finished-events": ("ordinary-event-expiry-and-restore", 5, "rollup differs from base", 97),
+    "ignore-event-expiry": ("ordinary-event-expiry-and-restore", 2, "expired event visible", 44),
+    "ignore-hard-cap": ("organization-hard-cap-across-finish-and-replay", 3, "meter exceeds organization hard cap", 43),
     "unqualified-install_rollups": ("metadata-rollup-revision", 4, "metadata-unqualified operation install_rollups", 37),
     "trust-rolled-back-image": ("metadata-registration", 4, "metadata reopened without complete recovery qualification", 9),
     "infer-metadata-boundary": ("metadata-unknown-boundary", 4, "metadata reopened without complete recovery qualification", 4),
@@ -1390,11 +2158,11 @@ CONTROLS = {
     "privacy-no-invalidation": ("privacy-cutover", 5, "privacy restriction did not invalidate clean rollup", 52),
     "select-unknown-origin": ("privacy-cutover", 2, "hidden generation fill differs from pinned membership", 50),
     "idle-means-ended": ("out-of-order-stream-and-late-put-after-idle", 4, "watermark overshot in-flight PUT", 24),
-    "expire-batch-owner": ("retry-discovered-after-batch-owner-expiry", 1, "duplicate log record", 35),
-    "no-admission-fence": ("paused-holder-resumes-after-token-expiry", 1, "duplicate log record", 25),
-    "no-predecessor-drain": ("old-server-write-completes-during-takeover", 1, "duplicate log record", 17),
-    "any-row-is-part": ("partition-probe-must-check-membership", 1, "missing committed log", 22),
-    "repin-on-replay": ("crash-then-new-snapshot-and-skipped-version", 1, "unexpected or changed visible log", 16),
+    "expire-batch-owner": ("retry-discovered-after-batch-owner-expiry", 1, "write ticket differs from exact missing membership", 33),
+    "no-admission-fence": ("paused-holder-resumes-after-token-expiry", 1, "stale epoch admitted", 24),
+    "no-predecessor-drain": ("old-server-write-completes-during-takeover", 1, "shard probed before predecessor settlement", 14),
+    "any-row-is-part": ("partition-probe-must-check-membership", 1, "base mark lacks exact physical membership", 16),
+    "repin-on-replay": ("crash-then-new-snapshot-and-skipped-version", 1, "write ticket differs from exact missing membership", 14),
     "bill-skipped": ("delete-during-in-flight-insert", 3, "meter differs from first eligible finish", 22),
     "delete-only-physical": ("delete-during-in-flight-insert", 6, "deleted row visible", 14),
     "append-backfill-retry": ("backfill-live-late-strict-and-expired-source", 2, "hidden generation fill differs from pinned membership", 64),
@@ -1402,7 +2170,7 @@ CONTROLS = {
     "clean-cutover": ("reparse-1000-and-drain-rollups", 5, "rollup differs from base", 39),
     "stale-rollup": ("dirty-rollup-cannot-lose-newer-invalidation", 5, "rollup differs from base", 34),
     "open-restore": ("restore-older-clickhouse-with-deletion-and-cutover", 6, "restore exposed a partial target", 47),
-    "keep-restore-marks": ("restore-older-clickhouse-with-deletion-and-cutover", 1, "missing committed log", 51),
+    "keep-restore-marks": ("restore-older-clickhouse-with-deletion-and-cutover", 1, "base finish lacks exact physical membership", 49),
     "rebill-on-restore": ("restore-older-clickhouse-with-deletion-and-cutover", 3, "meter differs from first eligible finish", 59),
     "forget-restore-generation": ("restore-older-clickhouse-with-deletion-and-cutover", 2, "missing committed event", 61),
     "omit-ack-input": ("r2-down-or-gateway-crash-before-ack", 1, "acknowledgement differs from landed input", 8),
@@ -1424,7 +2192,31 @@ CONTROLS = {
 
 def random_schedule(r):
     rng, m = r.rng, r.m
-    profile = rng.randrange(14)
+    profile = rng.randrange(16)
+    if profile == 15:
+        choice = rng.randrange(12)
+        if choice >= 6:
+            rng.choice((unique_admission, unique_event_admission, attempt_dedup_window,
+                        attempt_parallel_parts, stale_epoch_without_duplicate,
+                        attempt_across_recovery, attempt_across_restore, attempt_across_restore_recovery))(r)
+            r.done()
+            return profile
+        if choice == 0:
+            rng.choice((metadata_frozen_generation_damage, metadata_slot_payload_mismatch))(r)
+        elif choice == 1:
+            cache_late_range_authority(r)
+        elif choice == 2:
+            unresolved_part_authority(r)
+        else:
+            randomized_authority(r)
+        r.done()
+        return profile
+    if profile == 14:
+        rng.choice((base_mark_exact, base_finish_exact, metadata_preexisting_damage,
+                    metadata_preexisting_move, corrupt_backup_prefix, corrupt_restore_target,
+                    settled_hidden_physical, ordinary_events_expire, organization_hard_cap))(r)
+        r.done()
+        return profile
     if profile >= 9:
         if profile == 9:
             metadata_load_interleaving(r)

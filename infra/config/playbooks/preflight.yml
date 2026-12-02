@@ -1,0 +1,56 @@
+---
+# No remote facts or connections before all hosts pass these controller checks.
+- name: Reject synthetic and unreviewed host handoffs
+  hosts: staging
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  tags: [always]
+  tasks:
+    - name: Require a reviewed operator-local inventory and out-of-band recovery
+      ansible.builtin.assert:
+        that:
+          - not (bind_fixture_inventory | default(true) | bool)
+          - bind_host_config_approved | default(false) | bool
+          - bind_console_recovery_verified | default(false) | bool
+          - bind_network_inventory_verified | default(false) | bool
+          - bind_firewall_owner_reviewed | default(false) | bool
+          - groups['staging'] | sort == ['api', 'gateway']
+          - ansible_play_hosts_all | sort == ['api', 'gateway']
+          - inventory_hostname == bind_host_role
+          - wireguard_ip is defined
+          - wireguard_address is defined
+          - wireguard_peers is defined
+          - ansible_host == wireguard_ip
+          - base_ssh_trusted_user_ca_pubkey is defined
+          - base_ssh_trusted_user_ca_pubkey is match('^ssh-(ed25519|rsa) [A-Za-z0-9+/=]+( [^\r\n]*)?$')
+          - bind_nftables_rules | hash('sha256') == bind_nftables_sha256
+        fail_msg: "Unapproved or synthetic inventory; stop before connecting. Review the README handoff checklist."
+      no_log: true
+    - name: Validate the founder-supplied WireGuard topology offline
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/../scripts/check_admin_network.py"
+        stdin: >-
+          {{ {'address': wireguard_address, 'ip': wireguard_ip, 'peers': wireguard_peers,
+              'private': bind_vrack_cidr, 'other_address': hostvars[vrack_peer_role].wireguard_address} | to_json }}
+      vars:
+        vrack_peer_role: "{{ 'api' if bind_host_role == 'gateway' else 'gateway' }}"
+      delegate_to: localhost
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+- name: Verify Ubuntu 24.04 before configuring the approved hosts
+  hosts: staging
+  become: false
+  gather_facts: true
+  any_errors_fatal: true
+  tags: [always]
+  tasks:
+    - name: Refuse unsupported OS
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['distribution'] == 'Ubuntu'
+          - ansible_facts['distribution_version'] == '24.04'

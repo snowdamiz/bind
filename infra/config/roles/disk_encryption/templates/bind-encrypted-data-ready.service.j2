@@ -1,0 +1,14 @@
+[Unit]
+Description=Verify the exact Bind LUKS2 data mount
+Requires=srv-bind.mount
+BindsTo=srv-bind.mount
+After=srv-bind.mount
+AssertPathIsMountPoint=/srv/bind
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/bind-assert-encrypted-mount /srv/bind bind-data {{ disk_encryption_data_device }} {{ disk_encryption_luks_uuid }}
+
+[Install]
+WantedBy=multi-user.target

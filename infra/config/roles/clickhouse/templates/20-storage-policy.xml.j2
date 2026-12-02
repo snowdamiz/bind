@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<!-- Managed by Ansible (Bind ClickHouse encrypted storage & hot_cold policy, sections 6 and 15) -->
+<clickhouse>
+    <path>{{ clickhouse_data_dir }}/data/</path>
+    <tmp_path>{{ clickhouse_data_dir }}/tmp/</tmp_path>
+    <user_files_path>{{ clickhouse_data_dir }}/user_files/</user_files_path>
+    <format_schema_path>{{ clickhouse_data_dir }}/format_schemas/</format_schema_path>
+
+    <logger>
+        <log>{{ clickhouse_data_dir }}/logs/server.log</log>
+        <errorlog>{{ clickhouse_data_dir }}/logs/error.log</errorlog>
+    </logger>
+    <storage_configuration>
+        <disks>
+
+            <!-- Local cold disk stand-in until T0.3.12 cold volume gate and T0.4.4 R2 credentials are enabled.
+                 Must use a distinct path from <path> (ClickHouse rejects custom disk paths equal to <path>). -->
+            <cold_local>
+                <type>local</type>
+                <path>{{ clickhouse_data_dir }}/disks/cold/</path>
+            </cold_local>
+
+        </disks>
+
+        <policies>
+            <hot_cold>
+                <volumes>
+                    <hot>
+                        <disk>default</disk>
+                    </hot>
+
+                    <cold>
+                        <disk>cold_local</disk>
+                    </cold>
+
+                </volumes>
+                <move_factor>0.2</move_factor>
+            </hot_cold>
+        </policies>
+    </storage_configuration>
+</clickhouse>

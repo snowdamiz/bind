@@ -1,0 +1,16 @@
+---
+disk_encryption_packages:
+  - cryptsetup
+  - clevis
+  - clevis-luks
+  - clevis-systemd
+  - clevis-initramfs
+  - e2fsprogs
+  - tang
+disk_encryption_mount_point: /srv/bind
+disk_encryption_mapper_name: bind-data
+disk_encryption_fs_type: ext4
+disk_encryption_tang_port: 7500
+disk_encryption_tang_peer_url: "http://{{ vrack_peer_ip }}:{{ disk_encryption_tang_port }}"
+# Formatting, initial key provisioning and pinned Tang enrollment are founder
+# operations. This role never formats, wipes, or blindly trusts a Tang key.

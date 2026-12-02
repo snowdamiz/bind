@@ -1,0 +1,7 @@
+---
+tls_dir: /etc/bind/tls
+tls_ca_cert: "{{ tls_dir }}/internal-ca.crt"
+tls_postgres_cert: "{{ tls_dir }}/postgres.crt"
+tls_postgres_key: "{{ tls_dir }}/postgres.key"
+tls_clickhouse_cert: "{{ tls_dir }}/clickhouse.crt"
+tls_clickhouse_key: "{{ tls_dir }}/clickhouse.key"
