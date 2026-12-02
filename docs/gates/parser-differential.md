@@ -1,5 +1,76 @@
 # T2.1.6 parser differential qualification
 
+## December 2, 2026 — R3 isolated JSON numeric conversion probes
+
+**Decision: hold for upstream and full qualification.** This follow-up is
+separate from the string-only candidate `ceb6cc6125c8f68b730e9286036f925e6ae5fd19`
+below. Tested source: `c6d58eb184804063d398c9719ac8a0fbb6f9f988` on
+`t3/pr47-sql-json-numeric-chain-candidate`, same main and Mesh pin as below.
+Bind-OSS R3 source and packed CLI:
+`83df55226b8c3589ffabe36d099c7cafc9d3b913`; verified 66/66 installed files
+against the packed archive. The 777 shared goldens and 41 retained cases
+were not changed. The 16 probes remain standalone reviewer evidence,
+not shared goldens.
+
+The string-only compiler still failed all 16 isolated probes. Comparison
+against the live Mesh outputs identifies 74 differing SQL fields:
+
+| Route | Unique SQL field differences |
+| --- | ---: |
+| JSON → explicit Int64 | 10 valid rejected, 4 overflow codes wrong |
+| JSON → implicit Int64 | 10 valid rejected, 4 overflow codes wrong |
+| JSON → Int64 → string | 10 valid rejected, 4 overflow codes wrong |
+| JSON → Int64 → drop | 10 valid rejected, 4 overflow codes wrong |
+| JSON → explicit Float64 | 16 valid rejected |
+| JSON → explicit bool | 2 valid zero values rejected |
+
+The 16 overflow-code differences are counted three times by the strict
+Mesh/TS/expected comparisons (48 in the report). Exact fractions still
+reject int/bool; no changes to the diagnostic mapping are necessary.
+
+The string fix's complete JSON numeric token extractor now feeds a
+numeric-tagged value only into explicit/implicit int, float and bool
+conversion, and explicit string casts. The existing exact-decimal Int64
+bounds/integrality, binary64 conversion and exact zero/one bool logic
+perform the conversions. Non-numeric JSON is never retagged; implicit
+string finalization, hash, scale/unit and timestamp paths and their
+diagnostics are unchanged. No schema, gitlink or #45 policy change.
+
+| Check | Result |
+| --- | --- |
+| 16 R3 isolated numeric probes, pre-fix | 0/16, 48 diagnostic-code differences |
+| 16 probes, post-fix (live Mesh, packed R3, SQL, expected) | **16/16**, zero disagreements/codes |
+| Additional private object/args controls | 10/26 pre-fix; 26/26 corrected SQL; 26/26 retained Mesh |
+| All private SQL fixtures including string correction | 201/201 (199 evaluated, 2 documented refusals) |
+| Strict R3 full corpus | **777/777** (749 evaluated, 28 documented refusals), zero disagreements/codes |
+| Strict retained disagreement cases | **41/41** all evaluated, zero disagreements/codes |
+| Harness / fixture option unit tests | 24/24 and 3/3 |
+
+The new fixture was compiled using the same verified pin, not another
+toolchain build (SQL executable SHA-256
+`9166e389199d32c7f46f2ce7af7bc67cc0b84e58e429e05dd790c7ac6e4aeaca`).
+The original 600-second run below is the string-only R2 qualification,
+not a new timed run for the R3 follow-up. R3's separate observations about
+JSON→hash, numeric IP-mask diagnostic, and explicit/implicit timestamp
+domain disagreement remain open and outside these 16 probes; scale/unit
+routes were not changed. #77/#78, full GC stress, nightly, independent
+review and hosted checks remain required.
+
+Raw evidence: `.build/pr47-sql-json-numeric-chain-receipts/`. The original
+string-only candidate and receipts are preserved.
+
+| Raw report | SHA-256 |
+| --- | --- |
+| `probes-before/report.json` | `b12d65069cf274a280f02554e8feebef54eb559a07a3fd9d7df2d4db2137f1fd` |
+| `probes-after/report.json` | `64664fc07130d764c4b5143fd945c5309060edb85d9e19279a948bba19e21cfa` |
+| `goldens/report.json` | `3222f3eeee3a1a4f81df33769df292a9c690561d0f795424be72f55e2bcb2c4f` |
+| `retained41/report.json` | `30a6c25b180cfe0d07ad25e08122b825bf6c8cf76566f9b593f618fb2da3f638` |
+| `private-fixtures-red.log` | `2653c6374cea2dd9950791aab87bf87f9dc83650d858581dc7eec3059944b500` |
+| `private-fixtures-green.log` | `22482ca0779ee93513807e4119cd880dc1024cced3ac26793eb549e4a41331f6` |
+| `private-fixtures-all.log` | `d8085fe1cf7e2900700826f73874df9da1ef206577211f3d1bec0d579a9db6ea` |
+| `private-mesh-fixtures.log` | `c4495219de6131eb1112b845b27460083332b438ad1c9e522314039338dc8003` |
+| `numeric-chain-probes.json` | `fdc66ed8b81c1704853aae3ecea025be236d72c44553756c6a4a86b5429b4a0a` |
+
 ## December 2, 2026 — Landed main and exact numeric JSON string casts
 
 **Decision: hold for upstream and independent qualification.** The six new
