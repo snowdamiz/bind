@@ -1,5 +1,123 @@
 # T2.1.6 parser differential qualification
 
+## December 2, 2026 — Explicit JSON source-kind serialization and merged public source
+
+**Decision: hold for D19 and full server qualification.** Isolated local
+branch `t3/pr47-json-source-kind-candidate`, tested source
+`e9f39506278a2d21fd0ad51e7aae27610fd6c728`; the prior qualified branch
+`116944d74d991a96178b92c0ea6fbcc43eebb2ef` and receipts remain intact.
+The recorded Mesh pin is still `284e8485a86bb2f172521bd54f7b6b5b37135090`.
+No gitlink or schema change. Upstream #77 and #78 have landed at
+`26acb0a048f590ed79d419cdee3caa04f71e621c`; their Bind D19 qualification
+is being coordinated separately.
+
+Bind-OSS #9 landed at `f8d3365e17a8e351a13a3b29a2a47741c43fe463`.
+The local Git object confirms its tree
+`f16f675104b2f212163bebf2d2aff2d4d11f639e` matches independently reviewed
+`4745c566fa6e4c61edb6f1658943f601a6762454`. Both reusable parser workflows
+now check out the merged revision and verify the corpus tree; the
+differential workflow also checks the runtime tree, packs the runtime
+from that source, and records the merged revision as the default
+provenance. Strict diagnostic checks, all original statuses/refusal
+checks, timed budgets, seeded controls, law gates, stress checks and
+required outcome/artifact checks remain in place. The seeded baseline
+now explicitly requests strict diagnostic codes too. Historical replay
+can still supply its original provenance.
+
+### Correction and scope
+
+The 59 independent source-kind probes are preserved outside the shared
+golden corpus. The earlier exact-pin Mesh run passed 22/59: 37 explicit
+JSON stringify outcomes failed, and structured JSON calendar/IP transforms
+had incorrect diagnostics. The original input, output, suite and report
+are copied into the receipt directory without alteration.
+
+Mesh explicit string conversion now uses the existing exact JSON encoder
+for nonnumeric JSON values and preserves the prior numeric-token path.
+SQL re-encodes decoded string/key tokens individually, compacts token
+separators and leaves numeric tokens intact. It does not deserialize a
+numeric-containing container via a binary64 JSON representation. Actual
+escape tokens are normalized (including slash, control hex case and
+Unicode line/paragraph separators); literal backslash-plus-u text remains
+literal. Non-JSON values are not tokenized for stringify, and non-string
+tokens are not decoded by the new string quoting path.
+
+Explicit JSON-source calendar and IP failures now return `invalid_time`
+and `invalid_ip` respectively, with existing typed/non-JSON diagnostic
+paths and implicit string/timestamp behavior unchanged. Existing numeric
+casts, exact nested number tokens, source-kind checks, raw/decoded
+inner-marker checks, and duplicate-member privacy handling remain.
+No new general numeric spelling, duplicate-member ordering, hash,
+scale or timestamp-domain policy is chosen.
+
+### Bounded local qualification
+
+The existing checksum-verified Linux amd64 `284e8485` toolchain built
+only the small changed programs and the focused standalone Mesh test.
+Mesh CLI SHA-256
+`f6e7cb0c03e23eca476a3b4b7aa6b94f2ac1428c1658b3bd274767e9388f0987`;
+final SQL fixture SHA-256
+`cecabf11bb028dd59067d1e84195e285b1cff0c49722d82f943c66b58c6c9887`.
+The installed packed public runner remains byte-identical to all 66
+files in the verified R4 artifact (tar SHA-256
+`30c506958fe34ea1d1b9541adf9effd54c9529aef5bbd0d45cf6374b3890e914`).
+
+No ClickHouse server was launched. For focused SQL execution only, a
+receipt-local adapter exercised the unchanged generated SELECT and
+strict result decoding/comparer through the matching, cached ClickHouse
+26.3.72.6 **local** executable, one capped no-network process per query.
+Raw SQL, stdout and stderr are retained. This is actual SQL execution,
+not the normal loopback HTTP differential gate.
+
+| Check | Result |
+| --- | --- |
+| Independent source-kind probes, previous Mesh | 22/59 |
+| Independent source-kind probes, corrected Mesh / packed TS / expected | **59/59** |
+| Independent source-kind probes, real ClickHouse local + Mesh + TS | **59/59** (58 evaluated, 1 documented refusal) |
+| Prior numeric-chain probes, same three local executables | **16/16** |
+| Six original string-chain goldens, same three local executables | **6/6** |
+| Complete 777 shared corpus, Mesh + packed TS + expected (SQL not run) | **777/777** |
+| Retained previous disagreement cases, Mesh + packed TS + expected (SQL not run) | **41/41** |
+| Focused private SQL fixtures: exact numeric spellings, JSON types, escaping, nested numbers, privacy, typed controls | **36/36** |
+| Canonical string and container controls, slash-escape setting disabled | **3/3** |
+| Focused compiled Mesh test file | 4/4 |
+| Differential harness / SQL fixture option unit tests | 24/24 / 3/3 |
+| Ownership gate and tests | pass with required `shared`; 33/33 |
+| Workflow YAML syntax and local exact public tree verification | pass |
+
+Every completed strict comparison had zero disagreements and zero
+diagnostic-code differences. No shared vectors were added. Full
+loopback-server SQL goldens and retained cases, the complete private
+SQL fixture set, timed PR/nightly, GC stress, compiled/law checks on the
+new D19 pin, and fresh independent protected-path review remain required.
+The disk fell back to approximately 14 GiB with high swap; no full
+compiler rebuild, new Docker image, or server test was attempted.
+All bounded test processes ended; no push, hosted check polling or PR
+mutation.
+
+Raw evidence: `.build/pr47-json-source-kind-receipts/`. This documentation
+commit records results from the exact source and executable identities
+above.
+
+| Raw report | SHA-256 |
+| --- | --- |
+| `before-report.json` | `6f100184ba26aec3c0915421c15585d0c279ff63430528b2f638d291b127aa03` |
+| `after-mesh-report.json` | `7cccb521bcc3becb02633f0729eea1bef0563715b0b716067d1bf5b860b8880b` |
+| `source-kind-local-strict.json` | `88b3f720ce64a91a047d09c19bd73a766388944b70e595df2dd93ffa9fd97743` |
+| `prior-16-local-strict.json` | `e57c2bb2fd82de0b7799692118db14d05650d8fed9933cdf60574552d68890fa` |
+| `six-goldens-local-strict.json` | `bbd902332ef32ec82e709d869926ae8acf5c11320f983b62fb78c13d2c19177b` |
+| `goldens-mesh-ts.json` | `28a732c1fb69792b778cc638dc71a37a0fe562b9ff9c4ee2959103166bb64902` |
+| `retained-mesh-ts.json` | `d9f2e38532c5c1e120858fcc2a093eb353c4729d7819c18cff096853109588fc` |
+| `prior-16-mesh-ts.json` | `24dca40ef7bdbb352f1c83f026f5fa9328ab7143f735ceef54c91862225b0d40` |
+| `source-kind-mesh-ts.json` | `39beb652707c8c4510806369497fa8d374ac1a466fa0400db87fda2b40329477` |
+| `private-local-report.json` | `0969a9c12aca7a9a5cff2eec87d230af88721ca68e809c567bc2fe476aeabb56` |
+| `private-local-slash-off-report.json` | `a24817c1181a93c7bed74784cbc11376e3e8bf2354bf6d34f15cca92051129b4` |
+| `build-focused.log` | `0659044e97bcd8a2beaedab540bc5ddb93bb92267b2ac4859d56e82af45a8c44` |
+| `sql-final-build.log` | `92e66b3b21ad800394838adffff63183850115028043a96d6bdbb2c26b6c98b3` |
+| `harness-unit.log` | `1808f3d4bcce3929e6bf2802c560366514f1b7a508751a6c9d162b4aa8465b34` |
+| `sql-options.log` | `0d7c31d786159257a7e18ebd360e600999a69509df5d618d74c2bc6c275fe249` |
+| `public-tree-identity.log` | `a2adc1606485cb8a0c002a44d4327109802dfcdcd6524e4f77cb0a62b3290a65` |
+
 ## December 2, 2026 — Retest on the newly landed D19 bump #66
 
 **Decision: hold.** The shared local main tracking ref advanced during the
