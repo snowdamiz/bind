@@ -52,7 +52,7 @@ def fixture(root):
                 "reason":"synthetic-only",
             },c.META))
     (root/"cleanup.json").write_bytes(c.encode({"proof_unmounted":True,"build_unmounted":True,
-        "proof_before":{"allocated":0,"inodes_free":c.PROOF_INODES-1}},c.META))
+        "relay_target_unmounted":True,"relay_receipts_unmounted":True,"proof_before":{"allocated":0,"inodes_free":c.PROOF_INODES-1}},c.META))
     for label in c.RELAY_PLAN:
         (root/f"relay-{label}.json").write_text("synthetic-only\n")
     (root/"relay-identity.json").write_text("synthetic-only\n")
@@ -114,8 +114,12 @@ class Contract(unittest.TestCase):
             files = {"mesh.toml":manifest,"miner_tokens.mpl":t,"miner.mpl":miner,"laws/first-route.law":l}
             if collision:
                 files["zzz_collision.mpl"]=b"pub type TokenKind do\n  Foreign\nend deriving()\n"
+            entries={"laws":{"kind":"directory"},**{k:{"kind":"file","bytes":len(v),"sha256":c.digest(v)}
+                     for k,v in files.items()}}
             expected[label]={"argv":["verify","<project>",*args,"--json"],
                              "project_files":{k:c.digest(v) for k,v in sorted(files.items())},
+                             "project_id":"original" if label.startswith("original-") else label,
+                             "project_sha256":c.digest(c.encode(entries,64*c.K)),
                              "expected_rc":rc,"diagnostic":diagnostic,"proof_slots":slots}
         entry("implicit-list", tokens.replace(b" deriving(Eq)",b""))
         entry("manual-list", tokens.replace(b"end deriving(Eq)",b"end deriving()\n\nimpl Eq for TokenKind do\n  fn eq(self, other :: TokenKind) -> Bool = true\nend"))
@@ -123,7 +127,7 @@ class Contract(unittest.TestCase):
         entry("original-list",rc=0,diagnostic=None)
         for backend in ("native","reference"):
             for mode in ("ordinary","verdict"):
-                args=["--backend",backend,"--emit-proof",f"<project>/{backend}-{'true' if mode=='verdict' else 'false'}-proofs"]
+                args=["--backend",backend,"--emit-proof",f"<proof>/{backend}-{'true' if mode=='verdict' else 'false'}-proofs"]
                 if mode=="verdict":
                     args.append("--verdict")
                 entry(f"original-{backend}-{mode}",args=args,diagnostic="V0002",slots=2)
@@ -159,7 +163,7 @@ class Contract(unittest.TestCase):
             rows=fixture(raw)
             # Even complete names and direct command evidence cannot pass
             # before the shared actual relay is bound.
-            with self.assertRaisesRegex(c.Refusal,"shared-relay-actual-ledger-unbound"):
+            with self.assertRaisesRegex(c.Refusal,"shared-relay-corrected-source-and-consumer-storage-unqualified"):
                 c.seal(raw,rows,p/"stage",p/"sealed")
             self.assertFalse((p/"stage").exists())
             with patch.object(c,"verify_relay_receipts",synthetic_relay_only):

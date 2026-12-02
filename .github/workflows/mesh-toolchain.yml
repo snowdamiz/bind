@@ -33,6 +33,8 @@ jobs:
         shell: bash
     env:
       EXPECTED_HEAD: ${{ inputs.expected_head }}
+      BIND_PARENT: 330ffe0d98ca5d5a258c1c2da9854961ad56225f
+      BIND_PARENT_TREE: c71dc6a49e01567c05e80431b624217e33c9d25d
       BIND_SOURCE: 8547edcf6454c323333dd6625b074ee864e523cc
       BIND_TREE: 2deadea82fd840d2a4c6b12457d0b964fe47a74f
       TRUSTED_BIND: 8194b459e1d006babcfe783425bb66a00edb1fca
@@ -47,10 +49,12 @@ jobs:
       MESH_COMPOSITION: 4d54847736de14ae8a73ccb60063fa667e7d88ec
       MESH_COMPOSITION_TREE: 7b690758d843b13b63391b1a4cc1c08aa628e07c
       MESH_COMPOSITION_DESIGN: 38b5b4de055e3184702ce200b29eff47bdb3cbb1
-      MESH_CANDIDATE: 0c10741332d6c5f2ca3043f7359f3d3bb7c42e92
-      MESH_CANDIDATE_TREE: 40f51ad3d04eb6986e864a3e49ae0dbc69712fd6
+      MESH_CANDIDATE: 308d4cf49b9bd4588a22db8370223ae6602801a3
+      MESH_CANDIDATE_TREE: f858a3aa97044eb1695876c5021eac65e5a08cb3
       RETURN_DELTA_SHA256: db05d86d478af3e77767bbe6dabc0a657998dbe60e598168e4e71eda3c1e903d
       EQ_DELTA_SHA256: 1f8ed19d6b0f974dc486fd83fc8ee88015e115771625b36ce778e22ae4581121
+      MESH_RELAY_PARENT: 0c10741332d6c5f2ca3043f7359f3d3bb7c42e92
+      MESH_RELAY_PARENT_TREE: 40f51ad3d04eb6986e864a3e49ae0dbc69712fd6
       MESH_BOUNDED_PARENT: 16369962101e67322895154f2037f013b655d0b2
       MESH_BOUNDED_TREE: 50d8f971943c59002deb6b4bf89da92b4321fee3
     steps:
@@ -131,7 +135,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
           submodules: false
           lfs: false
@@ -142,7 +146,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-          test "$(git rev-parse HEAD^)" = "$BIND_SOURCE"
+          test "$(git rev-parse HEAD^)" = "$BIND_PARENT"
+          test "$(git rev-parse "$BIND_PARENT^{tree}")" = "$BIND_PARENT_TREE"
+          test "$(git rev-parse HEAD^^)" = "$BIND_SOURCE"
           test "$(git rev-parse "$BIND_SOURCE^{tree}")" = "$BIND_TREE"
           test "$(git rev-parse "$TRUSTED_BIND^{tree}")" = "$TRUSTED_BIND_TREE"
           git merge-base --is-ancestor "$TRUSTED_BIND" "$BIND_SOURCE"
@@ -152,33 +158,34 @@ jobs:
             .audit/m17-contained/README.md \
             .audit/m17-contained/consumer.py \
             .audit/m17-contained/consumer_controls.py \
-            .audit/m17-contained/containment.py \
-            .audit/m17-contained/controls.py \
-            .audit/m17-contained/fixture.py \
             .audit/m17-contained/offline-controls.txt \
-            .audit/m17-contained/packages.json \
-            .audit/m17-contained/preflight.py \
+            .audit/m17-contained/relay-authority.json \
             .audit/m17-contained/relay-plan.json \
+            .audit/m17-contained/relay_adapter.py \
+            .audit/m17-contained/relay_adapter_controls.py \
             .github/workflows/mesh-toolchain.yml)
           test "$(git diff-tree --no-commit-id --name-only --no-renames -r HEAD)" = "$expected"
           test -z "$(git status --porcelain --untracked-files=all)"
           sha256sum -c - <<'BIND_HASHES'
-          c52e70f7cdba0ffdc4f8829f092290efb1ef337a38c72330bb5af27d6de822c1  .audit/m17-contained/consumer.py
-          a77d2eee69ef4dcbca5f2e337dd321ef40bd4dae7eabdb3d8c717e05bb5c91c4  .audit/m17-contained/consumer_controls.py
+          6841724893ef3f7b9c4f3b629d04423609c1cdbb34481330e73d8ef638e884f8  .audit/m17-contained/consumer.py
+          da3bcbbbe615f7e118288dba3ee9e04e7e45dccbb15f27344d50dbd3647f253a  .audit/m17-contained/consumer_controls.py
           cab49c5d4cf334b06243642685a5fe25dd9b7679894c537dc4a62528bac50259  .audit/m17-contained/containment.py
           2584eba3f106d472ca621bf99cf7898eac040d115799a32cb1c7fd06bcb51158  .audit/m17-contained/controls.py
           4ac1e72c7de8bf0a6647095eec7fb151c55c742fb0d672e2f036a98ba851eae0  .audit/m17-contained/fixture.py
           f7e2fea9ec9a92d07acc0f1cf2a6b78a31f8581f371b6172cb0f586ea997dfcd  .audit/m17-contained/packages.json
           212f93103d390d2c5741cb2e509bc4ce70ce24f9b2286c0843cba9f80923b5f1  .audit/m17-contained/preflight.py
-          3babe180b77eeb7f62258774e570e0a993875a9695dde5287c49bc0492237915  .audit/m17-contained/relay-plan.json
+          59aab76105e39dc217a3bbbc401943608d159f00d843102c57a76145e83dfb0e  .audit/m17-contained/relay-authority.json
+          35dd402b0502322fcd2133fdb08b1e736a077fc5207aa7e3396bc58f5db028c5  .audit/m17-contained/relay-plan.json
+          3f4ba05acc01443eabf4c1681737e9a8fce207bffb7e0491cdab17f23684b53b  .audit/m17-contained/relay_adapter.py
+          cf0fe3a0f3fe17c076202a4c38cd1380b966fe39795f764043f84fb5cd4cb38b  .audit/m17-contained/relay_adapter_controls.py
           BIND_HASHES
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: snowdamiz/mesh-lang
-          ref: 0c10741332d6c5f2ca3043f7359f3d3bb7c42e92
+          ref: 308d4cf49b9bd4588a22db8370223ae6602801a3
           path: .diagnostic/mesh
-          fetch-depth: 7
+          fetch-depth: 8
           persist-credentials: false
           submodules: false
           lfs: false
@@ -191,9 +198,11 @@ jobs:
           cd .diagnostic/mesh
           test "$(git rev-parse HEAD)" = "$MESH_CANDIDATE"
           test "$(git rev-parse 'HEAD^{tree}')" = "$MESH_CANDIDATE_TREE"
-          test "$(git rev-parse HEAD^)" = "$MESH_BOUNDED_PARENT"
+          test "$(git rev-parse HEAD^)" = "$MESH_RELAY_PARENT"
+          test "$(git rev-parse "$MESH_RELAY_PARENT^{tree}")" = "$MESH_RELAY_PARENT_TREE"
+          test "$(git rev-parse HEAD^^)" = "$MESH_BOUNDED_PARENT"
           test "$(git rev-parse "$MESH_BOUNDED_PARENT^{tree}")" = "$MESH_BOUNDED_TREE"
-          test "$(git rev-parse HEAD^^)" = "$MESH_COMPOSITION"
+          test "$(git rev-parse HEAD^^^)" = "$MESH_COMPOSITION"
           test "$(git rev-parse "$MESH_COMPOSITION^{tree}")" = "$MESH_COMPOSITION_TREE"
           test "$(git rev-parse "$MESH_COMPOSITION^")" = "$MESH_COMPOSITION_DESIGN"
           test "$(git rev-parse "$MESH_COMPOSITION_DESIGN^")" = "$MESH_RETURN"
@@ -210,10 +219,10 @@ jobs:
           git diff --quiet "$MESH_COMPOSITION" HEAD -- compiler/meshc/src Cargo.lock
           test -z "$(git status --porcelain --untracked-files=all)"
           sha256sum -c - <<'MESH_HASHES'
-          ba394e9ee35e2411c66ba5d5f170de8be9adc18394b2009ec3d3d88526417b1c  scripts/tests/m17-derived-eq-bind.py
+          4961e1eb397f0456296d511672ab4764bb042d5a782021847a2a24290bd7adbe  scripts/tests/m17-derived-eq-bind.py
           d0c0353e1eaa0f81d915423e1580a8ade19a2e1bb869aefdc185c54d77a1cd97  scripts/tests/m17-derived-eq-bind.test.py
           bf937237a4be5e3955b8eb6557fecc44a484100fb8836a5878e5f7107929cfdf  scripts/tests/m17_bounded_capture.py
-          80ba65040afab0dc2889f5fc52ea1a8e4636b74143c3f78589735414ad152880  compiler/meshc/tests/e2e_context_derived_eq.rs
+          e284ed349d658cdb5827e43ed534eda3d0b86e11fe1d4fb2b205760517acd672  compiler/meshc/tests/e2e_context_derived_eq.rs
           06093411b54cbe06f72bbfcd626920a75c2bfc6edf7b78a2d7ee4ec6e663e89b  compiler/meshc/src/verify_process.rs
           MESH_HASHES
 
@@ -223,9 +232,11 @@ jobs:
         run: |
           set -euo pipefail
           # Current exact source refuses before any producer or mount.
-          # The future separately reviewed source must bind shared relay
-          # and scaled-limit actual evidence; no input can override HOLD.
-          /usr/bin/sudo -n -- /usr/bin/env -i /usr/bin/python3 -B -E -s \
+          # The future separately reviewed source must bind the corrected
+          # shared relay, scaled actual storage and outer mount/export source;
+          # no input can override HOLD. No shared checkout is authorized here.
+          /usr/bin/sudo -n -- /usr/bin/unshare --mount --propagation private -- \
+            /usr/bin/env -i /usr/bin/python3 -B -E -s \
             "$GITHUB_WORKSPACE/.audit/m17-contained/consumer.py" \
             "$RUNNER_TEMP/bind-m17-contained" "$GITHUB_WORKSPACE" \
             "$GITHUB_WORKSPACE/.diagnostic/mesh" "$(id -u)" "$(id -g)"

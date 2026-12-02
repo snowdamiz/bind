@@ -17,6 +17,7 @@ from pathlib import Path
 import containment as common
 from containment import Budget, atom, bounded_read, digest, encode, inventory, require, Refusal
 from preflight import CGROOT, Owner, mount_at, run_admin, fs_state
+import relay_adapter as relay
 
 K = 1024
 M = K * K
@@ -31,8 +32,8 @@ common.STREAM = STREAM
 HERE = Path(__file__).resolve().parent
 PACKAGE_COUNTS = json.loads(bounded_read(HERE / "packages.json", 16*K))
 PACKAGE_COUNTS["candidate"] = PACKAGE_COUNTS["return"]
-MESH = "0c10741332d6c5f2ca3043f7359f3d3bb7c42e92"
-TREE = "40f51ad3d04eb6986e864a3e49ae0dbc69712fd6"
+MESH = "308d4cf49b9bd4588a22db8370223ae6602801a3"
+TREE = "f858a3aa97044eb1695876c5021eac65e5a08cb3"
 BIND = "8547edcf6454c323333dd6625b074ee864e523cc"
 MESH_BASE = "ebd49fece6a0d000604eb2c4c7e4b1b20c587469"
 LLVM_VERSION = "21.1.8"
@@ -44,8 +45,12 @@ RELAY_STREAM = PROOF_FILE
 RELAY_RESERVED = len(RELAY_PLAN)*2*RELAY_STREAM
 # These are deliberately unbound. No workflow input or environment override
 # can enable the producer. A new exact protected review must bind both.
-SHARED_RELAY_SOURCE = None
-SCALED_LIMITS_ACTUAL_AUDIT = None
+SHARED_RELAY_SOURCE = relay.AUTHORITY["qualified_successor"]
+SCALED_LIMITS_ACTUAL_AUDIT = relay.AUTHORITY["consumer_storage_audit"]
+# Exact outer receipt work-mount/export source is a separate consumer-size
+# prerequisite. Current flat root-only seal is logically bounded, but its
+# host filesystem is not a kernel allocation/inode quota.
+OUTER_STORAGE_SOURCE = None
 
 
 def schema():
@@ -121,9 +126,13 @@ BUILD_COMMANDS = {"build-limits", "prerequisites", "locked-fetch", "contracts"} 
 
 
 def verify_relay_receipts(raw):
-    # Future normalized projection must come from the exact shared relay,
-    # verified against RELAY_PLAN and the actual companion compiler identity.
-    raise Refusal("shared-relay-actual-ledger-unbound")
+    pin, audit = relay.qualified_authority()
+    relay.verify_projection(raw, pin, audit, MESH, TREE)
+    info = json.loads(bounded_read(raw/"relay-identity.json", META))
+    candidate = json.loads(bounded_read(raw/"candidate-identity.json", META))
+    require(candidate["commit"] == MESH and candidate["tree"] == TREE
+            and candidate["cargo_lock_sha256"] == info["source_record"]["cargo_lock_sha256"],
+            "relay-candidate-lock-binding")
 
 
 def verify_ledger(raw):
@@ -188,6 +197,7 @@ def verify_ledger(raw):
                 and isinstance(receipt["reason"],str) and bool(receipt["reason"]), "refusal-summary")
     cleanup = json.loads(bounded_read(raw / "cleanup.json", META))
     require(cleanup["proof_unmounted"] is True and cleanup["build_unmounted"] is True and
+            cleanup["relay_target_unmounted"] is True and cleanup["relay_receipts_unmounted"] is True and
             cleanup["proof_before"]["allocated"] == 0 and
             cleanup["proof_before"]["inodes_free"] == PROOF_INODES-1, "cleanup-summary")
 
@@ -195,10 +205,11 @@ def verify_ledger(raw):
 
 class Mount:
     """Same checked tmpfs primitive as preflight, separate consumer capacities."""
-    def __init__(self, path, uid, gid, live, inodes, file, executable):
+    def __init__(self, path, uid, gid, live, inodes, file, executable, mode=0o700):
         self.path, self.uid, self.gid = path, uid, gid
         self.live, self.inodes, self.file, self.executable = live, inodes, file, executable
         self.created, self.identity = False, None
+        self.mode = mode
 
     def open(self):
         self.path.mkdir(mode=0o700)
@@ -206,7 +217,7 @@ class Mount:
         require(mount_at(self.path) is None, "preexisting-mount")
         prior = self.path.stat().st_dev
         run_admin("/usr/bin/mount", "-t", "tmpfs", "-o",
-                  f"size={self.live},nr_inodes={self.inodes},mode=0700,uid={self.uid},gid={self.gid},nosuid,nodev,"
+                  f"size={self.live},nr_inodes={self.inodes},mode={self.mode:04o},uid={self.uid},gid={self.gid},nosuid,nodev,"
                   + ("exec" if self.executable else "noexec"), "tmpfs", str(self.path))
         entry = mount_at(self.path)
         st = self.path.stat()
@@ -216,13 +227,25 @@ class Mount:
                 and ("noexec" in entry["options"].split(",")) == (not self.executable)
                 and st.st_dev != prior
                 and entry["device"] == f"{os.major(st.st_dev)}:{os.minor(st.st_dev)}"
-                and st.st_uid == self.uid and st.st_gid == self.gid and stat.S_IMODE(st.st_mode) == 0o700
+                and st.st_uid == self.uid and st.st_gid == self.gid and stat.S_IMODE(st.st_mode) == self.mode
                 and v["capacity"] == v["available"] == self.live and v["allocated"] == 0
                 and v["inodes"] == self.inodes and v["inodes_free"] == self.inodes - 1
                 and v["block"] == 4096, "scratch-capability")
         self.identity = entry
         return {"mount": entry, "statvfs": v, "file_limit": self.file,
-                "logical_live_upper_bound": self.file * self.inodes}
+                "logical_live_upper_bound": self.file * self.inodes if self.file is not None else None}
+
+    def readonly(self):
+        require(self.executable and self.uid == self.gid == 0, "readonly-target-role")
+        previous = self.identity
+        run_admin("/usr/bin/mount","-o","remount,ro,nosuid,nodev",str(self.path))
+        now = mount_at(self.path)
+        require(now["id"] == previous["id"] and now["device"] == previous["device"]
+                and {"ro","nosuid","nodev"} <= set(now["options"].split(","))
+                and "noexec" not in now["options"].split(",")
+                and os.statvfs(self.path).f_flag & os.ST_RDONLY, "readonly-target-mount")
+        self.identity = now
+        return self.snapshot()
 
     def snapshot(self):
         require(self.identity is not None and mount_at(self.path) == self.identity, "mount-identity")
@@ -357,6 +380,12 @@ class Diagnostic:
         self.build_root, self.proof_root = base / "build", base / "proof"
         self.build_fs = Mount(self.build_root, uid, gid, BUILD_LIVE, BUILD_INODES, BUILD_FILE, True)
         self.proof_fs = Mount(self.proof_root, uid, gid, PROOF_LIVE, PROOF_INODES, PROOF_FILE, False)
+        profile = relay.STORAGE_PROFILE
+        self.relay_target_fs = Mount(base/"relay-target", 0, 0, profile["target_live"],
+                                     profile["target_inodes"], None, True, 0o755)
+        self.relay_receipt_fs = Mount(base/"relay-receipts", uid, gid, profile["nested_receipts_live"],
+                                      profile["nested_receipts_inodes"], PROOF_FILE, False)
+        self.bound_relay = None
         self.workflow = Budget(WORKFLOW)
         # Reserve the entire nested stream envelope before any test launch;
         # outer forwarded bytes remain charged against the separate remainder.
@@ -398,7 +427,11 @@ class Diagnostic:
         mount = self.build_fs if build else self.proof_fs
         mount.snapshot()
         argv = list(map(str, argv))
-        owner = Producer(self.prefix, label, mount)
+        if label == relay.E2E:
+            require(self.bound_relay is not None and not build, "nested-relay-required")
+            owner = Producer("bind-nested-relay-"+self.context["run_id"], "derived-eq", mount)
+        else:
+            owner = Producer(self.prefix, label, mount)
         self.active = owner
         with tempfile.TemporaryDirectory(prefix="tmp-", dir=mount.path) as tmp:
             temp = Path(tmp)
@@ -410,6 +443,8 @@ class Diagnostic:
             # No PATH or secrets inherited from the privileged process.
             try:
                 owner.open()
+                if label == relay.E2E:
+                    child_env.update(self.bound_relay.prepare(owner, temp))
                 child = owner.launch_command(argv, root, child_env, mount.file)
                 reason, streams = common.collect(owner.children, lane, COMMAND, timeout)
                 rc_before = child.poll()
@@ -421,6 +456,7 @@ class Diagnostic:
             data = {"argv": argv, "cwd": str(root), "timeout_seconds": timeout,
                     "reason": reason, "returncode": child.returncode, "rc_before_cleanup": rc_before,
                     "cleanup": cleanup, "scratch": mount.snapshot(), "tmp_root": str(temp),
+                    "mount_namespace": os.readlink("/proc/self/ns/mnt"), "scratch_device": mount.path.stat().st_dev,
                     "fsize_soft_hard": [mount.file, mount.file], "core_soft_hard": [0, 0],
                     "lane_used": lane.used, "stdout_bytes": len(result.stdout), "stderr_bytes": len(result.stderr),
                     "stdout_sha256": digest(result.stdout), "stderr_sha256": digest(result.stderr)}
@@ -460,20 +496,26 @@ class Diagnostic:
         self.source_chain = digest(encode([self.source_chain, evidence], 32*K))
         return result
 
-    def relay_environment(self, target, revision, tree, project, env):
-        # Explicit consumer seam only. Do not return a direct compiler
-        # environment, accept an arbitrary relay, or synthesize receipts.
-        raise Refusal("shared-relay-interface-and-executable-identity-unbound")
+    def relay_environment(self, target, test_binary, revision, tree, project, env):
+        require(self.bound_relay is None and (revision,tree) == (MESH,TREE), "relay-candidate-identity")
+        self.bound_relay = relay.BoundRelay(self, target, test_binary, revision, tree, project, env)
+        # The capture boundary creates the actual shared session only after
+        # the fresh enclosing cgroup and temp directory are known.
+        return env
 
-    def reconcile_relay(self, target, revision, tree):
-        raise Refusal("shared-relay-actual-ledger-unbound")
+    def reconcile_relay(self, target, test_binary, revision, tree):
+        require(self.bound_relay is not None, "shared-relay-required")
+        self.bound_relay.reconcile(target,test_binary,revision,tree)
 
     def do(self):
         require(SHARED_RELAY_SOURCE is not None and SCALED_LIMITS_ACTUAL_AUDIT is not None,
                 "HOLD: exact shared relay and larger consumer limits not independently qualified")
+        relay.qualified_authority()
+        require(OUTER_STORAGE_SOURCE is not None, "consumer-size-outer-storage-seal-source-unbound")
         require(platform.system() == "Linux" and platform.machine() == "x86_64"
                 and os.geteuid() == 0 and self.uid > 0 and self.gid > 0
                 and os.sysconf("SC_PAGE_SIZE") == 4096, "host-capability")
+        require(os.readlink("/proc/self/ns/mnt") != os.readlink("/proc/1/ns/mnt"), "private-mount-namespace")
         cg = mount_at(CGROOT)
         require(cg is not None and cg["type"] == "cgroup2" and cg["root"] == "/"
                 and "rw" in cg["options"].split(",") and hasattr(os, "pidfd_open"), "cgroup-v2")
@@ -546,6 +588,7 @@ printf "%s\n" "$rust"
         if self.active:
             self.active.close()
             self.active = None
+        require(not self.relay_target_fs.created and not self.relay_receipt_fs.created, "relay-mount-cleanup")
         proof_before = self.proof_fs.snapshot()
         build_before = self.build_fs.snapshot()
         require(proof_before["inodes_free"] == PROOF_INODES-1 and proof_before["allocated"] == 0,
@@ -553,7 +596,9 @@ printf "%s\n" "$rust"
         self.proof_fs.close()
         self.build_fs.close()
         self.record("cleanup", {"proof_before": proof_before, "build_before": build_before,
-            "proof_unmounted": not self.proof_fs.created, "build_unmounted": not self.build_fs.created})
+            "proof_unmounted": not self.proof_fs.created, "build_unmounted": not self.build_fs.created,
+            "relay_target_unmounted": not self.relay_target_fs.created,
+            "relay_receipts_unmounted": not self.relay_receipt_fs.created})
 
 
 def main():
@@ -577,7 +622,9 @@ def main():
         cleanup_errors = []
         # Attempt every owned teardown independently. A failed cgroup or
         # proof unmount must not suppress the separate build unmount attempt.
-        operations = [("proof-mount", lane.proof_fs.close), ("build-mount", lane.build_fs.close)]
+        operations = [("relay-target-mount", lane.relay_target_fs.close),
+                      ("relay-receipt-mount", lane.relay_receipt_fs.close),
+                      ("proof-mount", lane.proof_fs.close), ("build-mount", lane.build_fs.close)]
         if lane.active:
             operations.insert(0, ("cgroup", lane.active.close))
         for name, close in operations:

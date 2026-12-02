@@ -17,13 +17,16 @@ are not evidence of any compiler result or of the scaled Linux limits.
 | Standalone Eq source (source-design PASS) | `2a8709f57c5da550d9506e4ca3b799c0a8dd198d` |
 | Hypothetical composition (source-design PASS) | `4d54847736de14ae8a73ccb60063fa667e7d88ec` |
 | Prior bounded Mesh draft | `16369962101e67322895154f2037f013b655d0b2` |
-| New test-harness-only Mesh successor | `0c10741332d6c5f2ca3043f7359f3d3bb7c42e92` (tree `40f51ad3d04eb6986e864a3e49ae0dbc69712fd6`) |
+| Prior test-harness-only seam | `0c10741332d6c5f2ca3043f7359f3d3bb7c42e92` (tree `40f51ad3d04eb6986e864a3e49ae0dbc69712fd6`) |
+| New exact shared-interface Mesh successor | `308d4cf49b9bd4588a22db8370223ae6602801a3` (tree `f858a3aa97044eb1695876c5021eac65e5a08cb3`) |
+| Prior held Bind consumer | `330ffe0d98ca5d5a258c1c2da9854961ad56225f` |
 
-The new Mesh commit is a direct child of the bounded draft. It modifies
+The new Mesh commit is a direct child of the prior held seam. It modifies
 only `compiler/meshc/tests/e2e_context_derived_eq.rs` and
 `scripts/tests/m17-derived-eq-bind.py`; the production composition, Cargo.lock,
 pin and law files are byte unchanged. This Bind diagnostic is a direct
-child of 8547edc; only this audit directory and temporary workflow differ.
+child of 330ffe0d, whose parent is the authentic 8547edc; only this audit
+directory and temporary workflow differ.
 The original author worktrees and refs were read only.
 
 Retained source/handoff: coordinator CHECKPOINT.md entries for 91bbe403 and
@@ -89,7 +92,10 @@ only that precise file is uploadable on failure/interruption.
 | Boundary | Proposed hard/source bound |
 |---|---:|
 | Retained direct stdout/stderr per stream/command | 2 MiB / 3 MiB |
-| Workflow and qualification stream lanes | 4 MiB / 12 MiB (600 KiB of qualification reserved for nested relay, not double-spendable) |
+| Workflow and qualification stream lanes | 4 MiB / 12 MiB (600 KiB reserved as before; exact shared call total 30 KiB, ten calls at most 300 KiB retained, no refund of the consumer reserve) |
+| Frozen source/target/input tmpfs (proposed) | 513 MiB live / 128 total inodes; root bounded copy <=512 MiB binary, no claimed inherited fsize on privileged copy |
+| Nested receipt tmpfs (proposed) | 2 MiB live / 128 total inodes; 30 KiB inherited hard fsize, logical live <= 128 × 30 KiB = 3,932,160 B |
+| Outer raw/stage working mount (required, not yet wired) | 80 MiB live / 4,096 total inodes; exact flat inventory and root-only logical writes, separate export |
 | Isolated build/input/dependency tmpfs | 12 GiB live / 262,144 total inodes, 2 GiB inherited hard file cap |
 | Proof/test/ref temp tmpfs | 8 MiB live / 256 inodes, noexec, 30 KiB inherited hard file cap |
 | Logical live proof/temp files | <= 256 × 30 KiB = 7,864,320 bytes (separate from live allocation; includes open unnamed files; all producers dropped to runner uid/gid) |
@@ -140,57 +146,146 @@ Actual individual artifact/checker viability at 30 KiB and 12 GiB build
 mount availability are **unproven** and may refuse; no limit increase,
 retry or relaxed acceptance without separate authorization/evidence.
 
-## Mandatory shared nested compiler relay — INTEGRATION HOLD
+## Mandatory shared nested compiler relay — held exact integration
 
-Coordinator's new shared relay contract SHA-256
+Coordinator reports independently audited actual Linux synthetic run
+46951212277, exact source commit
+`cca93e5a6a385cd3803d12ceba2b796f27552bce` tree
+`355784ce22bf10a18513fc345af8391b706eafc8`, PASS only fixed shared
+64 KiB stream / 128 KiB command / 16 MiB lane. The exact local Git
+objects supply relay.py SHA-256
+`11185239c327118bc9055fb028edba7a1b408f88092675b018738f4275e6b747`
+and the same audited containment.py hash. Common nested-relay contract
+SHA-256
 `e1d15ce9e5f1626444f6e99df537e237b3bff925e2fe1dc47df1be4e0854e63b`.
-No independent/broad relay was built here. The test-only opt-in
-`verify(root,args,invocation)` passes stable invocation ID, exact embedded
-Cargo compiler executable, cwd/project and original argv to the future
-shared relay. Normal non-diagnostic tests retain their existing direct
-path; once diagnostic temp env is present direct fallback panics. The
-ten exact IDs, normalized argv, expected rc, proof slot suballocation,
-and exact file SHA-256 maps are in relay-plan.json, independently
-reconstructed from the pinned fixture by the offline controls.
+Startup pre-ledger sticky failure correction remains assigned centrally.
+**The audited base is not the final eligible source pin.** The immutable
+relay-authority.json records the observed exact base and fixed scope;
+qualified_successor and consumer_storage_audit are null. Future binding
+requires exact corrected commit/tree, both code hashes, independently
+audited actual startup-sticky run/digest and exact consumer profile; the
+old base cannot be substituted. Future exact workflow must authenticate
+and fetch the corrected source at fixed .diagnostic/relay-source; this
+draft does not fetch it or otherwise enable the producer.
 
-At the actual E2E test boundary the supervisor must bind the shared
-reviewed executable path, digest and contract; bind the exact
-`target/debug/meshc` companion from the candidate source build, compiler
-version/toolchain/tree and hash before/after; set required relay env and
-exact shared interface. It must validate the relay's actual durable
-nested invocation ledger, no missing/extra/duplicate/reused/failed
-commands and exact bytes/return semantics; normalize to the 10 × three
-raw/metadata receipt files plus identity receipt expected by CAPS.
-A nested overflow/timeout/refusal marker is never convertible to
-expected E0006/V0002; independent external qualification fails regardless
-of test assertions. The 8 nested proof slots are already reserved by
-the enclosing E2E launch, not allocated again. The 600 KiB reserved
-nested stream lane is separate from direct forwarded bytes. Reference
-temp output remains under the exact proof mount/fsize even when nested.
-The relay call interface/environment names are a proposed seam, not a
-claim of compatibility with an unpublished helper.
+This is a consumer adapter, not a competing relay. relay_adapter.py
+binds the actual reviewed shared Python module and calls its Session
+create/validate. No capture, forwarding, lock/reservation, ack or
+sticky-fault implementation is duplicated here. Before the actual
+enclosing E2E cgroup launches, the adapter:
+- verifies the two executed shared source hashes against an eventual
+  immutable pin and exact Git source commit/tree; copies only those
+  sources to the owned root-only target volume;
+- requires exactly the actual Cargo JSON companion binary and E2E test
+  binary from the clean candidate source compilation, exact embedded
+  CARGO_BIN_EXE_meshc path; hashes companion and test executable before
+  and after, copies companion byte-for-byte (bounded <=512 MiB), binds
+  target path/hash, actual compile receipt, commit/tree/lock, composition
+  and exact Rust/Cargo/LLVM receipt identities in source/toolchain
+  provenance digests;
+- materializes six exact input trees, including every law, source,
+  manifest and collision variant; shared project_digest covers the
+  complete file/directory inventory (no exclusion); ten call IDs map to
+  those six immutable contexts. Original inventory and four refusal
+  modes use the same original input path. Freeze both source and target
+  and complete project inventory read-only. Output paths for these
+  expected-no-proof invocations are separate proof scratch; the normal
+  non-diagnostic tests retain their original temp fixture path/assertions;
+- opens a separate bounded nested receipt mount and binds the fresh
+  enclosing cgroup, private mount namespace, scratch/target/receipt
+  devices, exact cwd/project digest, exact allowlisted target
+  environment (12 keys, owned temp root) and normalized original argv.
+  No relay env or user credentials reach the target.
+- builds the exact shared compact plan, with each total **30 KiB**
+  combined, 20 s, expected 0/1 exit, raw_cap 300 KiB, proof_cap 0. The
+  actual fixed 64/128 KiB interface is not reconfigured. The previous
+  outer 600 KiB nested reserve remains unchanged. The four expected
+  refusal calls reserve two production files each (8 generation slots
+  included in nonrefundable outer proof ledger); shared proof=None
+  means no retained proof file, never zero production allowance.
+  Prechecks exact plan and worst-case shared metadata encoding against
+  inherited 30 KiB fsize and 4 KiB shared metadata cap.
 
-**Both SHARED_RELAY_SOURCE and SCALED_LIMITS_ACTUAL_AUDIT are unbound;
-the supervisor refuses before opening any mounts or launching a producer.
-relay_environment, reconcile_relay and verify_relay_receipts also refuse.
-No environment input can bypass the source HOLD.** Future exact successor
-must bind the shared relay only after its independently reviewed actual
-Linux synthetic result, and obtain independent actual evidence for the
-consumer-specific larger kernel limits/nested receipt and storage
-boundaries. Then re-review the final exact source plus temporary workflow
-and obtain specific coordinator dispatch authorization. No current
-producer/dispatch eligible even if source-only controls pass.
+The Rust diagnostic-only branch now invokes exactly
+/usr/bin/python3 -I -B <immutable relay> run <session> <plan_sha> <ID>
+<frozen target> verify <canonical project> ... --json with env_clear
+and exact cwd, then acknowledges observed exit and stdout/stderr lengths
+and exact bytes over bounded stdin using the shared ack command. No
+direct target fallback with diagnostic temp env, no shell, abnormal
+status or 125 refusal/ack failure panics rather than becoming a compiler
+diagnostic. The original assertions remain, including exact four modes
+and absence of evidence; no actual compiler assertion is claimed run.
+
+After the enclosing owner has been killed/emptied/removed, actual
+Session.validate must independently find complete, acknowledged, no
+fault, exact receipt inventory. The adapter rehashes source, compiler,
+test harness and project trees and requires empty proof output. It copies
+30 exact shared metadata/stream members + one identity receipt into the
+existing 1,463-member raw inventory. The final seal reconstitutes the
+canonical shared plan and state SHA, verifies all per-invocation raw
+bytes/hashes/argv/env/cwd/identity/owner/exit, exact Cargo and version
+receipts, outer cgroup/namespace/device/hard-file/8-slot boundary and
+nested mount geometry. Target and nested receipt mounts independently
+unmount before successful outer cleanup. Missing/extra/faulted/unacked
+or abnormal invocation cannot yield qualifying publication. A corrected
+shared Session schema or initial member-layout change requires fresh
+adapter review, not an extra-file or sticky-fault exception.
+
+### Remaining actual consumer-size synthetic prerequisite
+
+No compiler/runner work is authorized here. The earlier 46951212277
+proves actual harmless Rust relay at its own profile, and 46941306428
+proves the small synthetic containment mechanisms. They do not prove
+this profile. A separately reviewed/authorized first-party synthetic
+Linux run (no Mesh compiler) must attest:
+- 513 MiB/128-inode frozen target volume, bounded root copy of an inert
+  max-size target/storage fixture, actual executable/read-only/mount
+  identity and source bytes; the root bounded copy limit is not an
+  inherited kernel fsize claim;
+- actual 2 MiB/128-inode nested receipt and 8 MiB/256-inode proof temp
+  profiles, 30 KiB hard child fsize (EFBIG including real nested temp
+  and atomic state/receipt files), independent ENOSPC allocation and
+  inode exhaustion and sparse logical length accounting. Logical
+  file-count × per-file limits are distinct from allocated-page caps;
+  deleting files cannot refund the 8 MiB cumulative proof reservation.
+  The 12 GiB/262144-inode build mount and 2 GiB hard child file ceiling
+  are also separate; do not infer actual Cargo/LLVM viability.
+- actual full 1,463 raw + 1,465 sealed member layout, 397 command rows,
+  manifest/status/failure reservations inside 32 MiB, simultaneous
+  raw/staging allocation and inode use, interrupted private export and
+  exact host artifact selection. Proposed 80 MiB/4096-inode owned
+  work volume leaves room for both copies plus 4 KiB page rounding;
+  root-only export must independently rehash before atomic host rename.
+  Current flat root-owned seal has source-enforced logical size and
+  exact file inventory, **not a kernel hard allocated/inode quota**
+  for outer work. OUTER_STORAGE_SOURCE is explicitly null until
+  separately reviewed exact outer mount/export adaptation and actual
+  consumer-size synthetic evidence. No inflated claim about host-wide
+  storage or arbitrary producer memory.
+
+**All final authority fields remain absent/HOLD.** Current source
+refuses before any mount or command. No environment/dispatch input can
+enable it. Actual corrected relay, consumer storage and final exact
+protected source review are separate requirements; then separate
+coordinator authorization is needed. This source-only draft never
+dispatches or changes any production gate.
 
 ## Cheap offline controls
 
 Run (from the new Bind worktree, with the exact new Mesh worktree):
 ```sh
 export M17_MESH_SOURCE=/Users/andreyyurlov/.t3/worktrees/mesh-lang/bind-m17-derived-eq-contained-19adfd7d
+python3 -B .audit/m17-contained/relay_adapter_controls.py -v
 python3 -B .audit/m17-contained/consumer_controls.py -v
 python3 -B "$M17_MESH_SOURCE/scripts/tests/m17-derived-eq-bind.test.py" QualificationContract -v
 python3 -B "$M17_MESH_SOURCE/scripts/tests/m17-derived-eq-bind.py" "$PWD"
 ```
-Retained output in offline-controls.txt. Synthetic exact-inventory
+Retained output in offline-controls.txt. Two additional source-only
+adapter controls import the exact audited shared code from immutable
+local Git objects, exercise its schema/project_digest/Session.validate
+with deliberately synthetic ledger fixtures (no Session.run/ack, no
+target execution), and reject plan/state/record/owner/abnormal tampering.
+Synthetic exact-inventory
 fixture only: actual unbound relay refuses; explicit offline-only
 fixture adapter exercises full receipt and manifest binding, missing,
 extra, symlink, invalid cleanup, altered stream, oversized metadata,

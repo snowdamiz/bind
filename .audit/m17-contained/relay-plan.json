@@ -15,6 +15,8 @@
       "miner_tokens.mpl": "c0d9bf9115c5647b9ea19c4db7c6be92cb9574210253c61f2ade8bf9755e91ad",
       "zzz_collision.mpl": "1108bd8437dab677856fbee21a570f469023376487fd48576cfb498264d09553"
     },
+    "project_id": "collision-list",
+    "project_sha256": "259e0bf00ee0fbe75391f144cd847ea41cec9ef9ee3f9ff9d3f47ae495cf8726",
     "proof_slots": 0
   },
   "implicit-list": {
@@ -32,6 +34,8 @@
       "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
       "miner_tokens.mpl": "a113511d59d017bab0759916e0749e49e0e103712103589be6b313ee798a2fb0"
     },
+    "project_id": "implicit-list",
+    "project_sha256": "1aafd1b8d0e18d455ea802862959df4663c7afe9bc77f3a844e7d0003fe50065",
     "proof_slots": 0
   },
   "manual-list": {
@@ -49,6 +53,8 @@
       "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
       "miner_tokens.mpl": "ea836e8ea6bd9738808a60f9f36d63095621fe61e14b95e3e6792cdc967fb7bb"
     },
+    "project_id": "manual-list",
+    "project_sha256": "4865ebc27a81b79c3cacadfb64e7bd7eb9ae4c0f131a1b0b64fda3640641f6cb",
     "proof_slots": 0
   },
   "original-list": {
@@ -66,6 +72,8 @@
       "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
       "miner_tokens.mpl": "c0d9bf9115c5647b9ea19c4db7c6be92cb9574210253c61f2ade8bf9755e91ad"
     },
+    "project_id": "original",
+    "project_sha256": "bdd081277a9472050b4a4269fc589afbc40342963deb0629469c421a2f5744f1",
     "proof_slots": 0
   },
   "original-native-ordinary": {
@@ -75,7 +83,7 @@
       "--backend",
       "native",
       "--emit-proof",
-      "<project>/native-false-proofs",
+      "<proof>/native-false-proofs",
       "--json"
     ],
     "diagnostic": "V0002",
@@ -86,6 +94,8 @@
       "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
       "miner_tokens.mpl": "c0d9bf9115c5647b9ea19c4db7c6be92cb9574210253c61f2ade8bf9755e91ad"
     },
+    "project_id": "original",
+    "project_sha256": "bdd081277a9472050b4a4269fc589afbc40342963deb0629469c421a2f5744f1",
     "proof_slots": 2
   },
   "original-native-verdict": {
@@ -95,7 +105,7 @@
       "--backend",
       "native",
       "--emit-proof",
-      "<project>/native-true-proofs",
+      "<proof>/native-true-proofs",
       "--verdict",
       "--json"
     ],
@@ -107,6 +117,8 @@
       "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
       "miner_tokens.mpl": "c0d9bf9115c5647b9ea19c4db7c6be92cb9574210253c61f2ade8bf9755e91ad"
     },
+    "project_id": "original",
+    "project_sha256": "bdd081277a9472050b4a4269fc589afbc40342963deb0629469c421a2f5744f1",
     "proof_slots": 2
   },
   "original-reference-ordinary": {
@@ -116,7 +128,7 @@
       "--backend",
       "reference",
       "--emit-proof",
-      "<project>/reference-false-proofs",
+      "<proof>/reference-false-proofs",
       "--json"
     ],
     "diagnostic": "V0002",
@@ -127,6 +139,8 @@
       "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
       "miner_tokens.mpl": "c0d9bf9115c5647b9ea19c4db7c6be92cb9574210253c61f2ade8bf9755e91ad"
     },
+    "project_id": "original",
+    "project_sha256": "bdd081277a9472050b4a4269fc589afbc40342963deb0629469c421a2f5744f1",
     "proof_slots": 2
   },
   "original-reference-verdict": {
@@ -136,7 +150,7 @@
       "--backend",
       "reference",
       "--emit-proof",
-      "<project>/reference-true-proofs",
+      "<proof>/reference-true-proofs",
       "--verdict",
       "--json"
     ],
@@ -148,6 +162,8 @@
       "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
       "miner_tokens.mpl": "c0d9bf9115c5647b9ea19c4db7c6be92cb9574210253c61f2ade8bf9755e91ad"
     },
+    "project_id": "original",
+    "project_sha256": "bdd081277a9472050b4a4269fc589afbc40342963deb0629469c421a2f5744f1",
     "proof_slots": 2
   },
   "payload-list": {
@@ -165,6 +181,8 @@
       "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
       "miner_tokens.mpl": "6aaa10a9ca803b6bef46a7d75b3dc558f0c5960ae346b0bcc77b2f60d798ef24"
     },
+    "project_id": "payload-list",
+    "project_sha256": "d5e89c40738bd512f5b6e92547a1e48f6241705af0b7fdbd360a685914497d83",
     "proof_slots": 0
   },
   "unselected-list": {
@@ -182,6 +200,8 @@
       "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
       "miner_tokens.mpl": "c0d9bf9115c5647b9ea19c4db7c6be92cb9574210253c61f2ade8bf9755e91ad"
     },
+    "project_id": "unselected-list",
+    "project_sha256": "7b2b9ec9874373a4b0296f3eb5e456810bc0f98517bfb7815c4ced315025b8a1",
     "proof_slots": 0
   }
 }
