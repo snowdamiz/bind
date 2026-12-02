@@ -307,6 +307,8 @@ def _cmd_fuzz(args: argparse.Namespace) -> int:
     sql_counts: Counter[str] = Counter()
     failures: list[dict[str, Any]] = []
     reproducers: list[dict[str, Any]] = []
+    oracle_counts: Counter[str] = Counter()
+    oracle_exclusions: Counter[str] = Counter()
     diagnostic_code_diffs = 0
     total_run = 0
     next_index = args.start_index
@@ -325,6 +327,11 @@ def _cmd_fuzz(args: argparse.Namespace) -> int:
         for case in batch:
             total_run += 1
             profile_counts[case["profile"]] += 1
+            oracle = case.get("constructed_oracle")
+            if oracle is not None:
+                oracle_counts["cases"] += 1
+                oracle_counts["expected_fields"] += len(oracle["fields"])
+                oracle_exclusions.update(oracle["excluded"].values())
             cmp_res = compare_case(
                 case,
                 by_case[case["id"]],
@@ -379,6 +386,10 @@ def _cmd_fuzz(args: argparse.Namespace) -> int:
             "passed": total_run - len(failures),
             "disagreements": len(failures),
             "diagnostic_code_diffs": diagnostic_code_diffs,
+            "constructed_oracle": {
+                **dict(oracle_counts),
+                "excluded_fields": dict(oracle_exclusions),
+            },
             "profiles": dict(profile_counts),
             "sql_dispositions": dict(sql_counts),
         },

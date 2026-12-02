@@ -29,6 +29,8 @@ from canonical import (
     dumps_lossless,
 )
 
+from constructed import from_bindings
+
 T = TypeVar("T")
 
 DEFAULT_CONTEXT: dict[str, Any] = {
@@ -414,6 +416,7 @@ def _gen_tricky_delimiter_case(
             input_obj={"kind": "text", "line": clean_line},
             context=DEFAULT_CONTEXT,
             oracle_expect_match=True,
+            bindings=values,
         )
 
     mut_line, mut_tag = _mutate_text_line(rng, segments, values, clean_line)
@@ -493,6 +496,7 @@ def _gen_scalar_boundary_case(rng: SplitMix64, case_index: int) -> dict[str, Any
             input_obj={"kind": "text", "line": clean_line},
             context=DEFAULT_CONTEXT,
             oracle_expect_match=True if is_clean_oracle else None,
+            bindings=values,
         )
 
     mut_line, mut_tag = _mutate_text_line(rng, segments, values, clean_line)
@@ -565,6 +569,7 @@ def _gen_numeric_ieee_int64_case(rng: SplitMix64, case_index: int) -> dict[str, 
             input_obj={"kind": "text", "line": line},
             context=DEFAULT_CONTEXT,
             oracle_expect_match=True,
+            bindings={"n": n_val, "x": x_val},
         )
 
     if variant == 1:
@@ -600,6 +605,7 @@ def _gen_numeric_ieee_int64_case(rng: SplitMix64, case_index: int) -> dict[str, 
             input_obj={"kind": "text", "line": line},
             context=DEFAULT_CONTEXT,
             oracle_expect_match=True,
+            bindings={"v": val},
         )
 
     if variant == 2:
@@ -651,6 +657,7 @@ def _gen_numeric_ieee_int64_case(rng: SplitMix64, case_index: int) -> dict[str, 
             input_obj={"kind": "text", "line": line},
             context=DEFAULT_CONTEXT,
             oracle_expect_match=True,
+            bindings={"ts": val},
         )
 
     # variant == 3: args structured numbers with explicit cast to int/float/bool
@@ -922,6 +929,8 @@ def _gen_object_or_args_case(
             input_obj={"kind": "object", "object": obj},
             context=DEFAULT_CONTEXT,
             oracle_expect_match=True if is_clean else None,
+            bindings=({"js": '{"a":1}'} if message_json_hole else {"u": "alice", "ms": "250"})
+            if with_message else None,
         )
 
     # Args matcher
@@ -1068,9 +1077,10 @@ def _pack_case(
     input_obj: dict[str, Any],
     context: dict[str, Any],
     oracle_expect_match: bool | None,
+    bindings: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     sql_support = classify_spec_sql_support(spec)
-    return {
+    case = {
         "id": f"fuzz_{case_index:06d}_{profile}",
         "case_index": case_index,
         "profile": profile,
@@ -1081,6 +1091,9 @@ def _pack_case(
         "sql": sql_support,
         "oracle_expect_match": oracle_expect_match,
     }
+    if oracle_expect_match is True:
+        case["constructed_oracle"] = from_bindings(spec, input_obj, context, bindings)
+    return case
 
 
 def generate_case(

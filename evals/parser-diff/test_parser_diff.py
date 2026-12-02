@@ -33,7 +33,8 @@ from canonical import (
     validate_int64_value,
     validate_match_result,
 )
-from comparer import compare_case, compare_field_results, compare_match_results
+from comparer import compare_case, compare_field_results, compare_match_results, format_reproducer, minimize_case
+from constructed import from_bindings
 from cli import DEFAULT_BIND_OSS_REF, build_parser, load_golden_suites
 from generator import generate_batch, generate_case
 from runners import (
@@ -311,6 +312,93 @@ class SqlRefusalNormalizationTests(unittest.TestCase):
         )
         self.assertFalse(res["passed"])
         self.assertEqual(res["sql_disposition"], "missing_expected_sql_refusal")
+
+
+class ConstructedOracleTests(unittest.TestCase):
+    def test_common_mode_value_error_fails_even_when_every_runtime_agrees(self) -> None:
+        spec = {
+            "match": {"kind": "text", "segments": [{"lit": "n="}, {"hole": "n", "class": "int"}]},
+            "fields": [{"name": "n", "from": {"hole": "n"}, "type": "float",
+                        "transforms": [{"op": "scale", "div": 100}]}],
+        }
+        input_obj = {"kind": "text", "line": "n=1999"}
+        oracle = from_bindings(spec, input_obj, {}, {"n": "1999"})
+        self.assertEqual(oracle, {"fields": {
+            "n": {"status": "ok", "type": "float", "value": "4033fd70a3d70a3d"}},
+            "excluded": {}})
+        case = {"id": "common-mode", "spec": spec, "input": input_obj,
+                "oracle_expect_match": True, "constructed_oracle": oracle}
+        wrong = {"outcome": "evaluated", "result": {"matched": True, "fields": {
+            "n": {"status": "ok", "type": "float", "value": "4033fd70a3d70a3e"}}}}
+        outputs = {name: wrong for name in ("mesh", "ts", "sql")}
+        cmp = compare_case(case, outputs, strict_error_codes=True)
+        self.assertFalse(cmp["passed"])
+        self.assertEqual(len(cmp["diffs"]), 3)
+        witness = format_reproducer(case, cmp, outputs)
+        restored = loads_lossless(dumps_lossless(witness))
+        self.assertEqual(compare_case(restored["case"], outputs, strict_error_codes=True), cmp)
+
+    def test_open_json_numeric_domain_never_waives_pairwise_disagreement(self) -> None:
+        case = generate_case("bind-t216-v1", 177)
+        oracle = case["constructed_oracle"]
+        self.assertEqual(oracle["fields"]["as_int"]["value"], "9007199254740993")
+        self.assertEqual(oracle["fields"]["cast_int"]["value"], "9007199254740993")
+        self.assertEqual(oracle["excluded"], {"as_json": "structured JSON number precision (#45)"})
+        outputs = {}
+        for name, value in (("mesh", 9007199254740993), ("ts", 9007199254740992), ("sql", 9007199254740993)):
+            outputs[name] = {"outcome": "evaluated", "result": {"matched": True, "fields": {
+                **oracle["fields"], "as_json": {"status": "ok", "type": "json", "value": value}}}}
+
+        class FixedRunner:
+            def __init__(self, name):
+                self.name = name
+
+            def run_cases(self, cases):
+                result = outputs[self.name]["result"]
+                return {c["id"]: {"outcome": "evaluated", "result": {
+                    "matched": True, "fields": {
+                        f["name"]: result["fields"][f["name"]] for f in c["spec"]["fields"]}}}
+                    for c in cases}
+
+        self.assertFalse(compare_case(case, outputs, strict_error_codes=True)["passed"])
+        minimized, cmp, actual = minimize_case(
+            case, [FixedRunner(n) for n in outputs], strict_error_codes=True)
+        self.assertEqual([f["name"] for f in minimized["spec"]["fields"]], ["as_json"])
+        self.assertEqual(minimized["constructed_oracle"]["fields"], {})
+        self.assertEqual(minimized["constructed_oracle"]["excluded"], oracle["excluded"])
+        self.assertFalse(cmp["passed"])
+        self.assertFalse(compare_case(
+            format_reproducer(minimized, cmp, actual)["case"], actual)["passed"])
+
+    def test_all_constructed_cases_account_for_fields(self) -> None:
+        cases = generate_batch("bind-t216-current", 0, 1000)
+        checked = 0
+        for case in cases:
+            if case["oracle_expect_match"] is not True:
+                self.assertNotIn("constructed_oracle", case)
+                continue
+            oracle = case["constructed_oracle"]
+            fields = set(oracle["fields"])
+            excluded = set(oracle["excluded"])
+            self.assertFalse(fields & excluded)
+            self.assertEqual(fields | excluded, {f["name"] for f in case["spec"]["fields"]})
+            for name, value in oracle["fields"].items():
+                validate_field_result(value, field_name=name)
+            checked += len(fields)
+        self.assertGreater(checked, 1000)
+
+    def test_literal_collision_is_visible_but_match_and_pairwise_checks_remain(self) -> None:
+        spec = {"match": {"kind": "text", "segments": [{"hole": "v", "class": "until"}, {"lit": "X"}]},
+                "fields": [{"name": "v", "from": {"hole": "v"}, "type": "string"}]}
+        input_obj = {"kind": "text", "line": "aXbX"}
+        oracle = from_bindings(spec, input_obj, {}, {"v": "aXb"})
+        self.assertEqual(oracle, {"fields": {}, "excluded": {"v": "literal collision"}})
+        case = {"id": "collision", "spec": spec, "input": input_obj,
+                "oracle_expect_match": True, "constructed_oracle": oracle}
+        outputs = {name: {"outcome": "evaluated", "result": {"matched": True, "fields": {
+            "v": {"status": "ok", "type": "string", "value": value}}}}
+            for name, value in (("mesh", "aXb"), ("ts", "a"), ("sql", "aXb"))}
+        self.assertFalse(compare_case(case, outputs)["passed"])
 
 
 class GeneratorAndRunnerUnitTests(unittest.TestCase):

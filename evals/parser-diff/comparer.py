@@ -291,6 +291,34 @@ def compare_case(
                     "(clean constructed line with no literal collision failed to match)"
                 )
 
+    # The construction's original value bindings are independent of all
+    # three scanner/transform implementations. Do not project pairwise
+    # results into an oracle, or skip pairwise checking excluded fields.
+    oracle = case.get("constructed_oracle")
+    if oracle is not None:
+        expected = oracle["fields"]
+        excluded = oracle["excluded"]
+        declared = {field["name"] for field in case["spec"]["fields"]}
+        if set(expected) & set(excluded) or set(expected) | set(excluded) != declared:
+            raise ValueError("constructed oracle must account for every declared field exactly once")
+        for rname in eval_names:
+            result = evaluated[rname]
+            if not result["matched"]:
+                continue  # the independent match oracle already fails this case
+            actual = result["fields"]
+            if set(actual) != declared:
+                diffs.append(f"{rname}: constructed oracle field set mismatch "
+                             f"(missing={sorted(declared - set(actual))}, "
+                             f"extra={sorted(set(actual) - declared)})")
+            for name, wanted in expected.items():
+                if name in actual:
+                    field_diffs, field_notes = compare_field_results(
+                        name, rname, actual[name], "constructed oracle", wanted,
+                        strict_error_codes=strict_error_codes,
+                    )
+                    diffs.extend(field_diffs)
+                    diagnostic_notes.extend(field_notes)
+
     return {
         "id": cid,
         "passed": len(diffs) == 0,
@@ -356,6 +384,10 @@ def minimize_case(
                 break
             cand = deepcopy(current_case)
             cand["spec"]["fields"] = fields[:idx] + fields[idx + 1 :]
+            if "constructed_oracle" in cand:
+                name = fields[idx]["name"]
+                for part in ("fields", "excluded"):
+                    cand["constructed_oracle"][part].pop(name, None)
             if try_candidate(cand):
                 changed = True
                 break
@@ -367,7 +399,10 @@ def minimize_case(
         fields = current_case["spec"].get("fields", [])
         for idx, field in enumerate(fields):
             transforms = field.get("transforms") or []
-            if not transforms:
+            # A changed transform is no longer the constructed recipe.
+            # Keep its original oracle evidence instead of fabricating
+            # an expected result for a mutated field.
+            if "constructed_oracle" in current_case or not transforms:
                 continue
             cand = deepcopy(current_case)
             trimmed = transforms[:-1]
@@ -389,6 +424,7 @@ def minimize_case(
                 cand = deepcopy(current_case)
                 cand["input"]["line"] = line[:cut]
                 cand["oracle_expect_match"] = None
+                cand.pop("constructed_oracle", None)
                 if try_candidate(cand):
                     line = cand["input"]["line"]
 
@@ -421,6 +457,10 @@ def format_reproducer(
                 {"expected": case["expected"]}
                 if "expected" in case and case["expected"] is not None
                 else {}
+            ),
+            **(
+                {"constructed_oracle": case["constructed_oracle"]}
+                if "constructed_oracle" in case else {}
             ),
             **(
                 {"oracle_expect_match": case["oracle_expect_match"]}
