@@ -158,3 +158,566 @@ jobs:
           path: ${{ runner.temp }}/mesh-toolchain-${{ steps.mesh.outputs.pin }}-linux-x86_64${{ inputs.artifact_suffix }}.tar.gz
           if-no-files-found: error
           archive: false
+
+  # Temporary diagnostic only. No merge qualification, no law reclassification.
+  pr57-quota-diagnostic:
+    name: PR57 quota diagnostic receipt (not qualification)
+    needs: toolchain
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'snowdamiz/bind' &&
+      github.ref == 'refs/heads/diagnostic/pr57-ingestquota-ebd49fe' &&
+      github.workflow_ref == 'snowdamiz/bind/.github/workflows/mesh-toolchain.yml@refs/heads/diagnostic/pr57-ingestquota-ebd49fe'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      EXPECTED_REF: refs/heads/diagnostic/pr57-ingestquota-ebd49fe
+      EXPECTED_PARENT: '8e1b2525b4d6e5f3031755019a217d06d6dca1aa'
+      REVIEWED_SOURCE: '8e1b2525b4d6e5f3031755019a217d06d6dca1aa'
+      PACKAGE_TREE: '3c7ac9a76a7d13798de93183473156b6ebdb62c1'
+      EXPECTED_PIN: 'ebd49fece6a0d000604eb2c4c7e4b1b20c587469'
+      INPUT_CHECKOUT_REF: ${{ inputs.checkout_ref }}
+      INPUT_ARTIFACT_SUFFIX: ${{ inputs.artifact_suffix }}
+      INPUT_VERIFY_BIND: ${{ inputs.verify_bind }}
+      INPUT_SMOKE_SERVICES: ${{ inputs.smoke_services }}
+    steps:
+      - name: Strict case-sensitive dispatch scope
+        id: scope
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = snowdamiz/bind
+          test "$GITHUB_REF_TYPE" = branch
+          test "$GITHUB_REF" = "$EXPECTED_REF"
+          test "$GITHUB_WORKFLOW_REF" = "snowdamiz/bind/.github/workflows/mesh-toolchain.yml@$EXPECTED_REF"
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          test -z "$INPUT_CHECKOUT_REF"
+          test -z "$INPUT_ARTIFACT_SUFFIX"
+          case "$INPUT_VERIFY_BIND" in ''|false) ;; *) exit 1 ;; esac
+          case "$INPUT_SMOKE_SERVICES" in ''|false) ;; *) exit 1 ;; esac
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
+          # Avoid ambiguity with an artifact left by a previous run attempt.
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          echo "authorized=yes" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 3
+        if: steps.scope.outputs.authorized == 'yes'
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Bind exact reviewed source, direct child and pin before any receipt
+        id: binding
+        if: steps.scope.outputs.authorized == 'yes'
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$EXPECTED_PARENT"
+          test "$(git rev-parse HEAD:vendor/mesh)" = "$EXPECTED_PIN"
+          test "$(git rev-parse HEAD:lib/ingestquota)" = "$PACKAGE_TREE"
+          test "$(git rev-parse "$REVIEWED_SOURCE:lib/ingestquota")" = "$PACKAGE_TREE"
+          test "$(git diff --name-only "$EXPECTED_PARENT" HEAD)" = .github/workflows/mesh-toolchain.yml
+          if [ "$EXPECTED_PARENT" != "$REVIEWED_SOURCE" ]; then
+            test "$(git show -s --format=%P "$EXPECTED_PARENT")" = "$REVIEWED_SOURCE"
+            test "$(git diff --name-only "$REVIEWED_SOURCE" "$EXPECTED_PARENT")" = vendor/mesh
+            test "$(git rev-parse "$EXPECTED_PARENT:vendor/mesh")" = "$EXPECTED_PIN"
+          fi
+          python3 -I - <<'PYTHON'
+          import hashlib, os, pathlib, subprocess
+          source = os.environ["REVIEWED_SOURCE"]
+          path = ".github/workflows/mesh-toolchain.yml"
+          original = subprocess.check_output(["git", "show", source + ":" + path])
+          actual = pathlib.Path(path).read_bytes()
+          assert hashlib.sha256(original).hexdigest() == "627cc8621233ffc71828330b26073be7f91f65ebb43608aae26f64327c8a8ba3"
+          assert actual.startswith(original) and len(actual) > len(original)
+          PYTHON
+          root="$RUNNER_TEMP/pr57-diagnostic"
+          test ! -e "$root"
+          mkdir -p "$root/receipt" "$root/actual"
+          git archive "$REVIEWED_SOURCE" lib/ingestquota | tar -xf - -C "$root/actual"
+          {
+            printf 'event=%s\nrepository=%s\nref=%s\nworkflow_ref=%s\nworkflow_sha=%s\n' \
+              "$GITHUB_EVENT_NAME" "$GITHUB_REPOSITORY" "$GITHUB_REF" "$GITHUB_WORKFLOW_REF" "$GITHUB_WORKFLOW_SHA"
+            printf 'run=%s\nattempt=%s\nsource=%s\nparent=%s\nhead=%s\npin=%s\npackage_tree=%s\n' \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$REVIEWED_SOURCE" "$EXPECTED_PARENT" "$GITHUB_SHA" "$EXPECTED_PIN" "$PACKAGE_TREE"
+            git show -s --format='head_tree=%T%nparents=%P' HEAD
+            printf 'source_tree=%s\n' "$(git rev-parse "$REVIEWED_SOURCE^{tree}")"
+            sha256sum .github/workflows/mesh-toolchain.yml
+          } > "$root/receipt/identity.txt"
+          echo "bound=yes" >> "$GITHUB_OUTPUT"
+
+      - name: Download exact same-run toolchain artifact
+        if: steps.binding.outputs.bound == 'yes'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 4
+        with:
+          name: mesh-toolchain-${{ env.EXPECTED_PIN }}-linux-x86_64.tar.gz
+          path: ${{ runner.temp }}/pr57-diagnostic/download
+
+      - name: Authenticate artifact, inner manifest and compiler version
+        id: compiler
+        if: steps.binding.outputs.bound == 'yes'
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/pr57-diagnostic"
+          python3 -I - <<'PYTHON'
+          import hashlib, os, pathlib, tarfile
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "pr57-diagnostic"
+          pin = os.environ["EXPECTED_PIN"]
+          archive = root / "download" / ("mesh-toolchain-" + pin + "-linux-x86_64.tar.gz")
+          assert list((root / "download").iterdir()) == [archive]
+          assert archive.is_file() and not archive.is_symlink() and archive.stat().st_size <= 1024**3
+          with archive.open("rb") as stream:
+              digest = hashlib.file_digest(stream, "sha256").hexdigest()
+          (root / "receipt" / "archive.sha256").write_text(digest + "  " + archive.name + "\n")
+          required = {"bin/meshc", "lib/libmesh_rt.a", "lib/libmesh_test_rt.a",
+                      "mesh-pin.txt", "meshc-version.txt", "build-toolchain.txt", "SHA256SUMS"}
+          dest = root / "compiler"
+          dest.mkdir()
+          with tarfile.open(archive, "r:gz") as tar:
+              members = tar.getmembers()
+              names = [m.name for m in members if m.isfile()]
+              assert set(names) == required and len(names) == len(required)
+              assert all(m.isfile() or (m.isdir() and m.name in {"bin", "lib"}) for m in members)
+              assert sum(m.size for m in members) <= 3 * 1024**3
+              tar.extractall(dest, filter="data")
+          lines = (dest / "SHA256SUMS").read_text().splitlines()
+          assert len(lines) == 6
+          assert {line.split("  ", 1)[1] for line in lines} == required - {"SHA256SUMS"}
+          PYTHON
+          cd "$root/compiler"
+          sha256sum --strict -c SHA256SUMS > "$root/receipt/manifest-check.txt"
+          cp SHA256SUMS mesh-pin.txt meshc-version.txt build-toolchain.txt "$root/receipt/"
+          test "$(cat mesh-pin.txt)" = "$EXPECTED_PIN"
+          timeout 15s bin/meshc --version > "$root/receipt/compiler-version.txt"
+          cmp meshc-version.txt "$root/receipt/compiler-version.txt"
+          grep -Eq "\(git $EXPECTED_PIN\)$" "$root/receipt/compiler-version.txt"
+          sha256sum bin/meshc lib/libmesh_rt.a lib/libmesh_test_rt.a > "$root/receipt/compiler-runtime.sha256"
+          echo "ready=yes" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare pinned external reference checkers (reference lane only)
+        id: reference
+        if: steps.compiler.outputs.ready == 'yes'
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/pr57-diagnostic"
+          mkdir "$root/reference"
+          cd "$root/reference"
+          z3=z3-4.15.7-x64-glibc-2.39.zip
+          lean=lean-4.36.0-linux.tar.zst
+          curl -fsSL --retry 1 --max-time 180 --max-filesize 104857600 \
+            "https://github.com/Z3Prover/z3/releases/download/z3-4.15.7/$z3" -o "$z3"
+          printf '%s  %s\n' '4436ab6381f0b9c68075a267ab13a5f3ad25f7c25f7626dec959c76805c9f2cb' "$z3" | sha256sum -c -
+          unzip -q "$z3"
+          curl -fsSL --retry 1 --max-time 240 --max-filesize 1073741824 \
+            "https://github.com/leanprover/lean4/releases/download/v4.36.0/$lean" -o "$lean"
+          printf '%s  %s\n' '2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb' "$lean" | sha256sum -c -
+          tar --zstd -xf "$lean"
+          z3_bin="$PWD/${z3%.zip}/bin/z3"
+          lean_bin="$PWD/${lean%.tar.zst}/bin"
+          test -x "$lean_bin/leanexport" && test -x "$lean_bin/con-leche"
+          timeout 15s "$z3_bin" --version > "$root/receipt/z3-version.txt"
+          timeout 15s "$lean_bin/lean" --version > "$root/receipt/lean-version.txt"
+          sha256sum "$z3" "$lean" "$z3_bin" "$lean_bin/lean" "$lean_bin/leanexport" "$lean_bin/con-leche" > "$root/receipt/reference.sha256"
+          python3 -I - "$z3_bin" "$lean_bin/lean" "$root" <<'PYTHON'
+          import json, pathlib, sys
+          pathlib.Path(sys.argv[3], "reference.json").write_text(json.dumps({"z3_path": sys.argv[1], "lean_path": sys.argv[2]}))
+          PYTHON
+
+      - name: Collect native and reference active and pending target receipts
+        if: always() && steps.scope.outputs.authorized == 'yes' && steps.binding.outputs.bound == 'yes' && steps.compiler.outputs.ready == 'yes'
+        timeout-minutes: 46
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PYTHON'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import resource
+          import shutil
+          import signal
+          import subprocess
+          import sys
+
+          ROOT = Path(os.environ["RUNNER_TEMP"]) / "pr57-diagnostic"
+          OUT = ROOT / "receipt"
+          TOOL = ROOT / "compiler"
+          MESH = str(TOOL / "bin/meshc")
+          HISTORICAL = {'original_log_sha256': {'next-premise.log': '94d69b40235f4fc3253e248e94836c4e35bf4b7095981beb62bd8eb485f926a0', 'next-premise-pending.log': '1799a5da5e0e647bc8d248ecdf83714ac96d0ed9a81d8b41fbb1d58baea089e0'}, 'projection_sha256': '5b9ed54ba888639473905731f91d6d1175bb1004b553a1b773c6e1e458f2628f', 'projection_provenance': 'Exact inventory fields captured in prior hash-verified tool output; original raw logs unavailable at resume.', 'raw_logs_retained': False, 'historical_mesh_pin': '284e8485a86bb2f172521bd54f7b6b5b37135090', 'historical_source': '64ac486d767fb362bfc898c410ae151685295591', 'pending_source_sha256': 'd81d2697c6b72df2ceea990713b3eeb4b61c568f454970103580d849b950867f'}
+          INVENTORIES = {'laws': {'schema_version': 1, 'law_roots': ['laws'], 'preservation': None, 'laws': [{'target': {'package': 'bind-ingestquota', 'module': 'IngestQuota', 'function': 'assess', 'arity': 4, 'signature': '(ProjectLimits, ProjectState, QuotaTime, Int) -> (ProjectState, QuotaDecision)'}, 'access': 'public', 'requirement_digest': '10bcdc9534f6b571f580eead5e8eff21750a8b8edcb7b84e8f1ba6a8ee662abd', 'location': {'path': 'laws/transition.law', 'line': 21, 'column': 1, 'start': 1120, 'end': 3560}, 'declaration': {'path': 'ingest_quota.mpl', 'line': 303, 'column': 1, 'start': 9467, 'end': 11201}}, {'target': {'package': 'bind-ingestquota', 'module': 'IngestQuota', 'function': 'daily_usage', 'arity': 3, 'signature': '(Int, Int, Int) -> Int'}, 'access': 'public', 'requirement_digest': '238f260e4d9e0cb35dc8f7080d3daa9da6672ee0ad7b3027d5d84873ba83282f', 'location': {'path': 'laws/policy.law', 'line': 25, 'column': 1, 'start': 607, 'end': 756}, 'declaration': {'path': 'ingest_quota.mpl', 'line': 251, 'column': 1, 'start': 7612, 'end': 7763}}, {'target': {'package': 'bind-ingestquota', 'module': 'IngestQuota', 'function': 'max_value', 'arity': 2, 'signature': '(Int, Int) -> Int'}, 'access': 'public', 'requirement_digest': '7b104a96652b3d5d306f3e1b01d8fd5ec8ef1e5ffa894689acb62a4325c91b36', 'location': {'path': 'laws/policy.law', 'line': 17, 'column': 1, 'start': 519, 'end': 605}, 'declaration': {'path': 'ingest_quota.mpl', 'line': 203, 'column': 1, 'start': 6145, 'end': 6235}}, {'target': {'package': 'bind-ingestquota', 'module': 'IngestQuota', 'function': 'quota_admitted', 'arity': 3, 'signature': '(Bool, Int, Int) -> Bool'}, 'access': 'public', 'requirement_digest': 'fbcb6eabcc327322bf8b793c8f50e8b676f1a7c9450c5de17e43427608a5355b', 'location': {'path': 'laws/policy.law', 'line': 50, 'column': 1, 'start': 1476, 'end': 1673}, 'declaration': {'path': 'ingest_quota.mpl', 'line': 235, 'column': 1, 'start': 7003, 'end': 7166}}, {'target': {'package': 'bind-ingestquota', 'module': 'IngestQuota', 'function': 'reserve_budget', 'arity': 3, 'signature': '(Int, Int, Int) -> Int'}, 'access': 'public', 'requirement_digest': '507faf73482690cb5516bab51de804de78a039d1799c31c8c06e0ad562e8a65f', 'location': {'path': 'laws/policy.law', 'line': 38, 'column': 1, 'start': 1119, 'end': 1329}, 'declaration': {'path': 'ingest_quota.mpl', 'line': 223, 'column': 1, 'start': 6635, 'end': 6849}}, {'target': {'package': 'bind-ingestquota', 'module': 'IngestQuota', 'function': 'valid_assess_domain', 'arity': 4, 'signature': '(ProjectLimits, ProjectState, QuotaTime, Int) -> Bool'}, 'access': 'public', 'requirement_digest': '7df963c8bb0e5a5a8e54de5c2a9cfe0cfe0d5af028c830d478a7fb09ee7b09e6', 'location': {'path': 'laws/domain.law', 'line': 9, 'column': 1, 'start': 386, 'end': 989}, 'declaration': {'path': 'ingest_quota.mpl', 'line': 276, 'column': 1, 'start': 8595, 'end': 9247}, 'proof_location': {'path': 'laws/domain.law', 'line': 22, 'column': 1, 'start': 991, 'end': 1030}}, {'target': {'package': 'bind-ingestquota', 'module': 'IngestQuota', 'function': 'valid_quota_time', 'arity': 2, 'signature': '(Int, Int) -> Bool'}, 'access': 'public', 'requirement_digest': '4b274ff216f6a4d62b512ffeee129c1a3b2dc7bde20c4a5b50c7432c287b038d', 'location': {'path': 'laws/policy.law', 'line': 7, 'column': 1, 'start': 190, 'end': 367}, 'declaration': {'path': 'ingest_quota.mpl', 'line': 199, 'column': 1, 'start': 5989, 'end': 6143}}]}, 'laws-pending': {'schema_version': 1, 'law_roots': ['laws-pending'], 'preservation': None, 'laws': [{'target': {'package': 'bind-ingestquota', 'module': 'IngestQuota', 'function': 'rate_retry_seconds', 'arity': 2, 'signature': '(Int, Int) -> Int'}, 'access': 'public', 'requirement_digest': '423b7f204e91b5da1fc9ac0414c5ba508351329dfa3c1167e21e699eacb7c578', 'location': {'path': 'laws-pending/division.law', 'line': 60, 'column': 1, 'start': 1929, 'end': 2388}, 'declaration': {'path': 'ingest_quota.mpl', 'line': 263, 'column': 1, 'start': 8050, 'end': 8300}}, {'target': {'package': 'bind-ingestquota', 'module': 'IngestQuota', 'function': 'refill_credit', 'arity': 4, 'signature': '(Int, Int, Int, Int) -> Int'}, 'access': 'public', 'requirement_digest': 'e77b692ebf79e24f7aa2dd911b626b75850a97c62412e72220832495bf6d0601', 'location': {'path': 'laws-pending/division.law', 'line': 47, 'column': 1, 'start': 1423, 'end': 1710}, 'declaration': {'path': 'ingest_quota.mpl', 'line': 241, 'column': 1, 'start': 7313, 'end': 7610}}, {'target': {'package': 'bind-ingestquota', 'module': 'IngestQuota', 'function': 'round_up', 'arity': 2, 'signature': '(Int, Int) -> Int'}, 'access': 'public', 'requirement_digest': 'ba590c8c70b21a9898c68b3491c3c421027bc6274feabf0d9c15b8270c890fb0', 'location': {'path': 'laws-pending/division.law', 'line': 33, 'column': 1, 'start': 961, 'end': 1134}, 'declaration': {'path': 'ingest_quota.mpl', 'line': 211, 'column': 1, 'start': 6237, 'end': 6371}}, {'target': {'package': 'bind-ingestquota', 'module': 'IngestQuota', 'function': 'utc_day', 'arity': 1, 'signature': '(Int) -> Int'}, 'access': 'public', 'requirement_digest': 'd6440de75de0ab5af69ae041be7b1fc4e112a1b6a31792e4363a700bd2977424', 'location': {'path': 'laws-pending/division.law', 'line': 26, 'column': 1, 'start': 692, 'end': 754}, 'declaration': {'path': 'ingest_quota.mpl', 'line': 91, 'column': 1, 'start': 2383, 'end': 2449}}, {'target': {'package': 'bind-ingestquota', 'module': 'IngestQuota', 'function': 'valid_project_limits', 'arity': 3, 'signature': '(Int, Int, Int) -> Bool'}, 'access': 'public', 'requirement_digest': '5a6c1577f28113381f193991bcbd4368f64dcbf10e3fbb822256a680697defaa', 'location': {'path': 'laws-pending/division.law', 'line': 18, 'column': 1, 'start': 512, 'end': 690}, 'declaration': {'path': 'ingest_quota.mpl', 'line': 194, 'column': 1, 'start': 5758, 'end': 5922}}, {'target': {'package': 'bind-ingestquota', 'module': 'IngestQuota', 'function': 'valid_reply_timeout', 'arity': 1, 'signature': '(Int) -> Bool'}, 'access': 'public', 'requirement_digest': 'a16bf4623bd490d183c2e2564be0bf463c4e123e65e22cc8c630f8772e49eca2', 'location': {'path': 'laws-pending/division.law', 'line': 10, 'column': 1, 'start': 368, 'end': 510}, 'declaration': {'path': 'ingest_quota.mpl', 'line': 190, 'column': 1, 'start': 5640, 'end': 5756}}]}}
+          FIXTURES = {'ingest_quota.mpl': 'ba0c8e13281b1f34f229379ea19abf8e0023eca17918105ad341dde3f9395bdc', 'laws-pending/division.law': 'd81d2697c6b72df2ceea990713b3eeb4b61c568f454970103580d849b950867f', 'laws/domain.law': '81bbaecb0f2293d21a09552e17060c1a8e1af89ea4b0d543648f8da9aef65068', 'laws/policy.law': 'cb6e27196321f043cee4743b508e5f633644d853e69e95558d3a76c98e965efd', 'laws/transition.law': 'a7460a1f07c3460f5a916a16836d78a6c238f9b0cc1424f9ecffcd3b70d08457', 'mesh.toml': 'cf14e4b2bceaae7ab00dfaeceb487130b26c310481a7b8e90de1959a7700f134', 'tests/ingest_quota.test.mpl': 'ec61f3e1f9ddd947a41a396a4b14368ce636b2ef9c65a2d9d254107e2f3eba4c'}
+          FILE_LIMIT = 12 * 1024 * 1024
+          problems = []
+
+
+          def sha(path):
+              with path.open("rb") as stream:
+                  return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+          def dump(path, value):
+              path.write_text(json.dumps(value, sort_keys=True, indent=2) + "\n")
+
+
+          def unique(pairs):
+              result = {}
+              for key, value in pairs:
+                  if key in result:
+                      raise ValueError("duplicate JSON key: " + key)
+                  result[key] = value
+              return result
+
+
+          def invalid_constant(value):
+              raise ValueError("non-JSON constant: " + value)
+
+
+          def parse(raw):
+              return json.loads(raw, object_pairs_hook=unique, parse_constant=invalid_constant)
+
+
+          def load(path):
+              return parse(path.read_text())
+
+
+          def limit_file():
+              resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_LIMIT, FILE_LIMIT))
+
+
+          def run(label, args, seconds, directory, env):
+              stdout, stderr = (OUT / (label + suffix) for suffix in (".stdout", ".stderr"))
+              timed_out, failure, rc = False, None, None
+              with stdout.open("wb") as out, stderr.open("wb") as err:
+                  try:
+                      child = subprocess.Popen(args, cwd=directory, env=env, stdout=out,
+                                               stderr=err, start_new_session=True, preexec_fn=limit_file)
+                      try:
+                          rc = child.wait(timeout=seconds)
+                      except subprocess.TimeoutExpired:
+                          timed_out = True
+                          try:
+                              os.killpg(child.pid, signal.SIGKILL)
+                          except ProcessLookupError:
+                              pass
+                          rc = child.wait()
+                  except OSError as exc:
+                      failure = str(exc)
+              receipt = {"argv": args, "cwd": str(directory), "timeout_seconds": seconds,
+                         "returncode": rc, "timed_out": timed_out, "launch_error": failure,
+                         "stdout_sha256": sha(stdout), "stderr_sha256": sha(stderr),
+                         "stdout_bytes": stdout.stat().st_size, "stderr_bytes": stderr.stat().st_size}
+              dump(OUT / (label + ".command.json"), receipt)
+              if timed_out or failure or rc not in (0, 1) or max(receipt["stdout_bytes"], receipt["stderr_bytes"]) >= FILE_LIMIT:
+                  problems.append(label + ": incomplete command")
+              return receipt
+
+
+          def fixture_hashes(project):
+              return {p.relative_to(project).as_posix(): sha(p) for p in sorted(project.rglob("*")) if p.is_file()}
+
+
+          def key(entry):
+              return entry["target"]["function"]
+
+
+          def identity(entry):
+              return {k: entry[k] for k in ("target", "access", "requirement_digest", "location", "declaration")}
+
+
+          def requirement(entry):
+              return {**entry["target"], "access": entry["access"], "requirement_digest": entry["requirement_digest"]}
+
+
+          def requirements(value):
+              if "requirement" in value and "requirements" not in value:
+                  return [value["requirement"]]
+              if "requirements" in value and "requirement" not in value:
+                  return [x["requirement"] for x in value["requirements"]]
+              raise ValueError("ambiguous or absent proof requirement")
+
+
+          def report(label, receipt, root, expected, project, listing=False):
+              default = "command-timeout" if receipt["timed_out"] else "missing"
+              result = {name: {"status": default, "historical_uid_match": False} for name in expected}
+              try:
+                  data = load(OUT / (label + ".stdout"))
+                  if data["schema_version"] != 1 or data["law_roots"] != [root] or data["preservation"] is not None:
+                      raise ValueError("report schema/root/preservation")
+                  entries = data["laws"]
+                  found = {key(e): e for e in entries}
+                  if len(entries) != len(found) or set(found) != set(expected):
+                      problems.append(label + ": target count or identity set mismatch")
+                  diagnostics = []
+                  for line in (OUT / (label + ".stderr")).read_text().splitlines():
+                      if line.strip():
+                          diag = parse(line)
+                          if diag["severity"] not in ("error", "warning"):
+                              raise ValueError("unexpected diagnostic severity")
+                          if diag["severity"] == "error":
+                              diagnostics.append(diag)
+                  used = set()
+                  for name in set(found) & set(expected):
+                      actual = found[name]
+                      matched = identity(actual) == identity(expected[name])
+                      row = {"historical_uid_match": matched, "entry": actual}
+                      result[name] = row
+                      if not matched:
+                          problems.append(label + ": historical requirement identity mismatch " + name)
+                      if listing:
+                          row["status"] = "inventoried" if "status" not in actual else "invalid-inventory"
+                          if row["status"] != "inventoried":
+                              problems.append(label + ": inventory contains verdict")
+                          continue
+                      status = actual.get("status", "missing-verdict")
+                      row["status"] = status
+                      target = actual["target"]
+                      display = f'{target["package"]}::{target["module"]}.{target["function"]}/{target["arity"]} {target["signature"]}'
+                      if status == "verified":
+                          row["interpretation"] = "unexpectedly-verified-pending" if root == "laws-pending" else "verified-active"
+                          continue
+                      if status == "unverified":
+                          message = f'Law for `{display}` did not verify: ' + actual["reason"]
+                      elif status == "falsified":
+                          message = f'Law for `{display}` was falsified'
+                      else:
+                          problems.append(label + ": unknown verdict " + name)
+                          row["interpretation"] = "invalid-verdict"
+                          continue
+                      matches = [(i, d) for i, d in enumerate(diagnostics) if d.get("message") == message]
+                      if len(matches) != 1 or matches[0][0] in used:
+                          row["interpretation"] = "unmatched-diagnostic"
+                          problems.append(label + ": unmatched diagnostic " + name)
+                          continue
+                      index, diag = matches[0]
+                      used.add(index)
+                      row["diagnostic"] = diag
+                      code = diag.get("code")
+                      primary = actual["location"]
+                      if code == "V0003" and actual.get("unsupported_at", {}).get("path") == primary["path"]:
+                          primary = actual["unsupported_at"]
+                      span = (diag.get("spans") or [{}])[0]
+                      at = str(project / primary["path"])
+                      valid_span = (diag.get("file") == at and span.get("file") == at
+                                    and span.get("start") == primary["start"] and span.get("end") == primary["end"])
+                      if status == "unverified" and code == "V0003" and diag.get("name") == "law-unsupported" and valid_span and "open Mesh proof goal" not in actual["reason"]:
+                          row["interpretation"] = "genuine-V0003-unsupported"
+                      elif status == "unverified" and code == "V0002" and valid_span:
+                          row["interpretation"] = "V0002-unverified"
+                      elif status == "falsified" and code == "V0001" and valid_span:
+                          row["interpretation"] = "falsified"
+                      else:
+                          row["interpretation"] = "unexpected-diagnostic"
+                          problems.append(label + ": unexpected diagnostic " + name)
+                  if len(used) != len(diagnostics):
+                      problems.append(label + ": unmatched compiler errors")
+                  expected_exit = 0 if listing or all(x.get("status") == "verified" for x in found.values()) else 1
+                  if receipt["returncode"] != expected_exit or receipt["timed_out"]:
+                      problems.append(label + ": report/exit mismatch")
+              except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                  problems.append(label + ": invalid report: " + str(exc))
+              dump(OUT / (label + ".targets.json"), result)
+              return result
+
+
+          def project_copy(name, pending=False):
+              dest = ROOT / name
+              shutil.copytree(ROOT / "actual/lib/ingestquota", dest)
+              if fixture_hashes(dest) != FIXTURES:
+                  raise ValueError("archive fixture hash mismatch")
+              if pending:
+                  manifest = dest / "mesh.toml"
+                  original = manifest.read_bytes()
+                  token = b'law_roots = ["laws"]'
+                  if original.count(token) != 1:
+                      raise ValueError("pending root selection")
+                  manifest.write_bytes(original.replace(token, b'law_roots = ["laws-pending"]'))
+              dump(OUT / (name + ".fixtures.json"), fixture_hashes(dest))
+              return dest
+
+
+          def untouched(label, project, before):
+              current = fixture_hashes(project)
+              if current != before:
+                  problems.append(label + ": fixture tree changed during verification")
+                  dump(OUT / (label + ".after-fixtures.json"), current)
+
+
+          native_env = dict(os.environ)
+          for variable in ("MESH_VERIFY_Z3", "MESH_VERIFY_LEAN", "MESH_VERIFY_BUILD_BACKEND"):
+              native_env.pop(variable, None)
+          native_env.update(MESH_RT_LIB_PATH=str(TOOL / "lib/libmesh_rt.a"),
+                            MESH_TEST_RT_LIB_PATH=str(TOOL / "lib/libmesh_test_rt.a"))
+          reference_env = dict(native_env)
+          ref_path = ROOT / "reference.json"
+          reference = load(ref_path) if ref_path.is_file() else None
+          if reference:
+              reference_env.update(MESH_VERIFY_Z3=reference["z3_path"], MESH_VERIFY_LEAN=reference["lean_path"])
+          else:
+              problems.append("reference setup unavailable")
+
+          summary = {"kind": "focused-package-diagnostic-not-qualification",
+                     "qualification": False, "historical_receipts": HISTORICAL,
+                     "roots": {}, "problems": problems}
+          dump(OUT / "historical-inventories.json", INVENTORIES)
+          dump(OUT / "historical-fixture-hashes.json", FIXTURES)
+          tests = project_copy("tests")
+          expected_tests = re.findall(r'^test\("([^"\n]+)"\) do$', (tests / "tests/ingest_quota.test.mpl").read_text(), re.M)
+          test_receipt = run("tests", [MESH, "test", str(tests), "--json"], 180, tests, native_env)
+          test_output = (OUT / "tests.stdout").read_text(errors="replace")
+          actual_tests = re.findall(r'^\s*✓ (.+)$', test_output, re.M)
+          summary["tests"] = {"expected": expected_tests, "passed_names": actual_tests,
+                              "all_20_passed": len(expected_tests) == 20 and len(set(expected_tests)) == 20
+                              and actual_tests == expected_tests and test_receipt["returncode"] == 0
+                              and not test_receipt["timed_out"] and bool(re.search(r'^20 passed in ', test_output, re.M))
+                              and bool(re.search(r'^1 test file passed in ', test_output, re.M))}
+          if not summary["tests"]["all_20_passed"]:
+              problems.append("compiled 20-test receipt incomplete")
+          dump(OUT / "summary.json", summary)
+
+          # Neither active failures nor a test failure prevents pending collection.
+          # The full actual package is used for every mode, not a detached law fixture.
+          for root in ("laws", "laws-pending"):
+              expected = {key(e): e for e in INVENTORIES[root]["laws"]}
+              pending = root == "laws-pending"
+              tag = "pending" if pending else "active"
+              proof_dir = OUT / (tag + "-proofs")
+              proof_dir.mkdir()
+              rows = {}
+              modes = [
+                  ("inventory", ["--backend", "native", "--list"], native_env, 60),
+                  ("native", ["--backend", "native"], native_env, 240),
+                  ("independent", ["--backend", "native", "--verdict", "--emit-proof", str(proof_dir)], native_env, 300),
+                  ("reference", ["--backend", "reference"], reference_env, 300)
+              ]
+              for mode, args, env, bound in modes:
+                  label = tag + "-" + mode
+                  if mode == "reference" and not reference:
+                      rows[mode] = {name: {"status": "reference-setup-unavailable", "historical_uid_match": False} for name in expected}
+                      dump(OUT / (label + ".targets.json"), rows[mode])
+                      continue
+                  project = project_copy(label, pending)
+                  before = fixture_hashes(project)
+                  receipt = run(label, [MESH, "verify", str(project), "--json", *args], bound, project, env)
+                  rows[mode] = report(label, receipt, root, expected, project, mode == "inventory")
+                  untouched(label, project, before)
+              # Map every emitted proof to its exact historical requirement, then replay
+              # against a fresh copy of the intact source root with its actual schema.
+              replayed = {}
+              artifacts = sorted(proof_dir.glob("*.mesh-proof.json"))
+              if len(artifacts) > len(expected):
+                  problems.append(tag + ": excess proof artifacts")
+              if any(not p.is_file() or p.is_symlink() or p.suffix != ".json" for p in proof_dir.iterdir()):
+                  problems.append(tag + ": unexpected proof directory entry")
+              for index, artifact in enumerate(artifacts[:len(expected)]):
+                  label = tag + "-replay-" + str(index)
+                  try:
+                      data = load(artifact)
+                      reqs = requirements(data)
+                      names = [r["function"] for r in reqs]
+                      if (not names or len(set(names)) != len(names)
+                              or any(name in replayed or name not in expected or r != requirement(expected[name])
+                                     or rows["independent"][name]["status"] != "verified"
+                                     for name, r in zip(names, reqs))):
+                          raise ValueError("proof target/UID/verified status mismatch")
+                      project = project_copy(label, pending)
+                      before = fixture_hashes(project)
+                      receipt = run(label, [MESH, "replay", str(artifact), "--project", str(project), "--verdict", "--json"],
+                                    45, project, native_env)
+                      replay = load(OUT / (label + ".stdout"))
+                      matched = (receipt["returncode"] == 0 and not receipt["timed_out"]
+                                 and replay.get("format") == "mesh-native-replay-report"
+                                 and replay.get("schema_version") == 1 and replay.get("status") == "verified"
+                                 and replay.get("project_match") == "matched" and replay.get("independent_verdict") is True
+                                 and replay.get("assurance") == "native_second_checker"
+                                 and isinstance(data.get("obligation_digest"), str)
+                                 and replay.get("obligation_digest") == data["obligation_digest"]
+                                 and requirements(replay) == reqs)
+                      if not matched:
+                          problems.append(label + ": independent project replay failed")
+                      for name in names:
+                          replayed[name] = {"status": "matched" if matched else "failed",
+                                            "artifact": artifact.name, "sha256": sha(artifact),
+                                            "obligation_digest": data.get("obligation_digest")}
+                      untouched(label, project, before)
+                  except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                      problems.append(label + ": invalid proof/replay: " + str(exc))
+              target_summary = {}
+              for name in sorted(expected):
+                  results = {mode: table[name] for mode, table in rows.items()}
+                  native = results["native"]["status"] == "verified"
+                  independent = results["independent"]["status"] == "verified"
+                  ref = results["reference"]["status"] == "verified"
+                  evidence = replayed.get(name, {"status": "not-emitted"})
+                  if native or independent:
+                      if not (native and independent and results["independent"].get("entry", {}).get("assurance") == "native_second_checker"
+                              and evidence["status"] == "matched"):
+                          problems.append(tag + ": verified target lacks complete native independent evidence " + name)
+                  elif evidence["status"] != "not-emitted":
+                      problems.append(tag + ": proof for nonverified target " + name)
+                  if ref and not native:
+                      evidence = {**evidence, "reference_only": True}
+                  target_summary[name] = {"classification": "pending" if pending else "active",
+                                          "modes": results, "native_project_replay": evidence}
+              summary["roots"][root] = target_summary
+              dump(OUT / "summary.json", summary)
+
+          summary["active_nonverified"] = {
+              mode: [name for name, row in summary["roots"]["laws"].items() if row["modes"][mode]["status"] != "verified"]
+              for mode in ("native", "independent", "reference")}
+          summary["pending_unexpectedly_verified"] = {
+              mode: [name for name, row in summary["roots"]["laws-pending"].items() if row["modes"][mode]["status"] == "verified"]
+              for mode in ("native", "independent", "reference")}
+          summary["receipt_complete"] = not problems
+          summary["result"] = "diagnostic-complete-not-qualified" if not problems else "diagnostic-incomplete-not-qualified"
+          dump(OUT / "summary.json", summary)
+          print(summary["result"], "active and pending per-target statuses retained; never a qualification verdict")
+          sys.exit(1 if problems else 0)
+          PYTHON
+
+      - name: Bound diagnostic evidence upload
+        id: upload
+        if: always() && steps.scope.outputs.authorized == 'yes' && steps.binding.outputs.bound == 'yes'
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/pr57-diagnostic/receipt"
+          test -f "$root/identity.txt"
+          python3 -I - "$root" <<'PYTHON'
+          import hashlib, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          files = sorted(root.rglob("*"))
+          assert all(not p.is_symlink() and (p.is_file() or p.is_dir()) for p in files)
+          files = [p for p in files if p.is_file()]
+          assert len(files) <= 180 and sum(p.stat().st_size for p in files) <= 192 * 1024**2
+          with (root / "receipt.sha256").open("w") as output:
+              for p in files:
+                  with p.open("rb") as stream:
+                      digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                  output.write(digest + "  " + p.relative_to(root).as_posix() + "\n")
+          PYTHON
+          echo "bounded=yes" >> "$GITHUB_OUTPUT"
+
+      - name: Upload diagnostic receipts only (never a qualification claim)
+        if: always() && steps.scope.outputs.authorized == 'yes' && steps.binding.outputs.bound == 'yes' && steps.upload.outputs.bounded == 'yes'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 4
+        with:
+          name: pr57-quota-diagnostic-ebd49fe-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pr57-diagnostic/receipt
+          if-no-files-found: error
+          retention-days: 3
