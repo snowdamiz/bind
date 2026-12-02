@@ -1,14 +1,17 @@
-# Staging host configuration — T0.4.3 (offline recovery)
+# Staging host configuration — T0.4.3
 
 **Not staging-ready.** The source is a recovery of Bind #25,
 `02063c2b7da2c0ef62263b44d0f022ccea17995a`, with selected ClickHouse
 corrections from `6459afa605a0cd822415079fd8a4e872e797e668`. The
-authoritative handoff is Bind #48 (`3ddd9f5`), in
+local restack preserves #25's original head and incorporates the landed
+#24 credential contract and #48 network contract from `9987dba3`.
+The authoritative network handoff is Bind #48, in
 [../tofu](../tofu/README.md), not the historical inventory or firewall.
 This implementation has **not** connected to any host, read operational
 keys/credentials, installed packages, mutated networks/disks/accounts, or
 applied an infrastructure plan. It does not mark `host_network_verified` or
-publish DNS and has no new staging smoke receipt.
+publish DNS and has no staging smoke receipt. See the
+[local qualification receipt](../../docs/gates/staging-host-config.md).
 
 ## Staging placement
 
@@ -81,7 +84,7 @@ ClickHouse node; this is not a production HA configuration.
 | `disk_encryption/{tasks,templates,files,handlers,defaults}/` | Stable device and expected UUID, LUKS2, pre-enrolled pinned peer Tang, exact backing mapper, ext4, verified mount; root-owned boot verifier. No destructive formatting, filesystem creation, key generation, blind Tang enrollment or fallback plaintext writes. |
 | `base/{tasks,templates,handlers,defaults}/` | Ubuntu 24.04, SSH certificate-only access on VPN address, root/password login disabled, sysctl hardening, unattended security updates, 7-day journald/core retention, kill-switch defaults. SSH socket activation is replaced by the VPN-bound service; the historic operations-agent account stays disabled pending its separately owned runbook. |
 | `tls/{tasks,defaults}/` | Public internal CA and distinct DB cert/key pairs; verify chain, private IP identity, and key match on the eventual host; root-owned regular key files 0640 with separate PostgreSQL/ClickHouse key-reader groups. No shared private-key group, self-signed trust placeholders or origin private key material. |
-| `postgres/{tasks,templates,handlers,defaults}/` | Direct private TLS/SCRAM on 5432 (exact host /32s), Unix maintenance socket, separate roles and server timeouts; prevent package-default cluster on plaintext storage. pgBackRest AES-256-CBC configuration scaffold only; HA and backups disabled. |
+| `postgres/{tasks,templates,handlers,defaults}/` | Direct private TLS/SCRAM on 5432 (exact host /32s), Unix maintenance socket, separate roles and server timeouts; prevent package-default cluster on plaintext storage. The role prerequisites match the landed #49 migration bootstrap, including the separate dispatcher role without any password or dispatcher unit. pgBackRest AES-256-CBC configuration scaffold only; HA and backups disabled. |
 | `clickhouse/{tasks,templates,handlers,defaults}/` | 26.3 LTS on API private address; HTTPS 8443, secure native TCP 9440 and secure Keeper 9281 locally, disable plaintext/default external listeners and default anonymous account. Separate credentials for migration/admin/runtime roles. Local encrypted hot/cold layout, no unqualified R2 cold volume or ambient credential fallback. |
 | `bind_services/{tasks,templates,handlers,defaults}/` | Role-specific dedicated identities, no supplementary key-reader groups, no plain secret environment files. Only origin units get bounded/ambient `CAP_NET_BIND_SERVICE`; other services get empty capability sets. Units installed, not enabled or started. Separate native-TLS/runtime qualification assertions. |
 | `monitoring/{tasks,templates,handlers,defaults}/` | Node exporter private address only on 9100; CH metrics inherit private listener. No public metrics/readiness listener and no added firewall openings. |
@@ -109,11 +112,24 @@ parallel plaintext slot and obsolete routing configurations were not recovered.
 
 ## T0.4.4 and T0.4.5 contracts
 
-The host role installs only the generated
-`../secrets/systemd/<placed-unit>.d/20-credentials.conf` for the service
-units on that host. This part of #25 depends on the matching T0.4.4
-manifest, delivery script and generated drop-ins from **Bind #24**;
-the #48 network handoff alone does not provide them.
+The host role resolves the service users and systemd unit names for its
+OpenTofu host profile directly from the landed **Bind #24** manifest. It
+installs only the generated
+`../secrets/systemd/<placed-unit>.d/20-credentials.conf` for those units,
+with root:root ownership and mode 0644. The paths in the drop-ins point to
+the corresponding unit's encrypted files under
+`/etc/credstore.encrypted/bind-current/<unit>/`; the sandbox receives
+only its dedicated Postgres credential. No role creates or copies a
+plaintext fallback store, including the base hardening role.
+
+The host role also installs the public manifest and the exact matching
+receiver and validation module under `/opt/bind/secrets/`, as required
+by #24's delivery interface. It refuses an existing non-root-owned,
+writable or linked directory in that path and copies only those three
+nonsecret files as root:root 0644. It does not copy an encrypted source
+document, an age key or a host key, invoke the receiver, or grant sudo.
+The scoped sudo policy, host-profile authentication, drained delivery
+and rollback remain separate authorized operator actions.
 
 Before credential delivery or Bind unit installation, the founder must
 separately provision both fixed paths on the verified `bind-data` LUKS2
@@ -238,11 +254,13 @@ and **the matching generated drop-ins**. `--render` also renders every
 placed Jinja template and compares the Mesh output to the scalar rendering.
 Neither mode applies anything, reads real host state, or generates keys.
 
-CI still needs the full Ansible inventory/syntax/lint/render lane, a
-real Ubuntu 24.04 disposable systemd/network fixture with nftables
+The full Ansible inventory/syntax/lint/render lane passed locally on the
+restack (see receipt). A fresh hosted qualification and review are still
+required, along with a real Ubuntu 24.04 disposable systemd/network fixture with nftables
 syntax/boot persistence and no public SSH/DB/metrics, WireGuard/Tang/mount
 failure controls, effective DB configuration and SCRAM/HTTPS/role gates,
 credential visibility by Unix identity, package versions and pinned signing
 key review, actual Mesh native TLS/health/DB connectivity and the
 T0.4.5 deploy/rollback gate. The final T0.4.3 check remains
 `make smoke ENV=staging` on founder-approved real staging; it was not run.
+The root Makefile in this restack does not yet define that target.

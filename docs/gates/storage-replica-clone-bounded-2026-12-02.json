@@ -1,0 +1,1434 @@
+{
+  "actual_body_plus_args_bytes": 8480478,
+  "bounded_wide_parts": true,
+  "clickhouse_version": "26.3.72.6",
+  "columns": [
+    {
+      "column": "actors_hll",
+      "compressed_bytes": 258624,
+      "marks_bytes": 52,
+      "table": "event_counts_1m",
+      "type": "AggregateFunction(uniqHLL12, String)",
+      "uncompressed_bytes": 1399885
+    },
+    {
+      "column": "event_count",
+      "compressed_bytes": 11900,
+      "marks_bytes": 51,
+      "table": "event_counts_1m",
+      "type": "SimpleAggregateFunction(sum, UInt64)",
+      "uncompressed_bytes": 36912
+    },
+    {
+      "column": "event_id",
+      "compressed_bytes": 2510,
+      "marks_bytes": 51,
+      "table": "event_counts_1m",
+      "type": "UInt64",
+      "uncompressed_bytes": 36912
+    },
+    {
+      "column": "minute",
+      "compressed_bytes": 1908,
+      "marks_bytes": 51,
+      "table": "event_counts_1m",
+      "type": "DateTime('UTC')",
+      "uncompressed_bytes": 18456
+    },
+    {
+      "column": "env",
+      "compressed_bytes": 1282,
+      "marks_bytes": 103,
+      "table": "event_counts_1m",
+      "type": "LowCardinality(String)",
+      "uncompressed_bytes": 4660
+    },
+    {
+      "column": "project_id",
+      "compressed_bytes": 196,
+      "marks_bytes": 51,
+      "table": "event_counts_1m",
+      "type": "UInt32",
+      "uncompressed_bytes": 18456
+    },
+    {
+      "column": "actor",
+      "compressed_bytes": 114677,
+      "marks_bytes": 355,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 720000
+    },
+    {
+      "column": "account",
+      "compressed_bytes": 107510,
+      "marks_bytes": 355,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 680000
+    },
+    {
+      "column": "s01",
+      "compressed_bytes": 97779,
+      "marks_bytes": 361,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 628218
+    },
+    {
+      "column": "ts",
+      "compressed_bytes": 80888,
+      "marks_bytes": 177,
+      "table": "events",
+      "type": "DateTime64(3, 'UTC')",
+      "uncompressed_bytes": 320000
+    },
+    {
+      "column": "ingest_ts",
+      "compressed_bytes": 80886,
+      "marks_bytes": 177,
+      "table": "events",
+      "type": "DateTime64(3, 'UTC')",
+      "uncompressed_bytes": 320000
+    },
+    {
+      "column": "rec_seq",
+      "compressed_bytes": 77473,
+      "marks_bytes": 177,
+      "table": "events",
+      "type": "UInt64",
+      "uncompressed_bytes": 320000
+    },
+    {
+      "column": "f01",
+      "compressed_bytes": 70793,
+      "marks_bytes": 349,
+      "table": "events",
+      "type": "Nullable(Float64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "i01",
+      "compressed_bytes": 67429,
+      "marks_bytes": 349,
+      "table": "events",
+      "type": "Nullable(Int64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "s04",
+      "compressed_bytes": 60960,
+      "marks_bytes": 354,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 759830
+    },
+    {
+      "column": "s02",
+      "compressed_bytes": 57262,
+      "marks_bytes": 354,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 776640
+    },
+    {
+      "column": "i02",
+      "compressed_bytes": 46474,
+      "marks_bytes": 349,
+      "table": "events",
+      "type": "Nullable(Int64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "s05",
+      "compressed_bytes": 40781,
+      "marks_bytes": 361,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 488518
+    },
+    {
+      "column": "template_id",
+      "compressed_bytes": 38770,
+      "marks_bytes": 177,
+      "table": "events",
+      "type": "UInt64",
+      "uncompressed_bytes": 320000
+    },
+    {
+      "column": "release",
+      "compressed_bytes": 34979,
+      "marks_bytes": 346,
+      "table": "events",
+      "type": "LowCardinality(String)",
+      "uncompressed_bytes": 40559
+    },
+    {
+      "column": "f02",
+      "compressed_bytes": 34660,
+      "marks_bytes": 349,
+      "table": "events",
+      "type": "Nullable(Float64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "service",
+      "compressed_bytes": 30820,
+      "marks_bytes": 346,
+      "table": "events",
+      "type": "LowCardinality(String)",
+      "uncompressed_bytes": 40349
+    },
+    {
+      "column": "s03",
+      "compressed_bytes": 16970,
+      "marks_bytes": 358,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 403103
+    },
+    {
+      "column": "env",
+      "compressed_bytes": 12952,
+      "marks_bytes": 346,
+      "table": "events",
+      "type": "LowCardinality(String)",
+      "uncompressed_bytes": 40202
+    },
+    {
+      "column": "_block_offset",
+      "compressed_bytes": 7140,
+      "marks_bytes": 177,
+      "table": "events",
+      "type": "UInt64",
+      "uncompressed_bytes": 320000
+    },
+    {
+      "column": "_block_number",
+      "compressed_bytes": 5715,
+      "marks_bytes": 177,
+      "table": "events",
+      "type": "UInt64",
+      "uncompressed_bytes": 320000
+    },
+    {
+      "column": "severity",
+      "compressed_bytes": 5106,
+      "marks_bytes": 172,
+      "table": "events",
+      "type": "UInt8",
+      "uncompressed_bytes": 40000
+    },
+    {
+      "column": "i03",
+      "compressed_bytes": 5071,
+      "marks_bytes": 349,
+      "table": "events",
+      "type": "Nullable(Int64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "event_id",
+      "compressed_bytes": 4495,
+      "marks_bytes": 177,
+      "table": "events",
+      "type": "UInt64",
+      "uncompressed_bytes": 320000
+    },
+    {
+      "column": "b01",
+      "compressed_bytes": 2765,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Bool)",
+      "uncompressed_bytes": 80000
+    },
+    {
+      "column": "project_id",
+      "compressed_bytes": 911,
+      "marks_bytes": 182,
+      "table": "events",
+      "type": "UInt32",
+      "uncompressed_bytes": 160000
+    },
+    {
+      "column": "i11",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Int64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "i12",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Int64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "f10",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Float64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "i07",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Int64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "f08",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Float64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "i09",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Int64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "f09",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Float64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "i08",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Int64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "f05",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Float64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "f11",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Float64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "t02",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(DateTime64(3, 'UTC'))",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "t01",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(DateTime64(3, 'UTC'))",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "i05",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Int64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "i10",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Int64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "f03",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Float64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "f06",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Float64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "t03",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(DateTime64(3, 'UTC'))",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "t04",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(DateTime64(3, 'UTC'))",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "f12",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Float64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "f04",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Float64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "i06",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Int64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "f07",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Float64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "i04",
+      "compressed_bytes": 446,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Int64)",
+      "uncompressed_bytes": 360000
+    },
+    {
+      "column": "extra",
+      "compressed_bytes": 439,
+      "marks_bytes": 786,
+      "table": "events",
+      "type": "Map(LowCardinality(String), String)",
+      "uncompressed_bytes": 320024
+    },
+    {
+      "column": "b02",
+      "compressed_bytes": 266,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Bool)",
+      "uncompressed_bytes": 80000
+    },
+    {
+      "column": "b04",
+      "compressed_bytes": 266,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Bool)",
+      "uncompressed_bytes": 80000
+    },
+    {
+      "column": "b03",
+      "compressed_bytes": 266,
+      "marks_bytes": 344,
+      "table": "events",
+      "type": "Nullable(Bool)",
+      "uncompressed_bytes": 80000
+    },
+    {
+      "column": "parser_version",
+      "compressed_bytes": 234,
+      "marks_bytes": 180,
+      "table": "events",
+      "type": "UInt32",
+      "uncompressed_bytes": 160000
+    },
+    {
+      "column": "retention_days",
+      "compressed_bytes": 178,
+      "marks_bytes": 177,
+      "table": "events",
+      "type": "UInt16",
+      "uncompressed_bytes": 80000
+    },
+    {
+      "column": "s18",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s22",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s15",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s07",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s16",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s12",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s13",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s10",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s17",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s08",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s21",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s19",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s09",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s24",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "gen",
+      "compressed_bytes": 146,
+      "marks_bytes": 318,
+      "table": "events",
+      "type": "UInt32",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "edge",
+      "compressed_bytes": 146,
+      "marks_bytes": 318,
+      "table": "events",
+      "type": "UInt8",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s06",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s14",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s20",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s11",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "s23",
+      "compressed_bytes": 146,
+      "marks_bytes": 467,
+      "table": "events",
+      "type": "String",
+      "uncompressed_bytes": 63
+    },
+    {
+      "column": "body",
+      "compressed_bytes": 1152677,
+      "marks_bytes": 910,
+      "table": "logs",
+      "type": "String",
+      "uncompressed_bytes": 7418477
+    },
+    {
+      "column": "args",
+      "compressed_bytes": 403269,
+      "marks_bytes": 915,
+      "table": "logs",
+      "type": "String",
+      "uncompressed_bytes": 1702001
+    },
+    {
+      "column": "ts",
+      "compressed_bytes": 145269,
+      "marks_bytes": 455,
+      "table": "logs",
+      "type": "DateTime64(9, 'UTC')",
+      "uncompressed_bytes": 320000
+    },
+    {
+      "column": "attrs",
+      "compressed_bytes": 101000,
+      "marks_bytes": 2273,
+      "table": "logs",
+      "type": "Map(LowCardinality(String), String)",
+      "uncompressed_bytes": 1652105
+    },
+    {
+      "column": "trace_id",
+      "compressed_bytes": 94907,
+      "marks_bytes": 901,
+      "table": "logs",
+      "type": "String",
+      "uncompressed_bytes": 641920
+    },
+    {
+      "column": "span_id",
+      "compressed_bytes": 89374,
+      "marks_bytes": 891,
+      "table": "logs",
+      "type": "String",
+      "uncompressed_bytes": 480960
+    },
+    {
+      "column": "rec_seq",
+      "compressed_bytes": 79494,
+      "marks_bytes": 455,
+      "table": "logs",
+      "type": "UInt64",
+      "uncompressed_bytes": 320000
+    },
+    {
+      "column": "ingest_ts",
+      "compressed_bytes": 77112,
+      "marks_bytes": 455,
+      "table": "logs",
+      "type": "DateTime64(3, 'UTC')",
+      "uncompressed_bytes": 320000
+    },
+    {
+      "column": "template_id",
+      "compressed_bytes": 52008,
+      "marks_bytes": 455,
+      "table": "logs",
+      "type": "UInt64",
+      "uncompressed_bytes": 320000
+    },
+    {
+      "column": "callsite_id",
+      "compressed_bytes": 40923,
+      "marks_bytes": 475,
+      "table": "logs",
+      "type": "UInt64",
+      "uncompressed_bytes": 320000
+    },
+    {
+      "column": "release",
+      "compressed_bytes": 38307,
+      "marks_bytes": 892,
+      "table": "logs",
+      "type": "LowCardinality(String)",
+      "uncompressed_bytes": 41384
+    },
+    {
+      "column": "event_id",
+      "compressed_bytes": 23703,
+      "marks_bytes": 455,
+      "table": "logs",
+      "type": "UInt64",
+      "uncompressed_bytes": 320000
+    },
+    {
+      "column": "src",
+      "compressed_bytes": 8512,
+      "marks_bytes": 432,
+      "table": "logs",
+      "type": "UInt8",
+      "uncompressed_bytes": 40000
+    },
+    {
+      "column": "service",
+      "compressed_bytes": 5831,
+      "marks_bytes": 892,
+      "table": "logs",
+      "type": "LowCardinality(String)",
+      "uncompressed_bytes": 40824
+    },
+    {
+      "column": "severity",
+      "compressed_bytes": 5661,
+      "marks_bytes": 432,
+      "table": "logs",
+      "type": "UInt8",
+      "uncompressed_bytes": 40000
+    },
+    {
+      "column": "_block_offset",
+      "compressed_bytes": 2037,
+      "marks_bytes": 455,
+      "table": "logs",
+      "type": "UInt64",
+      "uncompressed_bytes": 320000
+    },
+    {
+      "column": "_block_number",
+      "compressed_bytes": 1943,
+      "marks_bytes": 455,
+      "table": "logs",
+      "type": "UInt64",
+      "uncompressed_bytes": 320000
+    },
+    {
+      "column": "env",
+      "compressed_bytes": 1761,
+      "marks_bytes": 892,
+      "table": "logs",
+      "type": "LowCardinality(String)",
+      "uncompressed_bytes": 40432
+    },
+    {
+      "column": "project_id",
+      "compressed_bytes": 1248,
+      "marks_bytes": 432,
+      "table": "logs",
+      "type": "UInt32",
+      "uncompressed_bytes": 160000
+    },
+    {
+      "column": "parser_version",
+      "compressed_bytes": 372,
+      "marks_bytes": 432,
+      "table": "logs",
+      "type": "UInt32",
+      "uncompressed_bytes": 160000
+    },
+    {
+      "column": "retention_days",
+      "compressed_bytes": 356,
+      "marks_bytes": 432,
+      "table": "logs",
+      "type": "UInt16",
+      "uncompressed_bytes": 80000
+    },
+    {
+      "column": "raw_bytes",
+      "compressed_bytes": 100870,
+      "marks_bytes": 76,
+      "table": "template_counts_1m",
+      "type": "UInt64",
+      "uncompressed_bytes": 266344
+    },
+    {
+      "column": "template_id",
+      "compressed_bytes": 63388,
+      "marks_bytes": 75,
+      "table": "template_counts_1m",
+      "type": "UInt64",
+      "uncompressed_bytes": 266344
+    },
+    {
+      "column": "minute",
+      "compressed_bytes": 28504,
+      "marks_bytes": 80,
+      "table": "template_counts_1m",
+      "type": "DateTime('UTC')",
+      "uncompressed_bytes": 133172
+    },
+    {
+      "column": "record_count",
+      "compressed_bytes": 27174,
+      "marks_bytes": 75,
+      "table": "template_counts_1m",
+      "type": "UInt64",
+      "uncompressed_bytes": 266344
+    },
+    {
+      "column": "event_id",
+      "compressed_bytes": 23398,
+      "marks_bytes": 75,
+      "table": "template_counts_1m",
+      "type": "UInt64",
+      "uncompressed_bytes": 266344
+    },
+    {
+      "column": "severity",
+      "compressed_bytes": 10408,
+      "marks_bytes": 74,
+      "table": "template_counts_1m",
+      "type": "UInt8",
+      "uncompressed_bytes": 33293
+    },
+    {
+      "column": "service",
+      "compressed_bytes": 1850,
+      "marks_bytes": 139,
+      "table": "template_counts_1m",
+      "type": "LowCardinality(String)",
+      "uncompressed_bytes": 33452
+    },
+    {
+      "column": "project_id",
+      "compressed_bytes": 719,
+      "marks_bytes": 85,
+      "table": "template_counts_1m",
+      "type": "UInt32",
+      "uncompressed_bytes": 133172
+    },
+    {
+      "column": "env",
+      "compressed_bytes": 491,
+      "marks_bytes": 139,
+      "table": "template_counts_1m",
+      "type": "LowCardinality(String)",
+      "uncompressed_bytes": 33403
+    }
+  ],
+  "cost_model_equivalents": {
+    "ARGS_BYTES_PER_RECORD": 20.16,
+    "ARGS_RECORD_SHARE": 0.5,
+    "EVENTS_BYTES_PER_ROW_content": 23.99,
+    "EVENTS_BYTES_PER_ROW_on_disk": 28.86,
+    "EVENTS_CONTENT_RATIO": 12.15,
+    "EVENTS_GEN_BYTES": 0.004,
+    "EVENTS_ID_BYTES": 3.959,
+    "EVENTS_RATIO_total_on_disk": 10.1,
+    "LOGS_BODY_BYTES_PER_ROW": 28.82,
+    "LOGS_ID_BYTES": 1.987,
+    "LOGS_RATIO_content_only": 6.33,
+    "LOGS_RATIO_total_on_disk": 2.51,
+    "LOGS_TRACE_SPAN_BYTES_PER_ROW": 4.61,
+    "ROLLUP_EVENT_BYTES_PER_LINE": 6.934,
+    "ROLLUP_TEMPLATE_BYTES_PER_LINE": 6.463,
+    "ROLLUP_TOTAL_BYTES_PER_LINE": 13.397,
+    "TEXT_INDEX_BYTES_PER_ROW": 57.31,
+    "TEXT_INDEX_OVERHEAD": 1.244,
+    "note": "Measured equivalents of §16 cost-model.mjs inputs (cost-model.mjs NOT modified by this spike)",
+    "raw_bytes_per_line": 291.51
+  },
+  "estimated_raw_bytes": 11660249,
+  "estimated_raw_gb": 0.012,
+  "full_100gb_estimated_target_reached": false,
+  "host_free_disk_gib": 82.57,
+  "live_r2": "pending (T0.3.12)",
+  "load_seconds": 2.62,
+  "optimized_final": true,
+  "plan": {
+    "anchor_utc": "2026-12-02",
+    "target_estimated_raw_gb": 0.01,
+    "estimated_raw_bytes_per_row": 291.45,
+    "batches": 4,
+    "batch_rows": 10000,
+    "rows_per_base_table": 40000,
+    "workers": 2,
+    "map_rows_cap": 6862,
+    "minimum_free_disk_gib": 25,
+    "projected_peak_disk_gib": 2.004,
+    "disk_guard_override": false
+  },
+  "raw_byte_accounting": "Historical envelope estimate: body + service + env + release + region lengths + 82 bytes; not exact serialized RawRecord wire bytes",
+  "rollup_event_count": 40000,
+  "rollup_raw_bytes": 8480478,
+  "rollup_record_count": 40000,
+  "rollup_seconds": 0.04,
+  "rows_loaded": 40000,
+  "run_scale_label": "SCALED_LOCAL_RUN (0.01 GB of 100.00 GB target)",
+  "sdk_rows_loaded": 20000,
+  "skipping_indices": [
+    {
+      "data_compressed_bytes": 2292457,
+      "data_uncompressed_bytes": 2395546,
+      "marks_bytes": 1200,
+      "name": "idx_body_text",
+      "table": "logs",
+      "type": "text"
+    },
+    {
+      "data_compressed_bytes": 6623,
+      "data_uncompressed_bytes": 12720,
+      "marks_bytes": 400,
+      "name": "idx_template_id",
+      "table": "logs",
+      "type": "set"
+    }
+  ],
+  "slot_vs_map_on_loaded": {
+    "active_non_wide_parts": {
+      "bind._spike_events_map": 0,
+      "bind._spike_events_slots": 0
+    },
+    "canonical_storage_clauses": "PARTITION BY toMonday(ts)\nORDER BY (project_id, event_id, ts)\nTTL toDateTime(ts) + toIntervalDay(60) TO VOLUME 'cold', toDateTime(ts) + toIntervalDay(retention_days)\nSETTINGS storage_policy = 'hot_cold', index_granularity = 8192, ttl_only_drop_parts = 0, enable_block_number_column = 1, enable_block_offset_column = 1, min_bytes_for_wide_part = 0, min_rows_for_wide_part = 0, min_level_for_wide_part = 0",
+    "distinct_keeper_paths": 3,
+    "exact_result_match": true,
+    "exact_same_rowset": true,
+    "map_bytes_on_disk": 225815,
+    "map_bytes_per_row": 32.91,
+    "map_bytes_read": 110227,
+    "map_median_ms": 7.442042,
+    "map_samples": [
+      {
+        "query_id": "bind-storage-62f0a04f8cf33954a7ec31a54f003bb8",
+        "wall_ms": 6.398875,
+        "bytes_read": 110227,
+        "rows_read": 6862,
+        "data": [
+          {
+            "n": 74,
+            "p95_ms": 1732,
+            "plan": "enterprise",
+            "rev": 17887.65
+          },
+          {
+            "n": 67,
+            "p95_ms": 1737,
+            "plan": "free",
+            "rev": 13690.62
+          },
+          {
+            "n": 59,
+            "p95_ms": 1746,
+            "plan": "pro",
+            "rev": 15175.03
+          },
+          {
+            "n": 78,
+            "p95_ms": 1604,
+            "plan": "starter",
+            "rev": 20389.2
+          },
+          {
+            "n": 55,
+            "p95_ms": 1639,
+            "plan": "team",
+            "rev": 13799.22
+          }
+        ]
+      },
+      {
+        "query_id": "bind-storage-16c797f48be25557134e1dff53a3cb61",
+        "wall_ms": 6.774417,
+        "bytes_read": 110227,
+        "rows_read": 6862,
+        "data": [
+          {
+            "n": 74,
+            "p95_ms": 1732,
+            "plan": "enterprise",
+            "rev": 17887.65
+          },
+          {
+            "n": 67,
+            "p95_ms": 1737,
+            "plan": "free",
+            "rev": 13690.62
+          },
+          {
+            "n": 59,
+            "p95_ms": 1746,
+            "plan": "pro",
+            "rev": 15175.03
+          },
+          {
+            "n": 78,
+            "p95_ms": 1604,
+            "plan": "starter",
+            "rev": 20389.2
+          },
+          {
+            "n": 55,
+            "p95_ms": 1639,
+            "plan": "team",
+            "rev": 13799.22
+          }
+        ]
+      },
+      {
+        "query_id": "bind-storage-fe7edf4a28241074608616cf809df135",
+        "wall_ms": 7.442042,
+        "bytes_read": 110227,
+        "rows_read": 6862,
+        "data": [
+          {
+            "n": 74,
+            "p95_ms": 1732,
+            "plan": "enterprise",
+            "rev": 17887.65
+          },
+          {
+            "n": 67,
+            "p95_ms": 1737,
+            "plan": "free",
+            "rev": 13690.62
+          },
+          {
+            "n": 59,
+            "p95_ms": 1746,
+            "plan": "pro",
+            "rev": 15175.03
+          },
+          {
+            "n": 78,
+            "p95_ms": 1604,
+            "plan": "starter",
+            "rev": 20389.2
+          },
+          {
+            "n": 55,
+            "p95_ms": 1639,
+            "plan": "team",
+            "rev": 13799.22
+          }
+        ]
+      },
+      {
+        "query_id": "bind-storage-f2ba812232bcd18b7a1fbd77205574fd",
+        "wall_ms": 9.289875,
+        "bytes_read": 110227,
+        "rows_read": 6862,
+        "data": [
+          {
+            "n": 74,
+            "p95_ms": 1732,
+            "plan": "enterprise",
+            "rev": 17887.65
+          },
+          {
+            "n": 67,
+            "p95_ms": 1737,
+            "plan": "free",
+            "rev": 13690.62
+          },
+          {
+            "n": 59,
+            "p95_ms": 1746,
+            "plan": "pro",
+            "rev": 15175.03
+          },
+          {
+            "n": 78,
+            "p95_ms": 1604,
+            "plan": "starter",
+            "rev": 20389.2
+          },
+          {
+            "n": 55,
+            "p95_ms": 1639,
+            "plan": "team",
+            "rev": 13799.22
+          }
+        ]
+      }
+    ],
+    "map_table_rows": 6862,
+    "project_1001_events_rows": 14033,
+    "read_bytes_reduction_x": 1.7,
+    "row_cap": 6862,
+    "sample_note": "First sample is warmup; observed bytes read are from the median-latency sample, not the last query",
+    "slot_bytes_on_disk": 195799,
+    "slot_bytes_per_row": 28.53,
+    "slot_bytes_read": 64839,
+    "slot_median_ms": 8.009333,
+    "slot_samples": [
+      {
+        "query_id": "bind-storage-84fb16fcb84b9a14f0d4e5f21b0993d0",
+        "wall_ms": 6.22425,
+        "bytes_read": 64839,
+        "rows_read": 6862,
+        "data": [
+          {
+            "n": 74,
+            "p95_ms": 1732,
+            "plan": "enterprise",
+            "rev": 17887.65
+          },
+          {
+            "n": 67,
+            "p95_ms": 1737,
+            "plan": "free",
+            "rev": 13690.62
+          },
+          {
+            "n": 59,
+            "p95_ms": 1746,
+            "plan": "pro",
+            "rev": 15175.03
+          },
+          {
+            "n": 78,
+            "p95_ms": 1604,
+            "plan": "starter",
+            "rev": 20389.2
+          },
+          {
+            "n": 55,
+            "p95_ms": 1639,
+            "plan": "team",
+            "rev": 13799.22
+          }
+        ]
+      },
+      {
+        "query_id": "bind-storage-7984594aaaa6e5979c036f5f60f99044",
+        "wall_ms": 15.672583,
+        "bytes_read": 64839,
+        "rows_read": 6862,
+        "data": [
+          {
+            "n": 74,
+            "p95_ms": 1732,
+            "plan": "enterprise",
+            "rev": 17887.65
+          },
+          {
+            "n": 67,
+            "p95_ms": 1737,
+            "plan": "free",
+            "rev": 13690.62
+          },
+          {
+            "n": 59,
+            "p95_ms": 1746,
+            "plan": "pro",
+            "rev": 15175.03
+          },
+          {
+            "n": 78,
+            "p95_ms": 1604,
+            "plan": "starter",
+            "rev": 20389.2
+          },
+          {
+            "n": 55,
+            "p95_ms": 1639,
+            "plan": "team",
+            "rev": 13799.22
+          }
+        ]
+      },
+      {
+        "query_id": "bind-storage-90de226537cc90de0331054a991841b2",
+        "wall_ms": 5.835917,
+        "bytes_read": 64839,
+        "rows_read": 6862,
+        "data": [
+          {
+            "n": 74,
+            "p95_ms": 1732,
+            "plan": "enterprise",
+            "rev": 17887.65
+          },
+          {
+            "n": 67,
+            "p95_ms": 1737,
+            "plan": "free",
+            "rev": 13690.62
+          },
+          {
+            "n": 59,
+            "p95_ms": 1746,
+            "plan": "pro",
+            "rev": 15175.03
+          },
+          {
+            "n": 78,
+            "p95_ms": 1604,
+            "plan": "starter",
+            "rev": 20389.2
+          },
+          {
+            "n": 55,
+            "p95_ms": 1639,
+            "plan": "team",
+            "rev": 13799.22
+          }
+        ]
+      },
+      {
+        "query_id": "bind-storage-b6ccd539543a36573c6cfe3c2cb72e06",
+        "wall_ms": 8.009333,
+        "bytes_read": 64839,
+        "rows_read": 6862,
+        "data": [
+          {
+            "n": 74,
+            "p95_ms": 1732,
+            "plan": "enterprise",
+            "rev": 17887.65
+          },
+          {
+            "n": 67,
+            "p95_ms": 1737,
+            "plan": "free",
+            "rev": 13690.62
+          },
+          {
+            "n": 59,
+            "p95_ms": 1746,
+            "plan": "pro",
+            "rev": 15175.03
+          },
+          {
+            "n": 78,
+            "p95_ms": 1604,
+            "plan": "starter",
+            "rev": 20389.2
+          },
+          {
+            "n": 55,
+            "p95_ms": 1639,
+            "plan": "team",
+            "rev": 13799.22
+          }
+        ]
+      }
+    ],
+    "slot_table_rows": 6862,
+    "speedup_x": 0.93
+  },
+  "sustained_raw_mb_per_s": 4.5,
+  "sustained_rows_per_sec": 15290,
+  "tables": [
+    {
+      "bytes_on_disk": 277365,
+      "compact_parts": 0,
+      "compact_rows": 0,
+      "data_compressed_bytes": 276420,
+      "data_uncompressed_bytes": 1515281,
+      "marks_bytes": 359,
+      "parts": 1,
+      "rows": 4614,
+      "secondary_indices_compressed_bytes": 0,
+      "secondary_indices_uncompressed_bytes": 0,
+      "table": "event_counts_1m",
+      "wide_parts": 1
+    },
+    {
+      "bytes_on_disk": 1154353,
+      "compact_parts": 0,
+      "compact_rows": 0,
+      "data_compressed_bytes": 1118239,
+      "data_uncompressed_bytes": 17978766,
+      "marks_bytes": 26814,
+      "parts": 3,
+      "rows": 40000,
+      "secondary_indices_compressed_bytes": 0,
+      "secondary_indices_uncompressed_bytes": 0,
+      "table": "events",
+      "wide_parts": 3
+    },
+    {
+      "bytes_on_disk": 4653091,
+      "compact_parts": 0,
+      "compact_rows": 0,
+      "data_compressed_bytes": 2325764,
+      "data_uncompressed_bytes": 15058103,
+      "marks_bytes": 14386,
+      "parts": 8,
+      "rows": 40000,
+      "secondary_indices_compressed_bytes": 2299080,
+      "secondary_indices_uncompressed_bytes": 2408266,
+      "table": "logs",
+      "wide_parts": 8
+    },
+    {
+      "bytes_on_disk": 258530,
+      "compact_parts": 0,
+      "compact_rows": 0,
+      "data_compressed_bytes": 256802,
+      "data_uncompressed_bytes": 1431868,
+      "marks_bytes": 818,
+      "parts": 1,
+      "rows": 33293,
+      "secondary_indices_compressed_bytes": 0,
+      "secondary_indices_uncompressed_bytes": 0,
+      "table": "template_counts_1m",
+      "wide_parts": 1
+    }
+  ],
+  "target_raw_gb": 0.01,
+  "text_search_on_loaded": {
+    "explain_lines": [
+      "Expression ((Project names + (Before ORDER BY + Projection) [lifted up part]))",
+      "  Limit (preliminary LIMIT)",
+      "    Sorting (Sorting for ORDER BY)",
+      "      Expression ((Before ORDER BY + Projection))",
+      "        Expression",
+      "          ReadFromMergeTree (bind.logs)",
+      "          Indexes:",
+      "            MinMax",
+      "              Condition: true",
+      "              Parts: 8/8",
+      "              Granules: 12/12",
+      "            Partition",
+      "              Condition: true",
+      "              Parts: 8/8",
+      "              Granules: 12/12",
+      "            PrimaryKey",
+      "              Condition: true",
+      "              Parts: 8/8",
+      "              Granules: 12/12",
+      "            Skip",
+      "              Name: idx_body_text",
+      "              Description: text GRANULARITY 100000000",
+      "              Condition: (mode: All; tokens: [\"994210\", \"inv\", \"spike\", \"stripewebhooktimeout\"])",
+      "              Parts: 1/8",
+      "              Granules: 1/12",
+      "            Ranges: 1"
+    ],
+    "full_scan": {
+      "query_id": "bind-storage-6b8781a6f65692458e4bec53cdd0b54e",
+      "wall_ms": 17.042916,
+      "bytes_read": 7240797,
+      "rows_read": 40000,
+      "data": [
+        {
+          "needle_id": "50332648"
+        },
+        {
+          "needle_id": "50332649"
+        },
+        {
+          "needle_id": "50332650"
+        },
+        {
+          "needle_id": "50332651"
+        },
+        {
+          "needle_id": "50332652"
+        }
+      ]
+    },
+    "hits": 5,
+    "indexed": {
+      "query_id": "bind-storage-bfb96c503352fcbbd84504a9f00a2bdf",
+      "wall_ms": 12.14275,
+      "bytes_read": 1503136,
+      "rows_read": 8192,
+      "data": [
+        {
+          "needle_id": "50332648"
+        },
+        {
+          "needle_id": "50332649"
+        },
+        {
+          "needle_id": "50332650"
+        },
+        {
+          "needle_id": "50332651"
+        },
+        {
+          "needle_id": "50332652"
+        }
+      ]
+    }
+  }
+}

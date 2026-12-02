@@ -28,7 +28,6 @@
     mode: "{{ item.mode }}"
   loop:
     - { path: "{{ base_config_dir }}", mode: "0755" }
-    - { path: "{{ base_credstore_dir }}", mode: "0700" }
     - { path: "{{ base_releases_dir }}", mode: "0755" }
     - { path: "/etc/ssh/auth_principals", mode: "0755" }
     - { path: "/etc/systemd/journald.conf.d", mode: "0755" }

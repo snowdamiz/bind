@@ -14,6 +14,7 @@ import hashlib
 import importlib.util
 import itertools
 import json
+import os
 import re
 import shutil
 import stat
@@ -137,6 +138,28 @@ class ContractTests(unittest.TestCase):
         self.assertIn("gateway: peer TCP 7500 missing from #48 output", handoff_gaps(INVENTORY))
         self.assertIn("api: peer TCP 7500 missing from #48 output", handoff_gaps(INVENTORY))
         self.assertEqual(len(handoff_gaps(INVENTORY)), 5)
+
+    def test_landed_credential_manifest_matches_inventory_and_units(self):
+        manifest = json.loads((SECRET_ROOT / "manifest.json").read_text())
+        self.assertEqual(manifest["credstore_root"], INVENTORY["all"]["vars"]["bind_credstore_dir"])
+        self.assertEqual(manifest["generation_link"], "bind-current")
+        self.assertEqual(set(manifest["host_profiles"]), set(ROLES))
+        for role, names in HOST_UNITS.items():
+            specs = [manifest["units"][unit] for unit in manifest["host_profiles"][role]]
+            self.assertEqual(tuple(spec["systemd_unit"] for spec in specs), names)
+            for spec in specs:
+                self.assertEqual(spec["user"], spec["systemd_unit"].split("@")[0].removesuffix(".service"))
+                dropin = (SECRET_ROOT / "systemd" / (spec["systemd_unit"] + ".d") / manifest["dropin_filename"]).read_text()
+                for credential in spec["credentials"]:
+                    name = credential["name"]
+                    self.assertIn(f"LoadCredentialEncrypted={name}:"
+                                  f"{manifest['credstore_root']}/bind-current/{spec['user']}/{name}.cred\n", dropin)
+                if spec["user"] in ("bind-api", "bind-gateway"):
+                    self.assertIn("Environment=BIND_TLS_CERT=%d/tls_certificate_pem\n", dropin)
+                    self.assertIn("Environment=BIND_TLS_KEY_PATH=%d/tls_private_key_pem\n", dropin)
+                else:
+                    self.assertNotIn("tls_private_key_pem", dropin)
+                    self.assertNotIn("tls_certificate_pem", dropin)
 
     def test_updated_reviewed_ports_not_silently_added(self):
         doc = copy.deepcopy(DOC)
@@ -348,6 +371,8 @@ class ContractTests(unittest.TestCase):
         self.assertLess(services.index("/usr/local/sbin/bind-assert-encrypted-credentials"),
                         services.index("Create dedicated Unix groups"))
         self.assertNotIn('path: "{{ bind_credstore_dir }}"', services)
+        base = (ROLES_DIR / "base/tasks/main.yml").read_text()
+        self.assertNotIn("credstore", base)
         self.assertNotIn("systemd-creds setup", disk + services)
 
     def test_no_destructive_storage_or_origin_key_distribution(self):
@@ -427,6 +452,20 @@ def render_all():
     count = 0
     for path in itertools.chain(ROOT.rglob("*.yml"), [ROOT / ".ansible-lint", ROOT / ".yamllint"]):
         yaml.safe_load(path.read_text())
+    # Check the actual install tasks, not just the generated unit artifacts.
+    install_tasks = yaml.safe_load((ROLES_DIR / "bind_services/tasks/main.yml").read_text())
+    assert install_tasks[0]["ansible.builtin.import_tasks"] == "contract.yml"
+    receiver = next(task for task in install_tasks if task["name"] == "Install the matching public credential manifest and receiver code")
+    copy = receiver["ansible.builtin.copy"]
+    assert copy["owner"] == copy["group"] == "root" and copy["mode"] == "0644"
+    assert copy["dest"] == "/opt/bind/secrets/{{ item }}"
+    assert receiver["loop"] == ["manifest.json", "scripts/deliver-credentials.py", "scripts/secret_contract.py"]
+    for task in install_tasks:
+        if task["name"] == "Copy only this host's T0.4.4 generated credential drop-ins":
+            assert task["loop"] == "{{ bind_services_units }}"
+            copy = task["ansible.builtin.copy"]
+            assert copy["owner"] == copy["group"] == "root" and copy["mode"] == "0644"
+            assert copy["dest"] == "/etc/systemd/system/{{ item }}.d/20-credentials.conf"
     for rolepath in sorted(ROLES_DIR.iterdir()):
         if not (rolepath / "templates").is_dir():
             continue
@@ -469,11 +508,23 @@ def render_all():
                     elif name == "20-storage-policy.xml":
                         assert xml.find("./storage_configuration/policies/hot_cold/volumes/cold") is not None
                         assert xml.findtext("./storage_configuration/disks/cold_local/path") != xml.findtext("path")
+                        ddl = ROOT.parent.parent / "db/migrations/clickhouse/20261126000003_create_events.sql"
+                        assert "storage_policy = 'hot_cold'" in ddl.read_text() and "TO VOLUME 'cold'" in ddl.read_text()
+                    elif name == "30-keeper.xml":
+                        assert xml.findtext("default_replica_path") == "/clickhouse/tables/{shard}/{database}/{table}"
+                        assert xml.findtext("default_replica_name") == "{replica}"
+                        assert xml.findtext("./keeper_server/tcp_port_secure") == str(vals["bind_clickhouse_keeper_tls_port"])
+                        assert xml.findtext("./zookeeper/node/secure") == "1"
                     elif name == "40-metrics.xml":
                         assert xml.findtext("./access_control_improvements/throw_on_unmatched_row_policies") == "true"
                         assert xml.findtext("custom_settings_prefixes") == "SQL_"
                     elif name == "50-access-profiles.xml":
                         assert xml.findtext("./profiles/ops_agent/readonly") == "1"
+                        migrations = ROOT.parent.parent / "db/migrations/clickhouse"
+                        sql = "\n".join(p.read_text() for p in migrations.glob("*.sql"))
+                        sql_profiles = set(re.findall(r"CREATE SETTINGS PROFILE IF NOT EXISTS (\w+)", sql))
+                        assert sql_profiles
+                        assert sql_profiles.isdisjoint(p.tag for p in xml.findall("./profiles/*"))
                         for profile in ("bind_chat", "bind_chat_long", "bind_dash", "bind_dash_long"):
                             assert xml.findtext(f"./profiles/{profile}/readonly") == "0"
                             assert xml.find(f"./profiles/{profile}/constraints/serialize_query_plan/const") is not None
@@ -492,6 +543,12 @@ def render_all():
                     assert parser["global"]["repo1-cipher-type"] == "aes-256-cbc"
                 elif name == "init-roles.sql" and role == "postgres":
                     assert "NOBYPASSRLS" in content and "ALTER ROLE bind_api SET statement_timeout = '5s';" in content
+                    bootstrap = ROOT.parent.parent / "evals/storage/bootstrap_postgres.sql"
+                    canonical_roles = set(re.findall(r"(?m)^CREATE ROLE (\w+) LOGIN", bootstrap.read_text()))
+                    staged_roles = set(re.findall(r"(?m)^\s+CREATE ROLE (\w+) LOGIN", content))
+                    assert canonical_roles == staged_roles - {"ops_agent"}
+                    assert ("CREATE ROLE bind_load_dispatcher LOGIN NOSUPERUSER NOCREATEDB "
+                            "NOCREATEROLE NOREPLICATION NOBYPASSRLS;" in content)
                 elif name == "init-roles.sql" and role == "clickhouse":
                     assert "CREATE ROLE IF NOT EXISTS bind_migrator_role" in content
                     assert "CREATE USER" not in "\n".join(line for line in content.splitlines() if not line.startswith("--"))
@@ -513,6 +570,26 @@ def render_all():
     print(f"PASS: {count} placed templates rendered; YAML/XML/unit invariants")
 
 
+def qualify_ansible_contract():
+    ansible = shutil.which("ansible-playbook")
+    if not ansible:
+        print("NOTE: controller-side Ansible role selection not run (ansible-playbook unavailable).")
+        return
+    with tempfile.TemporaryDirectory(prefix="bind-config-ansible-") as temp:
+        scratch = Path(temp)
+        # Explicit fixture, isolated HOME and no inherited Ansible config or
+        # host credentials. The playbook only includes contract.yml.
+        subprocess.run([ansible, "-i", str(FIXTURE / "hosts.json"),
+                        str(ROOT / "tests/credential-contract.yml")],
+                       cwd=ROOT, check=True, env={
+                           "PATH": os.environ["PATH"],
+                           "HOME": str(scratch),
+                           "ANSIBLE_CONFIG": str(ROOT / "ansible.cfg"),
+                           "ANSIBLE_LOCAL_TEMP": str(scratch / "local"),
+                           "PYTHONDONTWRITEBYTECODE": "1",
+                       })
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--render", action="store_true", help="also require PyYAML and Jinja2 for full template validation")
@@ -524,6 +601,7 @@ def main():
         return 1
     if args.render:
         render_all()
+        qualify_ansible_contract()
     else:
         print("NOTE: full Jinja/YAML rendering requires --render and its CI dependencies.")
     print("PASS: offline fixture only; no host, TLS handshake, package or staging smoke qualification")

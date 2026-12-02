@@ -2,5 +2,3 @@
 # T0.4.5 activates one origin slot per host after actual runtime qualification.
 # This role never enables/starts Mesh services.
 bind_services_shard_count: 1
-bind_services_gateway_users: [bind-gateway, bind-loader]
-bind_services_api_users: [bind-api, bind-worker, bind-worker-sandbox]

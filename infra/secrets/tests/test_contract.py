@@ -102,6 +102,30 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(required, {unit: {c["name"] for c in spec["credentials"]}
                                     for unit, spec in self.manifest["units"].items()})
 
+    def test_direct_mesh_tls_credentials_are_bound_to_each_public_unit(self):
+        # D21: Cloudflare connects directly to the two Mesh origins. Each
+        # gets its own TLS pair, and only its unit receives the file paths.
+        tls = {"BIND_TLS_CERT": "tls_certificate_pem", "BIND_TLS_KEY_PATH": "tls_private_key_pem"}
+        for host in HOSTS:
+            public_unit = f"bind-{host}"
+            payload = select_host(self.source, self.manifest, host)
+            for unit, values in payload["units"].items():
+                with self.subTest(host=host, unit=unit):
+                    text = render.render_dropin(self.manifest, unit)
+                    if unit == public_unit:
+                        for variable, name in tls.items():
+                            self.assertEqual(values[name], self.source["services"][unit.replace("-", "_")][name])
+                            self.assertIn(f"Environment={variable}=%d/{name}\n", text)
+                            self.assertIn(f"/bind-current/{unit}/{name}.cred\n", text)
+                    else:
+                        for variable, name in tls.items():
+                            self.assertNotIn(name, values)
+                            self.assertNotIn(variable, text)
+                            self.assertNotIn(name, text)
+        for name in tls.values():
+            self.assertNotEqual(self.source["services"]["bind_gateway"][name],
+                                self.source["services"]["bind_api"][name])
+
     def test_manifest_rejects_unsafe_schema(self):
         def mutate(func):
             m = copy.deepcopy(self.manifest)
@@ -334,15 +358,22 @@ class ContractTests(unittest.TestCase):
 
     def test_reject_insecure_store_and_symlinks(self):
         root = self.work / "store"
-        root.mkdir(mode=0o755)
+        root.mkdir(mode=0o700)
+        # mkdir applies the inherited umask (077 in the disposable host gate).
+        root.chmod(0o755)
+        self.assertEqual(root.lstat().st_mode & 0o777, 0o755)
         payload = select_host(self.source, self.manifest, "gateway")
-        with self.assertRaises(ContractError):
-            deliver.install(root, self.manifest, "gateway", payload)
-        root.chmod(0o700)
-        link = self.work / "link"
-        link.symlink_to(root)
-        with self.assertRaises(ContractError):
-            deliver.install(link, self.manifest, "gateway", payload)
+        with patch.object(deliver, "encrypt_file", side_effect=AssertionError("unsafe store reached encryption")) as encrypt:
+            with self.assertRaises(ContractError):
+                deliver.install(root, self.manifest, "gateway", payload)
+            self.assertEqual(list(root.iterdir()), [])
+            root.chmod(0o700)
+            link = self.work / "link"
+            link.symlink_to(root)
+            with self.assertRaises(ContractError):
+                deliver.install(link, self.manifest, "gateway", payload)
+            self.assertEqual(list(root.iterdir()), [])
+            encrypt.assert_not_called()
 
     def rendered(self, host=None):
         directory = self.work / "systemd"

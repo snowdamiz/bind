@@ -16,6 +16,11 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bind_loader') THEN
         CREATE ROLE bind_loader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
     END IF;
+    -- Match the canonical migration bootstrap role inventory (#49). No
+    -- dispatcher password, service, grants or live writer is provisioned here.
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bind_load_dispatcher') THEN
+        CREATE ROLE bind_load_dispatcher LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bind_worker') THEN
         CREATE ROLE bind_worker LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
     END IF;

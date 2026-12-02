@@ -78,3 +78,12 @@ standalone #24 delivery script is unchanged; the config guard must pass
 before authorized delivery or rollback. No founder authorization has been
 obtained for live provisioning/qualification, and no live cloud, disk,
 key/secret access, service startup, or host change was attempted.
+
+## 2026-12-02 local restack
+
+The landed #24 credential and #48 OpenTofu contracts are now integrated
+with the original PR #25 head on local branch
+`t3/pr25-staging-host-restack`. The full offline Ansible/render lane and
+focused dependency qualification ran on synthetic fixtures. See
+[the current gate receipt](../../docs/gates/staging-host-config.md) for
+the exact base, source, checks, and remaining acceptance holds.
