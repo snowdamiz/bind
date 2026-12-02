@@ -156,11 +156,11 @@ fn guarded(args: &[String]) -> i32 {
     let expectation = &args[2];
     let result = guarded_output(root, label, || {
         let config = args.get(3..).ok_or("startup-config")?;
-        if config.len() < 5 { return Err("startup-config"); }
+        if config.len() < 6 { return Err("startup-config"); }
         Ok(Startup {
             python: config[0].clone(), relay: config[1].clone(),
             session: config[2].clone(), plan_sha: config[3].clone(),
-            target: config[4].clone(), args: config[5..].to_vec(),
+            target: config[4].clone(), cwd: config[5].clone(), args: config[6..].to_vec(),
         })
     });
     match result {

@@ -14,15 +14,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: bind-nested-relay-preflight-v1
+  group: bind-nested-relay-outer-linux-v2-v1
   cancel-in-progress: false
 
 jobs:
-  nested-relay-preflight:
+  nested-relay-outer-linux-v2:
     if: >-
       github.repository == 'snowdamiz/bind' &&
       github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/diagnostic/nested-relay-preflight-v1' &&
+      github.ref == 'refs/heads/diagnostic/nested-relay-outer-linux-v2-v1' &&
       github.run_attempt == '1' &&
       github.sha == inputs.expected_head
     runs-on: ubuntu-24.04
@@ -43,7 +43,7 @@ jobs:
           import json, os, re
           from pathlib import Path
           e = os.environ
-          branch = "diagnostic/nested-relay-preflight-v1"
+          branch = "diagnostic/nested-relay-outer-linux-v2-v1"
           exact = {
               "GITHUB_REPOSITORY": "snowdamiz/bind",
               "GITHUB_REPOSITORY_ID": "1473591843",
@@ -80,7 +80,7 @@ jobs:
                   event["repository"]["id"] == 1473591843 and
                   event["ref"] in (branch, "refs/heads/" + branch) and
                   event["inputs"] == {"expected_head": e["EXPECTED_HEAD"]})
-          base = Path(e["RUNNER_TEMP"]).resolve() / "bind-nested-relay-preflight"
+          base = Path(e["RUNNER_TEMP"]).resolve() / "bind-nested-relay-outer-linux-v2"
           require(re.fullmatch(r"/[a-zA-Z0-9_./-]+", str(base)))
           base.mkdir(mode=0o700)
           (base / "failure").mkdir(mode=0o700)
@@ -121,15 +121,19 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-          test "$(git rev-parse HEAD^)" = "a91cb81b64c73e5299aeca39aaae93ef02bc83ec"
-          test "$(git rev-parse 'HEAD^^{tree}')" = "361918f94ebcbec505b14ace3cb8eb3b62195326"
+          test "$(git rev-parse HEAD^)" = "8f70c6be35da21346c9e61fc56489e6161e11f78"
+          test "$(git rev-parse 'HEAD^^{tree}')" = "8485766373a990c63a99ac6a5db28c5acfe0463d"
           expected=$(printf '%s\n' \
-            .audit/nested-relay/README.md \
+            .audit/nested-relay/CORRECTION-PREFLIGHT.md \
+            .audit/nested-relay/OUTER-BOUNDARY.md \
+            .audit/nested-relay/correction-capacity-local.json \
+            .audit/nested-relay/correction_hosted.py \
             .audit/nested-relay/fixture.rs \
             .audit/nested-relay/hosted.py \
-            .audit/nested-relay/offline-controls.json \
+            .audit/nested-relay/outer-linux-local-controls.json \
+            .audit/nested-relay/outer_adapter.rs \
+            .audit/nested-relay/outer_controls.py \
             .audit/nested-relay/relay.py \
-            .audit/nested-relay/relay_controls.py \
             .github/workflows/mesh-toolchain.yml)
           test "$(git diff-tree --no-commit-id --name-only --no-renames -r HEAD)" = "$expected"
           test -z "$(git status --porcelain --untracked-files=all)"
@@ -138,11 +142,24 @@ jobs:
           2584eba3f106d472ca621bf99cf7898eac040d115799a32cb1c7fd06bcb51158  .audit/diagnostic-containment/controls.py
           4ac1e72c7de8bf0a6647095eec7fb151c55c742fb0d672e2f036a98ba851eae0  .audit/diagnostic-containment/fixture.py
           212f93103d390d2c5741cb2e509bc4ce70ce24f9b2286c0843cba9f80923b5f1  .audit/diagnostic-containment/preflight.py
-          0744c9d2c07b79ac1c8c44d7c308cfb3230a3a8487dae8443812852b5cdfbb77  .audit/nested-relay/fixture.rs
-          7a6b2b426a3788c78a37a91c6369d9ff0e06a179ba0ab86ef39b9121249e5270  .audit/nested-relay/hosted.py
-          11185239c327118bc9055fb028edba7a1b408f88092675b018738f4275e6b747  .audit/nested-relay/relay.py
-          3674a39cebffd8648d74f21af6e4cf8d8fb95f1b0905d53b67c6ccf49a0f9747  .audit/nested-relay/relay_controls.py
+          eb9db7ea0b6e8de3bfdc74fe7524484f094bcbe8832df27023ea93cd3ead24f2  .audit/nested-relay/correction_hosted.py
+          238a301ff7622a05519537ef6d3e0bf51d91a2c6c451ff1fa5cf414b4f9bbc62  .audit/nested-relay/fixture.rs
+          4288157a01a43f6610787ed55a769335c146868d0374981e41eec4710717594d  .audit/nested-relay/hosted.py
+          d77e9632d3010081c867d955b0af39c0ff20779cb86d88ab4d6939ac3320e883  .audit/nested-relay/outer_adapter.rs
+          23730cf0a11ae430ea5b891e69085d42ac71da5caf03e54978acac83f10c4139  .audit/nested-relay/outer_boundary.py
+          2761b66fcaa35504f2f1c5dd84967b8a576084cf32281819de1bdce72c404b33  .audit/nested-relay/relay.py
+          5ee9420b9c174f011b2a1fd70200f594b947042366a62a033892b527e668d649  .audit/nested-relay/relay_controls.py
           HASHES
+          tree=$(git rev-parse 'HEAD^{tree}')
+          /usr/bin/python3 -B -E -s - "$EXPECTED_HEAD" "$tree" "$RUNNER_TEMP/bind-nested-relay-outer-linux-v2/source-git.json" <<'SOURCE_ID'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path.cwd() / ".audit/nested-relay"))
+          from relay import atom, encode, git_source_identity, META
+          commit, tree, destination = sys.argv[1:]
+          atom(Path(destination), encode({"commit": commit, "tree": tree,
+               "source": git_source_identity(commit, tree)}, META), mode=0o644)
+          SOURCE_ID
 
       - name: Build only the tiny std-only Rust synthetic caller and target
         id: fixture
@@ -153,9 +170,9 @@ jobs:
           test -x "$rustc"
           test -x /usr/bin/unshare
           /usr/bin/python3 -B -E -s "$GITHUB_WORKSPACE/.audit/nested-relay/relay_controls.py" build \
-            "$rustc" "$RUNNER_TEMP/bind-nested-relay-preflight/build"
+            "$rustc" "$RUNNER_TEMP/bind-nested-relay-outer-linux-v2/build"
 
-      - name: Run the reviewed synthetic Rust relay in an owned Linux mount namespace
+      - name: Run only the synthetic outer correction in an owned Linux mount namespace
         id: preflight
         timeout-minutes: 5
         run: |
@@ -164,15 +181,15 @@ jobs:
           # The compiled harmless fixture and runner processes drop uid/gid.
           /usr/bin/sudo -n -- /usr/bin/unshare --mount --propagation private -- \
             /usr/bin/env -i /usr/bin/python3 -B -E -s \
-            "$GITHUB_WORKSPACE/.audit/nested-relay/hosted.py" \
-            "$RUNNER_TEMP/bind-nested-relay-preflight" "$(id -u)" "$(id -g)"
+            "$GITHUB_WORKSPACE/.audit/nested-relay/correction_hosted.py" \
+            "$RUNNER_TEMP/bind-nested-relay-outer-linux-v2" "$(id -u)" "$(id -g)"
 
       - name: Upload only the completely sealed synthetic receipt directory
         if: ${{ always() && steps.scope.outcome == 'success' && steps.identity.outcome == 'success' && steps.preflight.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nested-relay-preflight-sealed-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/bind-nested-relay-preflight/sealed
+          name: nested-relay-outer-linux-v2-sealed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bind-nested-relay-outer-linux-v2/sealed
           retention-days: 7
           if-no-files-found: error
 
@@ -180,7 +197,7 @@ jobs:
         if: ${{ always() && steps.scope.outcome == 'success' && steps.preflight.outcome != 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nested-relay-preflight-hold-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/bind-nested-relay-preflight/failure/status.json
+          name: nested-relay-outer-linux-v2-hold-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bind-nested-relay-outer-linux-v2/failure/status.json
           retention-days: 7
           if-no-files-found: error

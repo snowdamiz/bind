@@ -138,6 +138,14 @@ def schema(plan):
             proofs.add(proof["name"])
 
 
+def git_source_identity(commit, tree):
+    """Exact reviewed Git SHA-1 commit AND tree; separate from binary/project."""
+    require(isinstance(commit, str) and isinstance(tree, str)
+            and re.fullmatch(r"[0-9a-f]{40}", commit) and re.fullmatch(r"[0-9a-f]{40}", tree),
+            "git-source-identity")
+    return digest(b"bind.mesh.source.v1\0" + commit.encode("ascii") + b"\0" + tree.encode("ascii") + b"\0")
+
+
 def target_identity(plan):
     target = plan["target"]
     executable = absolute(target["path"])
@@ -147,6 +155,9 @@ def target_identity(plan):
     require(digest(provenance) == target["provenance_sha256"], "provenance-identity")
     p = strict(provenance)
     require(p["source"] == target["source"] and p["toolchain"] == target["toolchain"], "source-toolchain-identity")
+    if p.get("synthetic") is not True:
+        require(p["source"] == git_source_identity(p["source_commit"], p["source_tree"]),
+                "git-source-provenance")
     return {"target": raw, "source": p["source"], "toolchain": p["toolchain"],
             "provenance_sha256": digest(provenance)}
 
@@ -434,27 +445,31 @@ class Session:
             return expected
 
 
-def seal_files(sources, status, staging, published, *, hook=None):
+def seal_files(sources, status, staging, published, *, hook=None,
+               members_cap=MAX_MEMBERS, upload_cap=UPLOAD, status_cap=STATUS, manifest_cap=MANIFEST):
     """Scaled counterpart of a91cb81b's private staging + single rename."""
-    require(len(sources) <= MAX_MEMBERS and not {"manifest.json", "status.json"} & set(sources)
+    require(0 < members_cap <= 1200 and 0 < upload_cap <= UPLOAD
+            and 0 < status_cap <= STATUS and 0 < manifest_cap <= MANIFEST
+            and status_cap + manifest_cap <= upload_cap, "seal-profile")
+    require(len(sources) <= members_cap and not {"manifest.json", "status.json"} & set(sources)
             and not os.path.lexists(staging) and not os.path.lexists(published), "seal-schema")
     staging.mkdir(mode=0o700)
     files = {}
     used = 0
     for name, (path, cap) in sorted(sources.items()):
         require(re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", name) and not name.startswith("."), "receipt-name")
-        raw = bounded_read(path, min(cap, UPLOAD - MANIFEST - STATUS - used))
+        raw = bounded_read(path, min(cap, upload_cap - manifest_cap - status_cap - used))
         used += len(raw)
         atom(staging / name, raw)
         files[name] = {"bytes": len(raw), "sha256": digest(raw)}
         if hook:
             hook()
-    data = encode(status, STATUS)
+    data = encode(status, status_cap)
     atom(staging / "status.json", data)
     files["status.json"] = {"bytes": len(data), "sha256": digest(data)}
-    manifest = encode({"schema": 1, "files": files, "payload_bytes": used + len(data)}, MANIFEST)
+    manifest = encode({"schema": 1, "files": files, "payload_bytes": used + len(data)}, manifest_cap)
     atom(staging / "manifest.json", manifest)
-    require(used + len(data) + len(manifest) <= UPLOAD, "seal-limit")
+    require(used + len(data) + len(manifest) <= upload_cap, "seal-limit")
     inventory(staging, set(files) | {"manifest.json"})
     for name, record in files.items():
         data = bounded_read(staging / name, record["bytes"])

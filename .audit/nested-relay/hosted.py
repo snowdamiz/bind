@@ -27,10 +27,11 @@ RECEIPT_SIZE = 24 * 1024 * K
 
 
 class OwnedMount:
-    def __init__(self, path, size, inodes, uid, gid, executable=False):
+    def __init__(self, path, size, inodes, uid, gid, executable=False, mode=None):
         self.path, self.size, self.inodes = path, size, inodes
         self.uid, self.gid, self.executable = uid, gid, executable
         self.created = False
+        self.mode = mode or ("0755" if executable else "0700")
 
     def open(self):
         self.path.mkdir(mode=0o700)
@@ -38,7 +39,7 @@ class OwnedMount:
         require(mount_at(self.path) is None, "preexisting-mount")
         device = self.path.stat().st_dev
         flags = "nosuid,nodev" + ("" if self.executable else ",noexec")
-        mode = "0755" if self.executable else "0700"
+        mode = self.mode
         run_admin("/usr/bin/mount", "-t", "tmpfs", "-o",
                   f"size={self.size},nr_inodes={self.inodes},mode={mode},uid={self.uid},gid={self.gid},{flags}",
                   "tmpfs", str(self.path))
@@ -76,7 +77,7 @@ class OwnedMount:
             self.created = False
 
 
-def launch_control(owner, argv, uid, gid, scratch):
+def launch_control(owner, argv, uid, gid, scratch, *, cwd=None):
     # a91cb81b Owner.launch enrollment/drop ordering, separate scaled 64 KiB
     # file profile and fixed first-party synthetic control executable.
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
@@ -90,7 +91,7 @@ def launch_control(owner, argv, uid, gid, scratch):
         os.umask(0o077)
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     try:
-        proc = subprocess.Popen(argv, cwd=scratch.path, env={k: str(scratch.path) for k in ("HOME", "TMPDIR", "TMP", "TEMP")},
+        proc = subprocess.Popen(argv, cwd=cwd or scratch.path, env={k: str(scratch.path) for k in ("HOME", "TMPDIR", "TMP", "TEMP")},
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 start_new_session=True, preexec_fn=enroll)
         owner.children.append(proc)

@@ -148,6 +148,7 @@ pub struct Startup {
     pub session: String,
     pub plan_sha: String,
     pub target: String,
+    pub cwd: String,
     pub args: Vec<String>,
 }
 
@@ -165,13 +166,13 @@ pub fn guarded_output(
         let a = &attempt.anchor;
         if (config.python.as_str(), config.relay.as_str(), config.session.as_str(), config.plan_sha.as_str())
             != (a.python.as_str(), a.relay.as_str(), a.session.as_str(), a.sha.as_str())
-            || !Path::new(&config.target).is_absolute() {
+            || !Path::new(&config.target).is_absolute() || !Path::new(&config.cwd).is_absolute() {
             return Err("startup-identity");
         }
         // No fallback, shell, PATH search or target substitution.
         let mut command = Command::new(&config.python);
         command.args(["-I", "-B", &config.relay, "run", &config.session, &config.plan_sha, label])
-            .arg(&config.target).args(&config.args).env_clear();
+            .arg(&config.target).args(&config.args).current_dir(&config.cwd).env_clear();
         let output = command.output().map_err(|_| "run-spawn")?;
         if output.stdout.len() > STREAM || output.stderr.len() > STREAM {
             return Err("outer-output-bound");
@@ -183,7 +184,7 @@ pub fn guarded_output(
         let mut ack = Command::new(&config.python);
         ack.args(["-I", "-B", &config.relay, "ack", &config.session, &config.plan_sha, label])
             .args([code.to_string(), output.stdout.len().to_string(), output.stderr.len().to_string()])
-            .env_clear().stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+            .current_dir(&config.cwd).env_clear().stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
         let mut child = ack.spawn().map_err(|_| "ack-spawn")?;
         let written = (|| {
             let mut stdin = child.stdin.take().ok_or("ack-pipe")?;

@@ -176,11 +176,11 @@ the closure. The compiled-in real CARGO_BIN_EXE_meshc remains actual
 target. Match original argv order/argv0, effective allowlisted env
 (including deliberate env_remove), cwd and project identity. No lossy
 path conversions, shell, implicit PATH substitution, fallback or
-unchecked custom argv0. This fixed adapter inherits the already
-authoritatively selected harness cwd; the inner plan checks it.
-If a consumer Command supplies a distinct current_dir, bind it in
-a reviewed central extension rather than silently inherit a different
-path. The actual command's effective env must be reconciled to the
+unchecked custom argv0. The subsequent correction branch extends
+Startup with an explicit absolute cwd; run and ACK both set the
+original Command's exact current_dir (or authoritative resolved
+harness cwd when inherited) and the inner plan checks it.
+The actual command's effective env must be reconciled to the
 external plan before entering the closure; inner target exec uses
 only the plan env, not an unknown inherited environment.
 ACK exact bytes, length, status/signal before
@@ -214,13 +214,16 @@ returning the original Output to **unchanged assertions**.
   limits need separately reviewed central parameterization and
   actual kernel file/allocated/inode controls, not the 64 KiB
   synthetic profile or the older 24 MiB upload acceptance.
-- Derived Eq `3ad74f7ccb6dccae50f45a437b4c1e9f87a910d4`:
-  all ten actual calls through
+- Derived Eq exact held adapter `308d4cf49b9bd4588a22db8370223ae6602801a3`
+  (tree `f858a3aa97044eb1695876c5021eac65e5a08cb3`), not its earlier
+  3ad74f7 precursor. All ten calls through the three-argument
   `compiler/meshc/tests/e2e_context_derived_eq.rs::verify(root,args,invocation)`.
-  Existing invocation ID is the assigned slot; preserve the
-  normal test branch and require central guard in diagnostic branch
-  (never use ordinary direct fallback when required). Its preserved
-  broader diagnostic capture helper historically has 2 MiB/3 MiB
+  Existing invocation ID is the assigned slot; preserve the explicit
+  diagnostic current_dir(root), frozen project and separate proof paths,
+  30 KiB combined nested consumer envelope, normal test branch and
+  original assertions. Replace the current handwritten run/ack with the
+  common central guard (never use ordinary direct fallback when required).
+  Its preserved broader outer diagnostic capture helper historically has 2 MiB/3 MiB
   stream/command, 12 MiB qualification + 4 MiB workflow raw,
   8 MiB proof retention and 32 MiB upload. Do not infer nested
   compiler/build or scaled proof filesystem qualification from the
