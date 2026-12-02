@@ -30,3 +30,11 @@ overflowing values) must exit with status 1 and a diagnostic instead of
 starting a server. The Mesh regression tests exercise the valid range's
 boundaries, and the law checks the port predicate over the full signed
 `Int` domain.
+
+The stubs use Mesh's native `HTTP.serve_on` with a numeric IP literal from
+`HTTP_BIND_ADDRESS`. Direct launches retain the previous wildcard default
+(`::`), including launches in service containers. To restrict a direct
+launch to IPv4 loopback, set `HTTP_BIND_ADDRESS=127.0.0.1`. Invalid addresses
+and bind failures exit with status 1, without falling back to a wildcard.
+The local development supervisor always supplies `127.0.0.1`, overriding
+any inherited bind address.
