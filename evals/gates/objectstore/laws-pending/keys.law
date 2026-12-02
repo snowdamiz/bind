@@ -1,4 +1,5 @@
-from GateRules import ordinal, object_key
+from GateRules import ordinal
+from GateRules import object_key
 
 # Character reference for all signed Int inputs, including those outside the
 # workload's admitted domain. For admitted indices and anchor zero it also

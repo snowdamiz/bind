@@ -1,6 +1,11 @@
-from StreamFence import next_index, valid_write_id, slot_key, SlotMetadata, signed_metadata, slot_metadata
+context from StreamFence import SlotMetadata
+from StreamFence import next_index
+from StreamFence import valid_write_id
+from StreamFence import slot_key
+from StreamFence import signed_metadata
+from StreamFence import slot_metadata
 from StreamFence import private required_header
-from SigV4 import SigningHeader
+context from SigV4 import SigningHeader
 
 law next_index(previous :: Int) -> Int!String do
   if previous >= 0 && previous < 9223372036854775807 do

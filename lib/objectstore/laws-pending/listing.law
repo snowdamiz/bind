@@ -3,7 +3,8 @@ from Listing import private decode_key
 from Listing import private tag_value
 from Listing import private decoded_hex
 from Listing import private parse_parts
-from Listing import ListPage, parse_list_page
+context from Listing import ListPage
+from Listing import parse_list_page
 
 # In the supported unprefixed S3 result dialect there must be one opening
 # tag and one matching closing tag *after* it. Do not claim that this

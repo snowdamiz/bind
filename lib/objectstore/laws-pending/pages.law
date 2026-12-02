@@ -1,4 +1,6 @@
-from Listing import ListPage, acknowledged_key_visible, terminal_page
+context from Listing import ListPage
+from Listing import acknowledged_key_visible
+from Listing import terminal_page
 
 # A one-key page may be truncated for ordinary visibility, but only an
 # untruncated singleton containing the sentinel is terminal.

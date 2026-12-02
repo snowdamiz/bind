@@ -1,4 +1,6 @@
-from SigV4 import QueryParameter, uri_encode, canonical_query
+context from SigV4 import QueryParameter
+from SigV4 import uri_encode
+from SigV4 import canonical_query
 from SigV4 import private compare_text
 from SigV4 import private compare_parameters
 from SigV4 import private encode_byte

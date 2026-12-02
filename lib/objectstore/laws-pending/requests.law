@@ -1,5 +1,10 @@
-from ObjectStore import ObjectStore, WriteCondition, validate_store_configuration, object_path, valid_metadata, conditional_header
-from SigV4 import SigningHeader
+context from ObjectStore import ObjectStore
+context from ObjectStore import WriteCondition
+from ObjectStore import validate_store_configuration
+from ObjectStore import object_path
+from ObjectStore import valid_metadata
+from ObjectStore import conditional_header
+context from SigV4 import SigningHeader
 
 # Check the existing request-construction alphabet directly, independently of
 # the implementation's URI encoder. This is not a general DNS validator.
