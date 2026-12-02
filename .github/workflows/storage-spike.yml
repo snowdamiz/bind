@@ -46,9 +46,15 @@ jobs:
             sudo apt-get install -y --no-install-recommends postgresql-client
           fi
           psql --version
+      - name: Provision canonical roles in the disposable PostgreSQL service
+        env:
+          BOOTSTRAP_DATABASE_URL: postgresql://postgres:bind-disposable@localhost:${{ job.services.postgres.ports[5432] }}/postgres
+        run: |
+          psql -X -w -v ON_ERROR_STOP=1 -v migrator_password=bind-disposable \
+            -d "$BOOTSTRAP_DATABASE_URL" -f evals/storage/bootstrap_postgres.sql
       - name: Canonical migration history and bounded live storage witnesses
         env:
-          DATABASE_URL: postgresql://postgres:bind-disposable@localhost:${{ job.services.postgres.ports[5432] }}/postgres
+          DATABASE_URL: postgresql://bind_migrator:bind-disposable@localhost:${{ job.services.postgres.ports[5432] }}/bind_storage
         run: |
           # Disposable 0.01 GB CI run only: retain 5 GiB free after the conservative peak estimate.
           # The normal/full-scale benchmark retains its 25 GiB reserve.
