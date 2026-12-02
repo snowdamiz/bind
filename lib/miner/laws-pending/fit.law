@@ -1,0 +1,54 @@
+context from MinerTokens import Token
+context from MinerTokens import TokenKind
+context from MinerMatch import Fit
+context from MinerMatch import Change
+from MinerMatch import fit
+from MinerMatch import private slots
+from MinerMatch import private fits_span
+from MinerMatch import private fits_existing_span
+from MinerMatch import private fits_anchored_slot
+
+# A compatible retained span takes precedence, then a fixed-width
+# exact/compatible match. Otherwise an ordinary span precedes an
+# independently anchored extra slot, then fixed slot generalization.
+# No new fit is manufactured across a different head route.
+law fit(template :: List<Token>, incoming :: List<Token>, same_first :: Bool) -> Option<Fit> do
+  let a = List.length(template)
+  let b = List.length(incoming)
+  let retained = fits_existing_span(template, incoming, a, b)
+  let fixed = if same_first && a == b do
+    slots(template, incoming, 0, a, 0, 0)
+  else
+    None
+  end
+  let ordinary = fits_span(template, incoming, a, b)
+  let anchored = if same_first do
+    fits_anchored_slot(template, incoming, a, b)
+  else
+    None
+  end
+  case retained do
+    Some(_) -> retained
+    None ->
+      case fixed do
+        Some(candidate) ->
+          case candidate.change do
+            Keep -> fixed
+            _ ->
+              case ordinary do
+                Some(_) -> ordinary
+                None ->
+                  case anchored do
+                    Some(_) -> anchored
+                    None -> fixed
+                  end
+              end
+          end
+        None ->
+          case ordinary do
+            Some(_) -> ordinary
+            None -> anchored
+          end
+      end
+  end
+end

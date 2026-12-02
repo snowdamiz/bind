@@ -1,0 +1,47 @@
+context from MinerTokens import Token
+context from MinerTokens import TokenKind
+context from MinerMatch import Fit
+context from MinerMatch import Change
+from MinerMatch import apply_fit
+from MinerMatch import same_token
+
+# For a Fit returned by fit on these inputs: Keep leaves the template
+# unchanged; Slots generalizes disagreements only; a span replaces the
+# contiguous middle, left-aligns its prefix and right-aligns its suffix.
+# Exact fixed slots and prior wildcards stay unchanged.
+law apply_fit(template :: List<Token>, incoming :: List<Token>, chosen :: Fit) -> List<Token> do
+  case chosen.change do
+    Keep -> template
+    Slots ->
+      for i in 0..List.length(template) do
+        let old = List.get(template, i)
+        let new = List.get(incoming, i)
+        if old.kind == TokenKind.Wildcard || same_token(old, new) do
+          old
+        else
+          Token { kind: TokenKind.Wildcard, text: "", space_before: old.space_before }
+        end
+      end
+    SpanBetween(head, tail) ->
+      let prefix = for i in 0..head do
+        let old = List.get(template, i)
+        let new = List.get(incoming, i)
+        if old.kind == TokenKind.Wildcard || same_token(old, new) do
+          old
+        else
+          Token { kind: TokenKind.Wildcard, text: "", space_before: old.space_before }
+        end
+      end
+      let middle = List.get(template, head)
+      let suffix = for i in 0..tail do
+        let old = List.get(template, List.length(template) - tail + i)
+        let new = List.get(incoming, List.length(incoming) - tail + i)
+        if old.kind == TokenKind.Wildcard || same_token(old, new) do
+          old
+        else
+          Token { kind: TokenKind.Wildcard, text: "", space_before: old.space_before }
+        end
+      end
+      prefix ++ [Token { kind: TokenKind.Span, text: "", space_before: middle.space_before }] ++ suffix
+  end
+end

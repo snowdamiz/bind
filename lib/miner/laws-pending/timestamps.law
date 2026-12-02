@@ -1,4 +1,4 @@
-from Redact.Lexer import Input
+context from Redact.Lexer import Input
 from MinerTokens import private bracketed_apache_end
 
 # Domain: a source constructed by input from a UTF-8 String of at most

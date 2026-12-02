@@ -947,3 +947,129 @@ The local `SHA256SUMS` and hosted `raw-files.sha256` manifests were
 checked against the retained files before writing this continuation.
 No new native run, compiler build, download, worktree, inference
 experiment, publication or merge was performed for this receipt.
+
+## 2026-12-02 — exact return-pin law diagnostic and binding continuation
+
+The composed actual-main source is
+`68b6a8378893c4b3890434ada7dee64da2f0c155` (Bind main
+`8194b459e1d006babcfe783425bb66a00edb1fca`, recorded Mesh
+`ebd49fece6a0d000604eb2c4c7e4b1b20c587469`). The separate
+hypothetical diagnostic `01c4fbb1f0886e130938a176aed68b2c1cb29f9f`
+changes only that gitlink to reviewed but unlanded Mesh
+`6a530dbb9161ad08a8b14068e32e781cfa8b8989`. Neither historical
+source is replaced by this continuation.
+
+[Manual mesh-laws run 46918862628](https://github.com/snowdamiz/bind/actions/runs/46918862628)
+built that exact diagnostic compiler successfully (job 143594390843).
+The [laws job 143605783111](https://github.com/snowdamiz/bind/actions/runs/46918862628/job/143605783111)
+passed the active-law step, then failed the strict executable pending
+inventory step. The trusted-base job was skipped (manual dispatch);
+this is not a fresh PR-base preservation qualification. Later
+grouping regressions, retry mutation controls and nightly proof artifact
+upload were skipped. No overall law or production pass is claimed.
+
+Authenticated GitHub API job log matched the retained raw log
+byte-for-byte. Its SHA-256 is
+`13a7eb2cf62f0b15cc0da62999ab843d341a5bf73dd48c387eba9850581dc480`.
+Artifact 15629205832 is the 16,419-byte ZIP
+`mesh-pending-law-receipts`, with GitHub-recorded and locally matched
+SHA-256 `f9723dd279541494545ec44e592a443722d90eee3a5469baeefdcba813a9f1ba`.
+The extracted JSONL SHA-256 is
+`79a8d4093525e06a08b51596ad579eaa16302f613dda84824b7947ac042b596b`.
+All 49 JSONL records occur in the authentic job log; the candidate/pin
+and all 35 executable pending source hashes match the exact diagnostic
+tree. There are 12 documented, non-executable pending entries, 33
+executable files with 65 inventoried targets reporting actual
+target-specific V0003, and two failed inventories. The summary is FAIL.
+In Miner, `sample_prefix/1` (String/result scalar model limitation) and
+`same_token_fields/6` (missing checked source owner for kernel model
+String) are the two qualified-unsupported targets, not proofs.
+
+The log contains 72 distinct active inventory entries across 14
+packages and matching verified native-second-checker entries and
+independent, project-matched verified replays for all 72. The four
+Miner active entries include `whitespace_width/3` with unchanged digest
+`0f3e0fbe8ac98f2ea226e9086777bbaeab03335cafc8bd95bf25e171d897f735`;
+its replay obligation digest is
+`c126e309455975b1afd6573e726e9f691b02c55a65517c6cabf1421d037f2990`.
+Its earlier explicit-return V0003 is resolved on this exact diagnostic
+pin, not by demotion or changing the law. The other active Miner
+requirements are unchanged. The separate actual-main ebd pin does not
+include the unlanded return fix.
+
+### Binding scope and remaining limitations
+
+| Actual failed inventory | Diagnostic | Source-only correction |
+| --- | --- | --- |
+| `lib/miner/laws-pending/patterns.law:10:1` | V0101: Private helper imports require a single law without premises | Split six original laws into individual files. Select exact public nominal context and isolate the four same-owner private helpers in `fit.law`. |
+| `lib/miner/laws-pending/timestamps.law:9:36` | E0069: Invalid law body for `MinerTokens.bracketed_apache_end`: unknown type Input | Explicit `context from Redact.Lexer import Input`; keep the original private target and exact body. |
+
+Both pins have the same result-law binding implementation in
+`compiler/meshc/src/verify.rs` and `verify_private_helpers.rs`.
+`bind_file` (verify.rs:1243, 1320, 1378) isolates unassigned private
+helpers and rejects unused ordinary target imports. `check_law_context`
+(2009–2338) requires public unambiguous checked declarations, exact
+target/owner layout, closed field types and an authorized direct path
+edge for dependency types. The actual `Input` struct
+(`lib/redact/redact/lexer.mpl:1`) contains Bytes, List<Int> and Int;
+`MinerTokens` imports it, and `lib/miner/mesh.toml` declares
+`bind-redact = { path = "../redact" }`. The actual public
+`MinerMatch.Fit` contains `Change`; the public `MinerTokens.Token`
+contains `TokenKind`; the public `TokenSpan` contains `Token`.
+The selected contexts are these original declarations, not substitute
+types or private layout exposure. Inventory still has to establish
+the exact target registry closure and typechecking; source inspection
+alone cannot establish successful binding or supported proof.
+
+`fit` uses the four actual same-module private helpers `slots`,
+`fits_existing_span`, `fits_span` and `fits_anchored_slot`, with
+no premises. The private-helper binding path
+(verify_private_helpers.rs:86–189) still rejects public helpers and
+foreign owners. `tokenize_with_masking` calls public
+`MinerTokens.tokenize_spanned`; `apply_fit` calls public
+`MinerMatch.same_token`; `routes_for` calls public
+`Miner.first_route` and cross-owner public `MinerTokens.render`.
+The ordinary imports and exact expected bodies remain unchanged in
+intent; these are not authorized helper imports in the current result
+law binder. Narrow upstream support for expressly selected checked
+public helper identity (including the exact cross-owner route),
+signature/layout closure and source/semantic provenance is required
+before those bodies can inventory. Preserve reference and actual
+call semantics, transitive effect/definedness checks, digest and
+independent replay; reject wrong owner, visibility, alias, overload,
+layout and unselected calls. Do not change implementation visibility,
+expose private module layouts, invent premises, substitute helper
+results or weaken requirements to get a checker verdict.
+
+The seven original law declarations and expected-body bytes are
+preserved, with no active-law edits or moves. `sample.law` and
+`token-identity.law` are unchanged. None of the corrected files
+has a new compiler receipt; do not classify them as supported,
+unsupported, passing or falsified based on this source-only review.
+The active/trusted checks, strict pending inventory, actual compiled
+tests and proof/replay must be rerun with the exact new candidate pin.
+Keep the actual ebd source separate from the hypothetical return
+gitlink diagnostic.
+
+### Reproducibility and disposition
+
+The local receipt directory is
+`/tmp/bind-dec2-failure-triage/pr52-return-auth-46918862628`.
+It contains GitHub run/job/artifact metadata, the downloaded ZIP,
+byte-matched job log, extracted JSONL and `authenticate.py` (run
+from the Bind checkout using `python3 -B`). The script checks exact
+source hashes, target identities, inventory/verification/replay
+digests, statuses and qualified V0003 diagnostics against both
+receipt streams. SHA-256 of the script:
+`e3050c5ba1031ad2c88b715a9bc5d4d847d1ff3bbdcf0be12ec9c5fbb8ca9a98`.
+SHA-256 of its complete `authenticated-report.json`:
+`da4dc13f1cb237f3e68a66be660f8e1d60f8d5fce3c63664982adde815d1c3b6`.
+This is receipt authentication and source-only review, not a new
+Mesh build or execution.
+
+**T2.3.1 FAIL remains independent of the law diagnostic.** No
+algorithm, scorer, corpus, thresholds (GA ≥ 0.85, FGA ≥ 0.60),
+compiled regressions, durable identity/Jobs contract, no-callsite
+or unmatched-rate acceptance, Brain route or production hold changes.
+The previously measured FGA failures remain; Brain is not switched.
+No new PR, push, merge, build, install or container was performed.

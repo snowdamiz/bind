@@ -1,0 +1,26 @@
+context from MinerTokens import Token
+context from MinerTokens import TokenKind
+from Miner import private routes_for
+from Miner import first_route
+from MinerTokens import render
+
+# The head key is always scoped with an unambiguous UTF-8 length prefix.
+# At most one additional route is admitted, and only for two stable
+# terminal tokens. A span or wildcard cannot become a tail anchor.
+law routes_for(scope :: String, tokens :: List<Token>) -> List<String> do
+  let key = "#{Bytes.length(Bytes.from_utf8(scope))}:#{scope}:"
+  let head = key <> "head:" <> first_route(tokens)
+  let tail = if List.length(tokens) >= 2 do
+    List.drop(tokens, List.length(tokens) - 2)
+  else
+    []
+  end
+  let anchors = List.filter(tail, fn item ->
+    item.kind != TokenKind.Wildcard && item.kind != TokenKind.Span
+  end)
+  if List.length(anchors) == 2 do
+    [head, key <> "tail:" <> render(anchors)]
+  else
+    [head]
+  end
+end

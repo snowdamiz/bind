@@ -1,0 +1,15 @@
+context from MinerMatch import Fit
+context from MinerMatch import Change
+from Miner import private prefer
+
+# Compare in lexicographic order: matches descending, wildcards descending,
+# then creation ID ascending.
+law prefer(candidate :: Fit, id :: Int, best :: Fit, best_id :: Int) -> Bool do
+  if candidate.matches != best.matches do
+    candidate.matches > best.matches
+  else if candidate.wildcards != best.wildcards do
+    candidate.wildcards > best.wildcards
+  else
+    id < best_id
+  end
+end

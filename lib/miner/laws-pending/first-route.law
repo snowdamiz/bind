@@ -1,0 +1,17 @@
+context from MinerTokens import Token
+context from MinerTokens import TokenKind
+from Miner import first_route
+
+law first_route(tokens :: List<Token>) -> String do
+  case tokens do
+    [] -> "empty"
+    first :: rest ->
+      if first.kind == TokenKind.Literal do
+        "literal:" <> first.text
+      else if first.kind == TokenKind.Identifier do
+        "identifier:" <> first.text
+      else
+        "masked"
+      end
+  end
+end

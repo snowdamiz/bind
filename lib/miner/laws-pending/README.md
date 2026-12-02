@@ -17,13 +17,28 @@ The pending gate must fail for unresolved contracts until their bindings
 are repaired and verified or return a genuine target-specific V0003.
 No active law has been moved.
 
+On the branch-only return pin `6a530dbb9161ad08a8b14068e32e781cfa8b8989`
+(run 46918862628), the old `patterns.law` failed inventory with V0101
+(private helper imports require a single law without premises), and
+`timestamps.law` failed E0069 (unknown type Input). The original six
+pattern bodies are now in independent files with explicitly selected public
+nominal context; the timestamp body selects the real direct-dependency
+`Redact.Lexer.Input`. These are source-only binding corrections, not new
+checker verdicts. The private helpers in `fit.law` remain exact same-owner
+private functions. The expected bodies in `tokenize-with-masking.law`,
+`apply-fit.law` and `routes-for.law` still call their original public
+helpers; the pinned result-law binder does not admit public helper
+imports. This requires upstream authority support, not a visibility
+change, a rewritten body, or a V0003 classification. See the gate
+receipt for the exact diagnostics and remaining admission constraints.
+
 ## Concrete pending result laws
 
 | File | Actual function(s) and required result |
 | --- | --- |
 | [token-identity.law](token-identity.law) | `same_token_fields`: both outcomes of the actual `same_token` on any kind, text and adjacency combination. |
-| [patterns.law](patterns.law) | `first_route`, `prefer`, `fit`, `apply_fit`, `routes_for`: route identity, lexicographic tie-break, fit precedence and monotonic pattern generalization. `apply_fit` assumes a candidate returned by `fit` for those same inputs, not an arbitrary forged Fit. |
-| [patterns.law](patterns.law) | `tokenize_with_masking`: on a UTF-8 String, either mask setting, and a successful `tokenize_spanned`, the untraced result is exactly the ordered token projection; every span must satisfy `0 <= start < stop <= byte_length(body)` and every consecutive pair `previous.stop <= next.start`. Both slices and gaps must decode as UTF-8. Each gap (including leading, trailing and the empty-trace case) consists only of White_Space scalars, so every non-whitespace byte is covered exactly once. Literal text equals the original slice, mask-off emits only literals, and adjacency matches the observed byte gaps. The reference returns None on any invalid range/gap, so a successful projection of an invalid trace violates the law. Rejected traces are covered by the separate scanner obligation below. |
+| [first-route.law](first-route.law), [prefer.law](prefer.law), [fit.law](fit.law), [apply-fit.law](apply-fit.law), [routes-for.law](routes-for.law) | `first_route`, `prefer`, `fit`, `apply_fit`, `routes_for`: route identity, lexicographic tie-break, fit precedence and monotonic pattern generalization. `apply_fit` assumes a candidate returned by `fit` for those same inputs, not an arbitrary forged Fit. |
+| [tokenize-with-masking.law](tokenize-with-masking.law) | `tokenize_with_masking`: on a UTF-8 String, either mask setting, and a successful `tokenize_spanned`, the untraced result is exactly the ordered token projection; every span must satisfy `0 <= start < stop <= byte_length(body)` and every consecutive pair `previous.stop <= next.start`. Both slices and gaps must decode as UTF-8. Each gap (including leading, trailing and the empty-trace case) consists only of White_Space scalars, so every non-whitespace byte is covered exactly once. Literal text equals the original slice, mask-off emits only literals, and adjacency matches the observed byte gaps. The reference returns None on any invalid range/gap, so a successful projection of an invalid trace violates the law. Rejected traces are covered by the separate scanner obligation below. |
 | [timestamps.law](timestamps.law) | `bracketed_apache_end`: from a constructed lexer Input and valid scalar-boundary offset, choose the end of a complete bracketed Apache lexical timestamp with the permitted following boundary, or return the input offset. The reference examines the entire suffix, rather than choosing the implementation's fixed-width window. |
 | [sample.law](sample.law) | `sample_prefix`: longest UTF-8-decodable original prefix no longer than 512 bytes. |
 
