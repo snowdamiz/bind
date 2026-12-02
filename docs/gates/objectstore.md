@@ -158,3 +158,92 @@ the host is resource-constrained; no mock timings are presented as
 storage measurements. Current local qualification is incomplete.
 T0.3.4 remains open, and no real credentials or live endpoints
 were used.
+
+## Staged D19 exact-pin requalification (2026-12-02)
+
+The local combined source `e4e66b50ac67322451adc4c4cc95ccb088002c48`
+is based on the staged PR #67 commit
+`0f908f712fede5210f9e9a60aacfa4cdd0a63156` and incorporates the
+recovered original source `557d29432d50bac39f287139d174c50d3377f063`
+through merge `88bfe3428905e0ed7b68bb7deb8ec911a3845cbd`.
+The gitlink is exactly
+`26acb0a048f590ed79d419cdee3caa04f71e621c`. This is a local
+qualification, not a claim that #67 has landed or that PR #23 has been
+retargeted, pushed, independently reviewed or merged.
+
+The macOS arm64 host reused the existing Linux/amd64 runner image with
+`--network none`, the hosted source-built artifact from workflow run
+`46838905209` (artifact `15583888519`) mounted read-only, and no
+compiler rebuild. The raw artifact SHA-256 is
+`7400ca44dbb69f1a43818fc92adb8b60a43a135a948f483be5f8dc435bc9d973`.
+All six compiler/runtime/metadata manifest entries passed SHA-256
+verification, and the executing compiler identified the exact gitlink.
+
+| Check | Outcome |
+| --- | --- |
+| Python adapter package | PASS, 11/11 |
+| Mesh object-store package | PASS, 21/21 |
+| Mesh gate package | PASS, 3/3 |
+| Trusted law inventory from actual staged base | PASS, 54 requirements across seven packages |
+| Active native laws and preservation against trusted base | PASS, 61/61 verified, all 54 inherited preserved |
+| Recovered active laws and tests, inherited active law and Mesh test blobs | Unchanged |
+| Strict pending gate, exact committed candidate | **FAIL**, four binding errors |
+| Ownership against exact staged base | PASS with exact `shared` label, FAIL without (evaluation and structuring) |
+| Ownership checker regression suite | PASS, 33/33 |
+| Bounded real signed MinIO | NOT RUN |
+| US R2, terminal stream-fence integration, cold volume | NOT RUN |
+
+The strict pending gate ran the staged base's unmodified
+`scripts/ci/check-pending-laws.py` against the committed candidate
+blobs. It validates inventory, requirement identity, result and the
+location-specific V0003 diagnostic for each reported target. All 25
+object-store/gate pending target names were retained. The previously
+unbound references to other laws were expanded as independent local
+function expressions with equivalent inputs, outputs and first-error
+order. Independent obligations with different context requirements
+were separated without changing their target or reference.
+
+- 21 object-store/gate targets inventory and are genuinely unsupported
+  (target-specific V0003): 2 gate key, 6 listing, 2 page, 5 signing,
+  1 configuration and 5 slot targets. None verified for promotion.
+- Four real obligations fail inventory with V0101. `object_path`
+  cannot bind the actual ObjectStore field `scope :: SigningScope`.
+  `valid_metadata`, `conditional_header` and `signed_metadata`
+  require the actual cross-module SigV4.SigningHeader, which the
+  current contextual admission restricts to the target's own
+  declarations. These are binding failures, **not** proof-model
+  unsupported verdicts. They remain executable candidates in
+  `laws-pending/`, with the strict gate deliberately failing.
+- The 22 inherited pending targets all returned genuine unsupported
+  verdicts; no inherited law or test was edited.
+
+Raw receipts (local, not hosted artifacts) under
+`/tmp/bind-pr23-26acb0-receipts.0Z4hdE`:
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `toolchain.log` | `80f789cfbb546f0b736ad4ae9a9abdc0fee694b468383754777ddac8d747ef0a` |
+| `base-inventory-combined.log` | `869d40613ae155eab31fe4d43deed61333f0da2cfd1fcda5238f82311f98e732` |
+| `final-python.log` | `748e4f9a17ae6b2ad50ef6964a3742dca002b9b1a2e0d303bf454ce497b3176a` |
+| `final-objectstore-tests.log` | `78574a6db1b2b30be0647941b1c850185ac3277752957e8efe04efceeceb6dc6` |
+| `final-gate-tests.log` | `30b3c899da8ca1a5377f045e48c77819ba48c6912edea2654086c684432f6b01` |
+| `final-active-preserve.log` | `874ca20548e5ac6d95087cde2dcf1c4b8a94f969b4a129d102c4157004e1269d` |
+| `final-pending.log` | `298f5078ccffad573f8bca2ef73f714017c62faf56cc1895a668fda890a70c28` |
+| `final-ownership.log` | `a79b117346cb093859da75e570072eac030676beca093bdcffc6393fcc4a3e2e` |
+| `pending-target-preservation.log` | `3906f48399ec36997829b4781e0e7b056e708df6fbb840eb0f7d75403972fad1` |
+| `final-status.log` | `35ca58347e2166b49ec0db69419a2ba7fb752f6580f36dfa5ad6bfbc74fb9f45` |
+
+The resident network-disabled amd64 runner lacks both the MinIO
+executable and the AWS CLI used for disposable bucket bootstrap; the
+cached pinned MinIO image is arm64. No image pull, additional service,
+credential access or network expansion was attempted on the
+resource-constrained host. No local storage latency or live storage
+result was measured.
+
+**Qualification remains incomplete.** M17 must admit these real
+cross-module nominal contexts, then the pending gate must rerun.
+T0.3.4 still requires real US-jurisdiction R2 and terminal-fence evidence.
+T0.3.12 cold-volume acceptance (move/merge/read/delete/mask/restore,
+latencies and request counts) is a separate open live gate; neither the
+native tests nor the synthetic adapter tests establish it. Fresh
+independent review and #67 landing are required before any PR delivery.
