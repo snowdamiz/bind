@@ -17,10 +17,13 @@ The upstream [law parser](https://github.com/snowdamiz/mesh-lang/blob/f8050490b4
 parses the expected result as an ordinary Mesh function; the
 [checker regression](https://github.com/snowdamiz/mesh-lang/blob/f8050490b4c5729505fa6028deaa2dd2607fb789/compiler/meshc/tests/e2e_laws.rs)
 `automatic_laws_reject_non_scalar_checked_signatures_even_with_scalar_abi`
-explicitly includes a String parameter. The vendored compiler is uninitialized
-here. All 11 result laws are **pending/unverified**: their syntax was reviewed
-against upstream, but they have not been parsed, type-checked or verified by
-`meshc`. No checker verdict, proof, or native test execution is claimed.
+explicitly includes a String parameter. On the recorded Mesh pin, the landed
+`scripts/ci/check-pending-laws.py` classified all 11 result laws as
+**pending/unverified**: the isolated inventories succeeded and verification
+returned exit 1 with one exact, target-specific V0003 (`law-unsupported`)
+diagnostic per target. Each reason states that automatic result laws require
+Mesh Int or Bool parameters and result, and identifies the unsupported
+signature. No result law was verified or falsified; unsupported is not proof.
 
 | File | Expected results | Preconditions for allocator interpretation |
 | --- | --- | --- |
@@ -52,9 +55,10 @@ The following are concrete proof obligations, not executed proofs:
 | `extra_key` | An assignment on `extra` returns `Some(field.id)` regardless of name and liveness; every exclusive slot returns `None`. Distinct field IDs yield distinct map keys. |
 | `assign_slots` | Given a complete ledger for one event type and the complete ordered desired set: for every successful plan, any prior ID still exists with the same slot; any two distinct IDs (including retired) cannot have the same exclusive slot; live IDs are exactly the desired IDs and have unique names; `extra_field_ids` equals the live IDs assigned `extra`. Repeating the same publication on the resulting ledger is idempotent. |
 
-The generated regression property in `tests/slots.test.mpl` checks the compiled
-allocator's no-reuse invariant when a compiler is available. A passing finite
-set of generated histories would not prove the above universal obligations.
+The generated regression property in `tests/slots.test.mpl` passed on the
+recorded pin, checking the compiled allocator's no-reuse invariant across 24
+seeds with nine publications each. A passing finite set of generated histories
+does not prove the above universal obligations.
 To complete M17 coverage, extend/qualify the checker for the concrete String
 and collection/struct domains, qualify these result laws and express the
 remaining obligations in supported Mesh law/proof syntax. Use a disposable

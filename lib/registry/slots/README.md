@@ -142,7 +142,9 @@ The generated property test checks exclusive ownership over **all** historical
 assignments (stronger than checking just live fields), dedicated-owner type
 and role, and preservation of the allocation-time role.
 
-This compatibility revision requires a fresh hosted native test and verifier
-run. The earlier native test pass predates these changes; static checks of the
-revision do not establish that its Mesh tests pass. See `laws-pending/README.md`
-for the pending result laws, unsupported domains and required checks.
+The integration onto landed Bind main was qualified locally with
+`meshc 0.1.13 (git f8050490b4c5729505fa6028deaa2dd2607fb789)`: all 12
+compiled slot tests passed, including the generated histories. The landed
+pending-law gate classified all 11 executable result laws as unsupported;
+none are proved. See `laws-pending/README.md` for the outstanding obligations.
+Hosted qualification of the integrated PR remains required.
