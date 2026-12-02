@@ -1,4 +1,5 @@
-from RegistrySnapshot import needs_refresh, usable_cache_key
+from RegistrySnapshot import needs_refresh
+from RegistrySnapshot import usable_cache_key
 
 # A cold or ready project polls from a nonnegative watermark. Equal and older
 # observations never trigger a forward refresh; gaps need only one refresh.

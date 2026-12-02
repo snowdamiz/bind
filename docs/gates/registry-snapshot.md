@@ -1,10 +1,18 @@
 # T2.4.4 — registry snapshot read recovery
 
-**Standalone PostgreSQL gate PASS (2026-12-01). T2.4.4 loader acceptance
-and Mesh/D20 qualification PENDING.** This receipt does not mark the
+**Standalone SQL, compiled Mesh and local D20 gates PASS (2026-12-02).**
+Hosted PostgreSQL 18.7/toolchain qualification, independent review and
+T2.4.4 loader integration remain pending. This receipt does not mark the
 end-to-end loader task done.
 
 ## Recovery identity and dependencies
+
+Restacked PR #53 on `main` at
+`aab712f180573ddeb6b3069c210e7307252b2c0d`. Canonical registry PR #51
+merged at `7f053d2a896ea44abd7c71c073d1801a21bafeb0`, an ancestor
+of that base. Both registry and snapshot-read migration pairs retain
+their historical bytes; the restack introduces no change to a
+previously landed migration.
 
 Recovered [lib/registry/snapshot](../../lib/registry/snapshot/) and the
 two snapshot-read migration files from the integrated tree at
@@ -96,6 +104,14 @@ This demonstrates that PostgreSQL does not execute the payload SELECT on
 unchanged or empty reads (not merely that it returns NULL instead of the
 payload). It does not measure the loader's polling calls or compilation.
 
+On 2026-12-02, the same SQL-only fixture passed on Homebrew PostgreSQL
+17.11 using a newly initialized disposable cluster on an ephemeral
+loopback port. A second isolated run selected all seven PostgreSQL
+migration pairs in the restacked tree via the fixture's `REQUIRED`
+tuple (including the landed callsite index and audit retention pairs);
+the real migration runner applied and replayed them, and all six
+assertion groups shown above passed again. No shared database was used.
+
 ## Mesh laws and compiled tests
 
 Run the full standalone lane with the exact recorded Mesh compiler:
@@ -106,8 +122,9 @@ PG_BINDIR="$(pg_config --bindir)" MESHC_BIN=/path/to/meshc \
 ```
 
 It first runs `meshc verify . --json` from the package, then
-`meshc test` against the package with its disposable DB connections and
-the SQL privilege/migration probes. [mesh.toml](../../lib/registry/snapshot/mesh.toml)
+`meshc test` on the cache regression and the explicitly selected
+database integration test, followed by the SQL privilege/migration
+probes. [mesh.toml](../../lib/registry/snapshot/mesh.toml)
 registers the active `laws` root. [cache.law](../../lib/registry/snapshot/laws/cache.law)
 states the expected result for the actual `needs_refresh` and
 `usable_cache_key` functions over Int/Bool inputs; the latter is used by
@@ -119,12 +136,41 @@ or boundary IDs and versions, and integer extrema. The
 retains the historical project's scoped cache, rollback, release,
 retirement, historical read and connection-reuse checks.
 
-Actual attempts at `meshc verify . --json` and `meshc test .` both exited
-127, `meshc: command not found`. The recorded submodule checkout is absent
-here. No toolchain install, substitute verifier, or full build was
-attempted. The laws are active, not moved to `laws-pending/` without a real
-unsupported verdict. Neither a passing law verification nor a passing
-Mesh regression run is claimed.
+The initial recovery (2026-12-01) could not execute Mesh because the
+compiler was absent. On 2026-12-02, the restack built the exact clean
+submodule `f8050490b4c5729505fa6028deaa2dd2607fb789` using Rust 1.99.0,
+LLVM 21.1.8 and `cargo build --locked -p meshc -p mesh-rt -p mesh-test-rt`
+(Apple Silicon debug build). The resulting compiler reported
+`meshc 0.1.13 (git f8050490b4c5729505fa6028deaa2dd2607fb789)`.
+
+The first actual verification reported P0201 on the comma-separated
+import in `cache.law`. The pinned law grammar expects one import per
+statement. Splitting the imports fixed parsing; neither law body nor
+the Mesh implementation changed. The dedicated gate then exited 0
+against disposable PostgreSQL 17.11:
+
+| Check | Result |
+| --- | --- |
+| `needs_refresh` | verified, native_checked |
+| `usable_cache_key` | verified, native_checked |
+| Cache regression file | 2 passed |
+| Compiled Mesh database integration file | 1 passed (committed clocks, scoped bundle reuse, retirement and historical pin reads) |
+| PostgreSQL scope, no-payload-fetch privilege probe and rollback/reapply | PASS |
+
+An additional `meshc verify lib/registry/snapshot --verdict --json`
+reported both laws verified with `native_second_checker`. The
+repository law gate from the archived main base, run with this same
+recorded compiler (base and candidate pins are identical), inventoried
+the base outside the candidate and passed the candidate check with
+`--baseline`. Both existing base laws (health port and OTLP retry)
+were preserved without changes. The new snapshot package has no base
+law; both active snapshot laws verified. No law-change exception or
+pending-law relocation was needed.
+
+The repository's hermetic `scripts/ci/test-mesh` also passed locally
+with this compiler: six test suites, 62 named tests, plus compilation
+and execution of the parser dependency consumer. The database-required
+test is separate from that count.
 
 ## Section 5/6 contract and remaining acceptance
 
