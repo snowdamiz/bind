@@ -1,0 +1,7 @@
+[package]
+name = "bind-otlp-retry"
+version = "0.1.0"
+description = "Retry eligibility for Bind's OTLP/HTTP exporter"
+
+[verify]
+law_roots = ["laws"]
