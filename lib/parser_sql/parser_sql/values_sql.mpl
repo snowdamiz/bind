@@ -61,6 +61,9 @@ pub fn values_sql() -> String do
       explicit_ AND v.1 IN ('number','int','bool','timestamp'), bps_value('string',v.2),
       explicit_ AND v.1 = 'float', bps_value('string',toString(reinterpretAsFloat64(v.2))),
       bps_error('type_mismatch')), [bps_arg0],[bps_arg1])[1]) AS bps_to_string,
+  (bps_arg0 -> arrayMap((v,number_) -> if(v.1 = 'json' AND NOT empty(number_),
+      bps_value('string',number_), bps_to_string(v,true)), [bps_arg0],
+      [extract(bps_arg0.2, '\\\\A[ \\t\\r\\n]*(-?(?:0|[1-9][0-9]*)(?:[.][0-9]+)?(?:[eE][+-]?[0-9]+)?)[ \\t\\r\\n]*\\\\z')])[1]) AS bps_cast_string,
   ((bps_arg0,bps_arg1) -> arrayMap((v,explicit_) -> multiIf(
       v.1 IN ('json','number','int','bool'), bps_value('json', v.2),
       v.1 = 'float', bps_value('json', toString(reinterpretAsFloat64(v.2))),

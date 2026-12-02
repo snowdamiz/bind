@@ -476,6 +476,33 @@ def fixture_vectors():
     ):
         yield vector(f"cast_json_{name}", text_match("rest"), [field("x", "json", hole, cast_json)],
                      {"kind": "text", "line": payload}, {"matched": True, "fields": {"x": wanted}})
+    # The intermediate JSON tag must not erase the original numeric token.
+    # Unlike an explicit cast, implicit string finalization still refuses JSON.
+    for matcher, match, binding, payload in (
+        ("object", object_match, {"path": "x"},
+         lambda raw: {"kind": "object", "body_json": '{"x":' + raw + '}'}),
+        ("args", args_match, source,
+         lambda raw: {"kind": "args", "strings": ["", ""], "args_json": '[' + raw + ']'}),
+    ):
+        for label, raw, wanted in (
+            ("wide_integer", "9007199254740993", ok("string", "9007199254740993")),
+            ("int64_decimal", "-9223372036854775808.0", ok("string", "-9223372036854775808.0")),
+            ("fraction", "1.0000000000000001", ok("string", "1.0000000000000001")),
+            ("exponent", "1.2300E+0002", ok("string", "1.2300E+0002")),
+            ("signed_zero", "-0.0", ok("string", "-0.0")),
+            ("json_whitespace", encode(" \t-0.125e+2\r\n"), ok("string", "-0.125e+2")),
+            ("boolean", "true", error("cast_failed")),
+            ("object", '{"x":9007199254740993}', error("cast_failed")),
+            ("array", "[9007199254740993]", error("cast_failed")),
+            ("json_string", encode('"9007199254740993"'), error("cast_failed")),
+            ("json_null", encode("null"), error("cast_failed")),
+        ):
+            yield vector(f"json_number_string_cast_{matcher}_{label}", match, [
+                field("explicit", "string", binding, cast_json, cast_string),
+                field("implicit", "string", binding, cast_json),
+            ], payload(raw), {"matched": True, "fields": {
+                "explicit": wanted, "implicit": error("type_mismatch"),
+            }})
     for name, match, data in (
         ("object", object_match, {"kind": "object", "body_json": '{"x": 1 . 2}'}),
         ("args", args_match, {"kind": "args", "strings": ["", ""], "args_json": '[1e + 2]'}),

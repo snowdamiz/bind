@@ -367,7 +367,12 @@ fn convert(kind :: String,
   explicit :: String,
   text_match :: String) -> String!String do
   case kind do
-    "string" -> Ok("bps_to_string(#{value},#{explicit})")
+    "string" ->
+      if explicit == "true" do
+        Ok("bps_cast_string(#{value})")
+      else
+        Ok("bps_to_string(#{value},false)")
+      end
     "int" ->
       if explicit == "true" do
         Ok("bps_cast_int(#{value})")
