@@ -1,0 +1,62 @@
+name: Native Drain qualification
+
+on:
+  pull_request:
+    paths:
+      - 'lib/miner/**'
+      - 'lib/redact/**'
+      - 'evals/grouping/**'
+      - .github/workflows/drain-qualification.yml
+      - vendor/mesh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  toolchain:
+    uses: ./.github/workflows/mesh-toolchain.yml
+    with:
+      artifact_suffix: '-drain'
+
+  production-grouping:
+    needs: toolchain
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Require exact source compiler
+        env:
+          TOOLCHAIN_RESULT: ${{ needs.toolchain.result }}
+        run: test "$TOOLCHAIN_RESULT" = success
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: 'mesh-toolchain-*-linux-x86_64-drain.tar.gz'
+          path: ${{ runner.temp }}/mesh-drain-artifact
+          merge-multiple: true
+      - name: Compile and score the actual Mesh Drain against the canonical corpus
+        run: |
+          set -euo pipefail
+          pin=$(git rev-parse HEAD:vendor/mesh)
+          toolchain="$RUNNER_TEMP/mesh-drain"
+          mkdir "$toolchain" "$RUNNER_TEMP/drain-receipts"
+          tar -xzf "$RUNNER_TEMP/mesh-drain-artifact/mesh-toolchain-$pin-linux-x86_64-drain.tar.gz" -C "$toolchain"
+          (cd "$toolchain"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$pin")
+          export MESH_RT_LIB_PATH="$toolchain/lib/libmesh_rt.a"
+          export MESH_TEST_RT_LIB_PATH="$toolchain/lib/libmesh_test_rt.a"
+          {
+            git rev-parse HEAD
+            git rev-parse HEAD:vendor/mesh
+            "$toolchain/bin/meshc" build evals/grouping/drain --opt-level 2 --output "$RUNNER_TEMP/bind-drain"
+            BIND_DRAIN_BINARY="$RUNNER_TEMP/bind-drain" python3 -B -m unittest evals.grouping.test_native_drain -v
+            python3 -B -m evals.grouping.native_gate --binary "$RUNNER_TEMP/bind-drain" --check-targets --out "$RUNNER_TEMP/drain-receipts/scores.json"
+          } 2>&1 | tee "$RUNNER_TEMP/drain-receipts/run.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: drain-qualifying-receipts
+          path: ${{ runner.temp }}/drain-receipts/
+          if-no-files-found: error
