@@ -214,7 +214,8 @@ test("attached literals can start inside the typed scanner's alphabet") do
   expect_hit(trie, "int 123", 1, ["1"])
   expect_hit(trie, "int 1=23", 1, ["1"])
   expect_hit(trie, "d 42.", 2, ["42"])
-  expect_hit(trie, "d 42..", 2, ["42."])
+  # The settled decimal grammar requires a digit after a consumed point.
+  expect_miss(trie, "d 42..")
   expect_hit(trie, "ip 192.0.2.1.", 3, ["192.0.2.1"])
   expect_hit(trie, "ip 2001:db8::1:ok", 4, ["2001:db8::1"])
   expect_hit(trie, "hex 123end", 5, ["123"])

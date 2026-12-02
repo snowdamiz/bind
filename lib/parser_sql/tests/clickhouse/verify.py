@@ -116,6 +116,18 @@ def fixture_vectors():
         "missing": {"status": "missing"},
         "flag": ok("bool", False), "payload": ok("json", [False, {"nested": []}]),
     }})
+    for label, old, new in [
+        ("forward", "9007199254740992", "9007199254740993"),
+        ("reverse", "9007199254740993", "9007199254740992"),
+    ]:
+        # This direct fixture retains duplicate members past Python's dict
+        # decoder, unlike a parsed shared corpus object.
+        yield vector("raw_duplicate_numeric_member_" + label,
+            {"kind": "object", "shape": ["v"]}, [
+                field("implicit", "int", {"path": "v"}),
+                field("cast", "int", {"path": "v"}, {"op": "cast", "to": "int"}),
+            ], {"kind": "object", "body_json": '{"v":' + old + ',"v":' + new + '}'},
+            {"matched": True, "fields": {"implicit": ok("int", new), "cast": ok("int", new)}})
     yield vector("object_message_json_refusal", {
         "kind": "object", "shape": ["msg"],
         "message": {"path": "msg", "segments": [{"hole": "x", "class": "json"}]},
@@ -171,6 +183,77 @@ def fixture_vectors():
     cast_string = {"op": "cast", "to": "string"}
     cast_float = {"op": "cast", "to": "float"}
     scale_half = {"op": "scale", "div": 2}
+
+    bounded_float = {"kind": "text", "segments": [
+        {"hole": "x", "class": "float"}, {"lit": ";"},
+    ]}
+    for label, match, delimiter in (
+        ("terminal", text_match("float"), ""),
+        ("bounded", bounded_float, ";"),
+    ):
+        for name, raw, valid in (
+            ("trailing", "19.", False),
+            ("negative_trailing", "-19.", False),
+            ("before_exponent", "19.e2", False),
+            ("bare_dot", ".", False),
+            ("signed_dot", "+.", False),
+            ("double_dot", "19.99.", False),
+            ("incomplete_exponent", "1e+", False),
+            ("integer", "19", True),
+            ("signed_fraction", "+19.0", True),
+            ("leading_dot", ".5", True),
+            ("leading_dot_exponent", "-.5E+1", True),
+            ("negative_exponent", "1e-2", True),
+        ):
+            expected = {"matched": True, "fields": {"x": ok("string", raw)}} if valid else {"matched": False}
+            yield vector(f"float_decimal_{label}_{name}", match, [field("x", "string", hole)],
+                         {"kind": "text", "line": raw + delimiter}, expected)
+
+    # Historical differential reproducer: bind-t216-v3, index 88.
+    historical_float = {"kind": "text", "segments": [
+        {"hole": "h0", "class": "float"}, {"lit": "0"}, {"hole": "h1", "class": "float"},
+    ]}
+    for label, raw, expected in (
+        ("truncated", "19.99019.", {"matched": False}),
+        ("first_literal_cannot_complete_fraction", "19.019019.99", {"matched": False}),
+        ("complete", "19.99019.99", {"matched": True, "fields": {
+            "f_h0": ok("float", "4033fd70a3d70a3d"), "f_h1": ok("float", "4033fd70a3d70a3d"),
+        }}),
+    ):
+        yield vector(f"float_decimal_historical_{label}", historical_float, [
+            field("f_h0", "float", {"hole": "h0"}), field("f_h1", "float", {"hole": "h1"}),
+        ], {"kind": "text", "line": raw}, expected)
+
+    adjacent_float = {"kind": "text", "segments": [
+        {"hole": "x", "class": "float"}, {"hole": "tail"},
+    ]}
+    for label, raw, captured, tail in (
+        ("trailing", "19.", "19", "."),
+        ("before_exponent", "19.e2", "19", ".e2"),
+        ("incomplete_exponent", "1e+", "1", "e+"),
+        ("leading_dot_exponent", "-.5E+1ms", "-.5E+1", "ms"),
+        ("no_backtrack", "19.99", None, None),
+    ):
+        expected = {"matched": False} if captured is None else {"matched": True, "fields": {
+            "x": ok("string", captured), "tail": ok("string", tail),
+        }}
+        yield vector(f"float_decimal_adjacent_{label}", adjacent_float, [
+            field("x", "string", hole), field("tail", "string", {"hole": "tail"}),
+        ], {"kind": "text", "line": raw}, expected)
+
+    for label, raw, direct, cast, scaled in (
+        ("trailing", "19.", error("cast_failed"), error("cast_failed"), error("type_mismatch")),
+        ("before_exponent", "19.e2", error("cast_failed"), error("cast_failed"), error("type_mismatch")),
+        ("leading_dot_exponent", ".5E+1", ok("float", "4014000000000000"),
+         ok("float", "4014000000000000"), ok("float", "4004000000000000")),
+    ):
+        yield vector(f"float_decimal_conversion_{label}", text_match("rest"), [
+            field("raw", "string", hole), field("direct", "float", hole),
+            field("cast", "float", hole, cast_float), field("scaled", "float", hole, scale_half),
+        ], {"kind": "text", "line": raw}, {"matched": True, "fields": {
+            "raw": ok("string", raw), "direct": direct, "cast": cast, "scaled": scaled,
+        }})
+
     wide = "9223372036854775808"
     yield vector("int_hole_compat_string_drop_hash_and_cast", text_match("int"), [
         field("raw", "string", hole),
@@ -311,6 +394,66 @@ def fixture_vectors():
 
     def parse_time(fmt):
         return {"op": "parse_time", "format": fmt}
+
+    # Exact seconds admit the same leading-dot grammar as float holes,
+    # without rounding the original decimal through Float64.
+    for name, raw, millis in (
+        ("unsigned", ".5", 500),
+        ("negative_submillisecond", "-.0009", 0),
+        ("signed_exponent", "+.5e-2", 5),
+        ("exact_negative", "-.00199999999999999999", -1),
+        ("padded_exponent", "-.5E+000000002", -50000),
+        ("maximum", ".9223372036854775807e16", 9223372036854775807),
+        ("minimum", "-.9223372036854775808e16", -9223372036854775808),
+        ("overflow", ".9223372036854775808e16", None),
+        ("underflow", "-.9223372036854775809e16", None),
+    ):
+        expected = {"matched": True, "fields": {
+            "ts": ok("timestamp", millis) if millis is not None else error("invalid_time"),
+        }}
+        for kind in ("rest", "float"):
+            yield vector(f"unix_s_leading_dot_{kind}_{name}", text_match(kind),
+                         [field("ts", "timestamp", hole, parse_time("unix_s"))],
+                         {"kind": "text", "line": raw}, expected)
+    for name, raw in (("bare_dot", "."), ("trailing", "19."), ("mantissa", ".e2"),
+                      ("exponent", ".5e+"), ("padded", " .5")):
+        for kind in ("rest", "float"):
+            expected = {"matched": False} if kind == "float" else {"matched": True, "fields": {
+                "ts": error("invalid_time"),
+            }}
+            yield vector(f"unix_s_invalid_{kind}_{name}", text_match(kind),
+                         [field("ts", "timestamp", hole, parse_time("unix_s"))],
+                         {"kind": "text", "line": raw}, expected)
+
+    for matcher, match, field_source, payload in (
+        ("object", {"kind": "object", "shape": ["x"]}, {"path": "x"},
+         lambda raw: {"kind": "object", "object": {"x": raw}}),
+        ("args", args_match, source,
+         lambda raw: {"kind": "args", "strings": ["", ""], "args": [raw]}),
+    ):
+        unit_fields = [
+            field("identity", "float", field_source, {"op": "unit", "from": "ms", "to": "ms"}),
+            field("multiplied", "float", field_source, {"op": "unit", "from": "s", "to": "ms"}),
+            field("divided", "float", field_source, {"op": "unit", "from": "ms", "to": "s"}),
+            field("cross_base", "float", field_source, {"op": "unit", "from": "KiB", "to": "KB"}),
+            field("integer", "int", field_source, {"op": "unit", "from": "s", "to": "ms"}),
+            field("implicit_float", "float", field_source),
+            field("implicit_int", "int", field_source),
+        ]
+        for name, raw, valid in (
+            ("valid", "-.5E+2", True), ("bare_dot", ".", False), ("trailing", "19.", False),
+            ("exponent", ".5e+", False), ("padded", " .5", False), ("hex", "0x10", False),
+            ("empty", "", False), ("boolean", True, False),
+        ):
+            fields = {f["name"]: error("type_mismatch") for f in unit_fields}
+            if valid:
+                fields.update(identity=ok("float", "c049000000000000"),
+                              multiplied=ok("float", "c0e86a0000000000"),
+                              divided=ok("float", "bfa999999999999a"),
+                              cross_base=ok("float", "c04999999999999a"),
+                              integer=ok("int", "-50000"))
+            yield vector(f"unit_strict_numeric_{matcher}_{name}", match, unit_fields,
+                         payload(raw), {"matched": True, "fields": fields})
 
     formats = ("unix_ms", "unix_us", "unix_ns")
     yield vector("unix_subsecond_boolean_requires_cast", args_match, [
