@@ -104,6 +104,12 @@ class Write(NamedTuple):
     rows: tuple[Row, ...]
 
 
+class PhysicalPart(NamedTuple):
+    incarnation: int
+    unit: int
+    part: Part
+
+
 class Delete(NamedTuple):
     project: int
     actor: str | None
@@ -137,6 +143,7 @@ class ResultAuthority(NamedTuple):
     publication: int
     deletion: int
     recovery_incarnation: int
+    dirty_range: int
 
 
 class CachedResult(NamedTuple):
@@ -211,7 +218,9 @@ class Model:
         self.ledger = {}
         self.hard_cap = None
         self.journal = set()
-        self.writes = set()
+        # A physical part owns admission until terminal settlement. Epoch and
+        # the exact missing subset belong to the attempt, not the lock key.
+        self._writes_by_part: dict[PhysicalPart, Write] = {}
         self.parts = {}
         # Independently retained effect evidence, not a copy of a probed
         # target. Only admitted terminal writes and qualified removals/rebuilds
@@ -235,6 +244,7 @@ class Model:
         self.cached_results = {}
         self.publication_revision = {}
         self.deletion_revision = {}
+        self.range_revision = {}
         # A retained cache is outside the rollback image. So is its
         # recovery fence: installing an older image cannot reuse authority.
         self.cache_incarnation = 0
@@ -248,10 +258,26 @@ class Model:
     METADATA = ("streams", "discovery", "project_shards", "units", "active",
                 "epochs", "next_ordinal", "snapshot", "loader_snapshot", "last_pin",
                 "retention", "watermarks", "frontiers", "owners", "quarantine",
-                "ledger", "hard_cap", "journal", "writes", "generations", "dirty", "revision",
+                "ledger", "hard_cap", "journal", "_writes_by_part", "generations", "dirty", "revision",
                 "log_ttl_cut", "event_ttl_cut", "policies", "restrictions", "incarnation", "restore",
-                "publication_revision", "deletion_revision",
+                "publication_revision", "deletion_revision", "range_revision",
                 "installed", "restored_generations", "restore_journal", "restore_ttl")
+
+    @property
+    def writes(self):
+        return frozenset(self._writes_by_part.values())
+
+    @staticmethod
+    def physical_part(write):
+        return PhysicalPart(write.incarnation, write.unit, write.part)
+
+    def release_write(self, write):
+        key = self.physical_part(write)
+        assert self._writes_by_part[key] == write
+        del self._writes_by_part[key]
+
+    def project_write_pending(self, project):
+        return any(row.project == project for write in self.writes for row in write.rows)
 
     def checkpoint_metadata(self):
         state = {key: getattr(self, key) for key in self.METADATA if hasattr(self, key)}
@@ -383,7 +409,7 @@ class Model:
             if segment.closed or not landed:
                 stream.closing = True
         for write, landed in recovery["write_outcomes"]:
-            self.writes.remove(write)
+            self.release_write(write)
             if landed:
                 self.touch(write.part.table, write.rows)
         for shard in self.epochs:
@@ -424,10 +450,12 @@ class Model:
     def result_authority(self, project):
         return ResultAuthority(self.publication_revision.get(project, 0),
                                self.deletion_revision.get(project, 0),
-                               self.cache_incarnation)
+                               self.cache_incarnation, self.range_revision.get(project, 0))
 
     def cache_result(self, project):
         if self.metadata_frozen or self.restore or not self._privacy_allowed(project):
+            return False
+        if self.defect != "cache-capture-over-unresolved" and self.project_write_pending(project):
             return False
         self.cached_results[project] = CachedResult(
             self.result_authority(project),
@@ -450,6 +478,10 @@ class Model:
         if not d.cache_authority_current(publication, current.publication,
                                          deletion, current.deletion,
                                          entry.authority.recovery_incarnation, current.recovery_incarnation):
+            return None
+        revision = (current.dirty_range if self.defect == "reuse-cache-after-dirty-range"
+                    else entry.authority.dirty_range)
+        if not d.cache_range_current(revision, current.dirty_range, self.project_write_pending(project)):
             return None
         # Expiry and restrictions remain live predicates even with a current
         # authority tag; the tag does not authorize restricted bytes.
@@ -765,6 +797,9 @@ class Model:
         unit = self.units[unit_id]
         if self.fenced(unit, epoch) or unit.done or unit.phase != "write" or part not in unit.plan:
             return None
+        key = PhysicalPart(self.incarnation, unit.id, part)
+        if self.defect != "probe-unresolved-part" and not d.part_available(key in self._writes_by_part):
+            return None
         bypass = self.defect == "privacy-unsafe-replay" or (
             self.defect == "privacy-unsafe-replay-admission" and self._metadata_depth > 1)
         if not bypass and not self._unit_privacy_allowed(unit):
@@ -789,11 +824,16 @@ class Model:
             self.fenced(unit, write.epoch) or unit.done or write.incarnation != self.incarnation
         ):
             return False
+        key = self.physical_part(write)
+        overlapping = key in self._writes_by_part
+        if self.defect != "admit-unresolved-part" and not d.part_available(overlapping):
+            return False
         if (self.defect != "no-admission-fence"
+                and not (self.defect == "admit-unresolved-part" and overlapping)
                 and not (self.defect == "privacy-stale-admission" and not self._unit_privacy_allowed(unit))
                 and self.inspect(unit.id, write.part, write.epoch) != write):
             return False
-        if write in self.writes:
+        if self._writes_by_part.get(key) == write:
             return False
         # Admission and dirty intent share a linearization point. A rebuild
         # must not clear these ranges while the external write is unresolved.
@@ -802,7 +842,7 @@ class Model:
             intent_rows = tuple(row for row in write.rows
                                 if not self.mature(self.bucket(write.part.table, row)))
         self.touch(write.part.table, intent_rows)
-        self.writes.add(write)
+        self._writes_by_part[key] = write
         return True
 
     def settle_write(self, write, landed=True):
@@ -811,7 +851,7 @@ class Model:
             self.recovery["writes"].remove(write)
             self.recovery["write_outcomes"].append((write, landed))
         else:
-            self.writes.remove(write)
+            self.release_write(write)
             self.metadata_position += 1
         token = write.incarnation, write.unit, write.part, tuple(row.seq for row in write.rows)
         if landed and token not in self.tokens:
@@ -939,9 +979,9 @@ class Model:
 
     def touch_matching(self, entry):
         for (unit_id, part), rows in self.parts.items():
-            self.touch(part.table, (row for row in rows if entry.matches(row)))
+            self.touch(part.table, (row for row in rows if entry.matches(row)), visibility_commit=True)
         for rows in self.generated.values():
-            self.touch("events", (row for row in rows if entry.matches(row)))
+            self.touch("events", (row for row in rows if entry.matches(row)), visibility_commit=True)
 
     @metadata_operation
     def purge(self, project, actor=None):
@@ -1115,8 +1155,8 @@ class Model:
                 return False
         if self.defect != "clean-cutover":
             rewritten = {row.seq for row in chain.from_iterable(job.chunks.values())}
-            self.touch("events", (row for row in self.visible("events") if row.seq in rewritten))
-            self.touch("events", chain.from_iterable(job.chunks.values()))
+            self.touch("events", (row for row in self.visible("events") if row.seq in rewritten), visibility_commit=True)
+            self.touch("events", chain.from_iterable(job.chunks.values()), visibility_commit=True)
         job.pending = False
         self.publication_revision[job.project] = self.publication_revision.get(job.project, 0) + 1
         return True
@@ -1170,10 +1210,24 @@ class Model:
         dimension = row.record.template if table == "logs" else (row.record.template, row.version)
         return table, row.project, dimension, row.record.ts
 
-    def touch(self, table, rows):
+    def advance_range_revision(self, projects):
+        if self.restore:
+            return
+        for project in projects:
+            self.range_revision[project] = self.range_revision.get(project, 0) + 1
+
+    def touch(self, table, rows, *, visibility_commit=False):
+        projects = set()
         for row in rows:
             self.dirty.add(self.bucket(table, row))
             self.revision += 1
+            projects.add(row.project)
+        # The composite key contains separate publication, deletion and
+        # recovery authority. Their atomic dirty intent is covered by those
+        # dimensions; ordinary admission, settlement, expiry and rebuild
+        # advance this project-wide range history, even if already dirty.
+        if not visibility_commit:
+            self.advance_range_revision(projects)
 
     def mature(self, key):
         return key[-1] + (30 if self.defect == "late-rollup-maturity" else 3) < self.watermarks[self.project_shards[key[1]]]
@@ -1218,6 +1272,7 @@ class Model:
             else:
                 self.rollups[key] = value
         self.dirty.difference_update(result)
+        self.advance_range_revision({key[1] for key in result})
         return True
 
     def backup(self):
@@ -1331,9 +1386,9 @@ class Model:
         self.revision += 1
         self.dirty.update(self.rollups)
         for (unit_id, part), rows in self.parts.items():
-            self.touch(part.table, rows)
+            self.touch(part.table, rows, visibility_commit=True)
         for rows in self.generated.values():
-            self.touch("events", rows)
+            self.touch("events", rows, visibility_commit=True)
         for shard in self.epochs:
             self.publish_watermark(shard)
         return True

@@ -13,6 +13,14 @@ from scenarios import BLOCKED_CASES, CASES, CONTROLS, Run, random_schedule
 
 
 CRITICAL_COVERAGE = frozenset({
+    "cache-rejected-after-late-admission",
+    "cache-rejected-after-write-settlement",
+    "cache-rejected-after-rollup-install",
+    "cache-rejected-after-log-expiry",
+    "cache-rejected-after-event-expiry",
+    "cache-capture-fenced-unresolved-write",
+    "same-epoch-part-probe-rejected",
+    "changed-subset-admission-rejected",
     "metadata-first-mismatch-during-freeze",
     "metadata-recovery-repaired-observation-still-fenced",
     "metadata-exact-observation-during-freeze",

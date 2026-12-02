@@ -18,6 +18,8 @@ from Transition import known_hosted_origin
 from Transition import capped_charge
 from Transition import recovery_uncertain
 from Transition import cache_authority_current
+from Transition import part_available
+from Transition import cache_range_current
 
 test("stream_can_end agrees with simulator transition vectors") do
   assert_eq(stream_can_end(false, false), true)
@@ -419,4 +421,18 @@ test("cache_authority_current agrees with simulator transition vectors") do
   assert_eq(cache_authority_current(3, 2, 3, 2, 1, 2), false)
   assert_eq(cache_authority_current(3, 2, 3, 2, 2, 2), false)
   assert_eq(cache_authority_current(3, 2, 3, 2, 3, 2), false)
+end
+
+test("part_available agrees with simulator transition vectors") do
+  assert_eq(part_available(false), true)
+  assert_eq(part_available(true), false)
+end
+
+test("cache_range_current agrees with simulator transition vectors") do
+  assert_eq(cache_range_current(1, 2, false), false)
+  assert_eq(cache_range_current(1, 2, true), false)
+  assert_eq(cache_range_current(2, 2, false), true)
+  assert_eq(cache_range_current(2, 2, true), false)
+  assert_eq(cache_range_current(3, 2, false), false)
+  assert_eq(cache_range_current(3, 2, true), false)
 end

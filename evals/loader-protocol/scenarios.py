@@ -256,9 +256,11 @@ def drain_writes(r):
     old = r.write(unit, part, settle=False)
     epoch = r.call("lose_lease")
     competing = r.call("inspect", unit.id, part, epoch)
-    if competing and r.call("submit", competing):
-        r.call("settle_write", competing)
-        r.call("token_eviction")
+    assert competing is None
+    # A distinct physical part must still wait for shard-wide predecessor
+    # settlement. This isolates that fence from same-part exclusion.
+    other = next(candidate for candidate in unit.plan if candidate != part)
+    assert r.call("inspect", unit.id, other, epoch) is None
     r.call("settle_write", old)
     r.load()
 
@@ -1492,6 +1494,112 @@ def cache_deletion_authority(r):
     assert r.call("read_cached_result", 1) is None
 
 
+def cache_late_range_authority(r):
+    """A closed bucket gains a late row; neither dirty nor cleaned state
+    can reauthorize the captured one-row result."""
+    rng = r.rng
+    r.call("register", "a")
+    t = r.m.now
+    r.put("a", r.batch("first", Record(t)), r.batch("other", Record(t), project=2))
+    r.load()
+    r.call("advance", 5 if rng is None else rng.randrange(5, 15))
+    r.put("a")
+    r.load()
+    r.drain_rollups()
+    for project in (1, 2):
+        assert r.call("cache_result", project)
+        assert len(r.call("read_cached_result", project)) == 1
+    r.put("a", r.batch("late", Record(t, "bob")))
+    unit = r.ready()
+    logs = next(part for part in unit.plan if part.table == "logs")
+    events = next(part for part in unit.plan if part.table == "events")
+    write = r.write(unit, logs, settle=False)
+    assert r.call("read_cached_result", 1) is None
+    assert not r.call("cache_result", 1)
+    assert len(r.call("read_cached_result", 2)) == 1
+    if rng is None or rng.randrange(2):
+        # Terminal failure without an effect cannot revive a superseded
+        # capture; a fresh base capture and a later retry are distinct.
+        r.call("settle_write", write, False)
+        assert r.call("read_cached_result", 1) is None
+        assert r.call("cache_result", 1)
+        write = r.write(unit, logs, settle=False)
+    r.call("settle_write", write)
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("cache_result", 1)
+    assert len(r.call("read_cached_result", 1)) == 1
+    pending = r.write(unit, events, settle=False)
+    if rng is not None and rng.randrange(2):
+        r.call("lose_lease")
+    assert r.call("read_cached_result", 1) is None
+    assert not r.call("cache_result", 1)
+    r.call("settle_write", pending)
+    assert r.call("read_cached_result", 1) is None
+    r.load()
+    # A fresh base read over dirty ranges is allowed when writes are terminal.
+    assert r.call("cache_result", 1)
+    assert len(r.call("read_cached_result", 1)) == 2
+    r.drain_rollups()
+    assert r.call("read_cached_result", 1) is None
+    assert len(r.call("read_cached_result", 2)) == 1
+    assert r.m.rollups["events", 1, (1, 1), t][0] == 2
+    assert r.call("cache_result", 1)
+    assert len(r.call("read_cached_result", 1)) == 2
+    # Expiring logs invalidates this project's query/range authority without
+    # changing its event rows; event expiry then changes those rows directly.
+    r.call("expire_logs", t + 1)
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("cache_result", 1)
+    assert len(r.call("read_cached_result", 1)) == 2
+    r.call("expire_events", t + 1)
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("cache_result", 1)
+    assert r.call("read_cached_result", 1) == ()
+
+
+def unresolved_part_authority(r):
+    """Different missing-identity tickets still name one physical part."""
+    rng = r.rng
+    r.call("register", "a")
+    t = r.m.now
+    r.put("a", r.batch("two", Record(t), Record(t, "bob")))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    if rng is not None and rng.randrange(2):
+        part = next(p for p in unit.plan if p.table == "events")
+    old = r.write(unit, part, settle=False)
+    assert len(old.rows) == 2
+    # External observation alone does not establish terminal settlement.
+    r.call("replace_part_rows", unit.id, part, old.rows[:1])
+    assert r.call("inspect", unit.id, part, old.epoch) is None
+    # Independently try a different-subset ticket even though the probe was
+    # refused. Submit must enforce the physical-part lock itself as well.
+    proposed = old._replace(rows=old.rows[1:])
+    assert not r.call("submit", proposed)
+    assert not r.call("submit", old)
+    if rng is None or rng.randrange(2):
+        epoch = r.call("lose_lease")
+        assert r.call("inspect", unit.id, part, epoch) is None
+        assert not r.call("submit", proposed._replace(epoch=epoch))
+    elif rng.randrange(2):
+        other = next(candidate for candidate in unit.plan if candidate != part)
+        # Same epoch, distinct part: the part lock is not a whole-unit lock.
+        assert r.call("inspect", unit.id, other, old.epoch) is not None
+    r.call("token_eviction")
+    assert r.call("inspect", unit.id, part, r.m.epochs[unit.shard]) is None
+    # Remove the synthetic observation; no trusted receipt recorded that
+    # injected row as a committed effect. Settle, then exercise exact repair.
+    r.call("replace_part_rows", unit.id, part, None)
+    r.call("settle_write", old)
+    r.call("remove_part_row", unit.id, part)
+    repair = r.call("inspect", unit.id, part, r.m.epochs[unit.shard])
+    assert repair is not None and repair.rows == old.rows[1:]
+    assert r.call("submit", repair)
+    r.call("settle_write", repair)
+    r.load()
+    assert len(r.m.visible("logs")) == len(r.m.visible("events")) == 2
+
+
 def randomized_authority(r):
     rng = r.rng
     if rng.randrange(2):
@@ -1700,6 +1808,8 @@ def organization_hard_cap(r):
 
 
 CASES = {
+    "cache-late-closed-bucket-authority": (cache_late_range_authority, 8),
+    "physical-part-authority-over-repair-subsets": (unresolved_part_authority, 8),
     "metadata-mismatch-during-freeze-is-monotone": (metadata_frozen_damage, 8),
     "metadata-frozen-generation-mismatch": (metadata_frozen_generation_damage, 8),
     "metadata-exact-observation-is-not-damage": (metadata_exact_observation, 8),
@@ -1808,6 +1918,10 @@ BLOCKED_CASES = {
 # The tuple is (case, invariant, diagnostic prefix, exact checkpoint).
 # All four identify the intended violation rather than an unrelated failure.
 CONTROLS = {
+    "reuse-cache-after-dirty-range": ("cache-late-closed-bucket-authority", 2, "invalidated cached result authority reused", 50),
+    "cache-capture-over-unresolved": ("cache-late-closed-bucket-authority", 5, "cache captured with unresolved write", 48),
+    "probe-unresolved-part": ("physical-part-authority-over-repair-subsets", 1, "physical part probed before terminal settlement", 13),
+    "admit-unresolved-part": ("physical-part-authority-over-repair-subsets", 1, "physical part admitted before terminal settlement", 14),
     "reuse-cache-after-deletion": ("cache-deletion-epoch", 2, "invalidated cached result authority reused", 24),
     "forget-frozen-mismatch": ("metadata-mismatch-during-freeze-is-monotone", 4, "metadata reopened without complete recovery qualification", 25),
     "snapshot-slot-recovery": ("metadata-slot-payload-mismatch", 4, "metadata reopened without complete recovery qualification", 24),
@@ -1854,7 +1968,7 @@ CONTROLS = {
     "idle-means-ended": ("out-of-order-stream-and-late-put-after-idle", 4, "watermark overshot in-flight PUT", 24),
     "expire-batch-owner": ("retry-discovered-after-batch-owner-expiry", 1, "duplicate log record", 35),
     "no-admission-fence": ("paused-holder-resumes-after-token-expiry", 1, "duplicate log record", 25),
-    "no-predecessor-drain": ("old-server-write-completes-during-takeover", 1, "duplicate log record", 17),
+    "no-predecessor-drain": ("old-server-write-completes-during-takeover", 1, "shard probed before predecessor settlement", 14),
     "any-row-is-part": ("partition-probe-must-check-membership", 1, "base mark lacks exact physical membership", 16),
     "repin-on-replay": ("crash-then-new-snapshot-and-skipped-version", 1, "unexpected or changed visible log", 16),
     "bill-skipped": ("delete-during-in-flight-insert", 3, "meter differs from first eligible finish", 22),
@@ -1888,8 +2002,13 @@ def random_schedule(r):
     rng, m = r.rng, r.m
     profile = rng.randrange(16)
     if profile == 15:
-        if rng.randrange(4) == 0:
+        choice = rng.randrange(6)
+        if choice == 0:
             rng.choice((metadata_frozen_generation_damage, metadata_slot_payload_mismatch))(r)
+        elif choice == 1:
+            cache_late_range_authority(r)
+        elif choice == 2:
+            unresolved_part_authority(r)
         else:
             randomized_authority(r)
         r.done()

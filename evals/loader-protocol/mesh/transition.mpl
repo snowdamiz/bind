@@ -89,3 +89,12 @@ end
 pub fn cache_authority_current(publication :: Int, current_publication :: Int, deletion :: Int, current_deletion :: Int, incarnation :: Int, current_incarnation :: Int) -> Bool do
   publication == current_publication && deletion == current_deletion && incarnation == current_incarnation
 end
+
+
+pub fn part_available(unresolved :: Bool) -> Bool do
+  !unresolved
+end
+
+pub fn cache_range_current(revision :: Int, current_revision :: Int, unresolved :: Bool) -> Bool do
+  revision == current_revision && !unresolved
+end

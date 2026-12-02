@@ -73,6 +73,7 @@ class Oracle:
         self.log_ttl_cut = 0
         self.event_ttl_cut = 0
         self.restoring = False
+        self.target_incarnation = 0
         self.restore_installed = False
         self.restored_generation_evidence = False
         self.observed = 0
@@ -165,6 +166,15 @@ class Oracle:
             if project in self.cache_captures:
                 self.invalidated_captures[project].add(reason)
 
+    def cache_pending(self, project):
+        return any(project == key[1] for keys in self.pending_writes.values() for key in keys)
+
+    def invalidate_range(self, projects, reason):
+        # No retained result can be authorized on the hidden replay target.
+        # Its old entries are independently invalidated when it reopens.
+        if not self.restoring:
+            self.invalidate_caches(projects, reason)
+
     def check_cache_read(self, project, result, *, credit=True):
         capture = self.cache_captures.get(project)
         if result is not None:
@@ -182,10 +192,13 @@ class Oracle:
                     row.seq, (base_versions.get(row.seq), 0)), 2, "superseded cached event visible")
             require(project not in self.invalidated_captures, 2,
                     "invalidated cached result authority reused")
+            require(not self.cache_pending(project), 5, "cached result exposed during unresolved write")
             require(Counter(map(tuple, result)) == capture, 2, "cached result differs from captured event history")
+            require(Counter(map(tuple, result)) == self.cache_input(project), 2,
+                    "cached result differs from current independent event history")
         if capture is not None:
             valid = (project not in self.invalidated_captures and not self.restoring
-                     and not self.restricted(project)
+                     and not self.restricted(project) and not self.cache_pending(project)
                      and all(row[4].ts >= self.event_ttl_cut and not self.hidden(project, row[4])
                              for row in capture))
             require((result is not None) == valid, 2, "cache read did not follow independent authority history")
@@ -604,15 +617,53 @@ class Oracle:
             unit_id = next(u for u, keys in self.unit_segments.items()
                            if self.landed[keys[0]].shard == shard and u not in self.finished)
             self.unit_manifests[unit_id] = self.prepared_manifest(unit_id)
-        elif action == "inspect" and result is not None:
-            self.inspect_probe = args[0], args[1][:2]
-        elif action == "submit" and result:
+        elif action == "inspect":
+            unit_id, part, epoch = args
+            # Do not derive the ownership conflict from the model's ticket
+            # equality, lock map or physical inspection result.
+            overlapping = [w for w in self.pending_writes
+                           if w.incarnation == self.target_incarnation and w.unit == unit_id
+                           and tuple(w.part) == tuple(part)]
+            if overlapping:
+                require(result is None, 1 if part[0] == "logs" else 2,
+                        "physical part probed before terminal settlement")
+                self.coverage.add("unresolved-part-probe-rejected")
+                if any(w.epoch == epoch for w in overlapping):
+                    self.coverage.add("same-epoch-part-probe-rejected")
+            shard = self.landed[self.unit_segments[unit_id][0]].shard
+            predecessor = any(self.landed[self.unit_segments[w.unit][0]].shard == shard
+                              and w.epoch != epoch for w in self.pending_writes)
+            if predecessor:
+                require(result is None, 1, "shard probed before predecessor settlement")
+            if result is not None:
+                self.inspect_probe = unit_id, part[:2]
+        elif action == "submit":
             write = args[0]
+            overlapping = [w for w in self.pending_writes
+                           if w.incarnation == self.target_incarnation and w.unit == write.unit
+                           and tuple(w.part) == tuple(write.part)]
+            if overlapping:
+                require(not result, 1 if write.part[0] == "logs" else 2,
+                        "physical part admitted before terminal settlement")
+                self.coverage.add("unresolved-part-admission-rejected")
+                if any(w.rows != write.rows for w in overlapping):
+                    self.coverage.add("changed-subset-admission-rejected")
+            if not result:
+                return
+            require(write.incarnation == self.target_incarnation, 1, "write admitted to stale target incarnation")
+            shard = self.landed[self.unit_segments[write.unit][0]].shard
+            require(not any(self.landed[self.unit_segments[w.unit][0]].shard == shard
+                            and w.epoch != write.epoch for w in self.pending_writes),
+                    1, "shard admitted before predecessor settlement")
             self.admissions.add(write)
             # The submitted ticket is the action input, not a post-hoc
             # model write set. Derive its affected buckets independently.
             keys = {self.rollup_key(write.part.table, row) for row in write.rows}
             self.pending_writes[write] = keys
+            mature_projects = {key[1] for key in keys
+                               if key[-1] + ROLLUP_DELAY < self.watermarks[self.project_shards[key[1]]]}
+            self.invalidate_range({key[1] for key in keys}, "write-admission")
+            self.invalidate_range(mature_projects, "late-admission")
             if any(key[-1] + ROLLUP_DELAY < self.watermarks[self.project_shards[key[1]]]
                    for key in keys):
                 self.coverage.add("mature-write-admitted")
@@ -628,7 +679,9 @@ class Oracle:
                 self.base_effects[key] = tuple(sorted(set(self.base_effects.get(key, ())) | authorized))
             if any(row.project in self.restrictions for row in args[0].rows) and result:
                 self.coverage.add("privacy-late-write-hidden")
-            self.pending_writes.pop(args[0])
+            keys = self.pending_writes.pop(args[0])
+            if result:
+                self.invalidate_range({key[1] for key in keys}, "write-settlement")
         elif action == "read_rollups":
             self.fresh_rollup_packet = result
             if result:
@@ -642,6 +695,8 @@ class Oracle:
             require(result == (None if self.restoring else self.ledger),
                     3, "billing consumer differs from authoritative ledger")
         elif action == "install_rollups" and args[0]:
+            if result:
+                self.invalidate_range({key[1] for key in args[0][1]}, "rollup-install")
             if any(keys.intersection(args[0][1]) for keys in self.pending_writes.values()):
                 require(not result, 5, "rollup installed with unresolved write")
                 # Count a freshly read packet (no intervening action), not
@@ -707,7 +762,12 @@ class Oracle:
                 self.coverage.add("privacy-restricted-unfinished-unit")
             if any(self.generation_projects[g] == project for g in self.pending_corrections):
                 self.coverage.add("privacy-restricted-pending-generation")
-        elif action == "cache_result" and result:
+        elif action == "cache_result":
+            if self.cache_pending(args[0]):
+                require(not result, 5, "cache captured with unresolved write")
+                self.coverage.add("cache-capture-fenced-unresolved-write")
+            if not result:
+                return
             require(not self.restoring and not self.restricted(args[0]), 6, "cache captured on unavailable target")
             self.cached_projects.add(args[0])
             self.cache_captures[args[0]] = self.cache_input(args[0])
@@ -732,6 +792,9 @@ class Oracle:
         elif action == "expire_logs":
             previous = self.log_ttl_cut
             self.log_ttl_cut = max(previous, args[0])
+            self.invalidate_range({row[1] for (_, part), rows in self.base_effects.items()
+                                   if part[0] == "logs" for row in rows
+                                   if previous <= row[4].ts < self.log_ttl_cut}, "log-expiry")
             for (uid, part), rows in self.base_effects.items():
                 if part[0] == "logs" and uid in self.finished and uid not in self.replaying_units:
                     self.base_effects[uid, part] = tuple(row for row in rows if row[4].ts >= self.log_ttl_cut)
@@ -769,6 +832,11 @@ class Oracle:
         elif action == "expire_events":
             previous = self.event_ttl_cut
             self.event_ttl_cut = max(previous, args[0])
+            self.invalidate_range({row[1] for (_, part), rows in self.base_effects.items()
+                                   if part[0] == "events" for row in rows
+                                   if previous <= row[4].ts < self.event_ttl_cut}
+                                  | {row[1] for rows in self.generation_effects.values() for row in rows
+                                     if previous <= row[4].ts < self.event_ttl_cut}, "event-expiry")
             if any(previous <= row.record.ts < self.event_ttl_cut for row in self.previous_events):
                 self.coverage.add("ordinary-event-expiry")
             for (uid, part), rows in self.base_effects.items():
@@ -905,6 +973,8 @@ class Oracle:
                 require(not result, 1, "restore installed corrupt retained base prefix")
                 self.coverage.add("restore-corrupt-retained-prefix-rejected")
             if result:
+                require(not self.pending_writes, 1, "target installed with unresolved writes")
+                self.target_incarnation += 1
                 self.restore_installed = True
                 self.restore_journal = set(self.journal)
                 self.restore_ttl = {"logs": self.log_ttl_cut, "events": self.event_ttl_cut}
@@ -1105,7 +1175,8 @@ class Oracle:
             require(m.journal == {tuple(entry) for entry in self.journal},
                     6, "recovered deletion journal changed")
             require(m.next_ordinal == self.next_ordinal, 1, "recovered ordinal changed")
-            require(m.writes == self.pending_writes.keys(), 1, "recovered attempt authority changed")
+        require(m.incarnation == self.target_incarnation, 1, "write target incarnation differs from history")
+        require(m.writes == self.pending_writes.keys(), 1, "outstanding attempt authority differs from history")
         if blocked == "privacy":
             require(bool(self.restrictions and self.privacy_probes)
                     and (self.restoring or self.pending_corrections

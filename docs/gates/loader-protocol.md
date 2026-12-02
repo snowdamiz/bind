@@ -1,8 +1,123 @@
 # Loader protocol simulator (T1.4.0)
 
-**Gate OPEN. Fresh R5 restart focused simulator and exact-pin Mesh checks pass. A fresh independent review, hosted million-schedule campaign, full qualification, and real-loader/store gates remain open.**
+**Gate OPEN. R6 correction focused simulator and exact-pin Mesh checks pass. A fresh independent review, hosted million-schedule campaign, full qualification, and real-loader/store gates remain open.**
 
 [Model and replay instructions](../../evals/loader-protocol/README.md) · [R3 exact focused output and JSON receipts](../../evals/loader-protocol/evidence/r3-focused.txt) · [R2 focused output (superseded)](../../evals/loader-protocol/evidence/r2-focused.txt) · [Earlier focused output (superseded)](../../evals/loader-protocol/evidence/recovery-focused.txt) · [Mesh package and law scope](../../evals/loader-protocol/mesh/README.md)
+
+## R6 independent review failure and correction (2026-12-02)
+
+R6 failed exact PR #13 head
+`782875b91e643a1d5d6b48337bbb60ce13f710b3`. PR #15 has landed; the
+actual retargeted base is `main` at
+`7afa32d286d41b74163bf958d8f0d82883bd74e3`.
+Both recorded gitlinks are `768c8edf54514d732982a986853ab7a8d55eeb86`.
+The following are synthetic protocol-model counterexamples, not live
+storage observations.
+
+- **P1 I2/I5:** a cached one-event result retained authorization through a
+  late write into a previously clean, closed minute, the dirty interval,
+  settlement and a rebuild to two events. The original oracle passed all
+  64 review checkpoints. The R5 premise that publication/deletion/recovery
+  tags and live row filters exhaust cache authority is false.
+- **P1 I1:** an unsettled two-row ticket and a distinct one-row repair
+  ticket for the same physical part and epoch could both be admitted.
+  Explicit physical damage/partial observation is not terminal evidence.
+  R6 observed the second successful admission at checkpoint 14, then
+  duplicate logs at 15. Equality of the complete ticket is not an
+  exclusive physical-part lock.
+
+The [unmodified-head premise receipt](../../evals/loader-protocol/evidence/r6-premise.txt)
+reproduces the stale one-row capture after a two-row rebuild and the
+same-part overlap at checkpoints 14/15 without removing a safeguard.
+
+The model now stores unresolved write authority in a map keyed by
+`(target incarnation, unit, table, chunk, partition)`. Epoch and exact
+missing membership belong to the attempt. A physical observation cannot
+release that key. Inspection and admission independently require no
+outstanding attempt for the part; admission still rechecks the original
+probe, and successor work additionally requires shard-wide predecessor
+drain. The terminal settlement path and qualified metadata suffix
+reconciliation release the original attempt. Restore cannot install a new
+target while writes remain unresolved. The oracle checks the independently
+journaled outstanding attempts and actual target incarnation at each
+qualified checkpoint, rejects both overlapping probes and admissions,
+and separately rejects probes/admissions before predecessor drain.
+
+The retained result authority is a composite of project-local publication,
+deletion, ordinary dirty-range history and the non-rollback recovery
+incarnation. Admission commits dirty intent before effects can escape;
+ordinary admission, landed settlement, expiry and rollup installation
+advance affected projects' range revisions even when the bucket was
+already dirty. Publication, deletion and recovery commit their own
+authority dimensions; a privacy restriction makes the project unavailable.
+Hidden-generation fill/mark does not advance visible authority. The
+representative whole-project event read may capture a fresh authoritative
+base result when dirty but settled, never while that project has unresolved
+writes. The result cannot be reused once any relevant authority changes,
+even after a lost terminal write or after a successful rebuild. An
+unrelated project remains readable. This is a conservative project-wide
+range stamp, not a production query-specific cache key or a simulation of
+an asynchronous cache publisher's read transaction.
+
+The oracle independently invalidates captures from admitted membership and
+terminal receipts, expiry against expected physical effects, installed
+rollup keys, and the prior correction/deletion/recovery journal. Every
+returned cache multiset must match both the capture and the **current**
+expected visible event history. Explicit reads and capture attempts earn
+coverage; implicit probes run at every readable checkpoint.
+
+| Focused check | Result |
+| --- | --- |
+| Named schedules | PASS 75, 3,195 invariant checkpoints; all 73 prior cases retained |
+| Negative controls | PASS 77, exact invariant/diagnostic/checkpoint, 54 passing paired baselines; all 73 prior controls retained |
+| Fresh interval `[12000, 18000)`, one worker | PASS 6,000; 365,950 checkpoints; 4,270 drained, 1,004 metadata-blocked, 726 privacy-blocked |
+| Fresh interval `[18000, 24000)`, one worker | PASS 6,000; 365,769 checkpoints; 4,215 drained, 1,049 metadata-blocked, 736 privacy-blocked |
+| Coverage | Both intervals independently exercise all 16 profiles and all 127 critical conditions (119 retained, eight added) |
+| Receipt tests | PASS 10 |
+| Exact-pin Mesh | PASS 353 generated vectors, 21 compiled tests, 21 scalar laws, all 19 reviewed-head requirements preserved |
+| Independent proof verdict and replay | PASS 21 native second-checker verdicts and 21 project-bound replays |
+
+New named cases: `cache-late-closed-bucket-authority` (88 checkpoints,
+including terminal failure, fresh capture, event settlement, rebuilt
+count two, unrelated-project reuse, log and event expiry), and
+`physical-part-authority-over-repair-subsets` (37 checkpoints,
+including different-subset and exact-ticket rejection, takeover, token
+eviction, terminal settlement and subsequently permitted exact repair).
+The randomized profile 15 also varies the involved table, loss/settlement
+ordering, epoch turnover and cache recapture. The synthetic partial row
+is removed before the original terminal success, because that injected
+observation alone is not trusted committed-effect evidence. A separately
+injected missing row after terminal success exercises repair.
+
+New exact controls: `reuse-cache-after-dirty-range` I2 at checkpoint 50
+(terminal failure cannot revive obsolete authority),
+`cache-capture-over-unresolved` I5 at 48,
+`probe-unresolved-part` I1 at 13, and
+`admit-unresolved-part` I1 at 14. The retained
+`no-predecessor-drain` control now probes a *different* physical part
+while the old epoch is unresolved; the independent oracle rejects that
+probe at checkpoint 14 (I1) rather than waiting for a duplicate at 17.
+This isolates shard-wide predecessor fencing from the new same-part
+rule. No prior control was dropped.
+
+[Focused execution and SHA-256 receipts](../../evals/loader-protocol/evidence/r6-focused.txt)
+and [exact-pin toolchain and proofs](../../evals/loader-protocol/evidence/r6-mesh.txt).
+The compiler artifact was verified and mounted read-only from
+`/tmp/bind-pin-768c8edf.t7HxLL` in the retained Linux amd64 runner; no
+toolchain was rebuilt and no live store was used. The actual base lacks
+the theorem package; preservation is additionally against the 19
+requirements inventoried from the previous reviewed head. The prior
+R4/R5 recovery uncertainty latch, exact physical membership, original
+slot-payload expectations, privacy, hard cap and restoration checks
+remain active.
+
+This model still assumes atomic admission/revision/visibility transitions
+and positive terminal receipts; it does not qualify their implementation
+or actual cache query-hash/filter/time/snapshot keys, read-publication
+races, independently durable metadata, partial store outcomes or
+authoritative replica reads. The two focused intervals are not the
+hosted million-schedule campaign. Fresh independent review, full hosted
+qualification, and the real-loader/store gates remain required.
 
 ## R5 independent review failure and fresh Sol restart (2026-12-02)
 

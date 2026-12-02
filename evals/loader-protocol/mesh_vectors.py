@@ -42,6 +42,8 @@ def vectors():
     yield d.capped_charge, product((-1, 0, 1, 2, 300), repeat=2)
     yield d.recovery_uncertain, product(BOOL, repeat=2)
     yield d.cache_authority_current, flatten(product(REL, REL, REL))
+    yield d.part_available, product(BOOL, repeat=1)
+    yield d.cache_range_current, flatten(product(REL, BOOL))
 
 
 def literal(value):

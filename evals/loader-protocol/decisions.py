@@ -84,3 +84,11 @@ def cache_authority_current(publication, current_publication, deletion, current_
                             incarnation, current_incarnation):
     return (publication == current_publication and deletion == current_deletion
             and incarnation == current_incarnation)
+
+
+def part_available(unresolved):
+    return not unresolved
+
+
+def cache_range_current(revision, current_revision, unresolved):
+    return revision == current_revision and not unresolved

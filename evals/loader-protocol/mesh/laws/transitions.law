@@ -1,3 +1,5 @@
+from Transition import part_available
+from Transition import cache_range_current
 from Transition import stream_can_end
 from Transition import writer_fenced
 from Transition import finish_allowed
@@ -211,6 +213,25 @@ end
 # I2/I6: retained results must belong to all current visibility authorities.
 law cache_authority_current(publication :: Int, current_publication :: Int, deletion :: Int, current_deletion :: Int, incarnation :: Int, current_incarnation :: Int) -> Bool do
   if publication != current_publication || deletion != current_deletion || incarnation != current_incarnation do
+    false
+  else
+    true
+  end
+end
+
+
+# I1/I2: a physical part cannot be probed or newly admitted before settlement.
+law part_available(unresolved :: Bool) -> Bool do
+  if unresolved do
+    false
+  else
+    true
+  end
+end
+
+# I2/I5: no cache hit across ordinary dirty-range changes or unresolved writes.
+law cache_range_current(revision :: Int, current_revision :: Int, unresolved :: Bool) -> Bool do
+  if revision != current_revision || unresolved do
     false
   else
     true
