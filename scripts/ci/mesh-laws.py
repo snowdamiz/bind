@@ -282,6 +282,10 @@ def check(root, meshc, baseline=None, law_change=False, proof_directory=None, fi
         old = trusted.get(name)
         # A deleted law or hidden root must still go through --preserve.
         if current is None and old is None:
+            run = command(meshc, "verify", project, "--json")
+            if not is_no_laws(run):
+                checked_json(run)
+                raise GateError(f"{name}: inventory and verification disagree on absence of active laws")
             print(f"{name}: no active laws")
             continue
         args = ["verify", project, "--json"]
