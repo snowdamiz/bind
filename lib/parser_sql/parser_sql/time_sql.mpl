@@ -28,7 +28,7 @@ pub fn time_sql() -> String do
       format_ = 'syslog', coalesce(bps_iso(s),bps_syslog(s,y)),
       format_ = 'apache', bps_apache(s),
       coalesce(bps_iso(s),bps_syslog(s,y),bps_apache(s))), [bps_arg0],[bps_arg1],[bps_arg2])[1]) AS bps_calendar,
-  (bps_arg0 -> arrayMap(s -> if(match(s, '\\\\A[+-]?[0-9]+(?:[.][0-9]+)?(?:[eE][+-]?[0-9]+)?\\\\z'),
+  (bps_arg0 -> arrayMap(s -> if(bps_is_float(s),
       bps_decimal_int(bps_decimal_parts(s),3,true),bps_error('type_mismatch')), [bps_arg0])[1]) AS bps_unix_decimal,
   (bps_arg0 -> arrayMap(v -> multiIf(
       v.1 = 'float', bps_unix_decimal(toString(reinterpretAsFloat64(v.2))),
@@ -40,9 +40,11 @@ pub fn time_sql() -> String do
   ((bps_arg0,bps_arg1,bps_arg2) -> arrayMap((v,format_,y) -> if(bps_is_text(v),
       bps_optional('timestamp',toString(bps_calendar(v.2,format_,y)),'invalid_time'),
       bps_error('type_mismatch')), [bps_arg0],[bps_arg1],[bps_arg2])[1]) AS bps_parse_time,
+  ((bps_arg0,bps_arg1,bps_arg2) -> arrayMap((v,format_,y) -> if(v.1 IN ('json','number'),
+      bps_error('invalid_time'),bps_parse_time(v,format_,y)), [bps_arg0],[bps_arg1],[bps_arg2])[1]) AS bps_parse_time_explicit,
   ((bps_arg0,bps_arg1,bps_arg2) -> arrayMap((v,year_,text_match) -> multiIf(
       v.1 = 'timestamp', v,
-      v.1 IN ('number','int'), bps_optional('timestamp',toString(toInt64OrNull(bps_to_int(v,false).2)),'invalid_time'),
+      v.1 IN ('number','int'), arrayMap(n -> bps_then(n,bps_value('timestamp',n.2)), [bps_to_int(v,false)])[1],
       v.1 = 'text' OR (text_match AND v.1 = 'string'), bps_parse_time(v,'auto',year_),
       bps_error('type_mismatch')), [bps_arg0],[bps_arg1],[bps_arg2])[1]) AS bps_to_time
   """

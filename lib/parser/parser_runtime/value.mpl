@@ -117,9 +117,8 @@ fn decimal_integer(text :: String, places :: Int, truncate :: Bool) -> Int!Strin
   else
     ""
   end
-  if truncate && (unsigned == "" || (List.length(mantissa) == 2 && fraction == "")) do
-    return Err("type_mismatch")
-  end
+  # The complete number_end check already requires a mantissa digit and a
+  # following digit after any point. The whole part may be empty.
   let digits = unsigned <> fraction
   let digits_source = scan_input(digits)
   let first = scan_while(digits_source, 0, digits_source.size, fn ch -> ch == 48 end)

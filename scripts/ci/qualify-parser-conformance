@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# != 1 || ( $1 != normal && $1 != gc-stress ) ]]; then
+  echo "Usage: qualify-parser-conformance normal|gc-stress" >&2
+  exit 2
+fi
+
+export BIND_OSS_CHECKOUT="$PWD/.build/oss-golden"
+python3 -B evals/parser-diff/public_checkout.py --suite-root "$BIND_OSS_CHECKOUT/spec/vectors/suites"
+python3 -B evals/parser-diff/public_checkout.py --runtime-source
+pin=$(git rev-parse HEAD:vendor/mesh)
+compiler="$RUNNER_TEMP/mesh-conformance"
+mkdir "$compiler"
+tar -xzf "$RUNNER_TEMP/mesh-artifact/mesh-toolchain-$pin-linux-x86_64-laws-candidate.tar.gz" -C "$compiler"
+(cd "$compiler"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$pin")
+export MESH_RT_LIB_PATH="$compiler/lib/libmesh_rt.a"
+export MESH_TEST_RT_LIB_PATH="$compiler/lib/libmesh_test_rt.a"
+
+case "$1" in
+  normal)
+    python3 -B -m unittest discover -s lib/parser_sql/tests/clickhouse -p test_verify_options.py -v
+    scripts/ci/check-parser-conformance "$compiler/bin/meshc" "$BIND_OSS_CHECKOUT/spec/vectors/suites" http://127.0.0.1:8123
+    ;;
+  gc-stress)
+    # M18 affected compiled parser consumers and vector execution, not
+    # just the focused tests. Qualify all three under GC stress.
+    export MESH_GC_STRESS=1
+    scripts/ci/check-parser-conformance "$compiler/bin/meshc" "$BIND_OSS_CHECKOUT/spec/vectors/suites" http://127.0.0.1:8123 --mesh-only
+    "$compiler/bin/meshc" test lib/parser
+    "$compiler/bin/meshc" build lib/parser/tests/consumer --opt-level 0 --output "$RUNNER_TEMP/parser-stress-consumer"
+    "$RUNNER_TEMP/parser-stress-consumer"
+    ;;
+esac

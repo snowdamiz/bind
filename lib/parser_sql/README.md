@@ -56,13 +56,17 @@ text.
 
 Point the test fixture to a loopback ClickHouse server. The fixture compiles
 the specs in Mesh and executes read-only SELECT queries. Without suite
-arguments, it runs the focused ClickHouse fixtures. Pass the public
-`spec/vectors/suites` files to run the shared goldens too.
+arguments, it runs the focused ClickHouse fixtures. Both modes require
+the absolute `BIND_OSS_CHECKOUT` root at the exact revision in
+[public-pin.json](../../evals/parser-diff/public-pin.json), because the
+strict comparator is shared from that checkout. Pass the pinned public
+`spec/vectors/suites` directory to include the shared goldens.
 
 ```sh
-python3 lib/parser_sql/tests/clickhouse/verify.py \
+export BIND_OSS_CHECKOUT=/absolute/path/to/bind-oss
+python3 -B lib/parser_sql/tests/clickhouse/verify.py \
   --meshc "$MESHC" --url "$TEST_CLICKHOUSE_URL" \
-  "$BIND_OSS"/spec/vectors/suites/*.json
+  "$BIND_OSS_CHECKOUT/spec/vectors/suites"
 ```
 
 When using a local Mesh compiler with an adjacent runtime archive, export
