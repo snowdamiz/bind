@@ -1,0 +1,44 @@
+name: Staging host configuration qualification
+
+on:
+  pull_request:
+    paths:
+      - 'infra/config/**'
+      - 'infra/tofu/**'
+      - 'infra/secrets/**'
+      - 'evals/storage/bootstrap_postgres.sql'
+      - 'db/migrations/clickhouse/**'
+      - .github/workflows/staging-config-qualification.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  config:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Validate synthetic inventory and rendered credential policy
+        run: python3 -B infra/config/scripts/validate.py
+      - name: Install pinned offline validation tools on hosted worker
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/bind-ansible"
+          "$RUNNER_TEMP/bind-ansible/bin/python" -m pip install --disable-pip-version-check             ansible-core==2.20.12 ansible-lint==26.11.1 yamllint==1.38.0
+          echo "$RUNNER_TEMP/bind-ansible/bin" >> "$GITHUB_PATH"
+      - name: Render every applicable template without accessing hosts
+        run: python -B infra/config/scripts/validate.py --render
+      - name: Verify PostgreSQL bootstrap in a disposable local cluster
+        run: python3 -B infra/config/tests/postgres-bootstrap.py --bindir /usr/lib/postgresql/16/bin
+      - name: Resolve synthetic inventory, syntax-check all playbooks and lint
+        working-directory: infra/config
+        run: |
+          set -euo pipefail
+          ansible-inventory --list > "$RUNNER_TEMP/bind-synthetic-inventory.json"
+          for p in playbooks/*.yml; do ansible-playbook --syntax-check "$p"; done
+          yamllint .
+          ansible-lint --offline

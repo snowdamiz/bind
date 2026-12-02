@@ -1,0 +1,5 @@
+---
+# No external Galaxy collections are required for core host provisioning;
+# every role uses ansible.builtin modules so offline syntax checks and CI
+# work with plain ansible-core.
+collections: []

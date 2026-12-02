@@ -1,0 +1,66 @@
+{
+  "host_inventory": {
+    "sensitive": false,
+    "value": {
+      "gateway": {
+        "service_name": "synthetic-gateway",
+        "server_id": 1,
+        "vrack_interface_id": null,
+        "public_ipv4": "198.51.100.10",
+        "private_ipv4": "10.42.0.10/24",
+        "public_interface": "eno1",
+        "private_interface": "eno2",
+        "wg_interface": "wg0",
+        "wireguard_port": 51820,
+        "peer_ipv4": "10.42.0.11",
+        "peer_tcp_ports": [],
+        "tls_hostname": "ingest-staging.example.invalid",
+        "tls_port": 443
+      },
+      "api": {
+        "service_name": "synthetic-api",
+        "server_id": 2,
+        "vrack_interface_id": "00000000-0000-0000-0000-000000000001",
+        "public_ipv4": "198.51.100.11",
+        "private_ipv4": "10.42.0.11/24",
+        "public_interface": "eno1",
+        "private_interface": "eno2",
+        "wg_interface": "wg0",
+        "wireguard_port": 51820,
+        "peer_ipv4": "10.42.0.10",
+        "peer_tcp_ports": [
+          5432,
+          8443
+        ],
+        "tls_hostname": "api-staging.example.invalid",
+        "tls_port": 443
+      }
+    }
+  },
+  "nftables_by_host": {
+    "sensitive": true,
+    "value": {
+      "gateway": "# Bind staging host firewall for Ubuntu 24.04; review before installing.\n# Replace this table atomically, preserving unrelated rules/tables.\ndestroy table inet bind_staging\ntable inet bind_staging {\n    set cloudflare_v4 {\n        type ipv4_addr\n        flags interval\n        auto-merge\n        elements = { 192.0.2.0/24 }\n    }\n\n    set cloudflare_v6 {\n        type ipv6_addr\n        flags interval\n        auto-merge\n        elements = { 2001:db8::/32 }\n    }\n\n    set admin_v4 {\n        type ipv4_addr\n        flags interval\n        auto-merge\n        elements = { 203.0.113.1/32 }\n    }\n\n    chain input {\n        type filter hook input priority filter; policy drop;\n\n        iifname \"lo\" accept\n        ct state invalid drop\n        ct state established,related accept\n\n        # Network control traffic, including IPv6 neighbor discovery and PMTU.\n        ip protocol icmp accept\n        meta l4proto ipv6-icmp accept\n\n        # Only Cloudflare can open a public Mesh TLS connection.\n        iifname \"eno1\" ip saddr @cloudflare_v4 tcp dport 443 accept\n        iifname \"eno1\" ip6 saddr @cloudflare_v6 tcp dport 443 accept\n\n        # WireGuard handshakes from approved admin egress; SSH inside the tunnel.\n        iifname \"eno1\" ip saddr @admin_v4 udp dport 51820 accept\n        iifname \"wg0\" tcp dport 22 accept\n\n\n    }\n\n    chain forward {\n        type filter hook forward priority filter; policy drop;\n    }\n\n    chain output {\n        type filter hook output priority filter; policy accept;\n    }\n}\n",
+      "api": "# Bind staging host firewall for Ubuntu 24.04; review before installing.\n# Replace this table atomically, preserving unrelated rules/tables.\ndestroy table inet bind_staging\ntable inet bind_staging {\n    set cloudflare_v4 {\n        type ipv4_addr\n        flags interval\n        auto-merge\n        elements = { 192.0.2.0/24 }\n    }\n\n    set cloudflare_v6 {\n        type ipv6_addr\n        flags interval\n        auto-merge\n        elements = { 2001:db8::/32 }\n    }\n\n    set admin_v4 {\n        type ipv4_addr\n        flags interval\n        auto-merge\n        elements = { 203.0.113.1/32 }\n    }\n\n    chain input {\n        type filter hook input priority filter; policy drop;\n\n        iifname \"lo\" accept\n        ct state invalid drop\n        ct state established,related accept\n\n        # Network control traffic, including IPv6 neighbor discovery and PMTU.\n        ip protocol icmp accept\n        meta l4proto ipv6-icmp accept\n\n        # Only Cloudflare can open a public Mesh TLS connection.\n        iifname \"eno1\" ip saddr @cloudflare_v4 tcp dport 443 accept\n        iifname \"eno1\" ip6 saddr @cloudflare_v6 tcp dport 443 accept\n\n        # WireGuard handshakes from approved admin egress; SSH inside the tunnel.\n        iifname \"eno1\" ip saddr @admin_v4 udp dport 51820 accept\n        iifname \"wg0\" tcp dport 22 accept\n\n\n        # Only the other staging host, on the private NIC and target address.\n        iifname \"eno2\" ip saddr 10.42.0.10 ip daddr 10.42.0.11 tcp dport { 5432, 8443 } accept\n\n    }\n\n    chain forward {\n        type filter hook forward priority filter; policy drop;\n    }\n\n    chain output {\n        type filter hook output priority filter; policy accept;\n    }\n}\n"
+    }
+  },
+  "origin_https_urls": {
+    "sensitive": false,
+    "value": {
+      "gateway": "https://ingest-staging.example.invalid",
+      "api": "https://api-staging.example.invalid"
+    }
+  },
+  "r2": {
+    "sensitive": false,
+    "value": {
+      "jurisdiction": "us",
+      "s3_endpoint": "https://00000000000000000000000000000000.us.r2.cloudflarestorage.com",
+      "buckets": {
+        "segments": "bind-staging-segments",
+        "backups": "bind-staging-backups",
+        "exports": "bind-staging-exports"
+      }
+    }
+  }
+}

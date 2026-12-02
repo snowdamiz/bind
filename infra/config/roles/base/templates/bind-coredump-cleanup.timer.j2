@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily cleanup of Bind core dumps on encrypted volume (7-day retention)
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

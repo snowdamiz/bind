@@ -1,0 +1,23 @@
+# Managed by Ansible (Bind base role, section 15)
+# Network & socket backlog tuning for ClickHouse and Mesh services
+net.core.somaxconn = 4096
+net.ipv4.tcp_max_syn_backlog = 4096
+net.ipv4.ip_local_port_range = 10240 65535
+net.ipv4.tcp_tw_reuse = 1
+net.ipv4.conf.all.rp_filter = 1
+net.ipv4.conf.default.rp_filter = 1
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+
+# Kernel pipe runs in initial namespaces as root. The handler validates
+# the dedicated service identity and mapper before storing bounded dumps.
+kernel.core_pipe_limit = 2
+kernel.core_pattern = |/usr/local/sbin/bind-collect-core %u %g %P %t %d
+fs.suid_dumpable = 0
+
+# Database memory behavior
+vm.swappiness = 1
+vm.overcommit_memory = 0
