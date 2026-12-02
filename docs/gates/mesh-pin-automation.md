@@ -144,3 +144,98 @@ on the forge, no Actions setting or branch policy was changed, and no new
 candidate or PR was created. The dependency #47 must land first. Fresh
 independent protected-path review, exact current-base qualification, hosted
 automation and founder-only acceptance remain required.
+
+## Loader campaign extension after #13 landed (2026-12-02)
+
+Preserved local repair `db2031e02ce77305d57a2dcaf9ad76a692b26f28`.
+Integrated actual Bind main `7d7e55038836276e64ab85fbd917cfccf332609b`
+in local merge `584a2871e72ce8affb8dc24cf289f721e32fc816`.
+The recorded and checked-out Mesh pin remains
+`284e8485a86bb2f172521bd54f7b6b5b37135090`.
+
+Historical landed [#13](https://github.com/snowdamiz/bind/pull/13) exact-model
+qualification: reviewed head `3a816caf2b8b4dea82f52dd775ccaf7862eeaaf7`,
+base `89984e81f531c04682937ee617b3d5805f123e87`, synthetic merge
+`905e7f50fc7120475541183a9fb7c40446a05ac7`, candidate tree
+`add15675e500f5389a1ad766f765f315e585f6cc`. All 12 applicable checks passed,
+including 54 active laws and 32 preserved requirements. The
+[full campaign receipt](https://github.com/snowdamiz/bind/actions/runs/46836433649/artifacts/15583505208)
+recorded 1,000,000 distinct schedules, 60,293,337 checkpoints, 83 named
+cases, 86 negative controls, 148 coverage keys and all 16 profiles. The
+independently reproduced summary SHA-256 was
+`d8d5bc15917403b5cb97a6339a45c37f58befa9a5c033d83a47011c7162c0256`.
+This is the landed executable model evidence, not a qualification of a new
+Mesh pin or the modified hourly workflow.
+
+Historical job API response for run `46836433649`, attempt 1, confirmed
+six distinct job names and successful conclusions: `named-and-controls`,
+`campaign (0)`, `campaign (250000)`, `campaign (500000)`,
+`campaign (750000)`, and `aggregate`. The hourly reusable workflow now
+binds `checkout_ref` and `mesh_revision` from preparation, verifies HEAD
+and the declared Mesh gitlink in each job, and preserves the landed
+campaign/aggregate commands, seed intervals, artifacts and gates unchanged.
+The same-attempt receipt requires all six nested names prefixed `loader / `.
+
+Before the later ordered merges, the pre-extension inventory was regenerated
+from exact `db2031e0` in a disposable directory and compared to the
+loader-only inventory: all 23 prior caller dependencies and all 35 prior
+job identities remained; the only additions were the loader caller and its
+six job identities (23 qualification lanes, 24 callers including preparation,
+41 required job identities).
+
+Lightweight local checks:
+
+- `scripts/ci/test-mesh-pin-bump.py`: 18 tests passed; preserves the prior
+  16 tests and adds
+  real disposable-Git candidate/pin identity checks and rejection of a
+  missing loader shard despite green caller and aggregate.
+- `scripts/ci/test-mesh-bump-coverage.py`: 23 tests passed after the ordered
+  merges, including exact six
+  loader job identities, matrix seed/size/fail-fast drift, unknown matrices,
+  revision-binding and control/aggregate drift, every missing/skipped leaf
+  and stale-attempt rejection.
+- Landed `evals/loader-protocol/test_aggregate_receipts.py`: 10/10 synthetic
+  metadata controls; no new campaign execution.
+- Actionlint with shellcheck, ownership self-tests (33/33), and diff checks
+  passed locally.
+
+No new model campaign, compiler build, live service, workflow dispatch, PR,
+remote push or merge was performed. #47 remains a required dependency before
+publication/retargeting, and the next D19 candidate remains coordinator-owned.
+
+
+### #25 and #62 ordered layers landed during this work
+
+Actual main advanced to `e5b84177de71ec156fe1fa6f8a6477daf1400055`
+(#25), then `78ce31802bad97280b537a3c0ca20b655a88e86a` (#62).
+Both were integrated locally in `d3a5799c08350978f14477cc7075a5ab13737284`
+with the same recorded Mesh SHA.
+
+Landed [#25](https://github.com/snowdamiz/bind/pull/25), head
+`72fb3faebd75c0cf1e6ec28c0e3b5bec3ecaa835`, adds the installed
+`staging-config-qualification.yml` workflow. Its
+[bounded hosted configuration gate](https://github.com/snowdamiz/bind/actions/runs/46836525046/job/143306224976)
+passed 54 placed-template assertions and disposable PG16.16 bootstrap
+controls; all seven applicable checks passed. The hourly workflow calls
+the same synthetic configuration, render/lint and disposable database
+gate with the exact candidate checkout. No staging hosts or live deployment
+are invoked.
+
+Landed [#62](https://github.com/snowdamiz/bind/pull/62), head
+`b436aa58faea6304e463d072d2c19677d60278dd`, adds no workflow. Its
+[gate report](https://github.com/snowdamiz/bind/blob/b436aa58faea6304e463d072d2c19677d60278dd/docs/gates/service-paths.md)
+records 10/10 native tests, 54 active laws verified and preserved, 22
+target-specific unsupported pending diagnostics, and all applicable current
+hosted checks passing. Locally executed the actual law-package discovery
+and the actual regression-discovery script with compiler invocation mocked:
+`bind-service-paths` and both `decisions.test.mpl` and
+`service_paths.test.mpl` are included by the existing law/toolchain gates.
+No new service-path compilation or test execution is claimed.
+
+Final inventory: **24 qualification lanes, 25 required caller dependencies
+including preparation, and 42 required actual job identities including
+preparation and self-tests**. Relative to exact `db2031e0`, the only new
+caller IDs are `loader` and `staging-config`; the only new job IDs are
+the six loader jobs and `staging-config / config`. Every previous identity
+is preserved. Unknown future workflow/job/matrix definitions still fail
+closed before preparation.

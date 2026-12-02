@@ -14,6 +14,9 @@ import sys
 
 AUTOMATION = "mesh-pin-bump.yml"
 IMAGE = "mesh-build-image.yml"
+LOADER = "loader-protocol.yml"
+LOADER_STARTS = (0, 250_000, 500_000, 750_000)
+UPSTREAM_REF = "${{ needs.prepare.outputs.upstream }}"
 # workflow -> (hourly caller job, installed job IDs). No wildcard exemptions.
 LANES = {
     "backup-qualification.yml": ("backup", ("local-minio",)),
@@ -23,6 +26,7 @@ LANES = {
     "database-migrations.yml": ("migrations", ("migrations",)),
     "index-schema.yml": ("index-schema", ("index-schema",)),
     "jobs-qualification.yml": ("durable-jobs", ("toolchain", "jobs-soak")),
+    LOADER: ("loader", ("named-and-controls", "campaign", "aggregate")),
     "local-stack.yml": ("local-stack", ("toolchain", "local-stack")),
     "mesh-laws.yml": ("qualify", ("candidate", "trusted", "laws", "conformance")),
     "mesh-toolchain.yml": ("toolchain", ("toolchain",)),
@@ -32,6 +36,7 @@ LANES = {
     "registry-snapshot.yml": ("registry-snapshot", ("toolchain", "snapshot")),
     "session-qualification.yml": ("session", ("toolchain", "sessions")),
     "service-health.yml": ("health", ("smoke-services", "health-law")),
+    "staging-config-qualification.yml": ("staging-config", ("config",)),
     "staging-tofu-qualification.yml": ("staging-tofu", ("validate",)),
     "storage-spike.yml": ("storage", ("bounded-storage",)),
     "tenant-identity.yml": ("tenant-identity", ("tenant-identity",)),
@@ -96,20 +101,41 @@ def load_workflows(root):
     return json.loads(result.stdout)
 
 
-def job_name(job_id, job):
+def job_name(job_id, job, *, loader_matrix=False):
     name = job.get("name", job_id)
     require(isinstance(name, str) and name and "$" not in name and " / " not in name,
             f"Nonliteral job name: {job_id}")
-    require("strategy" not in job and not job.get("continue-on-error", False),
+    require(("strategy" not in job or loader_matrix) and not job.get("continue-on-error", False),
             f"Unclassified matrix or nonblocking job: {job_id}")
     return name
+
+
+def loader_campaign_starts(job):
+    # This is the only classified matrix. GitHub renders each matrix leaf
+    # as "campaign (start)" (verified from the landed #13 run). Do not infer
+    # arbitrary matrix combinations or accept coerced numeric/boolean seeds.
+    strategy = job.get("strategy", {})
+    require(isinstance(strategy, dict), "Loader campaign strategy must be a mapping")
+    matrix = strategy.get("matrix", {})
+    require(isinstance(matrix, dict), "Loader campaign matrix must be a mapping")
+    starts = matrix.get("start")
+    require(set(strategy) == {"fail-fast", "matrix"} and strategy["fail-fast"] is False and
+            set(matrix) == {"start"} and isinstance(starts, list) and
+            all(type(start) is int for start in starts) and tuple(starts) == LOADER_STARTS and
+            "uses" not in job and job.get("name", "campaign") == "campaign",
+            "Loader campaign must retain the four exact non-overlapping matrix shards")
+    return LOADER_STARTS
 
 
 def expand(workflows, filename, prefix=(), visited=()):
     require(filename not in visited, f"Recursive workflow: {filename}")
     for job_id, job in workflows[filename]["jobs"].items():
-        parts = (*prefix, job_name(job_id, job))
-        if "uses" in job:
+        matrix = filename == LOADER and job_id == "campaign"
+        parts = (*prefix, job_name(job_id, job, loader_matrix=matrix))
+        if matrix:
+            for start in loader_campaign_starts(job):
+                yield " / ".join((*parts[:-1], f"{parts[-1]} ({start})"))
+        elif "uses" in job:
             target = job["uses"]
             require(target.startswith(LOCAL_WORKFLOW), f"Nonlocal job call: {target}")
             callee = target.removeprefix(LOCAL_WORKFLOW)
@@ -159,6 +185,65 @@ def validate_checkout(filename, job_id, job):
         require(candidate_checkout, f"No exact repository checkout: {filename}/{job_id}")
 
 
+def named_step(job, name):
+    matching = [step for step in job.get("steps", []) if step.get("name") == name]
+    require(len(matching) == 1, f"Missing or duplicate loader step: {name}")
+    return matching[0]
+
+
+def required_step(job, name):
+    step = named_step(job, name)
+    require("if" not in step and not step.get("continue-on-error"),
+            f"Loader qualification step is conditional or nonblocking: {name}")
+    return step
+
+
+def validate_loader(document, schema):
+    jobs = document["jobs"]
+    loader_campaign_starts(jobs["campaign"])
+    require(schema.get("mesh_revision") == {"type": "string", "required": True} and
+            schema.get("checkout_ref") == {"type": "string", "required": True},
+            "Loader must require both exact candidate and Mesh revision inputs")
+    identity_run = (
+        'set -euo pipefail\n'
+        '[[ "$BIND_HEAD" =~ ^[0-9a-f]{40}$ && "$MESH_REVISION" =~ ^[0-9a-f]{40}$ ]]\n'
+        'test "$(git rev-parse HEAD)" = "$BIND_HEAD"\n'
+        'test "$(git rev-parse HEAD:vendor/mesh)" = "$MESH_REVISION"\n'
+    )
+    for job_id, job in jobs.items():
+        step = named_step(job, "Verify exact reusable candidate revision")
+        require(step.get("if") == "inputs.checkout_ref != ''" and
+                step.get("env") == {"BIND_HEAD": "${{ inputs.checkout_ref }}",
+                                    "MESH_REVISION": "${{ inputs.mesh_revision }}"} and
+                step.get("run") == identity_run and not step.get("continue-on-error"),
+                f"Loader {job_id} no longer verifies exact candidate and Mesh pin")
+    named = required_step(jobs["named-and-controls"], "Check explicit schedules, mutants and generated Mesh regressions")
+    require(all(command in named.get("run", "").splitlines() for command in
+                ("  python3 -B evals/loader-protocol/verify.py --named",
+                 "  python3 -B evals/loader-protocol/verify.py --controls",
+                 "  python3 -B evals/loader-protocol/mesh_vectors.py --check")),
+            "Loader named/control and generated regression checks drifted")
+    campaign = required_step(jobs["campaign"], "Run deterministic non-overlapping quarter-million seed shard")
+    require(campaign.get("env") == {"START": "${{ matrix.start }}"} and
+            '  python3 -B evals/loader-protocol/verify.py --schedules 250000 --start "$START" --jobs 2'
+            in campaign.get("run", "").splitlines(),
+            "Loader campaign shard size or seed binding drifted")
+    aggregate = jobs["aggregate"]
+    require(aggregate.get("needs") == ["named-and-controls", "campaign"] and
+            aggregate.get("if") == "${{ always() }}",
+            "Loader aggregate must require named/control and every campaign shard")
+    required = required_step(aggregate, "Require every real schedule and mutant job")
+    require(required.get("env") == {"NAMED_RESULT": "${{ needs.named-and-controls.result }}",
+                                    "CAMPAIGN_RESULT": "${{ needs.campaign.result }}"} and
+            required.get("run") == 'test "$NAMED_RESULT" = success && test "$CAMPAIGN_RESULT" = success',
+            "Loader aggregate no longer requires all real jobs")
+    consolidate = required_step(aggregate, "Consolidate exact revision, coverage and seed evidence")
+    require(all(command in consolidate.get("run", "").splitlines() for command in
+                ("python3 -B -m unittest discover -s evals/loader-protocol -p test_aggregate_receipts.py -v",
+                 'python3 -B evals/loader-protocol/aggregate_receipts.py "$RUNNER_TEMP/loader-receipts" "$RUNNER_TEMP/loader-qualification.json"')),
+            "Loader aggregate receipt verification drifted")
+
+
 def inventory(root):
     workflows = load_workflows(root)
     read_only(workflows[AUTOMATION].get("permissions"), AUTOMATION)
@@ -179,6 +264,8 @@ def inventory(root):
                 f"{filename}: exact checkout input missing")
         for job_id, job in document["jobs"].items():
             validate_checkout(filename, job_id, job)
+        if filename == LOADER:
+            validate_loader(document, schema)
         if filename == "mesh-laws.yml":
             require(document["jobs"]["laws"]["env"].get("BASE_SHA") ==
                     "${{ inputs.baseline_ref || github.event.pull_request.base.sha }}",
@@ -202,6 +289,8 @@ def inventory(root):
             require(schema.get("baseline_ref", {}).get("type") == "string",
                     f"{filename}: trusted baseline input missing")
             inputs["baseline_ref"] = BASE_REF
+        if filename == LOADER:
+            inputs["mesh_revision"] = UPSTREAM_REF
         if filename == "mesh-toolchain.yml":
             inputs["artifact_suffix"] = "-build-image"
         require(caller.get("with") == inputs, f"{lane}: wrong exact-head/base inputs")

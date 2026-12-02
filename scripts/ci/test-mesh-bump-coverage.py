@@ -38,6 +38,75 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("differential / differential", jobs)
         self.assertFalse(any("publish-image" in name for name in jobs))
 
+    def test_landed_staging_config_uses_exact_candidate_and_is_required(self):
+        callers, jobs = coverage.inventory(self.root)
+        self.assertIn("staging-config", callers)
+        self.assertIn("staging-config / config", jobs)
+        self.replace("staging-config-qualification.yml", coverage.REF, "${{ github.sha }}")
+        with self.assertRaisesRegex(ValueError, "Unbound candidate checkout"):
+            coverage.inventory(self.root)
+
+    def test_loader_exact_matrix_job_inventory(self):
+        callers, jobs = coverage.inventory(self.root)
+        self.assertIn("loader", callers)
+        self.assertEqual({name for name in jobs if name.startswith("loader / ")}, {
+            "loader / named-and-controls", "loader / campaign (0)",
+            "loader / campaign (250000)", "loader / campaign (500000)",
+            "loader / campaign (750000)", "loader / aggregate",
+        })
+
+    def test_loader_refuses_matrix_drift_or_coerced_seed(self):
+        path = self.workflows / coverage.LOADER
+        original = path.read_text()
+        for changed in ("[0, 250000, 500000]", "[0, 250000, 250000, 750000]",
+                        "[0, 250000, 500000, 750001]", "[false, 250000, 500000, 750000]",
+                        "[0, 250000, 500000, 750000, 1000000]"):
+            with self.subTest(changed=changed):
+                path.write_text(original.replace("[0, 250000, 500000, 750000]", changed))
+                with self.assertRaisesRegex(ValueError, "four exact non-overlapping"):
+                    coverage.inventory(self.root)
+        path.write_text(original.replace("fail-fast: false", "fail-fast: true"))
+        with self.assertRaisesRegex(ValueError, "four exact non-overlapping"):
+            coverage.inventory(self.root)
+
+    def test_other_matrix_remains_unclassified(self):
+        self.replace("web-qualification.yml", "    runs-on: ubuntu-24.04",
+                     "    strategy:\n      matrix:\n        browser: [chromium]\n    runs-on: ubuntu-24.04")
+        with self.assertRaisesRegex(ValueError, "Unclassified matrix"):
+            coverage.inventory(self.root)
+
+    def test_loader_refuses_wrong_revision_input_or_checkout(self):
+        self.replace(coverage.AUTOMATION, f"mesh_revision: {coverage.UPSTREAM_REF}",
+                     "mesh_revision: ${{ github.sha }}")
+        with self.assertRaisesRegex(ValueError, "wrong exact-head/base inputs"):
+            coverage.inventory(self.root)
+
+    def test_loader_refuses_identity_check_drift(self):
+        self.replace(coverage.LOADER, 'test "$(git rev-parse HEAD:vendor/mesh)" = "$MESH_REVISION"',
+                     'test "$(git rev-parse HEAD)" = "$MESH_REVISION"')
+        with self.assertRaisesRegex(ValueError, "no longer verifies exact candidate and Mesh pin"):
+            coverage.inventory(self.root)
+
+    def test_loader_refuses_shard_count_or_aggregate_dependency_drift(self):
+        path = self.workflows / coverage.LOADER
+        original = path.read_text()
+        path.write_text(original.replace("--schedules 250000", "--schedules 1000"))
+        with self.assertRaisesRegex(ValueError, "shard size or seed binding drifted"):
+            coverage.inventory(self.root)
+        path.write_text(original.replace("needs: [named-and-controls, campaign]", "needs: [campaign]"))
+        with self.assertRaisesRegex(ValueError, "aggregate must require"):
+            coverage.inventory(self.root)
+
+    def test_loader_refuses_missing_control_or_aggregate_command(self):
+        path = self.workflows / coverage.LOADER
+        original = path.read_text()
+        path.write_text(original.replace("python3 -B evals/loader-protocol/verify.py --controls", "true"))
+        with self.assertRaisesRegex(ValueError, "named/control and generated regression checks drifted"):
+            coverage.inventory(self.root)
+        path.write_text(original.replace("python3 -B evals/loader-protocol/aggregate_receipts.py", "true"))
+        with self.assertRaisesRegex(ValueError, "aggregate receipt verification drifted"):
+            coverage.inventory(self.root)
+
     def test_new_unclassified_workflow_refuses_qualification(self):
         # Even path-filtered jobs not triggered for a gitlink-only PR are
         # qualification candidates, never silently ignored.
@@ -127,6 +196,25 @@ class ReceiptTests(unittest.TestCase):
         jobs["jobs"].append(dict(missing, conclusion="skipped"))
         jobs["total_count"] += 1
         with self.assertRaisesRegex(ValueError, "did not complete successfully"):
+            self.verify(jobs=jobs)
+
+    def test_loader_requires_every_matrix_leaf_and_aggregate_even_with_green_caller(self):
+        for name in ("loader / named-and-controls", "loader / campaign (0)",
+                     "loader / campaign (250000)", "loader / campaign (500000)",
+                     "loader / campaign (750000)", "loader / aggregate"):
+            with self.subTest(name=name):
+                jobs = copy.deepcopy(self.jobs)
+                jobs["jobs"] = [entry for entry in jobs["jobs"] if entry["name"] != name]
+                jobs["total_count"] -= 1
+                with self.assertRaisesRegex(ValueError, "Actions job inventory mismatch"):
+                    self.verify(jobs=jobs)
+                jobs = copy.deepcopy(self.jobs)
+                next(entry for entry in jobs["jobs"] if entry["name"] == name)["conclusion"] = "skipped"
+                with self.assertRaisesRegex(ValueError, "did not complete successfully"):
+                    self.verify(jobs=jobs)
+        jobs = copy.deepcopy(self.jobs)
+        next(entry for entry in jobs["jobs"] if entry["name"] == "loader / campaign (750000)")["run_attempt"] = 1
+        with self.assertRaisesRegex(ValueError, "foreign Actions job"):
             self.verify(jobs=jobs)
 
     def test_stale_run_or_foreign_workflow_rejected(self):

@@ -330,6 +330,32 @@ else:
         refs = self.git(self.remote, "for-each-ref", "--format=%(refname)")
         self.assertEqual(refs, "refs/heads/main")
 
+    def test_loader_identity_checks_accept_only_exact_git_candidate_and_pin(self):
+        head = self.candidate(self.new)
+        self.git(self.repo, "checkout", "--quiet", "--detach", head)
+        loader = coverage.load_workflows(self.repo)[coverage.LOADER]
+        for job_id, job in loader["jobs"].items():
+            step = coverage.named_step(job, "Verify exact reusable candidate revision")
+            for candidate, pin, expected in ((head, self.new, True),
+                                             (self.base, self.new, False),
+                                             (head, self.old, False)):
+                with self.subTest(job_id=job_id, candidate=candidate, pin=pin):
+                    result = subprocess.run(["bash", "-c", step["run"]], cwd=self.repo,
+                                            env=dict(self.env, BIND_HEAD=candidate, MESH_REVISION=pin),
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, expected, result.stderr)
+
+    def test_report_rejects_missing_loader_shard_even_when_caller_and_aggregate_are_green(self):
+        head = self.candidate(self.new)
+        needs, run, jobs = self.report_fixture(head)
+        jobs["jobs"] = [entry for entry in jobs["jobs"] if entry["name"] != "loader / campaign (500000)"]
+        jobs["total_count"] -= 1
+        result = self.qualify(head, needs=needs, run=run, jobs=jobs)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("loader / campaign (500000)", result.stderr)
+        self.assertEqual(self.output.read_text(), "")
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
+
     def test_report_rejects_nested_skip_even_when_all_callers_are_green(self):
         head = self.candidate(self.new)
         needs, run, jobs = self.report_fixture(head)

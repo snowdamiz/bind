@@ -188,6 +188,14 @@ jobs:
     with:
       checkout_ref: ${{ needs.prepare.outputs.head }}
 
+  loader:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/loader-protocol.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+      mesh_revision: ${{ needs.prepare.outputs.upstream }}
+
   local-stack:
     needs: prepare
     if: needs.prepare.outputs.needed == 'true'
@@ -250,6 +258,13 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.needed == 'true'
     uses: ./.github/workflows/service-health.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  staging-config:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/staging-config-qualification.yml
     with:
       checkout_ref: ${{ needs.prepare.outputs.head }}
 
@@ -321,7 +336,7 @@ jobs:
 
 
   qualification:
-    needs: [prepare, backup, bootstrap, replay, credentials, migrations, index-schema, durable-jobs, local-stack, qualify, toolchain, differential, postgres-tls, registry-migrations, registry-snapshot, session, health, staging-tofu, storage, tenant-identity, ownership, web, image]
+    needs: [prepare, backup, bootstrap, replay, credentials, migrations, index-schema, durable-jobs, loader, local-stack, qualify, toolchain, differential, postgres-tls, registry-migrations, registry-snapshot, session, health, staging-config, staging-tofu, storage, tenant-identity, ownership, web, image]
     if: ${{ always() && needs.prepare.outputs.needed == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -427,7 +442,7 @@ jobs:
           git merge-base --is-ancestor "$HEAD_SHA" FETCH_HEAD
 
   track-failure:
-    needs: [prepare, backup, bootstrap, replay, credentials, migrations, index-schema, durable-jobs, local-stack, qualify, toolchain, differential, postgres-tls, registry-migrations, registry-snapshot, session, health, staging-tofu, storage, tenant-identity, ownership, web, image, qualification]
+    needs: [prepare, backup, bootstrap, replay, credentials, migrations, index-schema, durable-jobs, loader, local-stack, qualify, toolchain, differential, postgres-tls, registry-migrations, registry-snapshot, session, health, staging-config, staging-tofu, storage, tenant-identity, ownership, web, image, qualification]
     if: ${{ always() && needs.prepare.outputs.needed == 'true' && needs.qualification.result != 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

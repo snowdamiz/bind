@@ -16,10 +16,19 @@ floating ref, or unrelated run receipt substitutes for these calls.
 
 This includes all the ordinary Mesh/toolchain, laws, conformance, parser
 differential, service health, durable Jobs, ClickHouse replay, PostgreSQL TLS,
-registry snapshot, session lifecycle and local-stack gates. It also runs the
-nine otherwise path-filtered gates: database migrations, index schema, registry
-migrations, tenant identity, staging OpenTofu, web, credentials, storage
-spike and local backup/restore. Repository layout and ownership run against
+registry snapshot, session lifecycle, full loader protocol model and
+local-stack gates. The loader lane calls the installed gate without changing
+its named/control checks, four 250,000-schedule shards starting at 0, 250000,
+500000 and 750000, or aggregate acceptance. All three job definitions
+verify the exact candidate HEAD and Mesh gitlink before the model work;
+the aggregate checks all five input receipts against that revision. The
+same-run receipt separately requires all four matrix leaves, the named/control
+job and aggregate, not merely the reusable caller's result. It also runs the
+otherwise path-filtered gates: database migrations, index schema, registry
+migrations, tenant identity, staging OpenTofu, staging host configuration,
+web, credentials, storage spike and local backup/restore. Staging configuration
+qualification uses its existing synthetic inventory, render/lint and disposable
+PostgreSQL gate, not actual staging hosts. Repository layout and ownership run against
 the same candidate. The offline build-image gate consumes the exact
 source-built artifact from the reused toolchain call; the coverage checker
 compares its steps against the installed image-verification job. The
@@ -52,9 +61,11 @@ expands the local reusable job names, checks each source checkout and both
 trusted-base inputs, rejects non-read-only calls, and compares the static
 caller DAG and image verification against the installed definitions.
 It runs for changes to workflow definitions and again before any automated
-bump PR is created. A new workflow or job, unclassified matrix, changed
-checkout route or drifted image gate blocks qualification rather than
-silently omitting work. The hosted runner uses Ruby/Psych (no extra package
+bump PR is created. The loader campaign is the only explicitly classified
+matrix; its typed start values, fail-fast policy, shard size, mandatory
+commands, revision checks and aggregate dependencies are checked. A new
+workflow or job, unclassified or changed matrix, changed checkout route or
+drifted image gate blocks qualification rather than silently omitting work. The hosted runner uses Ruby/Psych (no extra package
 download) to parse the workflow YAML. The exact-attempt job response must
 fit in the complete audited API page (currently well below the 100-job limit);
 a truncated response is a hold.
