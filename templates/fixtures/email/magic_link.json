@@ -1,0 +1,6 @@
+{
+  "recipient_email": "alex@acme.example",
+  "magic_link_url": "https://app.bind.example/login/magic?token=example-magic-link-token-0001",
+  "expires_in_minutes": "15",
+  "support_email": "support@bind.example"
+}

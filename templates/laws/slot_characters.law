@@ -1,0 +1,23 @@
+from EmailTemplate import private ascii_lower
+from EmailTemplate import private slot_tail
+
+# Only the 26 lowercase ASCII letters may begin a slot name.
+law ascii_lower(code :: Int) -> Bool do
+  if code < 97 || code >= 123 do
+    false
+  else
+    true
+  end
+end
+
+# Later bytes admit digits, underscore and lowercase letters, and nothing else.
+# This is a law over the full Int domain of the actual scalar predicate.
+law slot_tail(code :: Int) -> Bool do
+  if code >= 48 && code < 58 do
+    true
+  else if code == 95 do
+    true
+  else
+    code >= 97 && code < 123
+  end
+end
