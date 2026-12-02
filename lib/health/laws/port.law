@@ -1,0 +1,10 @@
+from Port import valid_port
+
+# Only positive port numbers in the unsigned 16-bit range may be served.
+law valid_port(port :: Int) -> Bool do
+  if port < 1 || port >= 65536 do
+    false
+  else
+    true
+  end
+end
