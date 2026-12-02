@@ -398,6 +398,26 @@ class ContractTests(unittest.TestCase):
         self.assertIn("nft -c -f %s", firewall)
         self.assertIn("firewall_installed_digest.stat.checksum == bind_nftables_sha256", firewall)
 
+    def test_core_collection_uses_restricted_kernel_pipe(self):
+        pattern = (ROLES_DIR / "base/templates/99-bind-hardening.conf.j2").read_text()
+        self.assertIn("kernel.core_pattern = |/usr/local/sbin/bind-collect-core %u %g %P %t %d", pattern)
+        self.assertIn("kernel.core_pipe_limit = 2", pattern)
+        self.assertIn("fs.suid_dumpable = 0", pattern)
+        self.assertLess(pattern.index("kernel.core_pipe_limit"), pattern.index("kernel.core_pattern"))
+        for host, names in HOST_UNITS.items():
+            for name in names:
+                unit = (ROLES_DIR / "bind_services/templates" / (name + ".j2")).read_text()
+                self.assertNotIn("coredumps", unit, (host, name))
+
+    def test_staging_workflow_watches_authoritative_render_inputs(self):
+        workflow = (ROOT.parent.parent / ".github/workflows/staging-config-qualification.yml").read_text()
+        # Keep the existing triggers plus both input paths consumed by render_all.
+        paths = workflow.split("paths:\n", 1)[1].split("\n  workflow_dispatch:", 1)[0]
+        for entry in ("infra/config/**", "infra/tofu/**", "infra/secrets/**",
+                      "evals/storage/bootstrap_postgres.sql", "db/migrations/clickhouse/**",
+                      ".github/workflows/staging-config-qualification.yml"):
+            self.assertIn(entry, paths)
+
     def test_source_secret_hygiene(self):
         private_begin = "-----BEGIN " + r"[A-Z0-9 ]*PRIVATE KEY-----"
         raw_wireguard = r"(?m)^\s*PrivateKey\s*=\s*[A-Za-z0-9+/=]{40,}\s*$"
@@ -452,6 +472,27 @@ def render_all():
     count = 0
     for path in itertools.chain(ROOT.rglob("*.yml"), [ROOT / ".ansible-lint", ROOT / ".yamllint"]):
         yaml.safe_load(path.read_text())
+    workflow = ROOT.parent.parent / ".github/workflows/staging-config-qualification.yml"
+    triggers = yaml.load(workflow.read_text(), Loader=yaml.BaseLoader)["on"]
+    assert set(triggers["pull_request"]["paths"]) == {
+        "infra/config/**", "infra/tofu/**", "infra/secrets/**",
+        "evals/storage/bootstrap_postgres.sql", "db/migrations/clickhouse/**",
+        ".github/workflows/staging-config-qualification.yml",
+    }
+    assert "workflow_dispatch" in triggers
+    base_tasks = yaml.safe_load((ROLES_DIR / "base/tasks/main.yml").read_text())
+    collector = next(task["ansible.builtin.copy"] for task in base_tasks
+                     if task["name"] == "Install the root-only bounded core pipe collector")
+    assert collector["owner"] == collector["group"] == "root" and collector["mode"] == "0700"
+    assert collector["dest"] == "/usr/local/sbin/bind-collect-core"
+    config = next(task["ansible.builtin.template"] for task in base_tasks
+                  if task["name"] == "Install the approved host profile and exact encrypted device for core collection")
+    assert config["owner"] == config["group"] == "root" and config["mode"] == "0600"
+    assert config["dest"] == "/etc/bind/core-collector.json"
+    task_names = [task["name"] for task in base_tasks]
+    assert max(task_names.index("Install the root-only bounded core pipe collector"),
+               task_names.index("Install the approved host profile and exact encrypted device for core collection")) < (
+        task_names.index("Configure kernel hardening and bounded encrypted core collection"))
     # Check the actual install tasks, not just the generated unit artifacts.
     install_tasks = yaml.safe_load((ROLES_DIR / "bind_services/tasks/main.yml").read_text())
     assert install_tasks[0]["ansible.builtin.import_tasks"] == "contract.yml"
@@ -567,6 +608,18 @@ def render_all():
                     assert f"--web.listen-address={vals['vrack_ip']}:9100" in content
                 elif name == "overrides.json":
                     assert json.loads(content)["ingest_pause"] is False
+                elif name == "bind-core-collector.json":
+                    assert json.loads(content) == {
+                        "host_profile": host, "device": vals["disk_encryption_data_device"],
+                        "uuid": vals["disk_encryption_luks_uuid"],
+                    }
+                elif name == "bind-coredump-cleanup.service":
+                    service = unit_config(content)
+                    assert service["Service"]["ExecStart"] == "/usr/local/sbin/bind-collect-core --cleanup"
+                    assert service["Service"]["User"] == service["Service"]["Group"] == "root"
+                    assert service["Service"]["ProtectSystem"] == "strict"
+                    assert service["Service"]["ReadWritePaths"] == "/srv/bind/coredumps"
+                    assert service["Unit"]["BindsTo"] == "bind-encrypted-data-ready.service"
     print(f"PASS: {count} placed templates rendered; YAML/XML/unit invariants")
 
 
@@ -594,7 +647,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--render", action="store_true", help="also require PyYAML and Jinja2 for full template validation")
     args = parser.parse_args()
-    result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(ContractTests))
+    suite = unittest.TestSuite([
+        unittest.defaultTestLoader.loadTestsFromTestCase(ContractTests),
+        unittest.defaultTestLoader.discover(str(ROOT / "tests"), pattern="test_core_collector.py"),
+    ])
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
     if not result.wasSuccessful():
         return 1
     if not audit_selected_units():

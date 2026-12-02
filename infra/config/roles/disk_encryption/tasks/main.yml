@@ -242,6 +242,28 @@
     group: root
     mode: "0755"
 
+- name: Read the verified encrypted root directory device
+  ansible.builtin.stat:
+    path: "{{ disk_encryption_mount_point }}"
+    follow: false
+    get_checksum: false
+  register: disk_encryption_core_mount
+
+- name: Inspect existing core dump directory without following links
+  ansible.builtin.stat:
+    path: "{{ disk_encryption_mount_point }}/coredumps"
+    follow: false
+    get_checksum: false
+  register: disk_encryption_core_directory
+
+- name: Refuse unsafe existing core dump storage without changing its permissions
+  ansible.builtin.assert:
+    that:
+      - not disk_encryption_core_directory.stat.exists or (disk_encryption_core_directory.stat.isdir
+        and disk_encryption_core_directory.stat.uid == 0 and disk_encryption_core_directory.stat.gid == 0
+        and disk_encryption_core_directory.stat.dev == disk_encryption_core_mount.stat.dev
+        and disk_encryption_core_directory.stat.mode == '0700')
+
 - name: Create encrypted core dump directory
   ansible.builtin.file:
     path: "{{ disk_encryption_mount_point }}/coredumps"
@@ -249,6 +271,7 @@
     owner: root
     group: root
     mode: "0700"
+    follow: false
 
 - name: Enable boot-time encrypted mount verification
   ansible.builtin.systemd_service:

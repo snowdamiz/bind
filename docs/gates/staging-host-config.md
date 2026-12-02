@@ -165,3 +165,111 @@ against `50405c2`. The same scratch directory contains
 The earlier actual OpenTofu provider validation and templatefile
 receipts still bind the unchanged OpenTofu and inventory source.
 All staging acceptance and hosted qualification holds above remain.
+
+## 2026-12-02 R2 — address independent review findings
+
+**Offline implementation and focused qualification passed. No publication.**
+The previous local review was against
+`0eadd3df748e76eee66cb04703ea202b8f1ff34f`; its raw evidence remains in
+`/private/tmp/bind25-review.8teZfC/`. The prior restack and all its receipts
+remain in the same branch history.
+
+- Exact landed main: `57a29987b7f7c0fbeffe8a441c89d424316bdf81`.
+- Non-destructive integration merge: `4d96293e9ff5763a89e86d1771f57d756efc45f6`
+  (parents are the reviewed head above and this main).
+- Qualified implementation: `ea81f6b33a4f33a2a0dd2727d85061e9451b4e94`,
+  branch `t3/pr25-staging-host-restack`.
+- Gitlink and checked-out Mesh: `284e8485a86bb2f172521bd54f7b6b5b37135090`.
+  No Mesh build was performed.
+- The #24 credential tree, #48 OpenTofu tree, #49 canonical migration
+  bootstrap and migrations, Makefile, plan and Mesh gitlink match this
+  landed main. Only the existing #25 host configuration, its qualification
+  workflow and evidence are changed.
+
+### Review finding responses
+
+1. **P1 — preexisting PostgreSQL roles:** the bootstrap explicitly creates
+   restricted roles and verifies the canonical role attributes (LOGIN,
+   INHERIT, no superuser, create database/role, replication, or RLS bypass)
+   and membership graph in both directions. The sole existing intended
+   `ops_agent` grant to `pg_monitor` is allowed with the original
+   nondelegating default options. Incorrect existing principals are
+   refused, not altered or revoked. Verification, creation, role timeouts
+   and the intended monitoring grant are within one atomic DO statement;
+   the existing ON_ERROR_STOP connection stops before database creation
+   on failure. The independent fixture covers catalog and membership
+   equality before/after rejection and replay. It does not qualify
+   production database objects, credentials, grants or concurrent
+   administrator changes.
+2. **P1 — core dumps:** the original direct filename could not be opened by
+   a nonroot Bind service in the private root directory. Linux
+   [core(5)](https://man7.org/linux/man-pages/man5/core.5.html) documents
+   the kernel pipe helper's initial-namespace root execution and the lack
+   of ordinary RLIMIT_CORE enforcement for pipe dumps.
+   The [kernel sysctl reference](https://docs.kernel.org/admin-guide/sysctl/kernel.html#core-pattern)
+   documents numeric identity fields and the pipe concurrency limit.
+   The new installed root:root 0700 helper accepts only the placed ordinary
+   dumpable Bind UID/GID, rechecks the exact encrypted mapper, holds verified
+   directory descriptors and lock, and writes only complete root:root 0600
+   files beneath the existing root:root 0700 store. It never grants any
+   Bind service write/read permissions or capabilities, and retains
+   fs.suid_dumpable=0. Limits are two pipe helpers, one store writer/sweeper,
+   a 60-second collector deadline, 4 GiB per core, 8 GiB aggregate bytes,
+   32 files, and a 2 GiB initial free-space reserve. The same guarded
+   store expires files aged at least seven days on collection and the
+   daily persistent timer; no young dump is evicted, and the collector
+   does not persist incomplete streams. A preexisting unsafe directory
+   is refused instead of being broadened. See the host README for the
+   full scope and remaining real Linux acceptance.
+3. **P2 — CI path coverage:** added both actual authoritative render
+   inputs, `evals/storage/bootstrap_postgres.sql` and
+   `db/migrations/clickhouse/**`, while retaining the previous paths,
+   workflow dispatch and validation steps. The parsed YAML assertion
+   checks these exact triggers. An additional socket-only disposable
+   PostgreSQL regression uses the installed Ubuntu 24.04 runner's
+   PostgreSQL 16 binaries; it does not start the runner's PostgreSQL
+   service or install dependencies. The protected workflow still
+   requires fresh independent review.
+
+### Failing-before and passing-after receipts
+
+All inputs are synthetic. The earlier pinned Ansible venv and OpenTofu
+binary were reused; no provider reinstall, new image pull, large build,
+real credentials, service-manager invocation, host sysctl modification,
+or live infrastructure operation. The actual SQL ran only in fresh
+socket-only local clusters. Raw receipts:
+`/private/tmp/bind-pr25-r2.q8N2UI/`.
+
+| Test/artifact | Result |
+| --- | --- |
+| Before fix: `postgres-bootstrap.py` on installed PG 17.11 | **FAIL**: all 13 tested old role-attribute/membership drift cases were accepted. `postgres-before.log`. |
+| Before fix: `validate.py` | **FAIL**: missing restricted kernel pipe contract and authoritative CI paths. `config-before.log`. |
+| After fix: same real PostgreSQL SQL fixture | **PASS**: fresh creation, unchanged replay, eight attribute and seven membership negative controls; each negative case leaves catalog/memberships unchanged and no target DB. `postgres-after.log`. |
+| Exact PostgreSQL 18.7 existing cached image (64c8b0d31e4a, ARM64), read-only/no network/nonroot/tmpfs socket-only cluster | **PASS**: actual template fresh/replay, restricted role inventory, proper DB owner, intended monitoring grant; representative wrong attribute and wrong membership both reject/roll back. `postgres18-fixture.log` and synthetic driver. |
+| macOS `validate.py` and `--render` | **PASS**: 23/25 each (two Linux-only skips), both actual generated credential audits; 54 strict templates, parsed workflow triggers, installed collector/config ownership and ordering, local controller role check. `config-final.log`, `render-final.log`. |
+| Existing cached Linux AMD64 runner image (9b051095e3ba), isolated read-only/no network container, writable tmpfs only, capabilities limited to UID/GID switching | **PASS**: 25/25 actual dependency-free tests, including real util-linux synthetic mount table parsing and all seven core tests. A distinct unprivileged child cannot read, list or write the root-private temporary core store. Actual descriptor/locking/file operations, quotas, expiry and negative controls; mapper/identity authorization are modeled. `linux-config-fixture.log`. |
+| Actual Ansible inventory and all six playbook syntax checks; yamllint; production ansible-lint | **PASS**: 90 files processed, zero failures/warnings; pinned tools reused. `inventory.json`, `ansible-final.log`. |
+| #24 synthetic tests and generated policy checks | **PASS**: 19/19; five drop-ins match. `credentials-tests.log`, `credentials-render.log`, `credentials-audit.log`. |
+| #48 OpenTofu synthetic source/lifecycle tests, actual provider-free templatefile using existing 1.9.4 binary, importer | **PASS**: 16/16, identical firewall bytes/digests and current-example peer Tang handoff; regenerated inventory byte-for-byte and mode 0600. `tofu-tests.log`, `tofu-handoff.log`, `prepare-inventory.log`. Previous locked-provider validation remains bound to the byte-identical tree; no redundant provider install. |
+| Track ownership and self-tests; shell syntax; git diff and ancestry | **PASS**: shared label simulation, 33/33 self-tests, exact source/dependencies/pin. `ownership.log`, `ownership-tests.log`. |
+
+The temporary Linux containers were removed; PostgreSQL test clusters have
+no external listener and are stopped/removed. No actual process core was
+triggered. The tests deliberately do not access real paths, devices,
+identities, or systemd state on a staging host.
+
+### Remaining acceptance and publication holds
+
+Fresh independent Sol review of this corrected head and all applicable
+hosted checks, including the protected configuration workflow, remain
+required; no push, new PR, forge merge or CI monitoring was undertaken.
+Ubuntu 24.04 live disposable qualification must still check actual kernel
+pipe invocation/dumpability, effective sysctl and crash-handler/boot
+ordering, real encrypted mapper and absence of fallback during mount
+failure, retention timer and disk pressure, systemd isolation and native
+Mesh runtime/TLS. The synthetic PostgreSQL tests are not staging DB
+authority or credential acceptance. The new landed Makefile has a
+local-only smoke target; `make smoke ENV=staging` remains unimplemented
+and unrun. All prior founder-controlled staging acceptance prerequisites
+and the two-host storage qualification discrepancy remain unresolved.
+T0.4.3's named check is not marked complete.

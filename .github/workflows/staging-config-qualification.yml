@@ -6,6 +6,8 @@ on:
       - 'infra/config/**'
       - 'infra/tofu/**'
       - 'infra/secrets/**'
+      - 'evals/storage/bootstrap_postgres.sql'
+      - 'db/migrations/clickhouse/**'
       - .github/workflows/staging-config-qualification.yml
   workflow_dispatch:
 
@@ -30,6 +32,8 @@ jobs:
           echo "$RUNNER_TEMP/bind-ansible/bin" >> "$GITHUB_PATH"
       - name: Render every applicable template without accessing hosts
         run: python -B infra/config/scripts/validate.py --render
+      - name: Verify PostgreSQL bootstrap in a disposable local cluster
+        run: python3 -B infra/config/tests/postgres-bootstrap.py --bindir /usr/lib/postgresql/16/bin
       - name: Resolve synthetic inventory, syntax-check all playbooks and lint
         working-directory: infra/config
         run: |

@@ -200,7 +200,7 @@
 
 - name: Apply PostgreSQL role and timeout bootstrap SQL when enabled
   ansible.builtin.command:
-    cmd: "psql -v ON_ERROR_STOP=1 -f {{ postgres_bootstrap_dir }}/init-roles.sql"
+    cmd: "psql -X -v ON_ERROR_STOP=1 -f {{ postgres_bootstrap_dir }}/init-roles.sql"
   become: true
   become_user: postgres
   when: postgres_apply_role_bootstrap | bool

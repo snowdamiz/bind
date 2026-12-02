@@ -22,7 +22,5 @@ base_ops_agent_force_command: /usr/local/bin/bind-runbook
 
 base_journald_max_retention: "7day"
 base_journald_system_max_use: "2G"
-base_coredump_dir: "{{ disk_encryption_mount_point | default('/srv/bind') }}/coredumps"
-base_coredump_retention_days: 7
 base_config_dir: "{{ bind_config_dir | default('/etc/bind') }}"
 base_releases_dir: "{{ bind_releases_dir | default('/opt/bind/releases') }}"

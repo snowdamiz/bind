@@ -1,10 +1,20 @@
 [Unit]
-Description=Delete Bind core dumps older than {{ base_coredump_retention_days }} days from encrypted volume
+Description=Delete Bind core dumps at 7-day expiry from the verified encrypted volume
 
 Requires=bind-encrypted-data-ready.service
+BindsTo=bind-encrypted-data-ready.service
 After=bind-encrypted-data-ready.service
 AssertPathIsMountPoint=/srv/bind
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/find {{ base_coredump_dir }} -maxdepth 1 -type f -name 'core.*' -mtime +{{ base_coredump_retention_days }} -delete
+ExecStart=/usr/local/sbin/bind-collect-core --cleanup
+User=root
+Group=root
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/srv/bind/coredumps
+TimeoutStartSec=75s

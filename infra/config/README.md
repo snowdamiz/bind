@@ -82,9 +82,9 @@ ClickHouse node; this is not a production HA configuration.
 | `wireguard/{tasks,templates,handlers,defaults}/` | Approved unique admin peer /32s in separate non-overlapping VPN subnet; root-only already-provisioned host key, no embedded private key; boot-persistent VPN. |
 | `firewall/{tasks,templates,handlers,defaults}/` | Byte-for-byte #48 table file `/etc/nftables.d/bind-staging.nft` and `bind-firewall.service`; validates and reads back the digest; no synthesized policy or flushing unrelated tables. |
 | `disk_encryption/{tasks,templates,files,handlers,defaults}/` | Stable device and expected UUID, LUKS2, pre-enrolled pinned peer Tang, exact backing mapper, ext4, verified mount; root-owned boot verifier. No destructive formatting, filesystem creation, key generation, blind Tang enrollment or fallback plaintext writes. |
-| `base/{tasks,templates,handlers,defaults}/` | Ubuntu 24.04, SSH certificate-only access on VPN address, root/password login disabled, sysctl hardening, unattended security updates, 7-day journald/core retention, kill-switch defaults. SSH socket activation is replaced by the VPN-bound service; the historic operations-agent account stays disabled pending its separately owned runbook. |
+| `base/{tasks,templates,handlers,defaults,files}/` | Ubuntu 24.04, SSH certificate-only access on VPN address, root/password login disabled, sysctl hardening, unattended security updates, 7-day journald/core retention with a bounded root-only core pipe collector, kill-switch defaults. SSH socket activation is replaced by the VPN-bound service; the historic operations-agent account stays disabled pending its separately owned runbook. |
 | `tls/{tasks,defaults}/` | Public internal CA and distinct DB cert/key pairs; verify chain, private IP identity, and key match on the eventual host; root-owned regular key files 0640 with separate PostgreSQL/ClickHouse key-reader groups. No shared private-key group, self-signed trust placeholders or origin private key material. |
-| `postgres/{tasks,templates,handlers,defaults}/` | Direct private TLS/SCRAM on 5432 (exact host /32s), Unix maintenance socket, separate roles and server timeouts; prevent package-default cluster on plaintext storage. The role prerequisites match the landed #49 migration bootstrap, including the separate dispatcher role without any password or dispatcher unit. pgBackRest AES-256-CBC configuration scaffold only; HA and backups disabled. |
+| `postgres/{tasks,templates,handlers,defaults}/` | Direct private TLS/SCRAM on 5432 (exact host /32s), Unix maintenance socket, separate roles and server timeouts; prevent package-default cluster on plaintext storage. The role prerequisites match the landed #49 migration bootstrap, including the separate dispatcher role without any password or dispatcher unit. The opt-in bootstrap rejects noncanonical existing role attributes and memberships, without silently altering or revoking them. pgBackRest AES-256-CBC configuration scaffold only; HA and backups disabled. |
 | `clickhouse/{tasks,templates,handlers,defaults}/` | 26.3 LTS on API private address; HTTPS 8443, secure native TCP 9440 and secure Keeper 9281 locally, disable plaintext/default external listeners and default anonymous account. Separate credentials for migration/admin/runtime roles. Local encrypted hot/cold layout, no unqualified R2 cold volume or ambient credential fallback. |
 | `bind_services/{tasks,templates,handlers,defaults}/` | Role-specific dedicated identities, no supplementary key-reader groups, no plain secret environment files. Only origin units get bounded/ambient `CAP_NET_BIND_SERVICE`; other services get empty capability sets. Units installed, not enabled or started. Separate native-TLS/runtime qualification assertions. |
 | `monitoring/{tasks,templates,handlers,defaults}/` | Node exporter private address only on 9100; CH metrics inherit private listener. No public metrics/readiness listener and no added firewall openings. |
@@ -99,6 +99,52 @@ unmounted directory is root-owned and inaccessible. These are guards, not
 evidence of a successful boot or unlock. The full play checks peer policy
 before any role executes. Standalone storage/database/edge playbooks
 require their predecessor steps and the same reviewed operator inventory.
+
+### Restricted core dump storage
+
+Plan §15 treats dumps as customer data. A normal kernel core filename is
+written using the crashing process's context, so a root-only directory cannot
+be the destination for nonroot Mesh services. The Linux
+[core(5) pipe contract](https://man7.org/linux/man-pages/man5/core.5.html)
+instead invokes the handler as root in the initial namespaces. For piped
+dumps, the handler must enforce its own size limit; see also the kernel's
+[core_pattern and core_pipe_limit documentation](https://docs.kernel.org/admin-guide/sysctl/kernel.html#core-pattern).
+
+The base role installs a root:root 0700 collector and a root:root 0600
+host-profile/device configuration before enabling the pipe. It admits
+only ordinary dumpable processes with the exact UID and primary GID
+of one of the local dedicated Bind users (as placed by #24); all other
+identities are omitted. It does not change a service's UID, groups,
+filesystem permissions or capabilities, and leaves `fs.suid_dumpable=0`.
+The directory `/srv/bind/coredumps` remains root:root 0700. Every
+collection or cleanup rechecks the exact LUKS mapper and verifies the
+held root and store directory descriptors against the mapper device.
+No symlink, unapproved directory, or ordinary OS-disk fallback is used.
+Completed dump files are root:root 0600; no dump data enters logs.
+
+Limits are explicit: at most two kernel pipe helpers, one store writer
+or sweeper, 60 seconds of collector deadline, 4 GiB per dump, 8 GiB
+aggregate file bytes, 32 files, and a 2 GiB minimum free-space reserve
+at admission. Oversized, interrupted or quota-rejected dumps are
+omitted, not retained as complete files; the collector never evicts
+young dumps to admit another. A daily persistent timer and each
+accepted collection sweep files aged at least seven days. Unavailable
+or invalid storage stops collection and cleanup, rather than creating
+a directory on an unverified device. Actual kernel invocation and
+restart/boot ordering (including any OS crash handler), dumpability,
+failure behavior, and disk pressure still require the disposable
+Ubuntu qualification; the synthetic Linux tests do not set sysctls or
+trigger actual process crashes.
+
+The optional PostgreSQL bootstrap verifies the existing role catalog
+against the seven canonical restricted #49 roles. It rejects wrong
+login/inheritance/security attributes and role-membership edges in
+either direction. The separate operations agent keeps only its original
+nondelegable `pg_monitor` membership. Validation and role creation,
+timeouts, and that grant are atomic; an error stops the existing psql
+`ON_ERROR_STOP` invocation before database creation. Any existing
+noncanonical role requires operator review rather than automatic
+privilege remediation.
 
 The five selected integrated ClickHouse templates are
 `20-storage-policy.xml.j2` (distinct local cold path),
@@ -232,6 +278,8 @@ From the repository root, with **synthetic inputs only**:
 python3 -B infra/config/scripts/validate.py
 # Full template/YAML validation when PyYAML and Jinja2 are preinstalled:
 python3 -B infra/config/scripts/validate.py --render
+# Real SQL against a new socket-only disposable PostgreSQL 16+ cluster:
+python3 -B infra/config/tests/postgres-bootstrap.py --bindir "$(pg_config --bindir)"
 
 # Safe offline Ansible CI (ansible-core/lint tooling must already be available):
 cd infra/config
@@ -263,4 +311,5 @@ credential visibility by Unix identity, package versions and pinned signing
 key review, actual Mesh native TLS/health/DB connectivity and the
 T0.4.5 deploy/rollback gate. The final T0.4.3 check remains
 `make smoke ENV=staging` on founder-approved real staging; it was not run.
-The root Makefile in this restack does not yet define that target.
+The current Makefile defines `smoke` for `ENV=local` only; staging
+smoke is not implemented or qualified.
