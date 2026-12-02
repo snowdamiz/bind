@@ -1,0 +1,32 @@
+name: Synthetic deploy and rollback qualification
+on:
+  pull_request:
+    paths:
+      - 'infra/deploy/**'
+      - 'infra/config/**'
+      - 'infra/secrets/**'
+      - 'infra/build/**'
+      - '.github/workflows/deploy-qualification.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic-rollback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Local disposable deployment-controller regressions (no real hosts)
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/deploy-receipt"
+          python3 -B -m unittest discover -s infra/deploy/tests -v 2>&1 |
+            tee "$RUNNER_TEMP/deploy-receipt/synthetic.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: synthetic-deploy-receipt
+          path: ${{ runner.temp }}/deploy-receipt/
+          if-no-files-found: error
