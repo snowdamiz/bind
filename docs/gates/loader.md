@@ -681,3 +681,150 @@ strict pending qualification and all required current-head checks remain
 blocking. No proof or current-head qualification is inferred for the
 two context repairs. No local compiler, container, installs, benchmark
 run, or forge mutation was performed.
+
+## Ordered published #22 and draft Mesh #80 dependency diagnosis (2026-12-02)
+
+Current published #22 head `cf7b6797d625f6f1f06f4518b510bae47c23970c`
+has the unchanged reviewed matcher/context source and the integrated
+object-store base. The PR is retargeted to actual landed main
+`a6cb60caeba8a5603b0090b4e31f6142b1166123` and remains draft.
+The hosted synthetic head
+`4eb71e5bf064b559b4f3225aa4fda82aad965292` has this published head as
+second parent, and reviewed #23 R4 `d2d8c70963389fe2e9e7f329b39ad9285f32c13a`
+as first parent. R4's tree is byte-identical to actual landed main;
+the synthetic tree is identical to the published head
+(`9ed753b0371610085d142b5697eed995b956a8bc`). The landed Mesh pin remains
+`749fab8e1137305258015af2b7b7a27632bf06e3`.
+
+### Two successful actual native gates on the landed pin
+
+Both [run 46879461868](https://github.com/snowdamiz/bind/actions/runs/46879461868)
+(published `ae400601`, synthetic `3aba223e`, documented above)
+and [run 46882109104](https://github.com/snowdamiz/bind/actions/runs/46882109104)
+(published `cf7b679`, synthetic `4eb71e5`) completed the named
+production matcher native threshold successfully on Mesh 749.
+
+| Published source / run | Production median lines/core/s | Range | Named threshold |
+| --- | ---: | ---: | --- |
+| `ae400601` / 46879461868 | 70,585.756 | 70,448.409–70,603.390 | PASS |
+| `cf7b679` / 46882109104 | 70,367.152 | 70,022.526–70,429.301 | PASS |
+
+The latest production and simple archives authenticate the tested
+synthetic head and pin. All five measured one-million-row rounds
+per side, 500 templates, 20 shards and 58,269,393 input bytes
+preserve the historical exact digest
+`4eeeb4849d7aff7ff2633037543a7dc153af2d464c76fe3ffdf6a8d70242a9ea`;
+each reports 990,000 matches, 10,000 intentional misses, zero errors,
+Linux x86_64, one parser thread, single allowed logical CPU
+affinity and nice +10. Both 100-row smoke and corrupt-manifest
+controls passed. Latest simple median is 269,616.955 lines/core/s
+(range 269,285.080–272,774.638), baseline-only. Production whole-child
+CPU was 14.905–14.999 seconds and replay wall 14.927–15.022 seconds.
+Both runs have identical production and simple optimized binary
+digests to the prior native receipts. No comparison is presented as
+an isolated speedup, end-to-end loader rate, or new-pin measurement.
+
+| Latest artifact | Raw SHA-256 |
+| --- | --- |
+| [Production 15603466753](https://github.com/snowdamiz/bind/actions/runs/46882109104/artifacts/15603466753) | `19dd3c073198050644e526aea7810cb26e8e931e04ee7973b6c7fb2f73b8f08b` |
+| [Simple 15604011666](https://github.com/snowdamiz/bind/actions/runs/46882109104/artifacts/15604011666) | `10c2bbd983ee2b6dc287d9ae87afe14e52a942044a24b6876cc2e4060c9d5bf5` |
+
+The latest extracted production receipt SHA-256 is
+`de8d57ec890c0e0a68189d21efc5ec63255527800d988e6bfd650c910f1338c2`.
+Both runs were independently checked against their archived manifests
+and reported durations. This is the named timed matcher path, not a
+live loader/storage qualification.
+
+### Actual trusted landed-pin laws and the remaining binding failure
+
+[Run 46882109277, laws job 143463976386](https://github.com/snowdamiz/bind/actions/runs/46882109277/job/143463976386)
+authenticated both candidate and trusted Mesh 749 toolchains.
+Its `BASE_SHA=d2d8c70963389fe2e9e7f329b39ad9285f32c13a` is the
+reviewed #23 R4 tree identical to landed main. The raw trusted
+inventory contains **63** identities; the actual 68 active verdicts
+verified and preserve all 63 unchanged, with no requirement changes.
+The new five active matcher/gate identities are also verified.
+This is actual ordinary active/preservation evidence on the old
+pin, not a trusted result on #80.
+
+The [strict pending artifact 15603591378](https://github.com/snowdamiz/bind/actions/runs/46882109277/artifacts/15603591378)
+has raw SHA-256
+`91620e87d431216059cad1ce4928fcfe70b2da2a75a97060694d34906c2129de`.
+Of 31 executable files, 30 files / 62 targets qualify as genuinely
+unsupported. This includes the corrected production adapter and the
+seven unchanged moved tokenizer obligations. The remaining actual
+inventory failure is the simple matcher `prefer` law, V0101:
+`Context import Value conflicts with type or constructor name Text`.
+No bound digest or unsupported verdict exists for that law on 749;
+the overall laws job failed. Its exact source SHA-256 is
+`d93a404212df271bce89e7da9be6dd95f6dd9dd541973e83ca1dbc159c3a11e2`.
+
+### Branch-only actual differential against draft Mesh #80
+
+[Mesh #80](https://github.com/snowdamiz/mesh-lang/pull/80) is still
+draft and unmerged at exact head
+`0247d6baa0d62f03b7c1684b26f4bf7750fd00a6`.
+The branch-only Bind candidate
+`86945a1ec6415c3b9604873d37da5cf0c726a7c6`
+has actual landed main `a6cb60c` and published #22 `cf7b679` as
+its parents; its diff from the published tree is **only the Mesh
+gitlink**. No real law, regression, matcher, or harness is altered.
+
+[Branch-only run 46887248363](https://github.com/snowdamiz/bind/actions/runs/46887248363)
+toolchain job 143481540476 and laws job
+[143490738972](https://github.com/snowdamiz/bind/actions/runs/46887248363/job/143490738972)
+passed. The latter's hosted artifact download verified exact draft
+pin 0247d6ba and component checksums; toolchain artifact 15608718141
+has download SHA-256
+`377c9e0ddf7b2bd4ca41e0105270b0866bbe59a5743f58499a32070c3be6f42a`.
+Only the small receipts were downloaded for this documentation audit.
+
+The actual nightly active report contains the same 68 target/access/
+requirement identities as the previously verified 749 active set,
+all independently verified, with 68 project-matched independent
+replay reports. **No trusted preservation baseline was supplied**
+(`BASE_SHA` empty). The branch-only run was still in progress at
+the inspected metadata; no conformance completion is inferred here.
+
+The authenticated [strict pending artifact 15606599114](https://github.com/snowdamiz/bind/actions/runs/46887248363/artifacts/15606599114)
+has raw SHA-256
+`075711e09bccab39345f69dec61041118dfdf396f5cc5587dc2697abbd9d31b6`.
+All **31 files / 63 targets** qualify as genuine target-specific
+V0003, with zero gate errors. Reconciliation of each actual
+inventory/verdict/diagnostic against the previous receipt proves
+that the 62 existing admitted targets' source hashes, bound
+identities and unsupported reasons are unchanged. The sole newly
+bound target is:
+
+| Field | Actual draft-compiler receipt |
+| --- | --- |
+| Target | Private `bind-loader-gate::Matcher.prefer/2` |
+| Signature | `(Option<Match>, Option<Match>) -> Option<Match>` |
+| Unchanged source SHA-256 | `d93a404212df271bce89e7da9be6dd95f6dd9dd541973e83ca1dbc159c3a11e2` |
+| First bound requirement digest | `372c6daaa02f2652c33c794716188ad3aa21b7adbe2d3a7173302b95556155da` |
+| Actual verdict | V0003, contextual proof model does not support checked signature type `Option<Match>` |
+
+The exact prior V0101 and this now-bound V0003 refer to the same
+law bytes and real declarations. This is evidence that the draft
+upstream change resolves the actual last binding refusal without
+weakening the obligation. It is not proof of the pending law.
+
+Raw receipts and reconciliation live in
+`/tmp/bind-pr22-mesh80-evidence.uhygeo`:
+old laws log SHA-256
+`31e38098bd76a6ad638a2f37e2dc719731648ca8a657669d95ac3dd14bc3998c`,
+draft laws log SHA-256
+`cca29207477967b2e7b19e13b39fad1ef635ecac1f071dd72db5b72656661c75`,
+reconciliation JSON SHA-256
+`5173a20d35c1353b64ad64c326fa715f88980a2790d011263fde004a8dde8ec4`.
+Prior #22 raw receipts and source history remain intact.
+
+**Integration hold:** no task-owned pin or source change is made by this
+evidence-only continuation. Mesh #80 must first land and D19 qualify
+the actual new upstream main. Restack on the resulting actual Bind
+landed pin, use its trusted current base inventory, re-run full
+active/preservation and strict pending gates (including the exact
+prefer identity), mandatory native hosted 1M × 5 and applicable
+current conformance/CI, and obtain fresh independent review.
+The branch-only draft result is not trusted final preservation,
+current-pin throughput, live qualification, or merge readiness.
