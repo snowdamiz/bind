@@ -44,6 +44,15 @@ def entry(function="first", relative="laws-pending/contract.law", start=0):
     }
 
 
+def theorem_entry(function="first", relative="laws-pending/contract.law", start=0):
+    law = entry(function, relative, start)
+    law["target"] = dict(law["target"], module="<logic>", signature="Prop")
+    law["access"] = "theorem"
+    law["declaration"] = copy.deepcopy(law["location"])
+    law["proof_location"] = dict(law["location"], start=start + 5, end=start + 10)
+    return law
+
+
 def report(laws, roots=None):
     return {"schema_version": 1, "law_roots": ["laws-pending"] if roots is None else roots,
             "laws": laws, "preservation": None}
@@ -254,6 +263,90 @@ class PendingLawTests(unittest.TestCase):
             diag = diagnostic(project, laws[0])
             return receipt(project, args, report(laws), [diag, copy.deepcopy(diag)], 1)
         self.assertFalse(self.run_gate(checking=wrong_target)[0])
+
+    def test_old_pin_open_goal_cannot_qualify_as_unsupported(self):
+        # Controlled receipts only: both prefixes come from the old native
+        # adapters; no actual compiler verdict is claimed by these tests.
+        for reason in (
+            "laws-pending/contract.law:1:1: open Mesh proof goal: ⊢ True (core syntax)",
+            "first (source bytes 0..5): open Mesh proof goal: ⊢ Eq(Nat, Local(0), Local(0)) (core syntax)",
+        ):
+            for code in ("V0003", "V0002"):
+                with self.subTest(reason=reason, code=code):
+                    def listing(project, args, entries):
+                        return receipt(project, args, report([theorem_entry()]))
+
+                    def checking(project, args, entries):
+                        theorem = theorem_entry()
+                        law = dict(theorem, status="unverified", reason=reason,
+                                   unsupported_at=theorem["proof_location"])
+                        diag = diagnostic(project, law, code)
+                        if code == "V0002":
+                            # Non-V0003 diagnostics use the theorem span,
+                            # not the unsupported_at span.
+                            diag["name"] = "law-unverified"
+                            diag["spans"][0]["start"] = law["location"]["start"]
+                            diag["spans"][0]["end"] = law["location"]["end"]
+                        return receipt(project, args, report([law]), [diag], 1)
+
+                    passed, records = self.run_gate(listing=listing, checking=checking)
+                    self.assertFalse(passed)
+                    record = self.law_records(records)[0]
+                    self.assertEqual(record["result"], "failed")
+                    self.assertEqual(json.loads(record["verification_receipt"]["stdout"])["laws"][0]["reason"],
+                                     reason)
+                    self.assertIn("target-specific V0003", " ".join(record["errors"]))
+
+    def test_named_batch_failure_is_not_individual_pending_evidence(self):
+        theorems = [theorem_entry(), theorem_entry("second", start=32)]
+
+        def listing(project, args, entries):
+            return receipt(project, args, report(theorems))
+
+        def checking(project, args, entries):
+            # The group failure is copied to both targets. Even exact
+            # target-specific diagnostic text and spans are not attribution.
+            laws = [dict(unsupported(theorem),
+                         unsupported_at=theorems[0]["proof_location"])
+                    for theorem in theorems]
+            return receipt(project, args, report(laws),
+                           [diagnostic(project, law) for law in laws], 1)
+
+        passed, records = self.run_gate(listing=listing, checking=checking)
+        self.assertFalse(passed)
+        record = self.law_records(records)[0]
+        self.assertEqual(record["errors"], [
+            "Ambiguous named theorem batch: keep at most one theorem per pending file"])
+        self.assertEqual(len(record["verification_receipt"]["stderr"].splitlines()), 2)
+
+    def test_single_named_and_scalar_string_unsupported_can_still_qualify(self):
+        def listing(project, args, entries):
+            return receipt(project, args, report([theorem_entry()]))
+
+        def checking(project, args, entries):
+            law = unsupported(theorem_entry())
+            return receipt(project, args, report([law]), [diagnostic(project, law)], 1)
+
+        self.assertTrue(self.run_gate(listing=listing, checking=checking)[0])
+
+        def scalar_entries(entries):
+            first = copy.deepcopy(entries[0])
+            first["target"] = dict(first["target"], arity=1,
+                                   signature="(String) -> Int")
+            return [first, entries[1]]
+
+        def listing_scalar(project, args, entries):
+            return receipt(project, args, report(scalar_entries(entries)))
+
+        def checking_scalar(project, args, entries):
+            scalar = scalar_entries(entries)
+            laws = [dict(unsupported(scalar[0]),
+                         reason="automatic result laws require Mesh Int or Bool parameters and result; found (String) -> Int"),
+                    unsupported(scalar[1])]
+            return receipt(project, args, report(laws),
+                           [diagnostic(project, law) for law in laws], 1)
+
+        self.assertTrue(self.run_gate(listing=listing_scalar, checking=checking_scalar)[0])
 
     def test_unsupported_span_in_law_and_in_helper(self):
         def checking(project, args, entries):

@@ -1,0 +1,12 @@
+DROP TABLE public.registry_shape_clusters;
+DROP TABLE public.registry_live_versions;
+DROP TABLE public.registry_project_snapshots;
+DROP FUNCTION public.registry_allocate_snapshot();
+DROP TABLE public.registry_snapshot_clock;
+DROP TABLE public.registry_snapshots;
+DROP TABLE public.registry_parser_specs;
+DROP TABLE public.registry_templates;
+DROP FUNCTION public.registry_keep_template_event_type();
+DROP TABLE public.registry_fields;
+DROP TABLE public.registry_entities;
+DROP TABLE public.registry_event_types;
