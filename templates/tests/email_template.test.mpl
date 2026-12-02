@@ -16,7 +16,7 @@ end
 # also invoke meshc test from the templates package directory.
 fn read_fixture(path :: String) -> Result<String, String> do
   case File.read("templates/" <> path) do
-    Ok(text) -> Ok(text)
+    Ok(text)
     Err(_) -> File.read(path)
   end
 end
