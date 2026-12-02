@@ -12,10 +12,14 @@ This obligation requires a custom `FieldValue` sum (including String, Float
 and JSON) and a result with a String error. The pending root is excluded
 from the normal verifier by `law_roots = ["laws"]`. Tracked under
 [Bind M17 issue #41](https://github.com/snowdamiz/bind/issues/41).
-The compiler is unavailable in this recovery checkout, so the law has not
-been qualified here. Exercise it with the pinned compiler and M17 checker
-support before moving it to the active root. A falsification or checker
-defect is not a reason to hide an active law.
+On 2026-12-02, the recorded compiler
+`f8050490b4c5729505fa6028deaa2dd2607fb789` rejected its isolated law
+inventory with E0069 (unknown type `FieldValue`). The result-law binder
+does not populate the expected-function type environment with the imported
+production declarations. This is a failed gate, **not** an unsupported-model
+verdict. Exercise the unchanged obligation with M17 checked-context support
+before moving it to the active root. A falsification or checker defect is
+not a reason to hide an active law.
 
 The new `meshc test lib/parser` regression cases exercise the compiled
 parser's explicit integer-unit formats, before-division overflow and
@@ -29,7 +33,8 @@ float prefix inside the scanner's byte bound, including the required digit
 after a decimal point. Its domain is a source built by `scan_input` with valid
 byte bounds. It requires `ScanInput` (Bytes and List<Int>) and String/Regex
 support, tracked by the same [M17 issue #41](https://github.com/snowdamiz/bind/issues/41).
-The pending law is unqualified here; the compiler is unavailable. The cursor
+The exact-pin isolated inventory fails with E0069 (unknown type
+`ScanInput`). It cannot reach the native verifier's model admission. The cursor
 and parser regressions in `tests/section5.test.mpl` cover the historical
 `bind-t216-v3` index 88 case, bounded and adjacent holes, exponent and leading-dot
 acceptance, and numeric conversion diagnostics. No active law has been moved.
@@ -43,7 +48,8 @@ the truncating Int64 result or overflow diagnostic. Its reference reuses
 the unchanged whole-part arithmetic, rather than proving that arithmetic.
 The obligation needs String, Regex and String-error Result support under the
 same [M17 issue #41](https://github.com/snowdamiz/bind/issues/41).
-It is unqualified here because the compiler is unavailable. The compiled
+The exact-pin isolated inventory fails with E0004 (undefined
+`decimal_integer`), despite the law's private import. The compiled
 helper and parser regressions in `tests/section5.test.mpl` cover exact
 sub-millisecond truncation, leading-dot exponent notation, malformed input,
 and both Int64 endpoints and their overflows. No active law was moved.

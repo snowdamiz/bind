@@ -140,6 +140,14 @@ python3 evals/parser-diff/cli.py replay \
 
 ## Verification results
 
+### December 2 — exact-pin local qualification after law-gate integration
+
+See the [retarget qualification receipt](../../docs/gates/parser-differential.md)
+for the current three-runtime golden and deterministic generated results, the
+native test failure, and the actual pending-law inventory diagnostics. The
+hosted workflow did not start because of an account billing/spending-limit
+block. A clean corpus alone does not close T2.1.6.
+
 ### December 1 — 747-vector conformance candidate
 
 The earlier exact 535-vector hosted run [46719766673](https://github.com/snowdamiz/bind/actions/runs/46719766673/job/142917841660) recorded **535/535 strict golden parity** (507 SQL evaluations and 28 documented refusals), **4/4 seeded cases caught and replayed**, and **24/500 historical generated disagreements**. The 610-second current run recorded 2,050 cases, 1,950 passing and 100 strict disagreements (30 diagnostic-code differences). These are actual baseline measurements; they are not a clean fuzz qualification.
@@ -255,6 +263,6 @@ Verified against `bffd6ff` (`lib/parser` & `lib/parser_sql` at `--opt-level 0` o
 
 ## Open gates
 
-- **Nightly clean qualification is still open**: the 1-hour nightly differential fuzzing check (§17, `--cases 0 --max-seconds 3600`) has not qualified clean across all three runtimes. The historical 24 disagreements reproduced on `f131008`; rerun their exact seeds at the new revisions before claiming any are resolved. The new hosted TS golden-vector result alone does not prove private golden or generated parity.
+- **Nightly clean qualification is still open**: the 1-hour nightly differential fuzzing check (§17, `--cases 0 --max-seconds 3600`) has not qualified clean across all three runtimes. The December 2 exact-pin local historical rerun still has 12 disagreements among 500 cases, even with zero strict golden disagreements. See the retarget qualification receipt above.
 - **CI qualification**: `.github/workflows/parser-differential.yml` wires the exact public pins into the PR (10-minute) and nightly (1-hour) workflows. Successful hosted receipts and the hourly Mesh bump integration are still required.
 - **Mesh compiler qualification**: Mesh binaries remain pinned to `--opt-level 0` per [lib/parser/README.md](../../lib/parser/README.md) until `--opt-level 2` and `MESH_GC_STRESS=1` pass compiler qualification.
