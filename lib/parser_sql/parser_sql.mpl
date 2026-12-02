@@ -367,18 +367,23 @@ fn convert(kind :: String,
   explicit :: String,
   text_match :: String) -> String!String do
   case kind do
-    "string" -> Ok("bps_to_string(#{value},#{explicit})")
+    "string" ->
+      if explicit == "true" do
+        Ok("bps_cast_string(#{value})")
+      else
+        Ok("bps_to_string(#{value},false)")
+      end
     "int" ->
       if explicit == "true" do
-        Ok("bps_cast_int(#{value})")
+        Ok("bps_cast_int(bps_json_number_value(#{value}))")
       else
-        Ok("bps_to_int(#{value},false)")
+        Ok("bps_to_int(bps_json_number_value(#{value}),false)")
       end
-    "float" -> Ok("bps_to_float(#{value},#{explicit})")
-    "bool" -> Ok("bps_to_bool(#{value},#{explicit})")
+    "float" -> Ok("bps_to_float(bps_json_number_value(#{value}),#{explicit})")
+    "bool" -> Ok("bps_convert_bool(#{value},#{explicit})")
     "json" -> Ok("bps_to_json(#{value},#{explicit})")
     "enum" -> Ok("bps_to_enum(#{value})")
-    "timestamp" -> Ok("bps_to_time(#{value},parser_year,#{text_match})")
+    "timestamp" -> Ok("bps_to_time(bps_json_number_value(#{value}),parser_year,#{text_match})")
     _ -> Err("unknown field type")
   end
 end
@@ -426,10 +431,11 @@ fn compile_scale(op :: JsonValue,
   value :: String,
   path :: String,
   check_int :: Bool) -> String!String do
+  let numeric_source = "bps_json_number_value(#{value})"
   let number = if check_int do
-    "bps_int_hole_scale_float(#{value})"
+    "bps_int_hole_scale_float(#{numeric_source})"
   else
-    "bps_to_float(#{value},true)"
+    "bps_to_float(#{numeric_source},true)"
   end
   case (property(op, "mul"), property(op, "div")) do
     (Some(factor), None) -> scale_expr(number, factor, path, "mul")
@@ -457,7 +463,7 @@ fn compile_unit(op :: JsonValue, value :: String) -> String!String do
   let common = gcd(numerator, denominator)
   let multiplier = numerator / common
   let divisor = denominator / common
-  let number = "bps_to_float(#{value},true)"
+  let number = "bps_to_float(bps_json_number_value(#{value}),true)"
   let product = if multiplier == 1 do
     number
   else
@@ -487,14 +493,15 @@ fn compile_time(op :: JsonValue, value :: String, path :: String) -> String!Stri
     format) do
     return Err("unknown timestamp format")
   end
+  let numeric_source = "bps_json_number_value(#{value})"
   case format do
-    "unix_s" -> Ok("bps_unix_timestamp(bps_unix_seconds(#{value}))")
-    "unix_ms" -> Ok("bps_unix_timestamp(bps_to_int(#{value},true))")
-    "unix_us" -> Ok("bps_unix_timestamp(bps_div_time(bps_to_int(#{value},true),1000))")
-    "unix_ns" -> Ok("bps_unix_timestamp(bps_div_time(bps_to_int(#{value},true),1000000))")
+    "unix_s" -> Ok("bps_unix_timestamp(bps_unix_seconds(#{numeric_source}))")
+    "unix_ms" -> Ok("bps_unix_timestamp(bps_to_int(#{numeric_source},true))")
+    "unix_us" -> Ok("bps_unix_timestamp(bps_div_time(bps_to_int(#{numeric_source},true),1000))")
+    "unix_ns" -> Ok("bps_unix_timestamp(bps_div_time(bps_to_int(#{numeric_source},true),1000000))")
     _ ->
       let format_sql = spec_string(path <> ",'format'")
-      Ok("bps_parse_time(#{value},#{format_sql},parser_year)")
+      Ok("bps_parse_time_explicit(#{value},#{format_sql},parser_year)")
   end
 end
 
@@ -539,7 +546,7 @@ fn compile_transform(op :: JsonValue,
       Ok("arrayMap(hash_input -> multiIf(hash_input.1 = 'hashed',hash_input,"
         <> "parser_has_hash_keys AND hash_input.1 = 'string',"
         <> "bps_value('hashed',concat('<',#{label},':',left(#{digest},16),'>')),"
-        <> "bps_error('type_mismatch')), [bps_to_string(#{value},true)])[1]")
+        <> "bps_error('type_mismatch')), [bps_hash_input(#{value})])[1]")
     "mask" -> compile_mask(op, value, path)
     "drop" -> Ok("bps_value('dropped','')")
     _ -> Err("unknown transform")

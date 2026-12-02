@@ -1,6 +1,14 @@
 pub fn json_sql() -> String do
+  # Render only string tokens through the JSON codec. Escape-token normalization
+  # distinguishes an actual escape from a literal backslash followed by 'u'.
   """
   (bps_arg0 -> arrayMap(s -> extractAll(s, '"(?:[^"\\\\\\\\]|\\\\\\\\(?s:.))*"|-?(?:0|[1-9][0-9]*)(?:[.][0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null|[^ \\\\t\\\\r\\\\n]'), [bps_arg0])[1]) AS bps_tokens,
+  (s -> arrayStringConcat(arrayMap(part -> multiIf(
+      part = '\\\\u2028', unhex('e280a8'), part = '\\\\u2029', unhex('e280a9'),
+      part = '\\\\/', '/', startsWith(part,'\\\\u'), lower(part), part),
+      extractAll(toJSONString(s), '\\\\\\\\u[0-9A-Fa-f]{4}|\\\\\\\\(?s:.)|[^\\\\\\\\]+')))) AS bps_json_quote,
+  (t -> arrayStringConcat(arrayMap(x -> if(startsWith(x,'"'),
+      bps_json_quote(JSONExtractString(if(startsWith(x,'"'),x,'""'))), x), t))) AS bps_json_text,
   (t -> arrayCumSum(arrayMap(x -> multiIf(x IN ('[','{'), 1, x IN (']','}'), -1, 0), t))) AS bps_depths,
   (bps_arg0 -> arrayMap(t -> arrayMax(bps_depths(t)) <= 128 AND isValidJSON(arrayStringConcat(
       arrayMap(x -> if(match(x, '^-?[0-9]'), '0', x), t), ' ')), [bps_arg0])[1]) AS bps_valid_tokens,
