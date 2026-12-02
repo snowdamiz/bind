@@ -1,0 +1,7 @@
+#!/usr/bin/env python3
+"""Installed privileged node entrypoint; no fixture driver or caller-selected root."""
+import sys
+from bind_deploy.node import main
+
+if __name__ == "__main__":
+    sys.exit(main())

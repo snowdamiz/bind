@@ -1,0 +1,33 @@
+{
+  "mode": "live",
+  "environment": "staging",
+  "fixture": true,
+  "watch": {"seconds": 300, "interval_seconds": 5},
+  "startup_timeout_seconds": 120,
+  "lock_timeout_seconds": 300,
+  "hosts": [
+    {
+      "name": "gateway",
+      "role": "gateway",
+      "slot": "a",
+      "transport": "ssh",
+      "ssh": {"host": "10.99.0.10", "user": "deploy"},
+      "health_bases": {
+        "bind-gateway@a.service": "http://10.42.0.10:19081",
+        "bind-loader@0.service": "http://10.42.0.10:19083"
+      }
+    },
+    {
+      "name": "api",
+      "role": "api",
+      "slot": "a",
+      "transport": "ssh",
+      "ssh": {"host": "10.99.0.11", "user": "deploy"},
+      "health_bases": {
+        "bind-api@a.service": "http://10.42.0.11:19082",
+        "bind-worker.service": "http://10.42.0.11:19084",
+        "bind-worker-sandbox.service": "http://10.42.0.11:19085"
+      }
+    }
+  ]
+}
