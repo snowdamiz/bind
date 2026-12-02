@@ -220,3 +220,108 @@ Sol review, final combined-parent/hosted CI qualification, and the actual
 staging broken-build five-minute watch/rollback named check are still
 required. T0.4.5 remains unchecked; no push, PR, merge or staging action
 was performed.
+
+## R3 local implementation restart — per-effect settlement and tag provenance (2026-12-02)
+
+**Scoped synthetic and consumer-contract regression: PASS (35/35).
+Live deploy authority, release qualification and staging check: NOT RUN /
+UNAVAILABLE.** This is the fresh implementation restart after failed
+independent R1 and R2 reviews, not a review verdict. Earlier sources
+`f2dbabc688d707988d9eb0a645b43ecdd3c52d54` and
+`6e2626391165e07980ff6c58d82ef7b24251d712`, their branches and receipts
+remain intact. The R2 finding was that a failed/uncertain native hook reply
+could trigger compensation inside the same admission despite the
+successor-fence check; independent release-tag authorization was absent,
+and adjacent histogram deltas could be inconsistent despite valid
+baseline deltas.
+
+New local branch: `t3/pr61-deploy-rollback-r3-local`, started at
+`c80c20350d268609efcf70e555cec0ca106778e4`, which includes the staged
+D19 #67 parent `0f908f712fede5210f9e9a60aacfa4cdd0a63156` (not landed
+at handoff), above the supplied actual integrated main
+`78ce31802bad97280b537a3c0ca20b655a88e86a`. No earlier branch was
+rewritten. The exact clean tested source/contract commit is
+`001f0a973e5b04043d2837435983f2e011f15ea9`, recording Mesh gitlink
+`26acb0a048f590ed79d419cdee3caa04f71e621c`. This is not evidence of a
+Mesh compiler build or qualification of that pin.
+
+- Each host mutation now has an individually admitted, sequenced effect
+  under the exact operation/host/cluster admission. External native
+  and systemd command results are observations only. An independently
+  committed, exact-effect terminal receipt is necessary before another
+  effect, activation permit, compensation or operation settlement.
+  A timeout, nonzero exit, malformed/unbound reply or lost settlement
+  response cannot be treated as confirmed failure. The authority may
+  reconcile an unconfirmed reply as terminal success (without repeating
+  it) or terminal failure (potentially permitting compensation).
+  Without independent evidence, even the same reservation cannot
+  compensate. Partial local journal/link mutation failure also freezes
+  rather than assuming durable state. Individual terminal failure is
+  not by itself a settled host rollout.
+- The existing independent, trusted main build-image attestation is
+  still required. Activation/migration preflight additionally requires
+  a distinct trust-root release-tag attestation binding an authorized
+  concrete tag, exact tag target Bind SHA, successful tag build,
+  full release identity/four artifacts, and that immutable image and its
+  attestation. A staged upload is not activation authorization.
+  No tag, release, workflow run, or qualification document was actually
+  produced.
+- Live gateway watch checks each consecutive successful-accept
+  histogram delta for cumulative consistency and agreement with that
+  route's success counter, in addition to the original baseline and
+  route-specific SLO checks. The synthetic metrics path is unchanged.
+- The missing-authority refusal, privileged/synthetic separation, full
+  active-set migration receipt, schema recheck and existing controls are
+  retained. See the revised [consumer contract](../../infra/deploy/README.md).
+
+A preliminary focused invocation was rejected by Python for a malformed
+parenthesized test context statement; it was corrected before the final
+source commit. On clean `001f0a973e5b04043d2837435983f2e011f15ea9`,
+Darwin arm64, Python 3.13.16:
+
+```sh
+python3 -B -m unittest discover -s infra/deploy/tests -v
+```
+
+**35/35 passed in 106.332 seconds**, including all 27 prior controls and
+8 additional focused tests (the prior provenance control also gained
+negative cases). New controls exercise uncertainty inside the actual
+switch path, terminal failure before same-admission compensation,
+reconciled success without retry, absent/unbound/nonterminal settlement
+after a verified hook return, a systemd timeout, a local journal failure,
+reconciled migration receipt binding, and adjacent-only invalid
+histogram deltas through the actual watch. The tests exercise contract
+doubles and disposable loopback/fake-systemd processes; they do not
+provide independently durable or native evidence.
+
+Local receipts (not reused as live qualification):
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `/tmp/bind-pr61-r3-final.AEEPpw/source.txt` | `f4897df222118ed2efef3b2c8809c7036afe30b36b305dc8cf42eccd53938893` |
+| `/tmp/bind-pr61-r3-final.AEEPpw/scoped.log` | `43dff155e5d6821f032d206e356786fc25d5c99240b6a57923250bb006e9222d` |
+| `/tmp/bind-pr61-r3-final.AEEPpw/ownership.log` | `1387656ff72e58cac650a23117bc23981d96e1f0230ecfcaba5c3ae315d498ad` |
+| `/tmp/bind-pr61-r3-final.AEEPpw/ast.log` | `92392aa8d8765d5a4a9feb84752a2f9839342fea532a82d46cd036ea6e828ca5` |
+
+Track ownership passed against the exact staged D19 parent with
+`--labels shared` (the inherited CI workflow is a protected evaluation
+path); `git diff --check` and AST parsing of all 17 deployment sources/
+entrypoints passed. The supplied R2 raw log
+`/tmp/bind-pr61-r2-final.yUlmQQ/scoped.log` remains unchanged at
+`ea8f2374bffa337886957750bc5725ee3ace6021205d834226575ff93f43451c`.
+No duplicate compiler build, containers, real hosts, credentials, live
+systemd/sysctl changes, external service requests, tags, pushes, PR
+mutations or merges were performed.
+
+Still required: actual independently authenticated deployment authority
+adapter and cluster/node-incarnation registry; durable, linearizable
+operation and per-effect settlement ledger with independent terminal
+reconciliation (including late systemd/edge/migration effects, loss of
+authority and same-admission compensation); actual committed migration
+receipt producer; independently authenticated authorized tag CI / main
+image and native runtime/TLS/credential/drain/lease/Jobs/workload
+evidence. Fresh independent Sol review of this restart and required
+current hosted/combined-parent qualification remain outstanding;
+D19 #67 must land/qualify in order. The named broken-build automatic
+rollback gate on authorized staging, including the real five-minute
+watch, remains **NOT RUN**. T0.4.5 stays unchecked.
