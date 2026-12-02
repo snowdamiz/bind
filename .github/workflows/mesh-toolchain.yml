@@ -158,3 +158,166 @@ jobs:
           path: ${{ runner.temp }}/mesh-toolchain-${{ steps.mesh.outputs.pin }}-linux-x86_64${{ inputs.artifact_suffix }}.tar.gz
           if-no-files-found: error
           archive: false
+
+  # TEMPORARY branch-only #54 diagnostic; never merge this job.
+  pr54_cluster_diagnostic:
+    needs: toolchain
+    if: >-
+      ${{ always() && github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/diagnostic/pr54-cluster-21264abb-ebd49fe' &&
+          github.workflow_ref == 'snowdamiz/bind/.github/workflows/mesh-toolchain.yml@refs/heads/diagnostic/pr54-cluster-21264abb-ebd49fe' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Require exact diagnostic dispatch identity
+        id: dispatch_guard
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = snowdamiz/bind
+          test "$GITHUB_REF" = 'refs/heads/diagnostic/pr54-cluster-21264abb-ebd49fe'
+          test "$GITHUB_WORKFLOW_REF" = 'snowdamiz/bind/.github/workflows/mesh-toolchain.yml@refs/heads/diagnostic/pr54-cluster-21264abb-ebd49fe'
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the diagnostic source and write provenance
+        id: source_guard
+        env:
+          TOOLCHAIN_RESULT: ${{ needs.toolchain.result }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = '21264abb920ece11d99e7e07ced09540fae9da9a'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/mesh-toolchain.yml'
+          test "$(git rev-parse HEAD:vendor/mesh)" = 'ebd49fece6a0d000604eb2c4c7e4b1b20c587469'
+          receipt="$RUNNER_TEMP/pr54-cluster-diagnostic"
+          mkdir "$receipt"
+          {
+            printf '%s\n' "event=$GITHUB_EVENT_NAME" "repository=$GITHUB_REPOSITORY" \
+              "ref=$GITHUB_REF" "workflow_ref=$GITHUB_WORKFLOW_REF" \
+              "workflow_sha=$GITHUB_WORKFLOW_SHA" "run_id=$GITHUB_RUN_ID" \
+              "run_attempt=$GITHUB_RUN_ATTEMPT" "source=$GITHUB_SHA" \
+              "toolchain_result=$TOOLCHAIN_RESULT"
+            git show -s --format='tree=%T%nparent=%P' HEAD
+            git ls-tree HEAD -- vendor/mesh .github/workflows/mesh-toolchain.yml .github/workflows/registry-cluster.yml
+          } | tee "$receipt/provenance.txt"
+      - name: Require the source compiler job
+        id: compiler_job
+        env:
+          TOOLCHAIN_RESULT: ${{ needs.toolchain.result }}
+        run: test "$TOOLCHAIN_RESULT" = success
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: download
+        with:
+          pattern: 'mesh-toolchain-ebd49fece6a0d000604eb2c4c7e4b1b20c587469-linux-x86_64.tar.gz'
+          path: ${{ runner.temp }}/gate-toolchain
+          merge-multiple: true
+      - name: Extract the exact source-built artifact
+        id: extract
+        run: |
+          set -euo pipefail
+          pin=$(git rev-parse HEAD:vendor/mesh)
+          git submodule update --init --depth 1 -- vendor/mesh
+          test "$(git -C vendor/mesh rev-parse HEAD)" = "$pin"
+          test -f vendor/mesh/scripts/fixtures/jobs-role-grants.sql
+          toolchain="$RUNNER_TEMP/mesh-gate"
+          mkdir "$toolchain"
+          tar -xzf "$RUNNER_TEMP/gate-toolchain/mesh-toolchain-$pin-linux-x86_64.tar.gz" -C "$toolchain"
+          (cd "$toolchain"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$pin")
+          echo "MESH_TOOLCHAIN_DIR=$toolchain" >> "$GITHUB_ENV"
+          echo "MESH_REVISION=$pin" >> "$GITHUB_ENV"
+          echo "MESH_RT_LIB_PATH=$toolchain/lib/libmesh_rt.a" >> "$GITHUB_ENV"
+          echo "MESH_TEST_RT_LIB_PATH=$toolchain/lib/libmesh_test_rt.a" >> "$GITHUB_ENV"
+      - name: Retain exact compiler and Jobs fixture provenance
+        id: compiler_receipt
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/pr54-cluster-diagnostic"
+          archive="$RUNNER_TEMP/gate-toolchain/mesh-toolchain-$MESH_REVISION-linux-x86_64.tar.gz"
+          sha256sum "$archive" | tee "$receipt/toolchain-archive.sha256"
+          cp "$MESH_TOOLCHAIN_DIR"/{SHA256SUMS,mesh-pin.txt,meshc-version.txt,build-toolchain.txt} "$receipt/"
+          (cd "$MESH_TOOLCHAIN_DIR"; sha256sum -c SHA256SUMS) | tee "$receipt/toolchain-components.log"
+          "$MESH_TOOLCHAIN_DIR/bin/meshc" --version | tee "$receipt/compiler-version.log"
+          cmp "$receipt/compiler-version.log" "$receipt/meshc-version.txt"
+          grep -F "(git $MESH_REVISION)" "$receipt/compiler-version.log"
+          test -z "$(git -C vendor/mesh status --porcelain)"
+          git -C vendor/mesh rev-parse HEAD | tee "$receipt/jobs-source-revision.txt"
+          sha256sum vendor/mesh/scripts/fixtures/jobs-role-grants.sql | tee "$receipt/jobs-role-grants.sha256"
+      - name: Install the exact PostgreSQL 18.7 fixture
+        id: postgres
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://www.postgresql.org/media/keys/ACCC4CF8.asc -o "$RUNNER_TEMP/pgdg.asc"
+          fingerprint=$(gpg --batch --show-keys --with-colons "$RUNNER_TEMP/pgdg.asc" |
+            awk -F: '$1=="pub"{primary=1;next} $1=="fpr" && primary{print $10;primary=0}')
+          test "$fingerprint" = B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+          sudo install -m 644 "$RUNNER_TEMP/pgdg.asc" /usr/share/keyrings/bind-pgdg.asc
+          echo 'deb [signed-by=/usr/share/keyrings/bind-pgdg.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' |
+            sudo tee /etc/apt/sources.list.d/bind-pgdg.list >/dev/null
+          sudo apt-get update
+          pg_pkg=$(apt-cache madison postgresql-18 |
+            awk '$3 ~ /^18[.]7-.*[.]pgdg24[.]04/ && !found {print $3; found=1}')
+          test -n "$pg_pkg"
+          sudo apt-get install -y --no-install-recommends "postgresql-18=$pg_pkg" "postgresql-client-18=$pg_pkg"
+          /usr/lib/postgresql/18/bin/postgres --version | grep -E '^postgres [(]PostgreSQL[)] 18[.]7([[:space:]]|$)'
+      - name: Retain the exact PostgreSQL version
+        id: postgres_receipt
+        run: |
+          set -euo pipefail
+          /usr/lib/postgresql/18/bin/postgres --version | tee "$RUNNER_TEMP/pr54-cluster-diagnostic/postgresql-version.txt"
+          grep -E '^postgres [(]PostgreSQL[)] 18[.]7([[:space:]]|$)' "$RUNNER_TEMP/pr54-cluster-diagnostic/postgresql-version.txt"
+      - name: Verify the actual PostgreSQL/Jobs cluster admission, retries and rollback
+        id: cluster_fixture
+        run: |
+          set -euo pipefail
+          "$MESH_TOOLCHAIN_DIR/bin/meshc" --version | grep -F "(git $MESH_REVISION)"
+          export MESHC_BIN="$MESH_TOOLCHAIN_DIR/bin/meshc"
+          export PG_BINDIR=/usr/lib/postgresql/18/bin
+          export BIND_MESH_SOURCE="$PWD/vendor/mesh"
+          mkdir -p .build/registry-cluster
+          python3 -B lib/registry/cluster/tests/verify.py 2>&1 |
+            tee .build/registry-cluster/qualification.log
+      - name: Authorize and finalize the diagnostic receipt
+        id: receipt_guard
+        if: ${{ always() && steps.dispatch_guard.outcome == 'success' && steps.source_guard.outcome == 'success' }}
+        env:
+          COMPILER_JOB: ${{ steps.compiler_job.outcome }}
+          DOWNLOAD: ${{ steps.download.outcome }}
+          EXTRACT: ${{ steps.extract.outcome }}
+          COMPILER_RECEIPT: ${{ steps.compiler_receipt.outcome }}
+          POSTGRES: ${{ steps.postgres.outcome }}
+          POSTGRES_RECEIPT: ${{ steps.postgres_receipt.outcome }}
+          CLUSTER_FIXTURE: ${{ steps.cluster_fixture.outcome }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = snowdamiz/bind
+          test "$GITHUB_REF" = 'refs/heads/diagnostic/pr54-cluster-21264abb-ebd49fe'
+          test "$GITHUB_WORKFLOW_REF" = 'snowdamiz/bind/.github/workflows/mesh-toolchain.yml@refs/heads/diagnostic/pr54-cluster-21264abb-ebd49fe'
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = '21264abb920ece11d99e7e07ced09540fae9da9a'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/mesh-toolchain.yml'
+          test "$(git rev-parse HEAD:vendor/mesh)" = 'ebd49fece6a0d000604eb2c4c7e4b1b20c587469'
+          receipt="$RUNNER_TEMP/pr54-cluster-diagnostic"
+          test -f "$receipt/provenance.txt"
+          printf '%s\n' "compiler_job=$COMPILER_JOB" "download=$DOWNLOAD" \
+            "extract=$EXTRACT" "compiler_receipt=$COMPILER_RECEIPT" \
+            "postgres=$POSTGRES" "postgres_receipt=$POSTGRES_RECEIPT" \
+            "cluster_fixture=$CLUSTER_FIXTURE" | tee "$receipt/step-outcomes.txt"
+          if test "$CLUSTER_FIXTURE" = success; then
+            test -s .build/registry-cluster/qualification.log
+          fi
+          if test -f .build/registry-cluster/qualification.log; then
+            cp .build/registry-cluster/qualification.log "$receipt/"
+          fi
+          echo 'authorized=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() && steps.receipt_guard.outcome == 'success' && steps.receipt_guard.outputs.authorized == 'true' }}
+        with:
+          name: pr54-cluster-diagnostic-receipt
+          path: ${{ runner.temp }}/pr54-cluster-diagnostic
+          if-no-files-found: error
