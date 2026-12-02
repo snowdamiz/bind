@@ -1,0 +1,18 @@
+context from HoleClasses import HoleClass
+from HoleClasses import ranked_wildcards
+
+# Each present class appears once, in the original absolute preference
+# order; absence and duplicate membership cannot renumber an edge.
+law ranked_wildcards(present :: List<HoleClass>) -> List<(HoleClass, Int)> do
+  (if List.contains(present, HoleClass.Uuid) do [(HoleClass.Uuid, 1)] else [] end)
+    ++ (if List.contains(present, HoleClass.Ip) do [(HoleClass.Ip, 2)] else [] end)
+    ++ (if List.contains(present, HoleClass.Time) do [(HoleClass.Time, 3)] else [] end)
+    ++ (if List.contains(present, HoleClass.Quoted) do [(HoleClass.Quoted, 4)] else [] end)
+    ++ (if List.contains(present, HoleClass.JsonValue) do [(HoleClass.JsonValue, 5)] else [] end)
+    ++ (if List.contains(present, HoleClass.Integer) do [(HoleClass.Integer, 6)] else [] end)
+    ++ (if List.contains(present, HoleClass.Decimal) do [(HoleClass.Decimal, 7)] else [] end)
+    ++ (if List.contains(present, HoleClass.Hex) do [(HoleClass.Hex, 8)] else [] end)
+    ++ (if List.contains(present, HoleClass.Word) do [(HoleClass.Word, 9)] else [] end)
+    ++ (if List.contains(present, HoleClass.Until) do [(HoleClass.Until, 10)] else [] end)
+    ++ (if List.contains(present, HoleClass.Rest) do [(HoleClass.Rest, 11)] else [] end)
+end

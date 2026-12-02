@@ -1,0 +1,38 @@
+R7 premise reproduction, exact unchanged reviewed head 6d9e1d32f0ae80910a0cde210c143b528c60b02a
+Python source from git archive, no change to either model or oracle; second case uses retained no-admission-fence negative control.
++ python3 --version
+Python 3.13.16
+422d5e760aa787408237bb17fe01d04f36033537c382e4d1b47daba434586069  model.py
+889784304cdc512b8ca82bfaa40a3c2c5e11e1192bce6b143e69b08ccc29dc3f  oracle.py
+94b10bb761f3f9d0853490adb934506c7c7094b8c7fefd519ab003e4a06ed705  scenarios.py
+from scenarios import Run
+for table in ("logs", "events"):
+    r=Run(chunk_size=8); r.call("register","a"); r.put("a",r.batch("retry"))
+    unit=r.ready(); part=next(p for p in unit.plan if p.table==table)
+    first=r.write(unit,part,settle=False)
+    print(table,"first terminal",r.call("settle_write",first,False),"checkpoint",r.checkpoint)
+    second=r.write(unit,part,settle=False)
+    print(table,"retry aliases first",first==second,"checkpoint",r.checkpoint)
+    print(table,"repeated first terminal",r.call("settle_write",first,False),
+          "outstanding",len(r.m.writes),"checkpoint",r.checkpoint)
+    print(table,"probe allowed",r.call("inspect",unit.id,part,first.epoch) is not None,"checkpoint",r.checkpoint)
+    r.load(); r.done(); print(table,"old oracle accepted drain",r.checkpoint)
+r=Run(chunk_size=8,defect="no-admission-fence")
+r.call("register","a"); r.put("a",r.batch("new")); unit=r.ready()
+part=next(iter(unit.plan)); stale=r.call("inspect",unit.id,part,1)
+r.call("lose_lease")
+print("stale admission",r.call("submit",stale),"current epoch",r.m.epochs[0],"checkpoint",r.checkpoint)
+r.call("settle_write",stale)
+r.load(); r.done(); print("old oracle accepted drain",r.checkpoint,"visible logs",len(r.m.visible("logs")))
+logs first terminal False checkpoint 12
+logs retry aliases first True checkpoint 14
+logs repeated first terminal False outstanding 0 checkpoint 15
+logs probe allowed True checkpoint 16
+logs old oracle accepted drain 30
+events first terminal False checkpoint 12
+events retry aliases first True checkpoint 14
+events repeated first terminal False outstanding 0 checkpoint 15
+events probe allowed True checkpoint 16
+events old oracle accepted drain 30
+stale admission True current epoch 2 checkpoint 12
+old oracle accepted drain 24 visible logs 1

@@ -1,0 +1,115 @@
+---
+- name: Resolve the exact local credential contract before host changes
+  ansible.builtin.import_tasks: contract.yml
+
+- name: Require both pre-provisioned credential paths on the verified encrypted filesystem
+  ansible.builtin.command:
+    argv:
+      - /usr/local/sbin/bind-assert-encrypted-credentials
+      - "{{ disk_encryption_data_device }}"
+      - "{{ disk_encryption_luks_uuid }}"
+  changed_when: false
+  check_mode: false
+
+- name: Create dedicated Unix groups for each local Bind process
+  ansible.builtin.group:
+    name: "{{ item }}"
+    system: true
+    state: present
+  loop: "{{ bind_services_users }}"
+
+- name: Create dedicated Unix users with no supplementary TLS-key group
+  ansible.builtin.user:
+    name: "{{ item }}"
+    group: "{{ item }}"
+    groups: ""
+    append: false
+    shell: /usr/sbin/nologin
+    system: true
+    create_home: false
+    state: present
+  loop: "{{ bind_services_users }}"
+
+- name: Create encrypted checkout directory only on the worker host
+  ansible.builtin.file:
+    path: "{{ disk_encryption_mount_point }}/worker-sandbox"
+    state: directory
+    owner: bind-worker-sandbox
+    group: bind-worker-sandbox
+    mode: "0700"
+  when: bind_host_role == 'api'
+
+- name: Create systemd drop-in directories for T0.4.4 encrypted credentials
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ bind_services_units }}"
+
+- name: Copy only this host's T0.4.4 generated credential drop-ins
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../secrets/systemd/{{ item }}.d/{{ bind_services_manifest.dropin_filename }}"
+    dest: "/etc/systemd/system/{{ item }}.d/20-credentials.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ bind_services_units }}"
+  notify: Reload systemd daemon for Bind services
+
+- name: Inspect the receiver code directory hierarchy without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    get_checksum: false
+  loop:
+    - /opt
+    - /opt/bind
+    - /opt/bind/secrets
+    - /opt/bind/secrets/scripts
+  register: bind_services_receiver_dirs
+
+- name: Refuse an unsafe existing receiver code directory
+  ansible.builtin.assert:
+    that:
+      - not item.stat.exists or (item.stat.isdir and item.stat.uid == 0 and not item.stat.wgrp and not item.stat.woth)
+  loop: "{{ bind_services_receiver_dirs.results }}"
+
+- name: Create the root-owned directory for the public T0.4.4 delivery artifacts
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /opt/bind
+    - /opt/bind/secrets
+    - /opt/bind/secrets/scripts
+
+- name: Install the matching public credential manifest and receiver code
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../secrets/{{ item }}"
+    dest: "/opt/bind/secrets/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - manifest.json
+    - scripts/deliver-credentials.py
+    - scripts/secret_contract.py
+
+- name: Install only placed Mesh systemd scaffolds (without starting them)
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ bind_services_units }}"
+  notify: Reload systemd daemon for Bind services
+
+- name: Reload systemd daemon after installing unit files
+  ansible.builtin.systemd_service:
+    daemon_reload: true

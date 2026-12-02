@@ -1,0 +1,28 @@
+# Managed by Ansible (sections 14 and 15)
+# Short-lived SSH certificates over WireGuard admin VPN; no passwords, no root shell.
+Protocol 2
+Port 22
+AddressFamily inet
+ListenAddress {{ wireguard_ip }}
+
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+ChallengeResponseAuthentication no
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+AuthorizedKeysFile none
+AllowUsers {{ base_admin_user }}
+TrustedUserCAKeys {{ base_ssh_trusted_user_ca_path }}
+AuthorizedPrincipalsFile /etc/ssh/auth_principals/%u
+
+X11Forwarding no
+AllowAgentForwarding no
+AllowTcpForwarding no
+PermitTunnel no
+MaxAuthTries 3
+LoginGraceTime 30
+ClientAliveInterval 300
+ClientAliveCountMax 2
+
+# The operations-agent account remains noninteractive and is not in AllowUsers.

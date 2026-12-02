@@ -1,0 +1,4 @@
+---
+- name: Activate reviewed vRack configuration
+  ansible.builtin.command: netplan apply
+  changed_when: true

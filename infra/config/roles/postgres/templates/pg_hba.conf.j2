@@ -1,0 +1,6 @@
+# Local maintenance over Unix socket, runtime only over direct TLS/SCRAM.
+local   all      postgres                                        peer
+hostssl {{ postgres_database_name }} bind_api,bind_worker,bind_worker_sandbox {{ vrack_ip }}/32 scram-sha-256
+hostssl {{ postgres_database_name }} bind_gateway,bind_loader     {{ vrack_peer_ip }}/32 scram-sha-256
+# The migrator is not a runtime service; grant access only on this host.
+hostssl {{ postgres_database_name }} bind_migrator,ops_agent      {{ vrack_ip }}/32 scram-sha-256

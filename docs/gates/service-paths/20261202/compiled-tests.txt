@@ -1,0 +1,16 @@
+  ✓ workspace detection sorts exact names and direct dependency paths across input permutations
+  ✓ path validation honors exact segment and code-point bounds
+  ✓ directory mode and exact wildcard matches keep directory and file boundaries separate
+  ✓ scope is include union minus exclude union and never accepts invalid paths
+  ✓ Swift explicit package root and Xcode root retain exact names and reject duplicate families
+
+5 passed in 0.05s
+  ✓ workspace monorepo maps each package to exact service IDs and direct dependency globs
+  ✓ array workspaces support an explicit root and select nested non-excluded packages
+  ✓ mapped scope applies anchored includes and excludes and absent mapping covers valid paths
+  ✓ Swift target facts and Xcode projects resolve relative to their containing package
+  ✓ invalid and over-limit workspace inputs fail before proposals are returned
+
+5 passed in 0.05s
+
+2 test files passed in 2.43s
