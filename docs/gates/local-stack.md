@@ -87,3 +87,76 @@ The local logs remain in the qualification worktree under `.build/`:
 `pr15-first-compose.log`, `pr15-dev-compose.log`, and the before/after
 migration history JSONL files. The stubs are health-only; this is not an
 end-to-end ingest pipeline test.
+
+## Unpublished explicit-address candidate (2026-12-02)
+
+**Native listener scope: PASS. Full T0.2.1 qualification: PENDING.**
+The previous failure and its evidence above are retained. This candidate
+addresses the specific native listener failure, not the complete hosted gate.
+
+- Original feature source: `f00cb4d1bceaf1811319066f9822ca56ae1278e9`
+  (PR #15). Unmerged D19 candidate: `3679671956a07493ab82ca4545d150108cbfc753`
+  (PR #65). Tested implementation: `0884afc798691da9f7b9d9b779cf4984a7fff72c`.
+- Exact pin: `768c8edf54514d732982a986853ab7a8d55eeb86`, using the
+  [ClickHouse-replay toolchain artifact](https://github.com/snowdamiz/bind/actions/runs/46816311200).
+  All six manifest entries passed SHA-256 verification in Linux x86_64.
+  `meshc --version` reported the exact pin; its HTTP guide documents
+  `HTTP.serve_on(router, address, port)`. No Mesh source was rebuilt.
+- Apple M5 Pro, Docker Desktop Linux amd64 via Rosetta, Ubuntu 24.04
+  disposable native-only runner, no published ports or network, 2 CPUs,
+  1600 MiB cap for compilation and 768 MiB for the listener fixture.
+  No database containers or production services were started for this run.
+- GitHub main advanced during verification to
+  `e1bd8002faab550a0f30a6369fc5478d24973550` (registry slots only;
+  no local-stack, health, gate, or pin changes). It still recorded the old
+  Mesh pin. Neither PR head changed. The candidate remains local.
+
+All four stubs use the same `lib/health/health.mpl` implementation.
+`HTTP_BIND_ADDRESS` defaults to `::` for direct service launches, preserving
+the deployment wildcard. `scripts/dev-services` forces `127.0.0.1` in
+each child environment; inherited values cannot widen local listeners.
+Invalid explicit addresses and bind errors return a nonzero process status.
+
+| Exact-pin native fixture check | Result |
+| --- | --- |
+| Pinned artifact SHA-256 manifest, API, version | PASS: six checks, documented explicit numeric address API, exact compiler version. |
+| `scripts/build-services` | PASS: all four real Linux x86_64 executables. |
+| `services/smoke-health` | PASS: four default HTTP 200/name checks, explicit loopback and port override, graceful SIGTERM, ten invalid port cases, invalid explicit address. |
+| `meshc test lib/health/tests/port.test.mpl` and `meshc verify lib/health --json` | PASS: two tests, existing `valid_port` law verified. |
+| Direct default native sockets (negative control) | PASS: all four wildcard sockets, IPv4 health reachable; unchanged loopback predicate rejects all four. |
+| Local native sockets | PASS: all four actual `ss -H -ltn` addresses equal `127.0.0.1`; unchanged `native_bindings()` returns true even with an inherited wildcard override. |
+| Failed direct binds | PASS: empty address, non-IP, bracketed IPv6, address with port, and occupied loopback each exit 1 without serving on a fallback address. |
+| Supervisor collision and shutdown | PASS: occupied IPv4/IPv6 preflight, duplicate real supervisor refusal, exact health names, successful graceful shutdown and all ports released. |
+| Lifecycle under Rosetta | Initial fixture cannot use the hosted `/proc/PID/exe` check (it resolves to `/run/rosetta/rosetta`); separate fixture identified only owned children by exact executable argv, then PASS: child exit and stuck-child shutdown both return failure and release every port. |
+| Track ownership and self-tests | PASS with `shared`; all 33 checker tests passed. |
+| Fresh hosted Compose, storage smoke, canonical migration replay, full Linux lifecycle gate | NOT RUN on this pin; required after D19 merges. |
+
+The actual socket addresses from the local supervisor run were:
+
+```text
+gateway  127.0.0.1:28081
+api      127.0.0.1:28082
+loader   127.0.0.1:28083
+worker   127.0.0.1:28084
+```
+
+The local fixture used `runpy.run_path("infra/local/verify.py")` to call
+the existing native socket, port preflight, readiness and stop helpers.
+It did not alter `infra/local/verify.py` or
+`.github/workflows/local-stack.yml` (both are byte-identical to PR #15's
+original head). The translation-specific child identity adjustment lives
+only in the disposable fixture, not in the hosted gate.
+
+Retained reproducible local evidence is in
+`.build/pr15-bind-fixture/` of branch `t3/adapt-local-stubs-loopback-bind`:
+`Dockerfile`, `docker-build.log`, `build-smoke.log`,
+`native-listener-fixture-original.py`,
+`native-listener-hosted-child-inspection-failure.log`,
+`native-listener-fixture.py`, `native-listener.log`, and
+`static-checks.log`. The clean archived source and compiled binaries are
+under `source/`. The artifact directory was mounted read-only and retained.
+
+The D19 toolchain job's successful output is not the full D19 qualification.
+Do not publish the pin on PR #15 or close T0.2.1 on this evidence. After
+D19 lands, integrate the qualified main, obtain fresh independent review
+and run the unchanged hosted local-stack gate with fresh volumes.
