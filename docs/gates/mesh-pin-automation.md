@@ -305,3 +305,102 @@ No new synthetic deployment gate execution, compiler/service build,
 live service, dispatch, new bump, PR, remote push or merge was performed.
 #47 still blocks publication and retargeting of #39; its M17 and SQL R1
 holds remain outside this automation task.
+
+## Bounded objectstore and exact PR-base extension after #68, #4 and #23
+
+Preserved local repair `99716729db28d7419e65b640869f74f085c51d84`.
+Integrated actual main `a6cb60caeba8a5603b0090b4e31f6142b1166123`
+in local merge `3909929042cfdd67b081b76ae282d8e8085a497c`.
+The Git tree records exact landed Mesh `749fab8e1137305258015af2b7b7a27632bf06e3`.
+Per disk restriction, the physical submodule remains untouched at
+`26acb0a048f590ed79d419cdee3caa04f71e621c`; all local orchestration
+tests use Git objects and disposable fixtures, not a source-built compiler.
+
+Historical landed [#4](https://github.com/snowdamiz/bind/pull/4) at
+`8ef4fa3e9dbc7dbac9b08a83fb099fb61a9bb0a1` reported 8/8 compiled
+template tests, 8/8 Node regressions, both snapshot matches, two native
+scalar proofs/replays and 54 preserved active requirements (56 verified).
+All 11 applicable hosted checks passed on synthetic merge
+`d7f0fda78904214fe156b435129f632089204f08`; see
+[its gate receipt](https://github.com/snowdamiz/bind/blob/8ef4fa3e9dbc7dbac9b08a83fb099fb61a9bb0a1/docs/gates/auth-email-templates.md).
+No standalone workflow was added. Actual law package discovery includes
+`bind-templates`; the compiled regression is discovered by the existing
+toolchain gate. The historical Node receipt is not a new qualification.
+
+Historical landed [#68](https://github.com/snowdamiz/bind/pull/68) qualified
+gitlink-only head `c82a79e9dfe72861ca04f2e261ecc6eb6068fd53`, base
+`d63901bc0070328081c74c26b94e9e576bcfbfb1`, synthetic merge
+`615f820ad717eff0cc0be3e40c8b61375db653e0`, with identical candidate
+tree. All 23 applicable PR jobs and twelve exact-head path-filtered
+dispatches passed, including synthetic deploy. The
+[Jobs soak](https://github.com/snowdamiz/bind/actions/runs/46867682968/artifacts/15599970558)
+archive SHA-256 was
+`26e72f51e029ded0c974d92805af1a901b305c4eea0122d1070089e618b1ed62`;
+100,000 completed jobs, zero incomplete jobs, leases or violations. The
+[loader campaign](https://github.com/snowdamiz/bind/actions/runs/46867762019/artifacts/15598960431)
+independently reaggregated to
+`65ca06a751e32de60964e0f80c7b961c655ba0c6f4224b03bd35560a1f763bfb`
+(1,000,000 schedules, 60,293,337 checkpoints). The
+[compiler artifact](https://github.com/snowdamiz/bind/actions/runs/46867684006/artifacts/15597943737)
+archive SHA-256 was
+`f584a08dd2aebcdd7f180757d2668fc7fabdf1ac29a30de4ef80eac9d6680a39`.
+These receipts qualify the landed pin, not the unpublished automation.
+
+Historical landed [#23](https://github.com/snowdamiz/bind/pull/23) R4
+`d2d8c70963389fe2e9e7f329b39ad9285f32c13a` has the same actual Git tree
+as merged main (`fbc148759280b330f0649c54706b028938ea4f77`).
+All 11 applicable hosted checks passed; active 63 verified, 56 preserved,
+51 genuine pending (not proofs). The
+[bounded MinIO job](https://github.com/snowdamiz/bind/actions/runs/46880540263/job/143458560798)
+[receipt](https://github.com/snowdamiz/bind/actions/runs/46880540263/artifacts/15602703915)
+archive SHA-256 was
+`bfa2f334534b0133412f49f68b2ee7fa46b3cfae4666acae6f8fa5c63058b894`.
+18 Python, 21 native objectstore and three native gate tests passed; eight
+8 MB objects: eight PUT, eight LIST, eight GET, zero errors against
+disposable loopback MinIO. Full live T0.3.4/12 remains pending. Actual
+historical job API confirmed `toolchain / toolchain` and `local-minio`.
+
+The hourly workflow now invokes the same read-only reusable objectstore
+workflow at exact candidate HEAD, with an independent `-objectstore`
+source compiler artifact, unchanged checksum and Git revision checks,
+and unchanged bounded `--hosted-smoke` commands. The validator rejects
+changed scope, compiler identity/suffix, environment or secret inputs,
+and requires both nested actual job identities. There is no live R2,
+external credential, secret, or deployed-host invocation.
+
+### PR API base metadata is not a Git ref
+
+Observed read-only on #39 in this turn: both `gh pr view --json baseRefOid`
+and REST `base.sha` reported stale
+`a93060981cc999308cb92f625bf4239c80c0b4e5`; Git advertised its
+`bind/parser-differential` base branch at
+`03ac762f99fababb5d746baf40a12757e6b0370a`. The remote PR was not mutated.
+This demonstrates why branch names and a tested commit graph alone are
+insufficient for delivery authorization.
+
+At preparation, receipt issuance and immediately before delivery, the
+workflow now requires exact PR number/state/base branch/base SHA/head SHA
+from the PR API and an exact two-ref Git advertisement (main and PR head).
+Any mismatch, missing metadata or late ref drift fails closed, without
+opening a second candidate or integrating. The existing single direct
+child, gitlink-only validation, trusted baseline, protection checks and
+non-force push remain unchanged.
+
+Final inventory: 26 qualification lanes, 27 caller dependencies including
+prepare, 45 required job identities including test and prepare. Relative
+to `99716729`, the only added caller is `objectstore` and the only added
+job IDs are `objectstore / toolchain / toolchain` and
+`objectstore / local-minio`. All 43 prior identities remain.
+
+No heavy build, container, source cleanup, physical submodule update,
+real fixture run, live service, dispatch, push, PR or settings change.
+#22 remains unlanded; #47 still requires its actual final public core/parity
+gate. Local #39 preserves the old parser stack ancestry and remains
+unpublished pending actual #47.
+
+Lightweight qualification: 24/24 disposable orchestration tests, 30/30
+coverage/receipt tests, 33/33 ownership self-tests, cached Actionlint
+v1.7.11 with shellcheck (rerun from the existing local module with network
+lookup disabled), and diff checks passed. The late-main and late-PR-head
+controls exercise disposable Git refs; they do not touch the real
+repository's remote refs.

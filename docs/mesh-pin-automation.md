@@ -16,8 +16,13 @@ floating ref, or unrelated run receipt substitutes for these calls.
 
 This includes all the ordinary Mesh/toolchain, laws, conformance, parser
 differential, service health, durable Jobs, ClickHouse replay, PostgreSQL TLS,
-registry snapshot, session lifecycle, full loader protocol model and
-local-stack gates. The loader lane calls the installed gate without changing
+registry snapshot, session lifecycle, full loader protocol model, bounded
+loopback MinIO objectstore and local-stack gates. Objectstore uses its
+existing separate source-pinned compiler job, checks the artifact checksums
+and compiler Git revision, and runs only the installed eight-object
+`--hosted-smoke` fixture with disposable local credentials, never live R2.
+Its read-only workflow/step contract and both actual job identities are
+mandatory; no live environment, external credentials or secrets are passed. The loader lane calls the installed gate without changing
 its named/control checks, four 250,000-schedule shards starting at 0, 250000,
 500000 and 750000, or aggregate acceptance. All three job definitions
 verify the exact candidate HEAD and Mesh gitlink before the model work;
@@ -97,7 +102,11 @@ reconcile any superseded candidate before a new one is created.
 
 Before integration the workflow rechecks the PR's state, base branch and head,
 the single-candidate inventory, the exact Git parent and gitlink, the complete
-same-run qualification receipt and main's current SHA. The non-force
+same-run qualification receipt and main's current SHA. At preparation,
+receipt issuance and immediately before delivery, the PR API must identify
+the same open PR, exact base branch and base/head SHAs as both advertised Git
+refs. A stale or missing PR base SHA is a hold even if the branch names and
+Git object graph otherwise look correct. The non-force
 fast-forward cannot integrate an untested merge commit. If main has moved,
 the PR remains open for reconciliation. The workflow refuses a direct push
 when branch protection or any applicable repository branch rules are present;

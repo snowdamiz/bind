@@ -16,6 +16,7 @@ AUTOMATION = "mesh-pin-bump.yml"
 IMAGE = "mesh-build-image.yml"
 LOADER = "loader-protocol.yml"
 DEPLOY = "deploy-qualification.yml"
+OBJECTSTORE = "objectstore-qualification.yml"
 LOADER_STARTS = (0, 250_000, 500_000, 750_000)
 UPSTREAM_REF = "${{ needs.prepare.outputs.upstream }}"
 # workflow -> (hourly caller job, installed job IDs). No wildcard exemptions.
@@ -33,6 +34,7 @@ LANES = {
     "mesh-laws.yml": ("qualify", ("candidate", "trusted", "laws", "conformance")),
     "mesh-toolchain.yml": ("toolchain", ("toolchain",)),
     "parser-differential.yml": ("differential", ("toolchain", "differential")),
+    OBJECTSTORE: ("objectstore", ("toolchain", "local-minio")),
     "postgres-tls.yml": ("postgres-tls", ("toolchain", "pool")),
     "registry-migrations.yml": ("registry-migrations", ("registry-migrations",)),
     "registry-snapshot.yml": ("registry-snapshot", ("toolchain", "snapshot")),
@@ -278,6 +280,62 @@ def validate_synthetic_deploy(document):
             "Deploy qualification drifted from the landed synthetic regression and receipt contract")
 
 
+def validate_local_objectstore(document):
+    # This lane may run only the installed bounded loopback MinIO fixture,
+    # consuming the candidate-pinned compiler. No live mode or secret inputs.
+    triggers = document.get("on", document.get("true", {}))
+    require(triggers.get("workflow_call") ==
+            {"inputs": {"checkout_ref": {"type": "string", "default": ""}}},
+            "Objectstore must not receive reusable secrets or other inputs")
+    jobs = document["jobs"]
+    require(set(document) in ({"name", "on", "permissions", "jobs"},
+                              {"name", "true", "permissions", "jobs"}) and
+            document.get("permissions") == {"contents": "read"} and
+            jobs["toolchain"] == {"uses": LOCAL_WORKFLOW + "mesh-toolchain.yml",
+                                  "with": {"checkout_ref": REF, "artifact_suffix": "-objectstore"}},
+            "Objectstore must use only the exact read-only candidate toolchain")
+    job = jobs["local-minio"]
+    require(set(job) == {"needs", "if", "runs-on", "timeout-minutes", "steps"} and
+            job["needs"] == "toolchain" and job["if"] == "${{ always() }}" and
+            job["runs-on"] == "ubuntu-24.04" and job["timeout-minutes"] == 25,
+            "Objectstore qualification must remain bounded local MinIO")
+    expected_steps = [
+        {"name": "Require source compiler",
+         "env": {"TOOLCHAIN_RESULT": "${{ needs.toolchain.result }}"},
+         "run": 'test "$TOOLCHAIN_RESULT" = success'},
+        {"uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+         "with": {"ref": REF, "persist-credentials": False}},
+        {"uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+         "with": {"pattern": "mesh-toolchain-*-linux-x86_64-objectstore.tar.gz",
+                  "path": "${{ runner.temp }}/objectstore-toolchain", "merge-multiple": True}},
+        {"name": "Exercise the bounded local fixture using the exact compiler",
+         "run": 'set -euo pipefail\n'
+                'pin=$(git rev-parse HEAD:vendor/mesh)\n'
+                'toolchain="$RUNNER_TEMP/mesh-objectstore"\n'
+                'evidence="$RUNNER_TEMP/objectstore-receipt"\n'
+                'mkdir "$toolchain" "$evidence"\n'
+                'tar -xzf "$RUNNER_TEMP/objectstore-toolchain/mesh-toolchain-$pin-linux-x86_64-objectstore.tar.gz" '
+                '-C "$toolchain"\n'
+                '(cd "$toolchain"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$pin")\n'
+                '"$toolchain/bin/meshc" --version | grep -F "(git $pin)"\n'
+                'export MESH_RT_LIB_PATH="$toolchain/lib/libmesh_rt.a"\n'
+                'export MESH_TEST_RT_LIB_PATH="$toolchain/lib/libmesh_test_rt.a"\n'
+                'python3 -B -m unittest discover -s evals/gates/objectstore/tests -v\n'
+                '"$toolchain/bin/meshc" test lib/objectstore\n'
+                '"$toolchain/bin/meshc" test evals/gates/objectstore\n'
+                'docker --host unix:///var/run/docker.sock pull '
+                'cgr.dev/chainguard/minio@sha256:35c1d3c16b7c042cf841993813a59533ac5b05638bb0dde72ebef5af8c8104b0\n'
+                'python3 -B evals/gates/objectstore/run.py --hosted-smoke --meshc "$toolchain/bin/meshc" \\\n'
+                '  --report "$evidence/result.md" 2>&1 | tee "$evidence/run.log"\n'},
+        {"uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+         "if": "always()", "with": {"name": "local-objectstore-receipt",
+                                    "path": "${{ runner.temp }}/objectstore-receipt/",
+                                    "if-no-files-found": "error"}},
+    ]
+    require(job.get("steps") == expected_steps,
+            "Objectstore qualification drifted from its bounded local receipt contract")
+
+
 def inventory(root):
     workflows = load_workflows(root)
     read_only(workflows[AUTOMATION].get("permissions"), AUTOMATION)
@@ -302,6 +360,8 @@ def inventory(root):
             validate_loader(document, schema)
         if filename == DEPLOY:
             validate_synthetic_deploy(document)
+        if filename == OBJECTSTORE:
+            validate_local_objectstore(document)
         if filename == "mesh-laws.yml":
             require(document["jobs"]["laws"]["env"].get("BASE_SHA") ==
                     "${{ inputs.baseline_ref || github.event.pull_request.base.sha }}",

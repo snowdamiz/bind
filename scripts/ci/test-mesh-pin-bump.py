@@ -121,7 +121,7 @@ class WorkflowTests(unittest.TestCase):
                         GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
                         GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid",
                         GITHUB_OUTPUT=str(self.output), INVENTORY=str(self.inventory),
-                        GH_LOG=str(self.log), GITHUB_REPOSITORY="fixture/bind",
+                        GH_LOG=str(self.log), GITHUB_REPOSITORY="fixture/bind", FIXTURE_REMOTE=str(self.remote),
                         GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1", RUNNER_TEMP=str(self.root),
                         RUN_JSON=str(self.root / "run.json"), JOBS_JSON=str(self.root / "jobs.json"),
                         PATH=str(self.root) + os.pathsep + os.environ["PATH"])
@@ -167,10 +167,25 @@ elif args[:2] == ["pr", "create"]:
     import subprocess
     branch = args[args.index("--head") + 1]
     head = subprocess.check_output(["git", "ls-remote", "origin", "refs/heads/" + branch], text=True).split()[0]
+    subprocess.check_call(["git", "push", "--quiet", "origin", head + ":refs/pull/11/head"])
     pathlib.Path(os.environ["INVENTORY"]).write_text(json.dumps([{
         "number": 11, "headRefName": branch, "headRefOid": head, "files": [{"path": "vendor/mesh"}]}]))
 elif args[:2] == ["pr", "view"]:
-    print("OPEN:" + inventory[0]["headRefOid"] + ":main")
+    import subprocess
+    assert args[args.index("--repo") + 1] == "fixture/bind"
+    assert set(args[args.index("--json") + 1].split(",")) == {"number", "state", "headRefOid", "baseRefName", "baseRefOid"}
+    pr = next(p for p in inventory if str(p["number"]) == args[2])
+    base = subprocess.check_output(["git", "ls-remote", "origin", "refs/heads/main"], text=True).split()[0]
+    if os.environ.get("MOVE_PULL_REF_ON_VIEW"):
+        subprocess.check_call(["git", "--git-dir", os.environ["FIXTURE_REMOTE"], "update-ref",
+                               "refs/pull/" + str(pr["number"]) + "/head", os.environ["MOVE_PULL_REF_ON_VIEW"]])
+    if os.environ.get("MOVE_MAIN_REF_ON_VIEW"):
+        subprocess.check_call(["git", "--git-dir", os.environ["FIXTURE_REMOTE"], "update-ref",
+                               "refs/heads/main", os.environ["MOVE_MAIN_REF_ON_VIEW"]])
+    print(json.dumps({"number": pr["number"], "state": os.environ.get("PR_STATE", "OPEN"),
+                      "headRefOid": os.environ.get("PR_HEAD_OID", pr["headRefOid"]),
+                      "baseRefName": os.environ.get("PR_BASE_NAME", "main"),
+                      "baseRefOid": os.environ.get("PR_BASE_OID", base)}))
 elif args[:1] == ["api"] and args[1] == "repos/fixture/bind/branches/main":
     print(os.environ.get("PROTECTED", "false"))
 elif args[:1] == ["api"] and args[1] == "repos/fixture/bind/rules/branches/main":
@@ -230,14 +245,15 @@ else:
                    for i, name in enumerate(job_names, 1)]
         return needs, run, {"total_count": len(entries), "jobs": entries}
 
-    def qualify(self, head, *, needs=None, run=None, jobs=None):
+    def qualify(self, head, *, needs=None, run=None, jobs=None, **extra_env):
         fixture_needs, fixture_run, fixture_jobs = self.report_fixture(head)
         Path(self.env["RUN_JSON"]).write_text(json.dumps(fixture_run if run is None else run))
         Path(self.env["JOBS_JSON"]).write_text(json.dumps(fixture_jobs if jobs is None else jobs))
         self.output.write_text("")
         result = self.run_step("Require the complete same-run exact candidate receipt",
                                BASE=self.base, HEAD_SHA=head, UPSTREAM=self.new, PR="10",
-                               CALLER_RESULTS=json.dumps(fixture_needs if needs is None else needs))
+                               CALLER_RESULTS=json.dumps(fixture_needs if needs is None else needs),
+                               **extra_env)
         return result
 
     def integration_env(self, head):
@@ -266,6 +282,52 @@ else:
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
         self.assertEqual(self.git(self.remote, "rev-parse", "main"), head)
         self.assertNotIn("pr create", self.log.read_text())
+
+    def test_prepare_refuses_stale_pr_base_metadata_even_when_git_refs_are_exact(self):
+        head = self.candidate(self.new)
+        result = self.run_step("Open or reuse the exact bump PR", PR_BASE_OID="f" * 40)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PR metadata does not identify the exact tested base and head", result.stderr)
+        self.assertNotIn("needed=true", self.output.read_text())
+        self.assertNotIn("pr create", self.log.read_text())
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
+        self.assertEqual(self.git(self.remote, "rev-parse", "refs/pull/10/head"), head)
+
+    def test_receipt_and_delivery_refuse_stale_pr_base_or_head_metadata(self):
+        head = self.candidate(self.new)
+        result = self.qualify(head, PR_BASE_OID="f" * 40)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PR metadata does not identify", result.stderr)
+        self.assertEqual(self.output.read_text(), "")
+        vars = self.integration_env(head)
+        for override in ({"PR_BASE_OID": "f" * 40}, {"PR_BASE_OID": ""}, {"PR_HEAD_OID": self.base},
+                         {"PR_BASE_NAME": "other"}, {"PR_STATE": "CLOSED"}):
+            with self.subTest(override=override):
+                result = self.run_step("Fast-forward only the tested main revision", **vars, **override)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("PR metadata does not identify", result.stderr)
+                self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
+
+    def test_delivery_refuses_live_pr_head_drift_after_initial_fetch(self):
+        head = self.candidate(self.new)
+        vars = self.integration_env(head)
+        result = self.run_step("Fast-forward only the tested main revision",
+                               **vars, MOVE_PULL_REF_ON_VIEW=self.base)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Live Git main or PR head differs", result.stderr)
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
+
+    def test_delivery_refuses_late_main_drift_despite_exact_pr_metadata(self):
+        head = self.candidate(self.new)
+        vars = self.integration_env(head)
+        tree = self.git(self.repo, "rev-parse", f"{self.base}^{{tree}}")
+        advanced = self.git(self.repo, "commit-tree", tree, "-p", self.base, "-m", "late main")
+        self.git(self.repo, "push", "--quiet", "origin", f"{advanced}:refs/heads/fixture-other")
+        result = self.run_step("Fast-forward only the tested main revision",
+                               **vars, MOVE_MAIN_REF_ON_VIEW=advanced)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Live Git main or PR head differs", result.stderr)
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), advanced)
 
     def test_prepare_constructs_exact_single_pin_when_inventory_empty(self):
         prepare = self.run_step("Open or reuse the exact bump PR")
@@ -344,6 +406,16 @@ else:
                                             env=dict(self.env, BIND_HEAD=candidate, MESH_REVISION=pin),
                                             capture_output=True, text=True)
                     self.assertEqual(result.returncode == 0, expected, result.stderr)
+
+    def test_report_rejects_skipped_objectstore_toolchain_despite_green_caller(self):
+        head = self.candidate(self.new)
+        needs, run, jobs = self.report_fixture(head)
+        next(entry for entry in jobs["jobs"] if entry["name"] == "objectstore / toolchain / toolchain")["conclusion"] = "skipped"
+        result = self.qualify(head, needs=needs, run=run, jobs=jobs)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("objectstore / toolchain / toolchain", result.stderr)
+        self.assertEqual(self.output.read_text(), "")
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
 
     def test_report_rejects_skipped_synthetic_deploy_even_when_caller_green(self):
         head = self.candidate(self.new)

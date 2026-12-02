@@ -137,6 +137,8 @@ jobs:
           active=$(gh pr list --base main --state open --limit 100 \
             --json number,headRefName,headRefOid,files | python3 scripts/ci/mesh-pin-bump.py active)
           test "$active" = "$pr $head"
+          gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json number,state,headRefOid,baseRefName,baseRefOid |
+            python3 -B scripts/ci/mesh-pin-bump.py validate-pr "$base" "$head" "$pr"
           printf 'needed=true\npr=%s\n' "$pr" >> "$GITHUB_OUTPUT"
 
   backup:
@@ -230,6 +232,13 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.needed == 'true'
     uses: ./.github/workflows/parser-differential.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  objectstore:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/objectstore-qualification.yml
     with:
       checkout_ref: ${{ needs.prepare.outputs.head }}
 
@@ -343,13 +352,14 @@ jobs:
 
 
   qualification:
-    needs: [prepare, backup, bootstrap, replay, credentials, migrations, deploy, index-schema, durable-jobs, loader, local-stack, qualify, toolchain, differential, postgres-tls, registry-migrations, registry-snapshot, session, health, staging-config, staging-tofu, storage, tenant-identity, ownership, web, image]
+    needs: [prepare, backup, bootstrap, replay, credentials, migrations, deploy, index-schema, durable-jobs, loader, local-stack, qualify, toolchain, differential, objectstore, postgres-tls, registry-migrations, registry-snapshot, session, health, staging-config, staging-tofu, storage, tenant-identity, ownership, web, image]
     if: ${{ always() && needs.prepare.outputs.needed == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       head: ${{ steps.receipt.outputs.head }}
       base: ${{ steps.receipt.outputs.base }}
@@ -378,6 +388,8 @@ jobs:
           git fetch origin "refs/pull/$PR/head"
           test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
           python3 -B scripts/ci/mesh-pin-bump.py validate "$BASE" "$HEAD_SHA" "$UPSTREAM"
+          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json number,state,headRefOid,baseRefName,baseRefOid |
+            python3 -B scripts/ci/mesh-pin-bump.py validate-pr "$BASE" "$HEAD_SHA" "$PR"
           run_path="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
           gh api "$run_path" > "$RUNNER_TEMP/d19-run.json"
           gh api "$run_path/jobs?per_page=100" > "$RUNNER_TEMP/d19-jobs.json"
@@ -428,7 +440,6 @@ jobs:
           git fetch origin "refs/pull/$PR/head"
           test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
           python3 scripts/ci/mesh-pin-bump.py validate "$BASE" "$HEAD_SHA" "$UPSTREAM"
-          test "$(gh pr view "$PR" --json state,headRefOid,baseRefName --jq '.state+":"+ .headRefOid+":"+ .baseRefName')" = "OPEN:$HEAD_SHA:main"
           current=$(git ls-remote origin refs/heads/main | cut -f1)
           if [[ "$current" != "$BASE" ]]; then
             echo 'Main moved during qualification. Preserve this PR for coordinator reconciliation.'
@@ -441,6 +452,11 @@ jobs:
           # coordinator must integrate through the ordinary protected PR path.
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq 'if (.protected | type) == "boolean" then .protected else error("missing protected boolean") end')" = false
           test "$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" --jq 'if type == "array" then length else error("missing rules array") end')" = 0
+          # Require exact PR base metadata as well as the advertised Git main
+          # and PR-head refs immediately before attempting delivery. Stale
+          # forge metadata is a hold, not authority to integrate.
+          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json number,state,headRefOid,baseRefName,baseRefOid |
+            python3 -B scripts/ci/mesh-pin-bump.py validate-pr "$BASE" "$HEAD_SHA" "$PR"
           # A non-force fast-forward is atomic: if main advances meanwhile the
           # push is rejected; an untested merge commit is never synthesized.
           # GitHub records an open PR whose head is integrated as merged.
@@ -449,7 +465,7 @@ jobs:
           git merge-base --is-ancestor "$HEAD_SHA" FETCH_HEAD
 
   track-failure:
-    needs: [prepare, backup, bootstrap, replay, credentials, migrations, deploy, index-schema, durable-jobs, loader, local-stack, qualify, toolchain, differential, postgres-tls, registry-migrations, registry-snapshot, session, health, staging-config, staging-tofu, storage, tenant-identity, ownership, web, image, qualification]
+    needs: [prepare, backup, bootstrap, replay, credentials, migrations, deploy, index-schema, durable-jobs, loader, local-stack, qualify, toolchain, differential, objectstore, postgres-tls, registry-migrations, registry-snapshot, session, health, staging-config, staging-tofu, storage, tenant-identity, ownership, web, image, qualification]
     if: ${{ always() && needs.prepare.outputs.needed == 'true' && needs.qualification.result != 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

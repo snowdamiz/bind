@@ -79,6 +79,21 @@ def active_bump(pulls):
     return active[0] if active else None
 
 
+def validates_pr(base, head, number, metadata):
+    """Bind forge PR metadata to both live Git refs, not merely branch names."""
+    base, head = map(exact_sha, (base, head))
+    if not number.isdecimal() or int(number) <= 0:
+        raise ValueError("Invalid bump PR number")
+    expected = {"number": int(number), "state": "OPEN", "headRefOid": head,
+                "baseRefName": "main", "baseRefOid": base}
+    if not isinstance(metadata, dict) or type(metadata.get("number")) is not int or metadata != expected:
+        raise ValueError(f"PR metadata does not identify the exact tested base and head: expected {expected}, got {metadata}")
+    main_ref, pull_ref = "refs/heads/main", f"refs/pull/{number}/head"
+    advertised = git("ls-remote", "--refs", "origin", main_ref, pull_ref).splitlines()
+    if sorted(advertised) != sorted([f"{base}\t{main_ref}", f"{head}\t{pull_ref}"]):
+        raise ValueError("Live Git main or PR head differs from the exact tested base/head")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -90,12 +105,18 @@ def main():
     verify.add_argument("head")
     verify.add_argument("upstream")
     sub.add_parser("active")
+    pr = sub.add_parser("validate-pr")
+    pr.add_argument("base")
+    pr.add_argument("head")
+    pr.add_argument("number")
     args = parser.parse_args()
     try:
         if args.action == "candidate":
             print(candidate(args.base, args.upstream))
         elif args.action == "validate":
             validates(args.base, args.head, args.upstream)
+        elif args.action == "validate-pr":
+            validates_pr(args.base, args.head, args.number, json.load(sys.stdin))
         else:
             active = active_bump(json.load(sys.stdin))
             if active:

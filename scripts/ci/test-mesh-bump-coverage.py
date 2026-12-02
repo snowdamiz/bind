@@ -38,6 +38,38 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("differential / differential", jobs)
         self.assertFalse(any("publish-image" in name for name in jobs))
 
+    def test_objectstore_requires_exact_nested_toolchain_and_local_job(self):
+        callers, jobs = coverage.inventory(self.root)
+        self.assertIn("objectstore", callers)
+        self.assertEqual({name for name in jobs if name.startswith("objectstore / ")}, {
+            "objectstore / toolchain / toolchain", "objectstore / local-minio"})
+        self.replace(coverage.OBJECTSTORE, coverage.REF, "${{ github.sha }}")
+        with self.assertRaisesRegex(ValueError, "Unbound nested compiler checkout"):
+            coverage.inventory(self.root)
+
+    def test_objectstore_rejects_smoke_scope_or_compiler_identity_drift(self):
+        path = self.workflows / coverage.OBJECTSTORE
+        original = path.read_text()
+        for old, new in (("--hosted-smoke", "--other-scope"),
+                         ('grep -F "(git $pin)"', 'grep -F "other"')):
+            with self.subTest(old=old):
+                path.write_text(original.replace(old, new))
+                with self.assertRaisesRegex(ValueError, "bounded local receipt contract"):
+                    coverage.inventory(self.root)
+        path.write_text(original.replace("artifact_suffix: '-objectstore'", "artifact_suffix: '-other'"))
+        with self.assertRaisesRegex(ValueError, "exact read-only candidate toolchain"):
+            coverage.inventory(self.root)
+
+    def test_objectstore_refuses_live_environment_or_secret_input(self):
+        path = self.workflows / coverage.OBJECTSTORE
+        original = path.read_text()
+        path.write_text(original.replace("    timeout-minutes: 25", "    timeout-minutes: 25\n    environment: live"))
+        with self.assertRaisesRegex(ValueError, "bounded local MinIO"):
+            coverage.inventory(self.root)
+        path.write_text(original.replace("    inputs:", "    secrets:\n      optional-key:\n        required: false\n    inputs:"))
+        with self.assertRaisesRegex(ValueError, "must not receive reusable secrets"):
+            coverage.inventory(self.root)
+
     def test_landed_synthetic_deploy_uses_exact_candidate_and_is_required(self):
         callers, jobs = coverage.inventory(self.root)
         self.assertIn("deploy", callers)
@@ -218,6 +250,19 @@ class ReceiptTests(unittest.TestCase):
         jobs["total_count"] += 1
         with self.assertRaisesRegex(ValueError, "did not complete successfully"):
             self.verify(jobs=jobs)
+
+    def test_objectstore_requires_both_actual_jobs_even_with_green_caller(self):
+        for name in ("objectstore / toolchain / toolchain", "objectstore / local-minio"):
+            with self.subTest(name=name):
+                jobs = copy.deepcopy(self.jobs)
+                jobs["jobs"] = [entry for entry in jobs["jobs"] if entry["name"] != name]
+                jobs["total_count"] -= 1
+                with self.assertRaisesRegex(ValueError, "Actions job inventory mismatch"):
+                    self.verify(jobs=jobs)
+                jobs = copy.deepcopy(self.jobs)
+                next(entry for entry in jobs["jobs"] if entry["name"] == name)["conclusion"] = "skipped"
+                with self.assertRaisesRegex(ValueError, "did not complete successfully"):
+                    self.verify(jobs=jobs)
 
     def test_deploy_requires_actual_success_even_with_green_caller(self):
         jobs = copy.deepcopy(self.jobs)
