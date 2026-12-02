@@ -2,8 +2,11 @@
 
 **Decision: keep Drain; do not switch to Brain. Qualification pending.**
 The recovered Brain source, separate native adapter, comparison driver and
-focused Python tests are present. Neither native binary was compiled or
-measured in this implementation workspace. The current benchmark has a
+focused Python tests are present. Both native binaries built in the earlier
+local recovery, but qualification failed and the paired comparison did not
+run. The later source-only stage has not compiled or executed either miner.
+See the [local recovery receipt](#local-recovery-receipt--source-only-stage).
+The current benchmark has a
 cross-window limitation that by itself precludes an FGA gain for this
 window-local Brain. No current native quality, speed, memory, or law gate
 is claimed green, for either miner. This is not a fresh T2.3.1 result;
@@ -237,9 +240,9 @@ The #40 [Python reference baseline](../../evals/grouping/REPORT.md)
 is also not a native result. Neither historical receipt is a
 qualification substitute.
 
-## Focused source checks and hosted qualification
+## Original focused source checks and hosted qualification
 
-Ran in this implementation workspace:
+Ran in the original source recovery workspace, before the combined parent:
 
 ```sh
 python3 -B -m unittest evals.grouping.test_native_brain -v
@@ -323,3 +326,100 @@ the pending current measurements with the actual five-run score/range
 and resource receipts (or explicit failed qualification). The decision
 must not conceal the across-window split or any #52 standalone target
 miss.
+
+## Local recovery receipt — source-only stage
+
+The initial local recovery is commit
+`b1d91da8862e5ee0a8072e57aeb690367a855bd6`, applying the #56 delta
+from `26e0cfaa4a6de0c57f01652cbdeb463bc6cf3bea` to
+`ffb2a492bbb26fbc25521fbe43c1240e0732fca8` over combined parent
+`590275d49c039003beb339e383a3e18c6e9f2896`.
+That parent merges landed main `48fc8f8ed346a6513c0cbd51c603dcc1a44f69f8`
+and preserved Drain `4ee47f9f17cef5a497c37d6d24f86e6aade5bcdc`,
+without changing the Drain source `867789638e449abc17943a1bb03bd651be946c1c`.
+The recorded and previously checked compiler pin is
+`26acb0a048f590ed79d419cdee3caa04f71e621c`.
+
+Prior actual logs at `/tmp/bind-pr56-brain.wOnx1X/` retain both successful
+Linux/amd64 replay builds, 29 passing Drain Mesh regressions, the 13
+Brain test binding errors (E0009), 65 passing and one failing compiled
+Python regression, and three formatting failures (X0201 in `brain.mpl`,
+`brain.test.mpl`, and the Brain adapter's `main.mpl`). The active
+miner-law inventory listed ten laws: eight verified, Brain
+`prefer_root/6` unverified (V0002, scalar decision BDD node limit
+500000), and inherited Drain `whitespace_width/3` unsupported (V0003,
+explicit return). The strict pending-law gate and paired comparison did
+not run before the disk stop. No law bodies or their classification
+are changed in this stage; M17 and #52 remain blockers.
+
+| Prior receipt | SHA-256 |
+| --- | --- |
+| `compile-run.log` | `3084899438d67c79c31ae9a915ea426581eca0729759c83853b9e5218f64ae85` |
+| `miner-tests.log` | `9b66722743f7e3d8cfcbc52fa28ddd2e632e088662acc01f0a306c512320a9d0` |
+| `miner-laws-list.log` | `9ae6f3498820e0047df0a6e7bf5201b667d123e2a0e15aa3a7b509655a74f1d4` |
+| `miner-laws.log` | `40dea7a2d5c10d16683af84e395fbd21ac99df5b0bf1e879122d613e855b95b7` |
+| `python-regressions.log` | `106cf2ae1e99b27b380d432df9531f1d0eb211d6dd149f6465273bf09e4faf7f` |
+
+The new stage is limited to Brain-owned regression source and this
+receipt. Diagnosis:
+
+- Every recorded E0009 is a field read on the nested public
+  `Miner.Cluster`, not a missing field in that struct. The pinned
+  compiler's `compiler/mesh-pkg/src/project.rs::build_import_context`
+  collects the directly imported modules. In
+  `compiler/mesh-typeck/src/infer.rs`, `infer_with_imports_impl`
+  registers their exported struct definitions, while
+  `NominalContainment` propagates only semantic facts about hidden
+  nominals; field access looks up a registered struct definition.
+  The Brain adapter, which built at this pin, already imports
+  `Miner.Cluster` explicitly. The Brain test now does likewise,
+  with every existing Mesh assertion and test body unchanged.
+  This is a missing direct import under the pinned source-visibility
+  contract, not evidence of a compiler defect in this test.
+- Python's default JSON separator leaves a space after the colon in
+  the rejected Pino message, so the canonical scorer recognizes
+  a separate static `{"msg":` token followed by 129 dynamic tokens.
+  A compact wrapper has 129 tokens, all overlapping the rejected
+  message. The unchanged shared `prepare` and `finish` projector
+  agrees with canonical `tokens.render` on both layouts in a
+  source-only check using explicit untracked wire fixtures, not a
+  simulated miner. The Brain integration assertion now requires
+  the exact spaced-token projection for both rejected records and
+  also checks the actual untracked flag and empty wire spans.
+  Its other group and projection assertions are unchanged. A new
+  always-enabled protocol test locks both layouts.
+
+Source-only verification: `python3 -B -m unittest
+evals.grouping.test_native_brain evals.grouping.test_native_drain
+evals.grouping.test_grouping -v` (both native binary variables unset)
+ran 67 tests: **56 passed, 11 native tests skipped**. Git comparisons
+show the canonical #40 files and all inherited Drain files, including
+their tests and active/pending laws, are unchanged. No compiler,
+container, executable replay, new worktree or hosted operation was
+used in this source-only stage (host free space approximately 3.2 GiB).
+The prior compiled failures are not claimed resolved until the pinned
+compiler and compiled regressions run again.
+
+Next executable gates, once disk is safe:
+
+1. Verify the artifact checksums and recorded gitlink; run pinned
+   formatting on the three reported Brain files, then `fmt --check`
+   on the miner and both replay packages.
+2. Run `meshc test lib/miner` (including the eight Brain tests);
+   independently run the active law inventory/verifier and the strict
+   committed-source pending-law gate (`scripts/ci/check-pending-laws.py`).
+   Retain actual failure codes and law requirements; only actual V0003
+   qualifies as unsupported. Resolve M17 failures without weakening
+   the proof obligation.
+3. On the exact resulting commit, qualify both opt-level-2 native
+   specimens and run all canonical, Drain and Brain Python regressions
+   with both binary variables set. Preserve the old receipts too.
+4. Run the full unchanged comparison (training, three profiles, five
+   shuffles, held-out and full, masking ablation). Retain raw receipts,
+   and apply the section 17 decision to actual scores and qualified
+   resource evidence, not translated CPU throughput.
+
+No new comparison measurements, target pass, task completion, or
+shipment is claimed. Fresh independent review, #52 qualification, and
+actual hosted acceptance remain outstanding. No push, retarget, new
+pull request or merge was made.

@@ -1,4 +1,5 @@
 from Brain import BrainConfig, BrainObservation, brain_window_elapsed, mine_brain_window
+from Miner import Cluster
 from MinerTokens import TokenKind, max_body_bytes, render
 
 fn row(id :: Int, scope :: String, body :: String) -> BrainObservation do

@@ -86,6 +86,24 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(rows=invalid), self.assertRaises(ValueError):
                 finish_brain(items, envs, invalid)
 
+    def test_rejected_message_projection_preserves_only_separate_wrapper_tokens(self):
+        message = "x " * 128 + "x"
+        for raw, expected in (
+            (json.dumps({"msg": message}), ['{"msg":'] + [None] * 129),
+            (json.dumps({"msg": message}, separators=(",", ":")), [None] * 129),
+        ):
+            with self.subTest(raw_prefix=raw[:12]):
+                items, envs = prepare_arrivals([{"id": 7, "body": raw}], "pino")
+                self.assertEqual(items[0]["body"], message)
+                rejected = {
+                    "id": items[0]["id"], "group": 1, "count": 1, "tracked": False,
+                    "pattern": [{"kind": "wildcard", "text": "", "space_before": False}],
+                    "spans": [],
+                }
+                self.assertEqual(finish_brain(items, envs, [rejected]), [
+                    {"id": 7, "group": 1, "tokens": expected},
+                ])
+
     def test_physical_ndjson_and_config(self):
         self.assertEqual(decode_assignments('{"id":"a\u2028b"}\n'), [{"id": "a\u2028b"}])
         for args in ((-1, 2), (101, 2), (75, 1), (75, 2**63), (True, 3), (75, 3.5)):
@@ -231,7 +249,11 @@ class NativeReplayTests(unittest.TestCase):
             {"id": 7, "body": json.dumps({"msg": "x " * 128 + "x"})},
             {"id": 8, "body": json.dumps({"msg": "x " * 128 + "x"})},
         ]
-        result = self.replay(records, "pino")
+        items, envs = prepare_arrivals(records, "pino")
+        proc = self.direct(items)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        assignments = decode_assignments(proc.stdout)
+        result = finish_brain(items, envs, assignments)
         groups = [row["group"] for row in result]
         self.assertEqual(groups[0], groups[1])
         self.assertNotEqual(groups[0], groups[2])
@@ -240,7 +262,16 @@ class NativeReplayTests(unittest.TestCase):
         self.assertEqual(len(set(groups)), 6)
         self.assertEqual(result[0]["tokens"], ['{"msg":"job', None, None, 'done"}'])
         self.assertEqual(result[3]["tokens"], [None])
-        self.assertTrue(all(token is None for token in result[6]["tokens"]))
+        # The default JSON separator leaves the key outside the message
+        # value as a separate static scorer token. Every message token
+        # must still be dynamic for each independent untracked singleton.
+        for row in result[6:]:
+            self.assertEqual(row["tokens"], ['{"msg":'] + [None] * 129)
+        by_id = {row["id"]: row for row in assignments}
+        for item in items[6:]:
+            rejected = by_id[item["id"]]
+            self.assertFalse(rejected["tracked"])
+            self.assertEqual(rejected["spans"], [])
 
 
 if __name__ == "__main__":
