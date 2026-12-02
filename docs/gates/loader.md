@@ -480,3 +480,75 @@ host at final check); the current candidate is not a qualified
 replacement for the native gate. Fresh independent review, real
 inventory qualification and a native hosted 1M × 5 result on the
 ordered exact pin are the remaining gates.
+
+## Landed D19 / actual hosted tokenizer-law classification (2026-12-02)
+
+**Native throughput is still unqualified.** The staged restack
+`3798e98920d9db9ab4746b4b635468ebddaceb71` and diagnostic source
+`4fa1d8dc847591b61e1986d0eef7635e90cea243` have exactly identical Git trees.
+The diagnostic's first parent is actual landed D19 #68
+`21cb173a4fe8ad8c7eab18a6b5459e8a8bbec9c6`, whose tree equals the
+staged #68 parent. The inherited Mesh gitlink is
+`749fab8e1137305258015af2b7b7a27632bf06e3`; there is no task-owned pin change.
+
+Actual hosted [run 46877617375, laws job 143448223474](https://github.com/snowdamiz/bind/actions/runs/46877617375/job/143448223474)
+checked out that exact diagnostic source. It authenticated its exact-pin
+laws-candidate toolchain artifact 15602510336 (download SHA-256
+`e51888367da9cb217f3971faebfa2c8a267cbf2f21208fc8b0763f7a988905f4`,
+all six component checksums passed), then invoked the nightly independent
+law gate on the actual repository, not the upstream single-law fixture.
+
+| Exact pre-move hosted diagnostic | Result |
+| --- | --- |
+| Actual matcher `--list --json` | PASS: 8 actual targets admitted |
+| Seven actual provisional tokenizer targets | Individually unverified, genuine target-specific V0003 (checked signature/field model) |
+| Existing exact-literal guard | Verified, native_second_checker; its digest matches prior evidence |
+| Four existing scalar gate laws | Verified, native_second_checker; matching historical digests, independent replay matched |
+| Overall nightly active gate | FAIL (exit 1 at matcher report); later packages and guard replay not completed |
+| Trusted base preservation | NOT RUN in this diagnostic (`BASE_SHA` empty) |
+| Actual strict isolated pending and post-move full active/preservation gates | NOT RUN |
+| Current-pin compiled tests, optimized replay/smoke and native 1M × 5 | NOT RUN by this diagnostic |
+
+All seven V0003 diagnostics match the bound requirement identities,
+actual declaration/expected-body spans, and individual unsupported
+reasons. They are not V0001/V0002/V0101, a false result, or an upstream
+fixture verdict. The independently inspected prior history showed no
+verified result for these seven. All five previously verified identities
+were verified again with their original digests in this actual job.
+The **only** law moves are the seven exact, byte-for-byte files to
+[the executable pending root](../../lib/matcher/laws-pending/README.md#forward-tokenizer-model-boundaries-m17)
+under D20; the actual five prior verified active requirements and five
+existing pending declarations remain unchanged. The real source bodies,
+contexts, matcher implementation, regression tests, gate harness and
+threshold are not modified. The post-move hosted inventory must reproduce
+the pre-move requirement digests and qualify the current pending root,
+not infer proof from the move.
+
+Raw job log: `/tmp/bind-pr22-749fab8e-hosted-law.EDRFTs/job-143448223474.log`, SHA-256
+`8195ee45ce5390cdaa0e7f2a1d09c70c7515d4c865acf776f7937b73ee5cd963`. The full matcher inventory
+and verdict are lines 858 and 868; seven matching diagnostic lines
+are 860–866. The separate reconciliation JSON
+(`/tmp/bind-pr22-749fab8e-hosted-law.EDRFTs/reconciliation.json`, SHA-256
+`8b4a00f144b97d5b916d433604fbafb11959b5d32d64c85a84c0e38b9287996d`)
+retains the exact target/access/signature/digest/file-span matches and
+prior verified identities. The prior source/history audit
+(`/tmp/bind-pr22-749fab8e-source.xbm1Eh/law-history-audit.md`, SHA-256
+`5ee2fbef9f9c4f099b292e0930bc928d45be2e1760050adb384afbd54c5b6a05`)
+and all original candidate receipts are retained.
+
+**Required before integration:** fresh independent review, exact hosted
+full active and trusted current landed-base preservation gate (56 trusted
+requirements), independent proof export/replay including the guard, and
+actual strict pending qualification for all twelve task pending
+requirements (seven newly classified plus five existing; all repository
+requirements still apply). Any digest/target disagreement, new proof
+failure, or actual binding error remains blocking. Then run exact-pin
+compiled tests, optimized smoke and corrupt-manifest controls and native
+hosted Linux x86_64 production 1M × 5 under the original corpus,
+affinity, and acceptance gate. The historical native 25,515.158
+lines/core/s is still the only native baseline, below 50,000; no
+translated or diagnostic result qualifies this threshold.
+
+No compiler/container/install/new checkout or throughput execution was
+performed locally for this classification, no forge mutation, and no
+new performance result is claimed.

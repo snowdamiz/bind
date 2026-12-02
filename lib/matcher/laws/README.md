@@ -1,14 +1,18 @@
 # Forward tokenizer law candidates
 
-All seven result-law candidates in `provisional/` are under the
-configured **active discovery root** `laws`. They are **unclassified**:
-neither inventory nor law checking was executed against this package in
-the source increment. No new law is in `laws-pending`, and no unsupported
-verdict, checked domain, or formal proof is asserted. The previous four
-active and four pending loader adapter/simple-matcher obligations are
-separate and unchanged. The observed E0069 in their prior hosted
-inventory was a frontend failure, not a classification of these laws.
-M17 and D19 qualification are still required.
+The seven forward tokenizer result-law candidates were originally in
+the configured active discovery root `laws/provisional/`. At the landed
+D19 pin `749fab8e`, the actual matcher inventory bound all seven and the
+independent verdict returned a target-specific V0003 model-boundary
+diagnostic for each. The independent history audit found no previously
+verified requirement among these seven. Under D20, the exact files
+(including their historical inline comments and explicit contexts) are
+now retained in [laws-pending/provisional](../laws-pending/provisional/)
+with [actual hosted evidence](../laws-pending/README.md#forward-tokenizer-model-boundaries-m17).
+The verified `exact_literal_group` remains in the active root
+unchanged. No verified requirement moved, and no proof of the tokenizer
+obligations or their intended domain is asserted. M17 model support and
+the actual post-move strict pending and active gates are still required.
 
 ## Reference and intended domain
 
@@ -112,12 +116,14 @@ release-compiler runs.
 The real nominal context imports are now explicit in each provisional law;
 the target, signature, expected expression and intended domain are unchanged.
 The original inventory on `26acb0a0` failed E0069 for unknown `ScanInput`.
-With `context from ParserRuntime.Cursor import ScanInput` it instead fails
-V0101: only the target's own same-package nominal declarations are
+With `context from ParserRuntime.Cursor import ScanInput` it instead failed
+V0101: only the target's own same-package nominal declarations were
 supported. `ScanInput` is defined in the parser dependency, not in
-`MatchTokens`. Same-module concrete semantic admission does not establish
-this cross-package binding. Retain all seven laws in this root and route
-the real dependency binding and reachable-domain proof obligations through
+`MatchTokens`. At that pin, retaining all seven laws in the active root
+was required: the binding refusal was not V0003. The later actual
+`749fab8e` verdicts, not this historical refusal or the upstream fixture,
+justify their narrowly scoped pending classification. Track the remaining
+reachable-domain model support through
 [Bind M17 #41](https://github.com/snowdamiz/bind/issues/41). Do not introduce
 a lookalike nominal carrier, remove the context, or treat V0101 as unsupported.
 
