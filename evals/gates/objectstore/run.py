@@ -116,7 +116,7 @@ def await_minio(host, alive):
             with opener.open(f"{endpoint}/minio/health/ready", timeout=1) as response:
                 if response.status == 200:
                     return
-        except (urllib.error.URLError, TimeoutError):
+        except (urllib.error.URLError, TimeoutError, ConnectionResetError):
             time.sleep(0.1)
     raise GateError("disposable MinIO readiness timeout")
 

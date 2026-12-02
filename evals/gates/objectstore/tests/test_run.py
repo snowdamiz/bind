@@ -1,14 +1,17 @@
 """Offline harness checks. No Docker, HTTP server, cloud or compiler is run."""
 
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
+import errno
 import hashlib
 import hmac
 import io
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
+import urllib.error
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -90,6 +93,91 @@ class ExerciseTest(unittest.TestCase):
         self.assertEqual({op: len(values) for op, values in samples.items()},
                          {"PUT": 2, "GET": 2, "LIST": 2})
         self.assertEqual(errors, ["PUT 2 (PUT: HTTP 503)"])
+
+
+class MinioReadinessTest(unittest.TestCase):
+    def test_readiness_retries_connection_reset_until_http_200(self):
+        with patch.object(gate.urllib.request, "build_opener") as build_opener, \
+             patch.object(gate.time, "monotonic", side_effect=[0, 0, 1, 2]), \
+             patch.object(gate.time, "sleep"):
+            probe = build_opener.return_value.open
+            probe.side_effect = [
+                ConnectionResetError(errno.ECONNRESET, "synthetic startup reset"),
+                nullcontext(SimpleNamespace(status=503)),
+                nullcontext(SimpleNamespace(status=200)),
+            ]
+            gate.await_minio("127.0.0.1:9000", lambda: True)
+            self.assertEqual(probe.call_args_list, [
+                call("http://127.0.0.1:9000/minio/health/ready", timeout=1),
+            ] * 3)
+
+    def test_hosted_repeated_reset_times_out_and_fails_before_bucket(self):
+        with patch.dict(gate.os.environ, {"PATH": "/synthetic/bin"}, clear=True), \
+             patch.object(sys, "argv", ["run.py", "--hosted-smoke"]), \
+             patch.object(gate, "recorded_mesh_pin", return_value="a" * 40), \
+             patch.object(gate, "require_mesh_pin"), \
+             patch.object(gate.subprocess, "run", return_value=subprocess.CompletedProcess(
+                 [], 0, stdout="", stderr="")) as run, \
+             patch.object(gate.subprocess, "check_output", return_value="127.0.0.1:9000\n"), \
+             patch.object(gate, "create_bucket") as create, \
+             patch.object(gate, "worker") as worker, \
+             patch.object(gate.urllib.request, "build_opener") as build_opener, \
+             patch.object(gate.time, "monotonic", side_effect=[0, 0, 10, 29.9, 30]), \
+             patch.object(gate.time, "sleep") as sleep, \
+             redirect_stdout(io.StringIO()) as output:
+            probe = build_opener.return_value.open
+            probe.side_effect = ConnectionResetError(errno.ECONNRESET, "synthetic private reset")
+            self.assertEqual(gate.main(), 1)
+        self.assertEqual(probe.call_count, 3)
+        self.assertEqual(sleep.call_count, 3)
+        create.assert_not_called()
+        worker.assert_not_called()
+        commands = [entry.args[0] for entry in run.call_args_list]
+        self.assertEqual(commands[-1][-3:-1], ["rm", "--force"])
+        self.assertEqual(commands[-1][-1], commands[-2][commands[-2].index("--name") + 1])
+        result = output.getvalue()
+        self.assertIn("disposable MinIO readiness timeout", result)
+        self.assertNotIn("synthetic private reset", result)
+        self.assertIn("**FAIL (local smoke)**", result)
+        self.assertIn("Full T0.3.4 acceptance: **PENDING**", result)
+        for operation in gate.OPERATIONS:
+            self.assertIn(f"| {operation} | 0 | — | — |", result)
+
+    def test_readiness_requires_http_200_before_deadline(self):
+        for outcome in [
+            urllib.error.URLError(ConnectionRefusedError(errno.ECONNREFUSED, "synthetic refusal")),
+            nullcontext(SimpleNamespace(status=503)),
+        ]:
+            with self.subTest(outcome=type(outcome).__name__), \
+                 patch.object(gate.urllib.request, "build_opener") as build_opener, \
+                 patch.object(gate.time, "monotonic", side_effect=[0, 0, 29.9, 30]), \
+                 patch.object(gate.time, "sleep"):
+                probe = build_opener.return_value.open
+                probe.side_effect = [outcome, outcome]
+                with self.assertRaisesRegex(gate.GateError, "readiness timeout"):
+                    gate.await_minio("127.0.0.1:9000", lambda: True)
+                self.assertEqual(probe.call_count, 2)
+
+    def test_readiness_dead_server_fails_before_probe(self):
+        with patch.object(gate.urllib.request, "build_opener") as build_opener, \
+             patch.object(gate.time, "monotonic", side_effect=[0, 0]):
+            with self.assertRaisesRegex(gate.GateError, "exited during startup"):
+                gate.await_minio("127.0.0.1:9000", lambda: False)
+            build_opener.return_value.open.assert_not_called()
+
+    def test_readiness_nontransient_error_retains_phase_diagnostic(self):
+        with patch.object(gate.urllib.request, "build_opener") as build_opener, \
+             patch.object(gate.time, "monotonic", side_effect=[0, 0]), \
+             patch.object(gate.time, "sleep") as sleep:
+            probe = build_opener.return_value.open
+            probe.side_effect = PermissionError(errno.EACCES, "synthetic private permission failure")
+            with self.assertRaisesRegex(gate.GateError,
+                    rf"disposable MinIO readiness \(PermissionError, errno={errno.EACCES}\)") as error:
+                with gate.subprocess_phase("disposable MinIO readiness"):
+                    gate.await_minio("127.0.0.1:9000", lambda: True)
+            self.assertNotIn("synthetic private permission failure", str(error.exception))
+            probe.assert_called_once()
+            sleep.assert_not_called()
 
 
 class ReportAndFixtureTest(unittest.TestCase):

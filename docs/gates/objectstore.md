@@ -448,3 +448,89 @@ subprocess's safe diagnostic output. If that points to Mesh, isolate
 the defect upstream rather than work around it in Bind. Do not retry
 unchanged blindly. No hosted run was triggered by this continuation.
 **Hosted smoke remains failed and full live acceptance remains open.**
+
+## R3 hosted readiness failure and R4 retry correction (2026-12-02)
+
+The diagnostic continuation ran on published head
+`27d73b94412b369ba9b46e10b4c353af345ed1be` (base
+`21cb173a4fe8ad8c7eab18a6b5459e8a8bbec9c6`, Mesh pin
+`749fab8e1137305258015af2b7b7a27632bf06e3`). The independently
+retrieved Actions artifact metadata binds artifact `15602398030` to
+workflow run `46879106833` and that exact head. Job `143453467658`
+(`local-minio`) concluded failure; the exact-compiler fixture step
+failed and the artifact upload succeeded. The raw 1,880-byte ZIP
+matches its published SHA-256:
+`60602d43694152d5de9895f789060a6f4b96dc77cb3e7b841955db6090fe05ae`.
+
+Both members (`result.md` and `run.log`) record a matched compiler
+identity, the pinned MinIO image, eight 8,000,000-byte objects, one
+error, **FAIL (local smoke)** and 0/0/0 successful PUT/GET/LIST.
+Their actual diagnostic is:
+
+```text
+gate subprocess or I/O failed during disposable MinIO readiness (ConnectionResetError, errno=104)
+```
+
+The two earlier hosted failures above remain failures; this third
+receipt identifies the phase, not a successful storage operation.
+The parent `await_minio` handles `URLError` and `TimeoutError` but
+allows a direct `ConnectionResetError` during the health probe to
+escape the readiness loop immediately. A startup reset may be
+transient even when the peer has not yet become ready. The correction
+adds only `ConnectionResetError` to that probe's existing retry
+classification. It keeps the 30-second monotonic loop deadline,
+one-second probe timeout, 100 ms error backoff, liveness check and
+HTTP 200 requirement. Permanent resets or refusals without a 200
+still fail closed; unrelated direct I/O errors still surface through
+the phase diagnostic. No bucket creation, PUT, GET or LIST is retried
+by this change. The container contract, cleanup, workload, report and
+completion predicate are unchanged. The receipt establishes the
+premature-exit defect, not that this fixture will eventually become
+healthy; that requires a real hosted run.
+
+On the unchanged parent implementation, the new focused offline
+suite failed in two cases: a direct reset escaped before a subsequent
+HTTP 200 could be observed, and persistent resets aborted on the
+first probe instead of reaching the existing deadline. The identical
+suite passed 5/5 after the correction. It checks reset then non-200
+then 200, persistent resets with deadline expiry and zero bulk
+operations (nonzero gate exit and disposable cleanup), persistent
+refusal/non-200, dead local server and a direct nontransient I/O
+error with the safe phase diagnostic. The complete adapter suite
+passed 18/18. A mocked health response proves retry control flow
+only; it is not a successful live smoke receipt.
+
+```sh
+python3 -B -m unittest discover -s evals/gates/objectstore/tests -p test_run.py \
+  -k MinioReadinessTest -v
+python3 -B -m unittest discover -s evals/gates/objectstore/tests -p test_run.py -v
+```
+
+Corrected source blobs:
+
+- `evals/gates/objectstore/run.py`: `d0df0719fad005d20d169b5f8239a63c6b05ebd3`
+- `evals/gates/objectstore/tests/test_run.py`: `69383090100bcb7c824c9f4657bf2361f6c57869`
+
+Raw receipts under `/tmp/bind-pr23-r4-readiness.y5mFaN`:
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `artifact-15602398030.json` | `585c3d2f534daaae5b85f6a70b4bb6f753471e224b625bf1c8f4ca824cdf384c` |
+| `artifact-15602398030.zip` | `60602d43694152d5de9895f789060a6f4b96dc77cb3e7b841955db6090fe05ae` |
+| `result.md` | `3a1f446754f8db38294c5439683a604f07b90cd1a951be1def59e7755310fbc3` |
+| `run.log` | `e3d5e0848c51d455bc9f4abbde6339d8592311ccad31118f20fe0ea98fef1ad6` |
+| `job-143453467658.json` | `f0f24abea9d440ea519172d9cea5bf0a860f6035b738aa2a12cc67444b062ff8` |
+| `readiness-red.log` | `af6e0a2284908f942443b07601de6a205174ffb0d841d001e04920a10eb96547` |
+| `readiness-green.log` | `f096fde0eace5dc3ecb5c99d1feafe89fee86b890dc7a4358eab0d64cb358dd9` |
+| `full-python.log` | `68fb07578eba6a5cd6ba96d712f436dfed3e835ab2800b6245e62ae814ede6b5` |
+
+Only the Python adapter, its tests and this report changed; previous
+Mesh laws, preservation/pending and native-test evidence is retained
+at the recorded source and pin, not rerun locally under critical disk
+pressure. No build, container, storage endpoint or live credential was
+used for the local checks. No new hosted run was triggered here.
+
+**HOLD:** fresh independent R4 review followed by one current hosted
+bounded attempt is required. The three genuine hosted smoke failures
+remain recorded. Full T0.3.4 and T0.3.12 live acceptance remain
+**PENDING**.
