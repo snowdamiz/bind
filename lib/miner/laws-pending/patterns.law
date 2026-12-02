@@ -1,0 +1,223 @@
+from MinerTokens import Token
+from MinerTokens import TokenKind
+from MinerTokens import tokenize_spanned
+from MinerTokens import tokenize_with_masking
+from MinerMatch import Fit
+from MinerMatch import Change
+from MinerMatch import same_token
+from MinerMatch import apply_fit
+from MinerMatch import fit
+from MinerMatch import private slots
+from MinerMatch import private fits_span
+from MinerMatch import private fits_existing_span
+from MinerMatch import private fits_anchored_slot
+from Miner import first_route
+from Miner import private prefer
+from Miner import private routes_for
+from MinerTokens import render
+
+# Compare in lexicographic order: matches descending, wildcards descending,
+# then creation ID ascending.
+law prefer(candidate :: Fit, id :: Int, best :: Fit, best_id :: Int) -> Bool do
+  if candidate.matches != best.matches do
+    candidate.matches > best.matches
+  else if candidate.wildcards != best.wildcards do
+    candidate.wildcards > best.wildcards
+  else
+    id < best_id
+  end
+end
+
+law first_route(tokens :: List<Token>) -> String do
+  case tokens do
+    [] -> "empty"
+    first :: rest ->
+      if first.kind == TokenKind.Literal do
+        "literal:" <> first.text
+      else if first.kind == TokenKind.Identifier do
+        "identifier:" <> first.text
+      else
+        "masked"
+      end
+  end
+end
+
+# On any UTF-8 String and either mask setting, successful tokenization
+# projects the SAME ordered spans as the native lexer. A successful trace
+# must partition the original bytes into nonempty scalar-aligned token
+# ranges and gaps consisting solely of whole White_Space scalars. Return
+# None in this reference on ANY invalid span/gap: equality to an actual
+# Some result would then fail, rather than certify a vacuous projection.
+# A rejected scan (None) has no spans to project; its rejection conditions
+# and mask-independent boundaries are separate obligations in README.md.
+law tokenize_with_masking(body :: String, mask :: Bool) -> Option<List<Token>> do
+  case tokenize_spanned(body, mask) do
+    None -> None
+    Some(spans) ->
+      let raw = Bytes.from_utf8(body)
+      let size = Bytes.length(raw)
+      let count = List.length(spans)
+      # Include the leading and trailing gaps (also the sole gap when
+      # count == 0). Check offsets BEFORE accessing the byte slice.
+      let gaps = for i in 0..(count + 1) do
+        let previous = if i == 0 do
+          0
+        else
+          (List.get(spans, i - 1)).stop
+        end
+        let start = if i == count do
+          size
+        else
+          (List.get(spans, i)).start
+        end
+        if previous < 0 || start < previous || start > size do
+          false
+        else
+          let spaced = if i == count do
+            true
+          else
+            (List.get(spans, i)).token.space_before == (previous > 0 && start > previous)
+          end
+          case Bytes.slice(raw, previous, start - previous) do
+            Ok(bytes) ->
+              case Bytes.to_utf8(bytes) do
+                Ok(gap) -> spaced && Regex.is_match(~r/\A\p{White_Space}*\z/, gap)
+                Err(_) -> false
+              end
+            Err(_) -> false
+          end
+        end
+      end
+      let ranges = for item in spans do
+        if item.start < 0 || item.stop <= item.start || item.stop > size do
+          false
+        else
+          case Bytes.slice(raw, item.start, item.stop - item.start) do
+            Ok(bytes) ->
+              case Bytes.to_utf8(bytes) do
+                Ok(value) ->
+                  if item.token.kind == TokenKind.Literal do
+                    item.token.text == value
+                  else
+                    mask
+                  end
+                Err(_) -> false
+              end
+            Err(_) -> false
+          end
+        end
+      end
+      if size > 4096 || count > 128 || List.contains(gaps, false) || List.contains(ranges, false) do
+        None
+      else
+        Some(List.map(spans, fn item -> item.token end))
+      end
+  end
+end
+
+# A compatible retained span takes precedence, then a fixed-width
+# exact/compatible match. Otherwise an ordinary span precedes an
+# independently anchored extra slot, then fixed slot generalization.
+# No new fit is manufactured across a different head route.
+law fit(template :: List<Token>, incoming :: List<Token>, same_first :: Bool) -> Option<Fit> do
+  let a = List.length(template)
+  let b = List.length(incoming)
+  let retained = fits_existing_span(template, incoming, a, b)
+  let fixed = if same_first && a == b do
+    slots(template, incoming, 0, a, 0, 0)
+  else
+    None
+  end
+  let ordinary = fits_span(template, incoming, a, b)
+  let anchored = if same_first do
+    fits_anchored_slot(template, incoming, a, b)
+  else
+    None
+  end
+  case retained do
+    Some(_) -> retained
+    None ->
+      case fixed do
+        Some(candidate) ->
+          case candidate.change do
+            Keep -> fixed
+            _ ->
+              case ordinary do
+                Some(_) -> ordinary
+                None ->
+                  case anchored do
+                    Some(_) -> anchored
+                    None -> fixed
+                  end
+              end
+          end
+        None ->
+          case ordinary do
+            Some(_) -> ordinary
+            None -> anchored
+          end
+      end
+  end
+end
+
+# For a Fit returned by fit on these inputs: Keep leaves the template
+# unchanged; Slots generalizes disagreements only; a span replaces the
+# contiguous middle, left-aligns its prefix and right-aligns its suffix.
+# Exact fixed slots and prior wildcards stay unchanged.
+law apply_fit(template :: List<Token>, incoming :: List<Token>, chosen :: Fit) -> List<Token> do
+  case chosen.change do
+    Keep -> template
+    Slots ->
+      for i in 0..List.length(template) do
+        let old = List.get(template, i)
+        let new = List.get(incoming, i)
+        if old.kind == TokenKind.Wildcard || same_token(old, new) do
+          old
+        else
+          Token { kind: TokenKind.Wildcard, text: "", space_before: old.space_before }
+        end
+      end
+    SpanBetween(head, tail) ->
+      let prefix = for i in 0..head do
+        let old = List.get(template, i)
+        let new = List.get(incoming, i)
+        if old.kind == TokenKind.Wildcard || same_token(old, new) do
+          old
+        else
+          Token { kind: TokenKind.Wildcard, text: "", space_before: old.space_before }
+        end
+      end
+      let middle = List.get(template, head)
+      let suffix = for i in 0..tail do
+        let old = List.get(template, List.length(template) - tail + i)
+        let new = List.get(incoming, List.length(incoming) - tail + i)
+        if old.kind == TokenKind.Wildcard || same_token(old, new) do
+          old
+        else
+          Token { kind: TokenKind.Wildcard, text: "", space_before: old.space_before }
+        end
+      end
+      prefix ++ [Token { kind: TokenKind.Span, text: "", space_before: middle.space_before }] ++ suffix
+  end
+end
+
+# The head key is always scoped with an unambiguous UTF-8 length prefix.
+# At most one additional route is admitted, and only for two stable
+# terminal tokens. A span or wildcard cannot become a tail anchor.
+law routes_for(scope :: String, tokens :: List<Token>) -> List<String> do
+  let key = "#{Bytes.length(Bytes.from_utf8(scope))}:#{scope}:"
+  let head = key <> "head:" <> first_route(tokens)
+  let tail = if List.length(tokens) >= 2 do
+    List.drop(tokens, List.length(tokens) - 2)
+  else
+    []
+  end
+  let anchors = List.filter(tail, fn item ->
+    item.kind != TokenKind.Wildcard && item.kind != TokenKind.Span
+  end)
+  if List.length(anchors) == 2 do
+    [head, key <> "tail:" <> render(anchors)]
+  else
+    [head]
+  end
+end
