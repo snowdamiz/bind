@@ -151,3 +151,48 @@ Recovery/R1 checkout evidence (2026-12-01):
   The package fixtures exercise the typed 429 outcomes and delay values;
   transport-level header/status mapping and deployment qualification remain
   outside this recovery.
+
+
+## Current local qualification and checker boundary (2026-12-02)
+
+The prepared source `2d8d5569392fdffbb91719a86bf5598397001c31`
+includes landed main `7afa32d286d41b74163bf958d8f0d82883bd74e3`
+and records Mesh `768c8edf54514d732982a986853ab7a8d55eeb86`.
+The retained exact Linux artifacts were validated by SHA-256, and
+tests ran in a network-disabled Linux/amd64 container on macOS arm64.
+All 18 native quota tests passed on the recorded pin and on the
+separately staged D19 candidate compiler
+`284e8485a86bb2f172521bd54f7b6b5b37135090`.
+
+The transition law's comma-separated target/type imports originally
+failed P0201. Explicit nominal contexts repair inventory on both
+compilers; the actual target now binds with its original signature.
+Its body, the original 11 scalar law bodies, production code and
+all compiled regression bodies are preserved.
+
+| Law classification on both tested compilers | Targets |
+| --- | --- |
+| Verified | daily_usage, max_value, quota_admitted, valid_quota_time |
+| V0003 (unsupported division/remainder) | rate_retry_seconds, refill_credit, round_up, utc_day, valid_project_limits, valid_reply_timeout |
+| V0002 (proof complexity: 500,000 BDD node limit) | reserve_budget |
+| V0002 (contextual proof model refuses division in helper) | assess |
+
+Only the six genuine new V0003 obligations moved intact to
+`laws-pending/division.law`. The full strict pending gate passed
+against the recorded pin, including all inherited pending files.
+The two V0002 obligations remain **active and failing**; neither
+may be relabeled as unsupported. M17 still needs signed arithmetic,
+the reservation proof complexity and the checked reachable-state
+premise for the actual typed transition.
+
+Local receipts: `/tmp/bind-pr57-local-receipts.MosqmU`.
+
+- `linux.log`: `dce70b114a3e17b254f6782c3880640ba978131faecb6f525c427bf2c0d05078`
+- `context.log`: `fd2296d13831b04bafc36c8d5122dac8b7a319648f6fce4e8bc969d784b1a280`
+- `active-final.log`: `bb9eb6978bc008259bb44c35db2ad14e9c7e1de6297f395f83c2f6c5f222a1e6`
+- `pending.log`: `4605ee4df9e2ba1a468224b1fc09ed587fec47ff8fce3c6fe67c08db83ceb3cf`
+
+The next-pin checks are exploratory, not D19 merge qualification.
+No HTTP load, services, real quotas or credentials were exercised.
+The gateway-level two-project flood and Retry-After acceptance
+remain unqualified, and T1.3.4 remains open.
