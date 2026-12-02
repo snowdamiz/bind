@@ -105,3 +105,56 @@ truncated one-key listing does not prove the absence of later slots.
 
 **T0.3.4 acceptance: NOT PASSED (founder-owned US R2 measurement
 outstanding).**
+
+
+## Current local combined-tree qualification (2026-12-02)
+
+Local source `38659af5454a1d1a23e765c24f78ad6d3328321e` incorporates
+landed Bind main `7afa32d286d41b74163bf958d8f0d82883bd74e3`.
+The recorded Mesh gitlink is
+`768c8edf54514d732982a986853ab7a8d55eeb86`.
+No object-store implementation, regression test or hosted fixture changed.
+
+On the macOS arm64 host, an isolated network-disabled Linux/amd64
+container used the checksum-verified exact-pin compiler and matching
+runtime. Results:
+
+| Check | Outcome |
+| --- | --- |
+| Python adapter tests | PASS, 11/11 |
+| Native object-store tests | PASS, 21/21 |
+| Native gate rules tests | PASS, 3/3 |
+| Active object-store/gate laws | PASS, 7/7 |
+| Trusted-base law preservation | PASS, 26 inherited; 33 verified total |
+| Pending law qualification | FAIL, five files remain V0101 |
+| Real signed MinIO requests | NOT RUN |
+| Live R2 or terminal stream qualification | NOT RUN |
+
+The original active bounds law failed P0201 because comma-separated
+law imports were invalid. Separate imports restored all six bounds
+law verdicts without changing their bodies. The pending files likewise
+now use discrete target and explicit nominal context imports.
+The key reference expands the independent ordinal specification
+rather than referring to an unbound local function; the list reducer
+uses nested cases with identical first-error precedence. No target,
+existing active requirement, or production behavior was removed.
+
+On the final source, both gate key candidates inventory and produce
+genuine target-specific V0003 results. The five object-store pending
+files are not qualified: the current checker rejects the real ListPage,
+ObjectStore, QueryParameter and SlotMetadata contexts (V0101).
+M17's semantic binding work must be qualified before another attempt.
+No failing inventory was relabeled as unsupported.
+
+Raw local receipts under `/tmp/bind-pr23-local-receipts.gkCVZL`:
+
+- `linux.log` (native tests and initial syntax failure): `b82896fe2867397dd976b49b9740b8d3830a23b3505831af15217ad586edffa4`
+- `bounds-verify.log` (six active scalar laws): `33822989354cbbd0a3ca9af897503dd0283dbf3de977352b48e53a772038b3b6`
+- `active-preserve.log` (trusted-base check): `7e2287ba961bfa5769be2456a98c3f981a8eeec5584ed13202299ab81fdbe77f`
+- `pending-final.log` (final strict pending gate): `91f6c213508b4b2c8b5ad1db2f208c7dbcb53523675e0fce65b56e2d1690ddd1`
+
+The eight-object live bounded MinIO workload is deferred while
+the host is resource-constrained; no mock timings are presented as
+storage measurements. Current local qualification is incomplete.
+T0.3.4 remains open, and no real credentials or live endpoints
+were used.
