@@ -61,22 +61,33 @@ The critical path is P0, P1, P2, P3, P4, P6, P12. P5 runs beside P3 and P4. P10 
 
 ## Execution: as parallel as the dependency graph allows
 
-The work is run by a coordinator that hands tasks to subagents (D18). Its one job is to keep every unblocked task running. Speed comes from width, so the coordinator never queues work that could start.
+The work is run by a coordinator that hands tasks to subagents (D18). The objective is completed, verified work on the default branches, not the number of changes started. Parallelize within real dependencies, available verification capacity, and the integration queue below.
 
 ### Rules for the coordinator
 
-1. **Start every task whose inputs exist, at once.** A task does not wait for its phase, its epic or a neighbor. A phase in the table above is a set of dependencies, not a gate. P5 starts the moment the `events` table and the registry exist, not when P2 "ends".
+1. **Start eligible work as capacity permits.** A task does not wait for its phase, epic or an unrelated neighbor. A phase is a set of dependencies, not a gate. P5 can start when the `events` table and registry exist; integration capacity determines how much is published at once.
 2. **One subagent, one task, one worktree.** No two subagents share a checkout or a branch.
 3. **Fan out wherever a task says so.** "One task per kind", "per primitive" and "per tool" in section 21 mean one subagent each. The ten query kinds, the eighteen primitives and the ten chat tools are each built in parallel.
 4. **Split by seam, not by size.** A task tagged with two models in section 21 runs as two subagents at once, one on each side of the directory boundary, against the interface the plan already fixes.
 5. **Build against the contract before the other side exists.** Sections 5, 6 and 7 fix the data shapes. A web task starts against a stub of the API it needs, and an SDK task starts against a fake gateway. Neither waits for the real service.
-6. **Verify in parallel too.** Each finished task gets its check, its review and its verification lanes at once, while its author's next task is already running.
+6. **Finish before starting more.** Each finished task gets its checks and independent review promptly. Its author prioritizes responding to findings and completing qualification; another task starts only if integration capacity remains.
 7. **Replace, do not wait.** A subagent that makes no observable progress for its task's size is stopped and replaced by a fresh one with the full brief.
+
+### Integration queue and standing merge authority
+
+The founder's instruction of 2026-12-01 authorizes the coordinator to merge when necessary. Apply this to `bind`, `bind-oss`, and the `mesh-lang` changes needed by Bind.
+
+- **Default limit: 10 open in-plan PRs across the three repositories**, including drafts, dependency layers and automated D19 gitlink bumps. Reserve one of the ten slots for the D19 hourly bump even when no bump is currently open. Count the existing inventory before publishing; work on existing PRs is allowed above the limit. Keep unstarted work in section 21 and unpublished work on a branch or in an isolated stage with a reproducible handoff, not a speculative PR. One task still means one reviewable PR unless the task explicitly splits.
+- **Drain first.** When at or above the limit, do not open another task PR. Prioritize merge-ready roots, review fixes, qualifying blockers, then their dependents. Only an explicitly requested governance change or an indispensable blocker that unlocks the existing queue may exceed the limit; record the reason in the PR. D19 keeps checking hourly and may create its one required candidate above the cap while an inherited backlog is being drained; record that as a D19 exception, reuse the active candidate rather than accumulating multiple bump PRs, and keep the full qualification and fix-forward rules unchanged. Return below the limit before resuming ordinary publication. Retire only demonstrably obsolete or superseded PRs, linking the replacement or preserved source; never hide an unresolved task or delete its history merely to reduce the count.
+- **Merge as soon as ready.** The coordinator has standing founder approval for ordinary in-plan merges, including necessary protected-path and upstream Mesh implementation changes, after the independent review required by the existing model rules, applicable qualification for the exact candidate and relevant base, and all required repository checks pass. Use normal PR merge permissions, in dependency order, without force-pushes to default branches, administrator bypass, suppressing checks, or weakening gates. Retarget proven descendants after a parent merges, re-review material changes and requalify where the base or candidate changes the evidence.
+- **Separate merge readiness from task completion.** A self-contained source or fixture PR may land if its declared merge scope is fully qualified and the remaining task acceptance genuinely depends on a later integration or founder-controlled live step; document that pending gate and keep the task unchecked. A failed, canceled, missing, or stale applicable qualification is not a pass. When CI is unavailable, stop publishing ordinary new PRs, preserve work and evidence, and resume checks when service is restored. Do not repeatedly restart jobs that cannot start.
+- **Keep the founder boundary.** Standing merge approval is not authorization for policy decisions, changes to security or acceptance requirements, branch-protection exceptions, license/advisory waivers, purchases, production secrets, cloud provisioning, live deployment, public release, or other founder-only operations. Request separate approval for those actions and for work outside the plan. The independent review and protected merge rules remain in force; this instruction replaces repeated per-PR founder confirmation for eligible merges, not required checks or repository permissions.
 
 ### What limits the width
 
 | Limit | Why it exists | How the plan keeps it small |
 | --- | --- | --- |
+| Integration capacity | Open PRs consume verification and review capacity | Apply the 10-PR default and drain-first rules above; document narrow exceptions. |
 | Shared files | Two changes to one file cannot both land first | Only three exist: the `RawRecord` definition and the two schema directories. Each migration and each DDL change is its own new file with a timestamp in its name, so two tasks never edit the same file. Only a change to an existing table's definition takes the **shared** lock. |
 | Real dependencies | A backfill needs the registry | The dependency graph above, and "Depends on" in each section's build units |
 | Founder steps | Accounts, secrets, production approvals | Listed below. The coordinator asks for all of them on day one and never blocks other work on one. |
@@ -188,7 +199,7 @@ Bind dogfoods Mesh (D2b), so every item here is fixed in Mesh, improvements incl
 Rules for the track. Bind dogfoods Mesh, so a broken language gets fixed, not routed around.
 
 1. An agent that hits a Mesh defect fixes it as part of its task. It writes a minimal reproduction in `vendor/mesh` first, then the fix with a Mesh test, and laws where the fix touches pure code.
-2. The fix is a pull request to `mesh-lang`. The founder merges it as the maintainer.
+2. The fix is a pull request to `mesh-lang`. The coordinator merges independently reviewed and qualified in-plan changes under the founder’s standing authority, following the integration queue above.
 3. Until the fix merges, the task's branch may point `vendor/mesh` at the fix commit, rebased on the newest `main`. Once it merges, the next bump returns `vendor/mesh` to `main`.
 4. A workaround ships first only when the fix is too large for the task. The fix then becomes its own Mesh track task that starts at once, and the workaround is deleted when the fix lands.
 5. `vendor/mesh` follows the newest `main` (D19). A bump that breaks Bind becomes the top Mesh track task and is fixed forward, in Mesh when Mesh is wrong and in Bind when Bind is wrong. Until then, Bind stays on the last commit that passed, and no other work waits for it. Bind never stays on an old commit to avoid a fix.
@@ -214,7 +225,7 @@ Neither fallback changes any other component, because `gateway` and the loader k
 | Register the GitHub App and its webhook secret | P3 |
 | Open and verify the Stripe account, register for sales tax | P10 |
 | Hold production secrets and approve production deploys | P1 onward |
-| Merge Mesh pull requests upstream | Continuous |
+| Decide upstream changes outside the standing in-plan merge authority | As needed |
 | Recruit design partners and run their feedback sessions | Before P4 ends |
 | Approve the terms of service, the privacy policy and the data processing agreement | P11 |
 | Choose and book the penetration test | P11 |
