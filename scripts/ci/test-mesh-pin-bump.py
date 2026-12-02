@@ -14,6 +14,9 @@ import unittest
 spec = importlib.util.spec_from_file_location("bump", Path(__file__).with_name("mesh-pin-bump.py"))
 bump = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bump)
+coverage_spec = importlib.util.spec_from_file_location("coverage", Path(__file__).with_name("mesh-bump-coverage.py"))
+coverage = importlib.util.module_from_spec(coverage_spec)
+coverage_spec.loader.exec_module(coverage)
 
 
 class BumpTests(unittest.TestCase):
@@ -119,6 +122,8 @@ class WorkflowTests(unittest.TestCase):
                         GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid",
                         GITHUB_OUTPUT=str(self.output), INVENTORY=str(self.inventory),
                         GH_LOG=str(self.log), GITHUB_REPOSITORY="fixture/bind",
+                        GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1", RUNNER_TEMP=str(self.root),
+                        RUN_JSON=str(self.root / "run.json"), JOBS_JSON=str(self.root / "jobs.json"),
                         PATH=str(self.root) + os.pathsep + os.environ["PATH"])
         # No real GitHub access, even if a step accidentally contacts its URL.
         self.env["GIT_ALLOW_PROTOCOL"] = "file"
@@ -135,7 +140,9 @@ class WorkflowTests(unittest.TestCase):
         scripts = self.repo / "scripts/ci"
         scripts.mkdir(parents=True)
         shutil.copyfile(Path(__file__).with_name("mesh-pin-bump.py"), scripts / "mesh-pin-bump.py")
-        self.git(self.repo, "add", "scripts")
+        shutil.copyfile(Path(__file__).with_name("mesh-bump-coverage.py"), scripts / "mesh-bump-coverage.py")
+        shutil.copytree(Path(__file__).resolve().parents[2] / ".github/workflows", self.repo / ".github/workflows")
+        self.git(self.repo, "add", "scripts", ".github")
         self.git(self.repo, "commit", "--quiet", "-m", "tested base")
         self.base = self.git(self.repo, "rev-parse", "HEAD")
         self.git(self.repo, "push", "--quiet", "origin", "main")
@@ -148,12 +155,14 @@ with open(os.environ["GH_LOG"], "a") as log:
     log.write(" ".join(args) + "\n")
 inventory = json.loads(pathlib.Path(os.environ["INVENTORY"]).read_text())
 if args[:2] == ["pr", "list"] and "--limit" in args:
-    print(json.dumps(inventory))
+    calls = pathlib.Path(os.environ["GH_LOG"]).read_text().count("pr list --base main --state open --limit")
+    print(json.dumps([] if os.environ.get("APPEAR_ON_SECOND") and calls == 1 else inventory))
 elif args[:2] == ["pr", "list"] and "--state" in args:
+    matching = [pr for pr in inventory if pr["headRefName"] == args[args.index("--head") + 1]]
     if "--jq" in args:
-        print(inventory[0]["number"])
+        print(matching[0]["number"])
     else:
-        print(json.dumps([dict(pr, state="OPEN") for pr in inventory]))
+        print(json.dumps([dict(pr, state="OPEN") for pr in matching]))
 elif args[:2] == ["pr", "create"]:
     import subprocess
     branch = args[args.index("--head") + 1]
@@ -162,8 +171,14 @@ elif args[:2] == ["pr", "create"]:
         "number": 11, "headRefName": branch, "headRefOid": head, "files": [{"path": "vendor/mesh"}]}]))
 elif args[:2] == ["pr", "view"]:
     print("OPEN:" + inventory[0]["headRefOid"] + ":main")
-elif args[:1] == ["api"]:
+elif args[:1] == ["api"] and args[1] == "repos/fixture/bind/branches/main":
     print(os.environ.get("PROTECTED", "false"))
+elif args[:1] == ["api"] and args[1] == "repos/fixture/bind/rules/branches/main":
+    print(os.environ.get("RULES_COUNT", "0"))
+elif args[:1] == ["api"] and args[1] == "repos/fixture/bind/actions/runs/123/attempts/1":
+    print(pathlib.Path(os.environ["RUN_JSON"]).read_text())
+elif args[:1] == ["api"] and args[1] == "repos/fixture/bind/actions/runs/123/attempts/1/jobs?per_page=100":
+    print(pathlib.Path(os.environ["JOBS_JSON"]).read_text())
 elif args[:2] == ["issue", "list"]:
     print("[]")
 elif args[:2] == ["issue", "create"]:
@@ -202,6 +217,40 @@ else:
                               cwd=self.repo, env=dict(self.env, **extra_env),
                               text=True, capture_output=True)
 
+    def report_fixture(self, head):
+        deps, job_names = coverage.inventory(self.repo)
+        needs = {dep: {"result": "success"} for dep in deps}
+        needs["prepare"]["outputs"] = {"needed": "true", "base": self.base,
+                                       "head": head, "upstream": self.new, "pr": "10"}
+        run = {"id": 123, "run_attempt": 1, "path": ".github/workflows/mesh-pin-bump.yml",
+               "head_sha": self.base, "head_branch": "main", "event": "schedule",
+               "repository": {"full_name": "fixture/bind"}}
+        entries = [{"id": i, "name": name, "run_id": 123, "run_attempt": 1,
+                    "head_sha": self.base, "status": "completed", "conclusion": "success"}
+                   for i, name in enumerate(job_names, 1)]
+        return needs, run, {"total_count": len(entries), "jobs": entries}
+
+    def qualify(self, head, *, needs=None, run=None, jobs=None):
+        fixture_needs, fixture_run, fixture_jobs = self.report_fixture(head)
+        Path(self.env["RUN_JSON"]).write_text(json.dumps(fixture_run if run is None else run))
+        Path(self.env["JOBS_JSON"]).write_text(json.dumps(fixture_jobs if jobs is None else jobs))
+        self.output.write_text("")
+        result = self.run_step("Require the complete same-run exact candidate receipt",
+                               BASE=self.base, HEAD_SHA=head, UPSTREAM=self.new, PR="10",
+                               CALLER_RESULTS=json.dumps(fixture_needs if needs is None else needs))
+        return result
+
+    def integration_env(self, head):
+        result = self.qualify(head)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = dict(line.split("=", 1) for line in self.output.read_text().splitlines())
+        self.assertEqual(receipt["head"], head)
+        self.assertEqual(receipt["base"], self.base)
+        return dict(BASE=self.base, HEAD_SHA=head, UPSTREAM=self.new, PR="10",
+                    QUALIFIED_HEAD=receipt["head"], QUALIFIED_BASE=receipt["base"],
+                    QUALIFIED_UPSTREAM=receipt["upstream"], QUALIFIED_PR=receipt["pr"],
+                    QUALIFIED_RUN=receipt["run-id"], QUALIFIED_ATTEMPT=receipt["attempt"])
+
     def test_prepare_reuses_exact_manual_candidate_then_integrates_only_fixture_main(self):
         head = self.candidate(self.new)
         prepare = self.run_step("Open or reuse the exact bump PR")
@@ -209,7 +258,7 @@ else:
         self.assertIn("needed=true", self.output.read_text())
         self.assertIn("pr=10", self.output.read_text())
         self.assertIn(f"head={head}", self.output.read_text())
-        vars = dict(BASE=self.base, HEAD_SHA=head, UPSTREAM=self.new, PR="10")
+        vars = self.integration_env(head)
         blocked = self.run_step("Fast-forward only the tested main revision", PROTECTED="true", **vars)
         self.assertNotEqual(blocked.returncode, 0)
         self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
@@ -235,11 +284,12 @@ else:
 
     def test_integrate_leaves_candidate_open_when_main_advances(self):
         head = self.candidate(self.new)
+        vars = self.integration_env(head)
         self.git(self.repo, "commit", "--quiet", "--allow-empty", "-m", "new main")
         advanced = self.git(self.repo, "rev-parse", "HEAD")
         self.git(self.repo, "push", "--quiet", "origin", "main")
-        result = self.run_step("Fast-forward only the tested main revision",
-                               BASE=self.base, HEAD_SHA=head, UPSTREAM=self.new, PR="10")
+        self.git(self.repo, "checkout", "--quiet", "--detach", self.base)
+        result = self.run_step("Fast-forward only the tested main revision", **vars)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Main moved", result.stdout)
         self.assertEqual(self.git(self.remote, "rev-parse", "main"), advanced)
@@ -247,18 +297,68 @@ else:
     def test_track_failure_retains_candidate_and_records_actual_lane_failure(self):
         head = self.candidate(self.new)
         result = self.run_step("Record a Mesh track issue without merging the failing PR",
-                               BASE=self.base, UPSTREAM=self.new, PR="10",
-                               LAW_RESULT="success", DIFF_RESULT="failure", HEALTH_RESULT="success",
-                               JOBS_RESULT="success", REPLAY_RESULT="success", ORDINARY_RESULT="success",
-                               IMAGE_RESULT="success", GITHUB_SERVER_URL="https://example.invalid",
-                               GITHUB_RUN_ID="123")
+                               BASE=self.base, HEAD_SHA=head, UPSTREAM=self.new, PR="10",
+                               CALLER_RESULTS=json.dumps({"differential": {"result": "failure"},
+                                                          "qualification": {"result": "failure"}}),
+                               GITHUB_SERVER_URL="https://example.invalid")
         self.assertEqual(result.returncode, 0, result.stderr)
         issue = Path(str(self.log) + ".issue").read_text()
         self.assertIn(f"mesh-bump-pr:10 base:{self.base}", issue)
-        self.assertIn("Differential: failure", issue)
+        self.assertIn("differential: failure", issue)
         self.assertIn("https://example.invalid/fixture/bind/actions/runs/123", issue)
         self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
         self.assertEqual(self.git(self.remote, "rev-parse", "refs/pull/10/head"), head)
+
+    def test_manual_candidate_arriving_during_prepare_prevents_second_pr(self):
+        head = self.candidate(self.new)
+        result = self.run_step("Open or reuse the exact bump PR", APPEAR_ON_SECOND="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("needed=false", self.output.read_text())
+        self.assertIn("A bump appeared during preparation", result.stdout)
+        self.assertNotIn("pr create", self.log.read_text())
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
+        self.assertEqual(self.git(self.remote, "rev-parse", "refs/pull/10/head"), head)
+
+    def test_prepare_refuses_new_unclassified_workflow_before_forge_actions(self):
+        (self.repo / ".github/workflows/unknown-gate.yml").write_text(
+            "name: Unknown\non: pull_request\njobs: {}\n")
+        result = self.run_step("Open or reuse the exact bump PR")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unknown-gate.yml", result.stderr)
+        self.assertEqual(self.log.read_text(), "")
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
+        refs = self.git(self.remote, "for-each-ref", "--format=%(refname)")
+        self.assertEqual(refs, "refs/heads/main")
+
+    def test_report_rejects_nested_skip_even_when_all_callers_are_green(self):
+        head = self.candidate(self.new)
+        needs, run, jobs = self.report_fixture(head)
+        next(item for item in jobs["jobs"] if item["name"] == "session / sessions")["conclusion"] = "skipped"
+        result = self.qualify(head, needs=needs, run=run, jobs=jobs)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("session / sessions", result.stderr)
+        self.assertEqual(self.output.read_text(), "")
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
+
+    def test_report_rejects_a_different_attempt_and_integration_rejects_stale_receipt(self):
+        head = self.candidate(self.new)
+        needs, run, jobs = self.report_fixture(head)
+        run["run_attempt"] = 2
+        result = self.qualify(head, needs=needs, run=run, jobs=jobs)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("run identity", result.stderr)
+        vars = self.integration_env(head)
+        vars["QUALIFIED_ATTEMPT"] = "2"
+        blocked = self.run_step("Fast-forward only the tested main revision", **vars)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
+
+    def test_repository_rules_refuse_direct_integration_even_if_branch_unprotected(self):
+        head = self.candidate(self.new)
+        vars = self.integration_env(head)
+        result = self.run_step("Fast-forward only the tested main revision", RULES_COUNT="1", **vars)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
 
     def test_prepare_preserves_stale_candidate_instead_of_opening_second(self):
         head = self.candidate(self.new)

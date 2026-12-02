@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""Fail-closed D19 coverage and same-run receipt validation.
+
+Each installed workflow and its jobs must be classified explicitly. Most
+lanes call the original gate using its exact checkout_ref; image verification
+is the only inline adaptation, since its source workflow also publishes.
+"""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+AUTOMATION = "mesh-pin-bump.yml"
+IMAGE = "mesh-build-image.yml"
+# workflow -> (hourly caller job, installed job IDs). No wildcard exemptions.
+LANES = {
+    "backup-qualification.yml": ("backup", ("local-minio",)),
+    "bootstrap.yml": ("bootstrap", ("bootstrap",)),
+    "clickhouse-replay.yml": ("replay", ("toolchain", "replay")),
+    "credential-qualification.yml": ("credentials", ("credentials",)),
+    "database-migrations.yml": ("migrations", ("migrations",)),
+    "index-schema.yml": ("index-schema", ("index-schema",)),
+    "jobs-qualification.yml": ("durable-jobs", ("toolchain", "jobs-soak")),
+    "local-stack.yml": ("local-stack", ("toolchain", "local-stack")),
+    "mesh-laws.yml": ("qualify", ("candidate", "trusted", "laws", "conformance")),
+    "mesh-toolchain.yml": ("toolchain", ("toolchain",)),
+    "parser-differential.yml": ("differential", ("toolchain", "differential")),
+    "postgres-tls.yml": ("postgres-tls", ("toolchain", "pool")),
+    "registry-migrations.yml": ("registry-migrations", ("registry-migrations",)),
+    "registry-snapshot.yml": ("registry-snapshot", ("toolchain", "snapshot")),
+    "session-qualification.yml": ("session", ("toolchain", "sessions")),
+    "service-health.yml": ("health", ("smoke-services", "health-law")),
+    "staging-tofu-qualification.yml": ("staging-tofu", ("validate",)),
+    "storage-spike.yml": ("storage", ("bounded-storage",)),
+    "tenant-identity.yml": ("tenant-identity", ("tenant-identity",)),
+    "track-ownership.yml": ("ownership", ("track-ownership",)),
+    "web-qualification.yml": ("web", ("web",)),
+}
+IMAGE_JOBS = {"toolchain", "verify-image", "publish-image"}
+CONTROL = {"test", "prepare", "qualification", "integrate", "track-failure"}
+REF = "${{ inputs.checkout_ref || github.sha }}"
+BASE_REF = "${{ needs.prepare.outputs.base }}"
+HEAD_REF = "${{ needs.prepare.outputs.head }}"
+WHEN_NEEDED = "needs.prepare.outputs.needed == 'true'"
+LOCAL_WORKFLOW = "./.github/workflows/"
+HEX = re.compile(r"[0-9a-f]{40}")
+
+# Use the hosted runner's standard Ruby/Psych YAML parser, not a network
+# dependency in the orchestration path. Reject aliases and duplicate keys.
+YAML_READER = r"""
+require "yaml"
+require "json"
+def check(node)
+  if node.is_a?(Psych::Nodes::Alias)
+    raise "YAML alias outside the coverage parser's contract"
+  end
+  if node.is_a?(Psych::Nodes::Mapping)
+    keys = node.children.each_slice(2).map do |key, _|
+      raise "non-scalar YAML key" unless key.is_a?(Psych::Nodes::Scalar)
+      key.value
+    end
+    raise "duplicate YAML key" unless keys.uniq == keys
+  end
+  (node.children || []).each { |child| check(child) }
+end
+puts JSON.generate(ARGV.to_h do |path|
+  text = File.read(path)
+  tree = Psych.parse_stream(text)
+  raise "expected exactly one YAML document" unless tree.children.size == 1
+  check(tree)
+  [File.basename(path), YAML.safe_load(text, aliases: false)]
+end)
+"""
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def exact_set(actual, expected, context):
+    actual, expected = set(actual), set(expected)
+    require(actual == expected, f"{context}: missing={sorted(expected - actual)}, unclassified={sorted(actual - expected)}")
+
+
+def load_workflows(root):
+    folder = Path(root) / ".github/workflows"
+    paths = sorted(p for p in folder.iterdir() if p.suffix in {".yml", ".yaml"})
+    require(all(p.is_file() and not p.is_symlink() for p in paths), "Non-regular workflow file")
+    exact_set((p.name for p in paths), {*LANES, IMAGE, AUTOMATION}, "Workflow inventory")
+    result = subprocess.run(["ruby", "-e", YAML_READER, *map(str, paths)],
+                            capture_output=True, text=True)
+    require(result.returncode == 0, f"Cannot parse workflow inventory: {result.stderr.strip()}")
+    return json.loads(result.stdout)
+
+
+def job_name(job_id, job):
+    name = job.get("name", job_id)
+    require(isinstance(name, str) and name and "$" not in name and " / " not in name,
+            f"Nonliteral job name: {job_id}")
+    require("strategy" not in job and not job.get("continue-on-error", False),
+            f"Unclassified matrix or nonblocking job: {job_id}")
+    return name
+
+
+def expand(workflows, filename, prefix=(), visited=()):
+    require(filename not in visited, f"Recursive workflow: {filename}")
+    for job_id, job in workflows[filename]["jobs"].items():
+        parts = (*prefix, job_name(job_id, job))
+        if "uses" in job:
+            target = job["uses"]
+            require(target.startswith(LOCAL_WORKFLOW), f"Nonlocal job call: {target}")
+            callee = target.removeprefix(LOCAL_WORKFLOW)
+            require(callee in LANES, f"Unclassified nested workflow: {callee}")
+            yield from expand(workflows, callee, parts, (*visited, filename))
+        else:
+            yield " / ".join(parts)
+
+
+def input_schema(document):
+    # Psych resolves the unquoted YAML 1.1 'on' key as boolean true.
+    triggers = document.get("on", document.get("true", {}))
+    require(isinstance(triggers, dict), "Invalid workflow triggers")
+    call = triggers.get("workflow_call")
+    require(isinstance(call, dict), "Missing reusable workflow contract")
+    return call.get("inputs", {})
+
+
+def read_only(permissions, context):
+    require(permissions is None or (isinstance(permissions, dict) and
+            all(level in {"read", "none"} for level in permissions.values())),
+            f"Non-read-only qualification permission: {context}")
+
+
+def validate_checkout(filename, job_id, job):
+    candidate_checkout = False
+    read_only(job.get("permissions"), f"{filename}/{job_id}")
+    for step in job.get("steps", []):
+        if not step.get("uses", "").startswith("actions/checkout@"):
+            continue
+        options = step.get("with", {})
+        if options.get("repository"):
+            require(options["repository"] == "snowdamiz/bind-oss" and
+                    isinstance(options.get("ref"), str) and HEX.fullmatch(options["ref"]),
+                    f"Unclassified external checkout: {filename}/{job_id}")
+        else:
+            require(options.get("ref") == REF and "if" not in step and not step.get("continue-on-error"),
+                    f"Unbound candidate checkout: {filename}/{job_id}")
+            candidate_checkout = True
+    if "uses" in job:
+        expected = "${{ inputs.baseline_ref || github.event.pull_request.base.sha }}" if (
+            filename == "mesh-laws.yml" and job_id == "trusted") else REF
+        require(job.get("with", {}).get("checkout_ref") == expected,
+                f"Unbound nested compiler checkout: {filename}/{job_id}")
+        require("secrets" not in job, f"Unexpected inherited secrets: {filename}/{job_id}")
+    else:
+        require(candidate_checkout, f"No exact repository checkout: {filename}/{job_id}")
+
+
+def inventory(root):
+    workflows = load_workflows(root)
+    read_only(workflows[AUTOMATION].get("permissions"), AUTOMATION)
+    hourly = workflows[AUTOMATION]["jobs"]
+    gate_ids = {lane for lane, _ in LANES.values()} | {"image"}
+    exact_set(hourly, gate_ids | CONTROL, "Hourly caller jobs")
+    require(hourly["prepare"].get("needs") == "test" and
+            hourly["prepare"].get("if") == ("github.ref == 'refs/heads/main' && "
+            "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"),
+            "Prepare no longer requires initial coverage qualification on main")
+    expected = {"test", "prepare", "image"}
+    for filename, (lane, jobs) in LANES.items():
+        document = workflows[filename]
+        read_only(document.get("permissions"), filename)
+        exact_set(document["jobs"], jobs, f"{filename} jobs")
+        schema = input_schema(document)
+        require(schema.get("checkout_ref", {}).get("type") == "string",
+                f"{filename}: exact checkout input missing")
+        for job_id, job in document["jobs"].items():
+            validate_checkout(filename, job_id, job)
+        if filename == "mesh-laws.yml":
+            require(document["jobs"]["laws"]["env"].get("BASE_SHA") ==
+                    "${{ inputs.baseline_ref || github.event.pull_request.base.sha }}",
+                    "Law preservation inventory no longer uses the trusted input")
+        if filename == "track-ownership.yml":
+            ownership_steps = document["jobs"]["track-ownership"]["steps"]
+            exact_step = [step for step in ownership_steps
+                          if step.get("name") == "Check the exact gitlink-only candidate against its trusted base"]
+            require(len(exact_step) == 1 and exact_step[0].get("if") == "inputs.checkout_ref != ''" and
+                    exact_step[0].get("env") == {"BASE": "${{ inputs.baseline_ref }}",
+                                                  "HEAD_SHA": "${{ inputs.checkout_ref }}"},
+                    "Track ownership no longer compares exact candidate and trusted base")
+        caller = hourly[lane]
+        read_only(caller.get("permissions"), lane)
+        require("secrets" not in caller, f"Unexpected inherited secrets: {lane}")
+        require(caller.get("uses") == LOCAL_WORKFLOW + filename and
+                caller.get("needs") == "prepare" and caller.get("if") == WHEN_NEEDED,
+                f"{lane}: wrong reusable route")
+        inputs = {"checkout_ref": HEAD_REF}
+        if filename in {"mesh-laws.yml", "track-ownership.yml"}:
+            require(schema.get("baseline_ref", {}).get("type") == "string",
+                    f"{filename}: trusted baseline input missing")
+            inputs["baseline_ref"] = BASE_REF
+        if filename == "mesh-toolchain.yml":
+            inputs["artifact_suffix"] = "-build-image"
+        require(caller.get("with") == inputs, f"{lane}: wrong exact-head/base inputs")
+        names = list(expand(workflows, filename, (job_name(lane, caller),)))
+        require(len(names) == len(set(names)) and not expected.intersection(names),
+                f"Duplicate expanded job identity: {lane}")
+        expected.update(names)
+
+    image_workflow = workflows[IMAGE]["jobs"]
+    exact_set(image_workflow, IMAGE_JOBS, f"{IMAGE} jobs")
+    producer = image_workflow["toolchain"]
+    require(producer.get("uses") == LOCAL_WORKFLOW + "mesh-toolchain.yml" and
+            producer.get("with") == {"checkout_ref": "${{ github.sha }}", "artifact_suffix": "-build-image"},
+            "Image producer no longer matches hourly toolchain")
+    # The original nonpublishing image job, with only its checkout and DAG
+    # adapted. Changes to its checks must be reflected here or coverage fails.
+    image = dict(image_workflow["verify-image"])
+    image["needs"] = ["prepare", "toolchain"]
+    image["if"] = WHEN_NEEDED
+    image["steps"][0]["with"]["ref"] = HEAD_REF
+    read_only(hourly["image"].get("permissions"), "image")
+    require(hourly["image"] == image, "Hourly image verification drifted from the installed PR gate")
+    # Explicit exclusion: publish-image is main-only release, not qualification.
+    # No package-write permission is inherited by hourly lanes.
+    require(image_workflow["publish-image"].get("if") ==
+            "github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
+            "Image publication condition changed; reclassify before continuing")
+
+    qualification_deps = gate_ids | {"prepare"}
+    exact_set(hourly["qualification"]["needs"], qualification_deps, "Qualification result dependencies")
+    require(hourly["qualification"].get("if") == "${{ always() && " + WHEN_NEEDED + " }}",
+            "The receipt must inspect every attempted candidate")
+    exact_set(hourly["integrate"]["needs"], {"prepare", "qualification"}, "Integration dependencies")
+    exact_set(hourly["track-failure"]["needs"], qualification_deps | {"qualification"}, "Failure reporting dependencies")
+    require(hourly["integrate"].get("if") == WHEN_NEEDED + " && needs.qualification.result == 'success'",
+            "Integration no longer requires the complete receipt")
+    return sorted(qualification_deps), sorted(expected)
+
+
+def verify_receipt(root, *, base, head, upstream, pr, repository, run_id, attempt,
+                   needs, run, jobs):
+    required_deps, expected = inventory(root)
+    require(all(HEX.fullmatch(sha) for sha in (base, head, upstream)) and head != base,
+            "Malformed candidate identity")
+    require(pr.isdecimal() and int(pr) > 0 and run_id > 0 and attempt > 0, "Malformed run identity")
+    exact_set(needs, required_deps, "Caller results")
+    require(all(entry.get("result") == "success" for entry in needs.values()),
+            "At least one caller failed, was skipped or cancelled")
+    outputs = needs["prepare"].get("outputs", {})
+    require(all(outputs.get(k) == v for k, v in {
+        "needed": "true", "base": base, "head": head, "upstream": upstream, "pr": pr,
+    }.items()), "Prepare outputs do not identify this candidate")
+    # Reusable calls are part of the triggering (base) run, not independent
+    # PR events. Their checkout inputs above bind the tested candidate HEAD.
+    require(run.get("id") == run_id and run.get("run_attempt") == attempt and
+            run.get("path") == ".github/workflows/" + AUTOMATION and run.get("head_sha") == base and
+            run.get("head_branch") == "main" and run.get("event") in {"schedule", "workflow_dispatch"} and
+            run.get("repository", {}).get("full_name") == repository,
+            "Actions run identity does not match this exact main workflow attempt")
+    entries = jobs.get("jobs")
+    require(isinstance(entries, list) and jobs.get("total_count") == len(entries) and len(entries) <= 100,
+            "Incomplete Actions job inventory")
+    names = [entry.get("name") for entry in entries]
+    require(len(names) == len(set(names)), "Duplicate Actions job name")
+    allowed = set(expected) | {"qualification", "integrate", "track-failure"}
+    require(set(expected).issubset(names) and set(names).issubset(allowed),
+            f"Actions job inventory mismatch: missing={sorted(set(expected) - set(names))}, extra={sorted(set(names) - allowed)}")
+    verified = {}
+    ids = set()
+    for entry in entries:
+        name = entry["name"]
+        require(isinstance(entry.get("id"), int) and entry["id"] > 0 and entry["id"] not in ids and
+                entry.get("run_id") == run_id and entry.get("run_attempt") == attempt and entry.get("head_sha") == base,
+                f"{name}: stale, duplicate or foreign Actions job identity")
+        ids.add(entry["id"])
+        if name in expected:
+            require(entry.get("status") == "completed" and entry.get("conclusion") == "success",
+                    f"{name}: required job did not complete successfully")
+            verified[name] = entry["id"]
+    return {"repository": repository, "run_id": run_id, "run_attempt": attempt, "base": base,
+            "head": head, "upstream": upstream, "pr": pr, "jobs": verified}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", default=".")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("inventory")
+    verify = sub.add_parser("verify")
+    for name in ("base", "head", "upstream", "pr", "repository", "needs", "run", "jobs"):
+        verify.add_argument("--" + name, required=True)
+    verify.add_argument("--run-id", type=int, required=True)
+    verify.add_argument("--attempt", type=int, required=True)
+    args = parser.parse_args()
+    try:
+        if args.command == "inventory":
+            deps, jobs = inventory(args.root)
+            receipt = {"required_callers": deps, "required_actions_jobs": jobs,
+                       "excluded_release": f"{IMAGE}:publish-image"}
+        else:
+            receipt = verify_receipt(args.root, base=args.base, head=args.head, upstream=args.upstream,
+                                     pr=args.pr, repository=args.repository, run_id=args.run_id,
+                                     attempt=args.attempt, needs=json.loads(args.needs),
+                                     run=json.loads(Path(args.run).read_text()),
+                                     jobs=json.loads(Path(args.jobs).read_text()))
+        print(json.dumps(receipt, indent=2, sort_keys=True))
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.CalledProcessError) as exc:
+        print(f"D19 qualification: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

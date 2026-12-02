@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Offline mutations of the real workflow inventory and mocked Actions receipts."""
+import copy
+import importlib.util
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location("coverage", Path(__file__).with_name("mesh-bump-coverage.py"))
+coverage = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(coverage)
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class InventoryTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="bind-d19-coverage-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.workflows = self.root / ".github/workflows"
+        shutil.copytree(ROOT / ".github/workflows", self.workflows)
+
+    def replace(self, file, old, new):
+        path = self.workflows / file
+        content = path.read_text()
+        self.assertIn(old, content)
+        path.write_text(content.replace(old, new, 1))
+
+    def test_current_inventory_includes_every_path_filtered_and_session_lane(self):
+        callers, jobs = coverage.inventory(self.root)
+        for name in ("backup", "credentials", "migrations", "index-schema", "registry-migrations",
+                     "tenant-identity", "staging-tofu", "storage", "web", "postgres-tls", "registry-snapshot",
+                     "local-stack", "session", "differential", "qualify", "toolchain", "image", "ownership"):
+            self.assertIn(name, callers)
+        self.assertIn("qualify / trusted / toolchain", jobs)
+        self.assertIn("session / sessions", jobs)
+        self.assertIn("differential / differential", jobs)
+        self.assertFalse(any("publish-image" in name for name in jobs))
+
+    def test_new_unclassified_workflow_refuses_qualification(self):
+        # Even path-filtered jobs not triggered for a gitlink-only PR are
+        # qualification candidates, never silently ignored.
+        (self.workflows / "new-release.yml").write_text("name: new\non: pull_request\njobs: {}\n")
+        with self.assertRaisesRegex(ValueError, "unclassified=.*new-release.yml"):
+            coverage.inventory(self.root)
+
+    def test_new_job_in_classified_workflow_refuses_qualification(self):
+        path = self.workflows / "web-qualification.yml"
+        with path.open("a") as file:
+            file.write("\n  extra-gate:\n    runs-on: ubuntu-24.04\n    steps: []\n")
+        with self.assertRaisesRegex(ValueError, "web-qualification.yml jobs.*extra-gate"):
+            coverage.inventory(self.root)
+
+    def test_wrong_candidate_ref_rejected(self):
+        self.replace("credential-qualification.yml", coverage.REF, "${{ github.sha }}")
+        with self.assertRaisesRegex(ValueError, "Unbound candidate checkout"):
+            coverage.inventory(self.root)
+
+    def test_wrong_trusted_baseline_rejected(self):
+        self.replace("mesh-laws.yml", "${{ inputs.baseline_ref || github.event.pull_request.base.sha }}",
+                     coverage.REF)
+        with self.assertRaisesRegex(ValueError, "Unbound nested compiler checkout"):
+            coverage.inventory(self.root)
+
+    def test_removed_integration_dependency_or_gate_refused(self):
+        self.replace(coverage.AUTOMATION, "needs: [prepare, qualification]", "needs: [prepare]")
+        with self.assertRaisesRegex(ValueError, "Integration dependencies"):
+            coverage.inventory(self.root)
+
+    def test_image_copy_must_stay_equal_to_pr_verification(self):
+        self.replace(coverage.IMAGE, "python3 -B infra/build/test_image.py",
+                     "python3 -B infra/build/test_image.py --changed")
+        with self.assertRaisesRegex(ValueError, "image verification drifted"):
+            coverage.inventory(self.root)
+
+    def test_write_permission_refused(self):
+        self.replace("session-qualification.yml", "contents: read", "contents: write")
+        with self.assertRaisesRegex(ValueError, "Non-read-only qualification"):
+            coverage.inventory(self.root)
+
+
+class ReceiptTests(unittest.TestCase):
+    def setUp(self):
+        callers, names = coverage.inventory(ROOT)
+        self.base, self.head, self.upstream = "a" * 40, "b" * 40, "c" * 40
+        self.needs = {name: {"result": "success"} for name in callers}
+        self.needs["prepare"]["outputs"] = {
+            "needed": "true", "base": self.base, "head": self.head,
+            "upstream": self.upstream, "pr": "17",
+        }
+        self.run = {"id": 123, "run_attempt": 2, "path": ".github/workflows/" + coverage.AUTOMATION,
+                    "head_sha": self.base, "head_branch": "main", "event": "schedule",
+                    "repository": {"full_name": "test/bind"}}
+        self.jobs = {"total_count": len(names), "jobs": [
+            {"id": i, "name": name, "run_id": 123, "run_attempt": 2, "head_sha": self.base,
+             "status": "completed", "conclusion": "success"} for i, name in enumerate(names, 1)]}
+
+    def verify(self, **overrides):
+        args = dict(base=self.base, head=self.head, upstream=self.upstream, pr="17",
+                    repository="test/bind", run_id=123, attempt=2, needs=self.needs,
+                    run=self.run, jobs=self.jobs)
+        return coverage.verify_receipt(ROOT, **(args | overrides))
+
+    def test_exact_receipt(self):
+        receipt = self.verify()
+        self.assertEqual(receipt["head"], self.head)
+        self.assertEqual(receipt["base"], self.base)
+        self.assertEqual(len(receipt["jobs"]), self.jobs["total_count"])
+
+    def test_caller_skipped_or_missing_rejected(self):
+        for conclusion in ("skipped", "failure", "cancelled", "neutral"):
+            needs = copy.deepcopy(self.needs)
+            needs["storage"]["result"] = conclusion
+            with self.assertRaisesRegex(ValueError, "caller failed"):
+                self.verify(needs=needs)
+        del self.needs["backup"]
+        with self.assertRaisesRegex(ValueError, "Caller results"):
+            self.verify()
+
+    def test_nested_job_missing_or_skipped_rejected(self):
+        jobs = copy.deepcopy(self.jobs)
+        missing = jobs["jobs"].pop()
+        jobs["total_count"] -= 1
+        with self.assertRaisesRegex(ValueError, "Actions job inventory mismatch"):
+            self.verify(jobs=jobs)
+        jobs["jobs"].append(dict(missing, conclusion="skipped"))
+        jobs["total_count"] += 1
+        with self.assertRaisesRegex(ValueError, "did not complete successfully"):
+            self.verify(jobs=jobs)
+
+    def test_stale_run_or_foreign_workflow_rejected(self):
+        for key, bad in (("id", 124), ("run_attempt", 1), ("head_sha", self.head),
+                         ("path", ".github/workflows/web-qualification.yml"), ("event", "pull_request"),
+                         ("head_branch", "other"), ("repository", {"full_name": "other/bind"})):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "run identity"):
+                self.verify(run=dict(self.run, **{key: bad}))
+
+    def test_wrong_candidate_or_foreign_nested_job_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Prepare outputs"):
+            self.verify(head="d" * 40)
+        for key, bad in (("run_id", 124), ("run_attempt", 1), ("head_sha", self.head)):
+            jobs = copy.deepcopy(self.jobs)
+            jobs["jobs"][0][key] = bad
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "foreign Actions job"):
+                self.verify(jobs=jobs)
+
+    def test_duplicate_and_truncated_job_inventory_rejected(self):
+        jobs = copy.deepcopy(self.jobs)
+        jobs["jobs"].append(jobs["jobs"][0])
+        jobs["total_count"] += 1
+        with self.assertRaisesRegex(ValueError, "Duplicate Actions job name"):
+            self.verify(jobs=jobs)
+        jobs["jobs"].pop()
+        with self.assertRaisesRegex(ValueError, "Incomplete Actions job inventory"):
+            self.verify(jobs=jobs)
+
+
+if __name__ == "__main__":
+    unittest.main()

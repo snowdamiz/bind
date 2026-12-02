@@ -15,9 +15,17 @@ on:
       - unlabeled
       - ready_for_review
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        type: string
+        required: true
+      baseline_ref:
+        type: string
+        required: true
 
 concurrency:
-  group: track-ownership-${{ github.event.pull_request.number || github.ref }}
+  group: track-ownership-${{ inputs.checkout_ref || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -32,7 +40,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify AGENTS.md exists
         run: test -s AGENTS.md
@@ -44,8 +54,20 @@ jobs:
       # evaluated for the complete PR, including both sides of renames.
       # The checker compares label names literally, including case/whitespace.
       - name: Check pull request track ownership and Mesh architecture
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && inputs.checkout_ref == ''
         run: |
           node scripts/check-track-ownership.mjs \
             --event-path "$GITHUB_EVENT_PATH" \
             --event-name "$GITHUB_EVENT_NAME"
+
+
+      - name: Check the exact gitlink-only candidate against its trusted base
+        if: inputs.checkout_ref != ''
+        env:
+          BASE: ${{ inputs.baseline_ref }}
+          HEAD_SHA: ${{ inputs.checkout_ref }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          node scripts/check-track-ownership.mjs --base "$BASE" --head "$HEAD_SHA"

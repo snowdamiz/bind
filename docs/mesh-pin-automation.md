@@ -5,18 +5,66 @@ The `Hourly Mesh pin` workflow checks `snowdamiz/mesh-lang`'s upstream
 Bind base and upstream Mesh source SHA. Its single candidate pull request
 contains **one gitlink change and no other files**.
 
-The source compiler and Bind Mesh regressions, trusted law preservation,
-Mesh/ClickHouse golden vectors and GC stress, strict three-runtime parser
-differential checks (including the seeded controls, historical seeds and
-bounded PR fuzz), service health, durable Jobs soak, ClickHouse insert replay,
-offline toolchain image verification, repository layout and ownership gates
-must all pass on the same candidate. The workflow does not publish an image.
+## Complete installed qualification
 
-A workflow token can open a PR without causing ordinary PR-triggered
-workflows to run. The explicit qualification jobs therefore run inside the
-hourly workflow. A failing qualification leaves the candidate open and records
-an open Mesh-track issue with its upstream revision, tested base, lane results
-and CI logs.
+Every installed qualification workflow is classified in
+`scripts/ci/mesh-bump-coverage.py`. The hourly workflow calls the existing
+read-only reusable jobs with the same full candidate commit SHA; Mesh laws
+and ownership also receive the exact trusted Bind base. The source compiler
+checks the candidate's Mesh gitlink. No independent workflow dispatch,
+floating ref, or unrelated run receipt substitutes for these calls.
+
+This includes all the ordinary Mesh/toolchain, laws, conformance, parser
+differential, service health, durable Jobs, ClickHouse replay, PostgreSQL TLS,
+registry snapshot, session lifecycle and local-stack gates. It also runs the
+nine otherwise path-filtered gates: database migrations, index schema, registry
+migrations, tenant identity, staging OpenTofu, web, credentials, storage
+spike and local backup/restore. Repository layout and ownership run against
+the same candidate. The offline build-image gate consumes the exact
+source-built artifact from the reused toolchain call; the coverage checker
+compares its steps against the installed image-verification job. The
+standalone compiler regression gate and image producer use this one equivalent
+invocation. The main-only image publishing job is explicitly excluded;
+no packages-write permission or publication is requested.
+
+The workflow token may suppress ordinary PR-triggered jobs. The explicit
+reusable qualification DAG does not depend on those events. The final
+read-only qualification job requires every caller to succeed and verifies
+the complete set of actual nested job names and successful conclusions from
+the exact workflow run ID, attempt, repository, triggering main SHA and
+workflow path. The run is attached to the triggering base SHA; each reusable
+job's explicitly validated checkout input binds it to the candidate SHA
+(or trusted base for the trusted law compiler). The receipt records both
+commits, the Mesh SHA, PR, run/attempt and individual job IDs. No skipped,
+missing, duplicate, truncated or foreign job receipt qualifies integration.
+A partial rerun with prior-attempt job IDs does not qualify: rerun the whole
+workflow when necessary. The workflow never dispatches or selects another
+run by a mutable branch name.
+
+A failing qualification leaves the candidate open and records an open
+Mesh-track issue with its upstream revision, tested base, exact candidate,
+lane results and CI logs.
+
+## Keeping coverage current
+
+The inventory matches the actual workflow files and job IDs, recursively
+expands the local reusable job names, checks each source checkout and both
+trusted-base inputs, rejects non-read-only calls, and compares the static
+caller DAG and image verification against the installed definitions.
+It runs for changes to workflow definitions and again before any automated
+bump PR is created. A new workflow or job, unclassified matrix, changed
+checkout route or drifted image gate blocks qualification rather than
+silently omitting work. The hosted runner uses Ruby/Psych (no extra package
+download) to parse the workflow YAML. The exact-attempt job response must
+fit in the complete audited API page (currently well below the 100-job limit);
+a truncated response is a hold.
+
+When a new gate lands, add its original read-only workflow's exact
+`workflow_call` input, caller, inventory entry and qualification/failure DAG
+dependency in the same reviewed change. Run the inventory and offline
+negative controls. Scope changes to release/deploy jobs need their own
+explicit classification; do not automatically invoke write-enabled workflows
+or classify a new regression gate as a release job to avoid testing it.
 
 ## One outstanding candidate
 
@@ -33,11 +81,12 @@ Preserve its qualification and failure receipts, fix forward, and explicitly
 reconcile any superseded candidate before a new one is created.
 
 Before integration the workflow rechecks the PR's state, base branch and head,
-the single-candidate inventory, the exact Git parent and gitlink, and main's
-current SHA. The non-force fast-forward cannot integrate an untested merge
-commit. If main has moved, the PR remains open for reconciliation. If branch
-protection is enabled, the workflow refuses the direct push; integration must
-use the normal protected PR path and its required checks. It does not request
+the single-candidate inventory, the exact Git parent and gitlink, the complete
+same-run qualification receipt and main's current SHA. The non-force
+fast-forward cannot integrate an untested merge commit. If main has moved,
+the PR remains open for reconciliation. The workflow refuses a direct push
+when branch protection or any applicable repository branch rules are present;
+integration must use the normal protected PR path and its required checks. It does not request
 an exception or use an actor's bypass privilege.
 
 ## One-time founder activation
@@ -58,11 +107,11 @@ an exception or use an actor's bypass privilege.
    candidate staying open with an actionable issue. Do not intentionally break
    the production Mesh pin to simulate failure.
 
-The disposable local harness runs the checked-in script and actual workflow
-shell steps using local Git remotes and a fake forge CLI. Its passing results
-do not establish live Actions permissions, hosted qualification, or automatic
-integration. The gitlink-only candidate is a separate PR from this automation.
+The disposable local harness runs the checked-in script and actual prepare,
+qualification, integration and failure shell steps using local Git remotes and
+a fake forge CLI. It supplies independent negative controls for new workflows,
+missing nested jobs, skipped results and stale run/attempt identities. Its
+passing results do not establish live Actions permissions, hosted
+qualification, or automatic integration. The gitlink-only candidate is a separate PR from this automation.
 
-As new Bind Mesh-dependent suites land, include them in the reusable
-qualification before integrating subsequent pins. Production deployments and
-image publication remain separate operations.
+Production deployments and image publication remain separate operations.
