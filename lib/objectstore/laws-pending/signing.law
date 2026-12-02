@@ -82,20 +82,89 @@ law compare_text(left :: String, right :: String) -> Int do
 end
 
 law compare_parameters(left :: QueryParameter, right :: QueryParameter) -> Int do
-  let name_order = compare_text(left.name, right.name)
+  let byte_order = fn left, right do
+    let a = Bytes.to_list(Bytes.from_utf8(left))
+    let b = Bytes.to_list(Bytes.from_utf8(right))
+    let size = if List.length(a) < List.length(b) do
+      List.length(a)
+    else
+      List.length(b)
+    end
+    let differences = for i in 0..size when List.get(a, i) != List.get(b, i) do
+      i
+    end
+    let order = case differences do
+      [] -> List.length(a) - List.length(b)
+      i :: rest -> List.get(a, i) - List.get(b, i)
+    end
+    if order < 0 do
+      -1
+    else if order > 0 do
+      1
+    else
+      0
+    end
+  end
+  let name_order = byte_order(left.name, right.name)
   if name_order != 0 do
     name_order
   else
-    compare_text(left.value, right.value)
+    byte_order(left.value, right.value)
   end
 end
 
 # Independently sort by grouping all encoded values for each distinct encoded
 # name, then sort each such group. Duplicated names and values stay present.
 law canonical_query(parameters :: List<QueryParameter>) -> String do
+  let byte_order = fn left, right do
+    let a = Bytes.to_list(Bytes.from_utf8(left))
+    let b = Bytes.to_list(Bytes.from_utf8(right))
+    let size = if List.length(a) < List.length(b) do
+      List.length(a)
+    else
+      List.length(b)
+    end
+    let differences = for i in 0..size when List.get(a, i) != List.get(b, i) do
+      i
+    end
+    let order = case differences do
+      [] -> List.length(a) - List.length(b)
+      i :: rest -> List.get(a, i) - List.get(b, i)
+    end
+    if order < 0 do
+      -1
+    else if order > 0 do
+      1
+    else
+      0
+    end
+  end
+  let encode_uri = fn text, preserve_slash do
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+    let allowed = if preserve_slash do
+      alphabet <> "/"
+    else
+      alphabet
+    end
+    let values = Bytes.to_list(Bytes.from_utf8(allowed))
+    let digits = "0123456789ABCDEF"
+    String.join(List.map(Bytes.to_list(Bytes.from_utf8(text)), fn byte do
+      if List.contains(values, byte) do
+        let offsets = for i in 0..List.length(values) when List.get(values, i) == byte do
+          i
+        end
+        let at = List.head(offsets)
+        String.slice(allowed, at, at + 1)
+      else
+        let hi = byte / 16
+        let lo = byte % 16
+        "%" <> String.slice(digits, hi, hi + 1) <> String.slice(digits, lo, lo + 1)
+      end
+    end), "")
+  end
   let encoded = List.map(parameters, fn parameter -> QueryParameter {
-    name: uri_encode(parameter.name, false),
-    value: uri_encode(parameter.value, false)
+    name: encode_uri(parameter.name, false),
+    value: encode_uri(parameter.value, false)
   } end)
   let names = List.reduce(encoded, [], fn acc, parameter do
     if List.contains(acc, parameter.name) do
@@ -104,10 +173,10 @@ law canonical_query(parameters :: List<QueryParameter>) -> String do
       List.append(acc, parameter.name)
     end
   end)
-  let names = List.sort(names, compare_text)
+  let names = List.sort(names, byte_order)
   let groups = List.map(names, fn name do
     let members = List.filter(encoded, fn parameter -> parameter.name == name end)
-    let values = List.sort(List.map(members, fn parameter -> parameter.value end), compare_text)
+    let values = List.sort(List.map(members, fn parameter -> parameter.value end), byte_order)
     String.join(List.map(values, fn value -> name <> "=" <> value end), "&")
   end)
   String.join(groups, "&")
