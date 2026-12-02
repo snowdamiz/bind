@@ -1,6 +1,6 @@
 # Backup gate recovery (T0.3.9)
 
-**Current qualification (2026-12-01): NOT RUN — local Docker gate pending; live R2 gate pending.** The historical MinIO result below is a recorded local pass, not a current execution and never qualification of actual Cloudflare R2. No MinIO/ClickHouse containers, live R2/OVHcloud endpoints or actual storage credentials were accessed for this recovery. No conclusion about the production backup target is justified yet.
+**Current qualification (2026-12-02): OFFLINE PASS. Current local Docker and live R2 gates NOT RUN.** The historical MinIO result below is a recorded local pass, not qualification of the exact current images or Cloudflare R2. No backup fixture containers were started, and no live storage endpoints or credentials were accessed during integration. No conclusion about the production backup target is justified yet.
 
 ## Historical evidence and provenance
 
@@ -27,9 +27,31 @@ Host-side MinIO readiness and signed local S3 operations, ClickHouse ping/SQL, a
 
 On the same Linux/Node.js v26.14.0 recovery machine, reran the focused commands above: **30/30 tests passed (exit 0), and all seven `.mjs` files passed syntax checks.** The twelve added controls use only synthetic/mock objects: successful ID/label lifecycle and per-invocation uniqueness, failed network/container create and malformed create response, start failure, failed or mismatched inspection before start and cleanup, preservation/redaction of original and cleanup errors, unconfirmed early removal, cleanup waiting for an in-flight creation, explicit resource retention, and direct HTTP/SigV4 transport under synthetic proxy settings (including refusal of redirect/non-loopback destinations). No Docker CLI/daemon, real HTTP requests, credentials or infrastructure were used. This is regression evidence only; the local and live qualification gates remain **NOT RUN**.
 
-## Current disposable qualification command (not executed during recovery)
+## Integration verification (2026-12-02, offline only)
 
-The recovered harness now enforces the current pinned images from `infra/local/compose.yml`:
+- Integrated PR #21 head `41d3acdef610fd67859387d07c75c9f18541bce4` with live `main` at `aab712f180573ddeb6b3069c210e7307252b2c0d`. Tested merge commit `9e1bc47bfd4df5aa599ccaf3d2a4ee5b13e3c5cd`, recorded Mesh gitlink `f8050490b4c5729505fa6028deaa2dd2607fb789` (not executed). The following documentation correction does not change any gate code, schema, or workflow.
+- Machine: macOS Darwin 27.0.0 arm64, Node.js v26.14.0. No Mesh build or test containers were needed. Resolve the actual Node executable before clearing the environment, so the command also works with version-manager shims.
+
+```bash
+set -e
+node_bin=$(node -p process.execPath)
+env -i PATH=/usr/bin:/bin HOME=/nonexistent "$node_bin" --test evals/gates/backup/test.mjs
+for x in evals/gates/backup/*.mjs; do "$node_bin" --check "$x"; done
+env -i PATH=/usr/bin:/bin HOME=/nonexistent "$node_bin" evals/gates/backup/run.mjs --target minio --scale standard --dry-run
+node scripts/check-track-ownership.mjs --base origin/main --head HEAD
+git diff --check origin/main...HEAD
+shasum -a 256 evals/gates/backup/schema.sql
+```
+
+**Offline PASS:** 30/30 tests, all seven `.mjs` syntax checks, dry-run (`configReady=true`, exact image pins, standard workload, neither execution flag set), track ownership (evaluation only), and diff whitespace check passed. The local repository-bootstrap layout commands also passed. The fixture schema SHA-256 remains `2595b75a775850a75ee13b07bbdd5d015b01d9da5f5a2103eca61441cc271c5e`.
+
+**Hosted qualification NOT RUN:** The prior [local-minio](https://github.com/snowdamiz/bind/actions/runs/46740217142/job/142975010347) and [bootstrap](https://github.com/snowdamiz/bind/actions/runs/46740217265/job/142975010324) jobs for `41d3acd` both have zero recorded steps. GitHub check annotations report a billing-related failure before job start. Neither is evidence of a fixture failure or pass. The new revision requires fresh hosted qualification and independent Sol review.
+
+**Local Docker qualification NOT RUN:** Read-only host and Docker metadata showed an approximately 8 GB Docker VM with five running containers, including another ClickHouse qualification, and approximately 7.3 GB of host swap in use. To avoid contention, no image pull, container lifecycle command, or fixture database request was made. The historical MinIO receipt and the earlier offline passes remain intact. Run the hosted `local-minio` job against the integrated revision; its `local-backup-receipt` artifact must contain the actual standard-scale full and incremental restore observations.
+
+## Current disposable qualification command (not executed during integration)
+
+The runner enforces these exact image pins. The ClickHouse pin matches the migration and ClickHouse replay gates on integrated `main`. The MinIO pin is retained from the recovered local backup fixture; `infra/local/compose.yml` is not present on this base.
 
 - ClickHouse: `clickhouse/clickhouse-server:26.3.72.6@sha256:19e2bfe7b6509662a1e92d53d6e5bd818525dab1211cb9717f1fd822134d96b7`
 - MinIO: `cgr.dev/chainguard/minio@sha256:35c1d3c16b7c042cf841993813a59533ac5b05638bb0dde72ebef5af8c8104b0`

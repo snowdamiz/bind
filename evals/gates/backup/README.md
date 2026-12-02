@@ -6,7 +6,7 @@ Plan §15 requires a full backup, an incremental backup and a full restore of a 
 
 ## What is checked
 
-- Exact image pins shared with `infra/local/compose.yml`: ClickHouse `26.3.72.6@sha256:19e2bfe7b6509662a1e92d53d6e5bd818525dab1211cb9717f1fd822134d96b7`, MinIO `sha256:35c1d3c16b7c042cf841993813a59533ac5b05638bb0dde72ebef5af8c8104b0`. A floating tag, different patch version or substitute digest is rejected. Check the cached image IDs, actual container IDs/image IDs, and the exact `SELECT version()` of every ClickHouse node.
+- Exact image pins (ClickHouse matches the migration and replay gates; MinIO retains the recovered backup fixture pin): ClickHouse `26.3.72.6@sha256:19e2bfe7b6509662a1e92d53d6e5bd818525dab1211cb9717f1fd822134d96b7`, MinIO `sha256:35c1d3c16b7c042cf841993813a59533ac5b05638bb0dde72ebef5af8c8104b0`. A floating tag, different patch version or substitute digest is rejected. Check the cached image IDs, actual container IDs/image IDs, and the exact `SELECT version()` of every ClickHouse node.
 - A fresh disposable network, source, and MinIO bucket; loopback-only published ports; a unique run-specific backup prefix (checked empty first). Local MinIO uses a freshly generated password and fixed local endpoints, not ambient MinIO, R2 or S3 configuration. Host-side readiness, ClickHouse queries and streamed payload reads, and signed local MinIO requests use a dedicated direct HTTP agent restricted to the published IPv4 loopback URLs; redirects are rejected and ambient proxy settings do not apply. The remote-write guard and remote S3 transport are unchanged. Docker is explicitly opt-in and must use a local Unix socket or named pipe; the resolved socket is fixed for all Docker commands. Images must already be cached; the runner uses `--pull=never`. No production data or persistent host data directories are mounted.
 - Full `BACKUP DATABASE ... TO S3(bind_backup_full)`, then a delta with a synchronous lightweight `DELETE` from the synthetic events baseline and increment, then incremental backup with `base_backup = S3(bind_backup_full)`. Both prefixes must contain objects and bytes. Record the operation IDs, states, durations, object counts/sizes and multipart counters. A multipart claim requires observed create/upload-part events, not an inference from object size.
 - Source is destroyed before restores. Restore the standalone full backup and the incremental chain into two **different fresh ClickHouse nodes**; each must have zero user tables before restore. Verify the exact historical schema's source/restore table lists.
@@ -22,8 +22,10 @@ Plan §15 requires a full backup, an incremental backup and a full restore of a 
 Node.js 20+ and Git for the runtime provenance. On an ordinary local checkout:
 
 ```bash
-env -i PATH=/usr/bin:/bin "$(command -v node)" --test evals/gates/backup/test.mjs
-node evals/gates/backup/run.mjs --target minio --scale standard --dry-run
+set -e
+node_bin=$(node -p process.execPath)
+env -i PATH=/usr/bin:/bin HOME=/nonexistent "$node_bin" --test evals/gates/backup/test.mjs
+env -i PATH=/usr/bin:/bin HOME=/nonexistent "$node_bin" evals/gates/backup/run.mjs --target minio --scale standard --dry-run
 ```
 
 The tests use synthetic counts, payloads, dummy remote configuration, mocked Docker context/resource commands, and mocked HTTP transport. They exercise rejection of source/restore count agreement on bad counts, equal-count duplicates, deleted identities, corrupt payloads, missing payload evidence, MV double counts, nonlocal Docker sockets, wrong image pins, accidental overwrite of evidence, resource-name conflicts, missing create IDs, unconfirmed ownership/removal, creation interrupted during cleanup, and direct loopback HTTP selection under synthetic proxy settings. No Docker or network requests are made; these are not ClickHouse/S3 execution.
