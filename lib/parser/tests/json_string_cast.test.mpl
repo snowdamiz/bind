@@ -132,3 +132,47 @@ test("implicit JSON timestamps preserve exact integral milliseconds and integer 
     _ -> panic("direct structured null must stay missing")
   end
 end
+
+fn incumbent_shortest_float_text() -> Unit!String do
+  let context = ParserContext {
+    syslog_year: 1970,
+    hash_keys: Some((Bytes.from_utf8("bind-fixture-edge"), Bytes.from_utf8("bind-fixture-server")))
+  }
+  for (raw, text, digest) in [
+      ("1000000000000000.25", "1000000000000000.3", "59ed39ee1cb0b538"),
+      ("-1000000000000000.25", "-1000000000000000.3", "d274cb9846933964"),
+      ("1000000000000000.75", "1000000000000000.8", "ff0fe409c434702c"),
+      ("1000000000000000.125", "1000000000000000.1", "1045388f5f07a39f"),
+      ("1000000000000000.375", "1000000000000000.4", "165a81b10e756452"),
+      ("100000000000000.125", "100000000000000.13", "c36b8f4bd7ea46df"),
+      ("10000000000000.0625", "10000000000000.063", "37cf4a5e4b38adb7"),
+      ("1000000000000.03125", "1000000000000.0313", "220f756ae30e53bf"),
+      ("5e-324", "5e-324", "c8546961147a5374"),
+      ("1e-323", "1e-323", "2c3645b5ddf53c95"),
+      ("1e-325", "0", "1684ea10a1f2a869"),
+      ("-1e-325", "0", "1684ea10a1f2a869"),
+      ("-0.0", "0", "1684ea10a1f2a869"),
+      ("0.99999999999999995", "1", "f7ea7c967ce2e861"),
+      ("0.00000099999999999999995", "0.000001", "80f5b11b42440f87"),
+      ("999999999999999999999", "1e+21", "e6e2022375f6c7ca"),
+      ("9.999999999999997e-7", "9.999999999999997e-7", "699b561146bbc1ee")
+    ] do
+    let capture = CapturedValue(parse_json_value(raw)?)
+    let tag = "<user:" <> digest <> ">"
+    expect_string(parse_field(capture, StringType, [Cast(FloatType), Cast(StringType)], context), text)
+    expect_string(parse_field(capture, StringType, [Cast(FloatType), Hash("user")], context), tag)
+    expect_string(parse_field(capture, StringType, [Hash("user")], context), tag)
+    expect_string(parse_field(capture, StringType, [Cast(JsonType), Hash("user")], context), tag)
+    expect_string(parse_field(capture, StringType, [Cast(JsonType), Cast(StringType)], context), raw)
+  end
+  let integer = CapturedValue(JsonNumber("9007199254740993"))
+  expect_string(parse_field(integer, StringType, [Cast(IntType), Hash("user")], context),
+    "<user:251ee10e0504ccd7>")
+  expect_string(parse_field(integer, StringType, [Cast(JsonType), Cast(IntType), Hash("user")], context),
+    "<user:251ee10e0504ccd7>")
+  Ok(())
+end
+
+test("canonical scalar text preserves incumbent shortest tie and HMAC identity") do
+  verify(incumbent_shortest_float_text())
+end

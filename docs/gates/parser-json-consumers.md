@@ -176,3 +176,160 @@ differential run. Independently coordinate the public runtime/reference
 disagreements above; a passing current corpus by itself would not resolve
 them. The public generator/comparer placement is a separate coordinator
 task. This is not a completed T2.1.6 gate.
+
+## R3 independent-review hold: shortest binary64 tie and strict private results
+
+Pre-edit candidate: `955e292bcca39fc7203be6d2e3495678bbd4371b`.
+The R3 reviewer confirmed both earlier SQL consumer corrections but found
+a pseudonym identity difference for shortest decimal ties and an ordinary
+Python equality false positive in the private fixture evaluator.
+
+### Incumbent hash/string representation, not a new numerical policy
+
+For the finite binary64 pattern `430c6bf526340002`, the exact value is
+`1000000000000000.25`. Rust 1.99 Debug (the pinned Mesh formatting path)
+emits `1000000000000000.3`, while Node 26 String (and the reviewed
+ClickHouse Dragonbox tie rule) emits `1000000000000000.2`. With the
+existing bind-fixture keys, the double-HMAC tags are respectively
+`59ed39ee1cb0b538` and `3881af75bc0111f7`. Negative magnitude ties
+have the same difference before restoring sign. No global Mesh formatter,
+hash keys, tag protocol, exact integer hash or JSON lexical string cast
+changes. The correction is only at the SQL finite binary64 text boundary
+used by typed float string casts and scalar hash input.
+
+Let `d > 0` be the normalized positive Dragonbox shortest decimal
+significand (at most 17 digits; strip insignificant leading/trailing
+zeros), and let `k = point - len(d)` be its decimal scale. An even
+`d` can be the even lower candidate; its midpoint to the next candidate
+is exactly `(2d+1) * 10^k / 2`. Only when the actual magnitude equals
+that midpoint do we increment `d` by one for Mesh's incumbent
+away-from-zero tie choice. If the upper even candidate was already chosen,
+the actual magnitude is *below* it, not at the midpoint above it.
+No nearby value, non-tie candidate or exact lower decimal is corrected.
+
+Write the finite magnitude as `m * 2^e2` from the bits: the mantissa
+`m` is the fraction plus the hidden bit for normals; `e2` is
+biasedExponent−1075 for normals or −1074 for subnormals. The midpoint's
+odd numerator is `O = 2d + 1`. For `k >= 0` it is represented by
+`O * 5^k * 2^(k-1)`. For `k < 0` it is dyadic only if
+`5^(-k)` divides `O`; the dyad is then
+`(O / 5^(-k)) * 2^(k-1)`.
+
+The midpoint has an odd dyadic significand. Set `t = k-1-e2`.
+It must be in 0..52 (the nonzero 53-bit mantissa cannot contain more
+than 52 factors of two). With `q = m >> t`, require exact reconstruction
+`q << t == m`. The remaining equality is checked by quotient and
+remainder, **without multiplying potentially large integers**:
+
+* `k >= 0`: `q % P == 0 && q / P == O`.
+* `k < 0`: `O % P == 0 && O / P == q`.
+* `P = 5^abs(k)` from the exact UInt64 table. For positive `k),
+  `5^23 > 2^53-1`; the odd binary64 mantissa cannot include that
+  factor. For negative `k`, `5^25 > 2*10^17-1 >= O`; it cannot
+  divide this positive numerator. Thus only `-24 <= k <= 22` matters.
+  `O <= 2*10^17-1`, the largest table value is `5^24`,
+  and reconstructed mantissas are < 2^53, so all operations fit UInt64.
+
+The SQL expression bounds each table index and shift **before** it can
+be evaluated, irrespective of ClickHouse short-circuit settings:
+`abs(clamp(k,-24,22))+1` is always 1..25, divisor always nonzero,
+`clamp(t,0,52)` always a valid shift, and parsing the first 17 digit
+characters keeps the eager `2*d+1` bounded. The validity predicates
+separately require a finite exponent, nonzero even significand and valid
+unclamped shift/scale. For a correction, the lower significand ends
+in an even digit, so adding one ends in an odd digit, cannot increase
+the digit count (a maximum all-nines significand is odd), and cannot
+produce a trailing zero. The decimal point/exponent window therefore
+stays unchanged. The existing renderer handles ordinary shortest
+notation carries and maps both signs of zero to "0".
+
+**Host evidence, not SQL qualification.** The coordinator supplied a
+Rust 1.99 -O / Node 26 diagnostic of 115,335 distinct finite binary64
+patterns (seed 613021, input SHA256
+`a4e407cfcaf7cf57ed49500f11e50fb890f057b14017cebdbed41a9ce090d2f7`):
+2,126 differences after exponent-window normalization, all corrected by
+the exact lower-even midpoint predicate, zero remaining disagreements.
+Here, a separate tiny Rust 1.99 `Debug` executable and Node 26 String
+were run for the 20 new binary64 fixture patterns; all expected
+canonical strings matched Rust and the SQL quotient/shift *model*
+applied to Node's shortest decimal (five corrections). The model used
+the literal SQL power table and independently checked exact equality
+against Python Fraction for 23,200 generated midpoint/neighbor/sign
+checks across scales -30..27 (seed 613021); zero differences. Temporary
+host probe source and binary were removed. None of these executes a
+ClickHouse expression or compiled Mesh. The actual SQL Dragonbox text,
+parser binary64 decoding and eager evaluation still need hosted tests.
+
+### Private fixture comparison and controls
+
+The private evaluator now delegates to the same strict
+`compare_match_results` as the differential harness, with strict error
+codes. This rejects nested bool/number substitutions in JSON, malformed
+bool and timestamp values, malformed result envelopes, changed diagnostic
+codes, and imprecise JSON numeric values while allowing exact JSON
+numeric equivalence (Decimal and int where appropriate). The SQL row
+adapter accepts only boolean or 0/1 integer match flags, and only
+canonical integer/string projections for timestamp/int; it cannot
+truncate decimal timestamp values or convert true to 1. Four historical
+unmatched expectations had an irrelevant fields placeholder even though
+the former evaluator always ignored fields on no-match. To preserve
+all 451 exact source fixture objects, only those four named historical
+expectations are projected to the canonical `{"matched": false}`;
+all actual results and all new expectations undergo the strict envelope
+validator. No fixture ID is skipped.
+
+71 new appended SQL fixture cases (393 field projections: 25 object,
+25 args, 21 text) cover typed float cast-to-string/hash, direct structured
+numeric and JSON-wrapped hash, independent bit patterns and lexical
+casts, positive and negative ties, already-upper ties, neighbors,
+three further decimal scales, subnormal/underflow/signed zero,
+notation carries, float extremes, exact integer hashing, and direct
+unwrapped timestamp success/fraction/overflow versus explicit Unix
+diagnostics. Mesh regression tests pin canonical strings and independent
+HMAC constants using the existing test context and preserve JSON lexemes.
+
+Offline checks: all 451 earlier fixture objects unchanged as the exact
+prefix, all 522 IDs unique, all supported fixtures' expectations
+self-checked against the strict evaluator, all 777 pinned public
+expectations self-checked. The private option/comparison tests (8 passed)
+include explicit examples which **pass** former ordinary equality and
+**fail** strict comparison; the 35 existing differential tests passed.
+
+### Residual re-entry gaps and gate status (not policy decisions)
+
+The R3 tie correction does not select a cross-runtime JSON or timestamp
+domain, and does not change conversion after an unrelated intermediate
+typed value. In particular:
+
+* `cast(json) -> cast(string) -> final int` on numeric 1 can use Mesh's
+  StringValue strict integer parser after a transform, while SQL and TS
+  reject implicit typed-string-to-int. Conversely, a deliberate second
+  numeric cast is valid.
+* `cast(json) -> cast(float) -> final timestamp` on 1 produces FloatValue
+  in Mesh; default_timestamp has no FloatValue branch. SQL bps_to_time
+  likewise lacks float acceptance. The pinned TS final timestamp branch
+  accepts integral floats. `cast(json) -> cast(float) -> cast(bool)`
+  on 1 also differs: Mesh bool_value lacks FloatValue, SQL/TS accept
+  exact float 0/1. `cast(json) -> cast(int) -> final bool` differs
+  because Mesh accepts IntValue(0/1) while SQL/TS require explicit bool
+  conversion.
+* `cast(float) -> cast(json)` is a separate representation boundary:
+  Mesh json_value uses `String.from(n)` (Rust Debug), not its canonical
+  string/hash renderer, whereas SQL bps_to_json uses `toString(n)`.
+  The observed .25 midpoint above establishes different host shortest
+  decimal texts (.3 versus .2). Consequently subsequent explicit
+  `cast(string)` of these JSON values has a source-confirmed divergence,
+  not something to hide by comparing rounded numeric values. This patch
+  deliberately leaves the JSON producer/lexical-cast contract unchanged.
+* The timestamp/enum re-entry and direct-hole differences in the earlier
+  matrix remain as documented. Public TS and reference changes are a
+  separate coordinated task; retain the incumbent canonical pseudonym
+  behavior rather than independently choosing a new tie rule. The #45
+  factor/timestamp/storage decisions remain open and unchanged.
+
+Require fresh independent review of this actual candidate, hosted current
+Mesh/SQL compiled tests/fixtures and normal/GC-stress conformance,
+strict differential controls and historical seeds, a real 3600-second
+run, and all current applicable checks. No full build or runtime
+qualification was run locally, and the public placement/correction work
+was not modified here.

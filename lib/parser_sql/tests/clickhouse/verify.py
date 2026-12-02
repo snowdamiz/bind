@@ -12,10 +12,15 @@ from pathlib import Path
 import shlex
 import struct
 import subprocess
+import sys
 import tempfile
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import build_opener, ProxyHandler, Request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "evals/parser-diff"))
+from canonical import ValidationError, validate_int64_str
+from comparer import compare_match_results
 
 
 def encode(value):
@@ -1016,6 +1021,105 @@ def fixture_vectors():
     }
 
 
+    # R3: shortest binary64 text must preserve incumbent Mesh/Rust
+    # identities rather than Dragonbox/JS's ties-to-even choice.
+    canonical_rows = (
+        ("lower_even", "1000000000000000.25", "430c6bf526340002", "1000000000000000.3"),
+        ("negative_lower_even", "-1000000000000000.25", "c30c6bf526340002", "-1000000000000000.3"),
+        ("already_upper_even", "1000000000000000.75", "430c6bf526340006", "1000000000000000.8"),
+        ("negative_upper_even", "-1000000000000000.75", "c30c6bf526340006", "-1000000000000000.8"),
+        ("neighbor_below", "1000000000000000.125", "430c6bf526340001", "1000000000000000.1"),
+        ("neighbor_above", "1000000000000000.375", "430c6bf526340003", "1000000000000000.4"),
+        ("hundredth_tie", "100000000000000.125", "42d6bcc41e900008", "100000000000000.13"),
+        ("thousandth_tie", "10000000000000.0625", "42a2309ce5400020", "10000000000000.063"),
+        ("ten_thousandth_tie", "1000000000000.03125", "426d1a94a2000100", "1000000000000.0313"),
+        ("min_subnormal", "5e-324", "0000000000000001", "5e-324"),
+        ("second_subnormal", "1e-323", "0000000000000002", "1e-323"),
+        ("underflow", "1e-325", "0000000000000000", "0"),
+        ("negative_underflow", "-1e-325", "8000000000000000", "0"),
+        ("negative_zero", "-0.0", "8000000000000000", "0"),
+        ("carry_to_one", "0.99999999999999995", "3ff0000000000000", "1"),
+        ("carry_to_fixed", "0.00000099999999999999995", "3eb0c6f7a0b5ed8d", "0.000001"),
+        ("carry_to_scientific", "999999999999999999999", "444b1ae4d6e2ef50", "1e+21"),
+        ("below_fixed_window", "9.999999999999997e-7", "3eb0c6f7a0b5ed8c", "9.999999999999997e-7"),
+        ("min_normal", "2.2250738585072014e-308", "0010000000000000", "2.2250738585072014e-308"),
+        ("max_finite", "1.7976931348623157e+308", "7fefffffffffffff", "1.7976931348623157e+308"),
+    )
+    for matcher, match, binding, payload in (
+        ("object", object_match, {"path": "x"},
+         lambda raw: {"kind": "object", "body_json": '{"x":' + raw + '}'}),
+        ("args", args_match, source,
+         lambda raw: {"kind": "args", "strings": ["", ""], "args_json": '[' + raw + ']'}),
+        ("text", text_match("rest"), hole,
+         lambda raw: {"kind": "text", "line": raw}),
+    ):
+        for label, raw, bits, canonical in canonical_rows:
+            hashed = hash_text(canonical)
+            yield vector(f"r3_float_text_{matcher}_{label}", match, [
+                field("bits", "float", binding, cast_float),
+                field("typed_string", "string", binding, cast_float, cast_string),
+                field("typed_hash", "string", binding, cast_float, hash_user),
+                field("direct_hash", "string", binding, hash_user),
+                field("json_hash", "string", binding, cast_json, hash_user),
+                field("json_lexeme", "string", binding, cast_json, cast_string),
+            ], payload(raw), {"matched": True, "fields": {
+                "bits": ok("float", bits), "typed_string": ok("string", canonical),
+                "typed_hash": hashed, "direct_hash": hash_text(raw) if matcher == "text" else hashed,
+                "json_hash": hashed, "json_lexeme": ok("string", raw),
+            }}, context={"hmac_keys": keys})
+
+        raw = "9007199254740993"
+        yield vector(f"r3_exact_int_hash_{matcher}", match, [
+            field("typed_int", "string", binding, cast_int, hash_user),
+            field("json_int", "string", binding, cast_json, cast_int, hash_user),
+            field("json_lexeme", "string", binding, cast_json, cast_string),
+        ], payload(raw), {"matched": True, "fields": {
+            "typed_int": hash_text(raw), "json_int": hash_text(raw),
+            "json_lexeme": ok("string", raw),
+        }}, context={"hmac_keys": keys})
+
+        if matcher != "text":
+            for label, raw, wanted, explicit in (
+                ("one", "1.00", ok("timestamp", 1), ok("timestamp", 1)),
+                ("fraction", "1.25", error("type_mismatch"), error("invalid_time")),
+                ("overflow", "9223372036854775808", error("int_overflow"), error("invalid_time")),
+                ("negative_overflow", "-9223372036854775809", error("int_overflow"), error("invalid_time")),
+            ):
+                yield vector(f"r3_direct_timestamp_{matcher}_{label}", match, [
+                    field("implicit", "timestamp", binding),
+                    field("explicit", "timestamp", binding, parse_time("unix_ms")),
+                    field("wrapped", "timestamp", binding, cast_json),
+                ], payload(raw), {"matched": True, "fields": {
+                    "implicit": wanted, "explicit": explicit, "wrapped": wanted,
+                }})
+
+
+# Four retained pre-canonical private fixtures historically supplied
+# hypothetical fields even when the input must not match. Keep their exact
+# source objects, but project only the no-match expectation. New fixtures
+# and all actual results must satisfy the strict canonical envelope.
+LEGACY_UNMATCHED_FIELDS = frozenset({
+    "token_before_colon_int_False",
+    "ipv6_compression_1::2:3:4:5:6:7:8",
+    "ipv6_compression_1::2:3:4:5:6:192.0.2.1",
+    "args_slashes_at_size_boundary_10",
+})
+
+
+def compare_fixture_result(vector, actual):
+    expected = vector["expected"]
+    if (vector["id"] in LEGACY_UNMATCHED_FIELDS and expected.get("matched") is False
+            and set(expected) == {"matched", "fields"}):
+        expected = {"matched": False}
+    try:
+        diffs, _ = compare_match_results("expected", expected, "sql", actual,
+                                         strict_error_codes=True)
+    except (ValueError, TypeError) as exc:
+        raise AssertionError(f"invalid canonical result: {exc}") from exc
+    if diffs:
+        raise AssertionError("; ".join(diffs))
+
+
 def evaluate(url, vector, plan, *, query_timeout=15):
     if not vector["sql"]["supported"]:
         error = plan.get("error", "")
@@ -1057,7 +1161,10 @@ def evaluate(url, vector, plan, *, query_timeout=15):
         "\nSELECT " + ", ".join(projections) + "\nFROM " + plan["from_sql"] + "\nFORMAT JSONEachRow"
     )
     actual = json.loads(query(url, sql, params, query_timeout=query_timeout), parse_float=Decimal)
-    result = {"matched": bool(actual["matched"])}
+    matched = actual["matched"]
+    if not isinstance(matched, bool) and (type(matched) is not int or matched not in (0, 1)):
+        raise AssertionError(f"invalid matched projection: {matched!r}")
+    result = {"matched": bool(matched)}
     if result["matched"]:
         result["fields"] = {}
         for index, field in enumerate(plan["fields"]):
@@ -1072,23 +1179,19 @@ def evaluate(url, vector, plan, *, query_timeout=15):
                         value = json.loads(value, parse_float=Decimal)
                     except json.JSONDecodeError as error:
                         raise AssertionError(f"{field['name']}: SQL returned invalid JSON {value!r}") from error
-                elif kind == "timestamp":
-                    value = int(value)
-                elif kind == "int":
-                    value = str(value)
+                elif kind in ("timestamp", "int"):
+                    if type(value) not in (int, str):
+                        raise AssertionError(f"{field['name']}: invalid integer projection {value!r}")
+                    try:
+                        integer = validate_int64_str(str(value))
+                    except ValidationError as exc:
+                        raise AssertionError(f"{field['name']}: {exc}") from exc
+                    value = integer if kind == "timestamp" else str(integer)
                 entry.update(type=kind, value=value)
             elif status in ("parse_error", "redacted"):
                 entry["code" if status == "parse_error" else "token"] = detail
             result["fields"][field["name"]] = entry
-    expected = vector["expected"]
-    if result["matched"] != expected["matched"]:
-        raise AssertionError(f"expected matched={expected['matched']}, got matched={result['matched']}")
-    if result["matched"]:
-        actual_fields, expected_fields = result["fields"], expected["fields"]
-        for name in actual_fields.keys() | expected_fields.keys():
-            actual, wanted = actual_fields.get(name), expected_fields.get(name)
-            if actual != wanted:
-                raise AssertionError(f"{name}: expected {repr(wanted)[:250]}, got {repr(actual)[:250]}")
+    compare_fixture_result(vector, result)
     return "evaluated"
 
 

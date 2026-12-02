@@ -69,15 +69,38 @@ pub fn values_sql() -> String do
       concat(sign_,if(point_ BETWEEN -5 AND 21,bps_fixed_float_text(digits,point_),
       concat(left(digits,1),if(length(digits)>1,concat('.',substring(digits,2)),''),'e',
         if(point_>0,'+',''),toString(point_-1))))), [bps_arg0],[bps_arg1],[bps_arg2])[1]) AS bps_render_float_text,
-  (bps_arg0 -> arrayMap(parts -> bps_render_float_text(parts[1],
-      replaceRegexpOne(bps_strip_zeros(concat(parts[2],parts[3])), '0+$',''),
-      toInt64(length(bps_strip_zeros(concat(parts[2],parts[3])))) - toInt64(length(parts[3]))
-      + toInt64OrZero(parts[4])), [bps_decimal_parts(bps_arg0)])[1]) AS bps_canonical_float_text,
+  CAST([1,5,25,125,625,3125,15625,78125,390625,1953125,9765625,48828125,244140625,1220703125,6103515625,30517578125,152587890625,762939453125,3814697265625,19073486328125,95367431640625,476837158203125,2384185791015625,11920928955078125,59604644775390625],'Array(UInt64)') AS bps_five_powers,
+  ((bps_arg0,bps_arg1,bps_arg2,bps_arg3) -> arrayMap((d,k,m,t) ->
+      k BETWEEN -24 AND 22 AND t BETWEEN 0 AND 52 AND d > 0 AND d % 2 = 0
+      AND bitShiftLeft(bitShiftRight(m,toUInt8(clamp(t,0,52))),toUInt8(clamp(t,0,52))) = m
+      AND arrayMap((q,p,o) -> if(k >= 0, q % p = 0 AND intDiv(q,p) = o,
+        o % p = 0 AND intDiv(o,p) = q),
+        [bitShiftRight(m,toUInt8(clamp(t,0,52)))],
+        [bps_five_powers[1+abs(clamp(k,-24,22))]], [2*d+1])[1],
+      [bps_arg0],[bps_arg1],[bps_arg2],[bps_arg3])[1]) AS bps_is_lower_even_midpoint,
+  ((bps_arg0,bps_arg1,bps_arg2) -> arrayMap((d,k,bits) ->
+      arrayMap(e -> e != 2047 AND bps_is_lower_even_midpoint(d,k,
+        bitAnd(bits,toUInt64(4503599627370495)) + if(e = 0,toUInt64(0),toUInt64(4503599627370496)),
+        k - 1 - if(e = 0,-1074,toInt64(e)-1075)),
+        [bitAnd(bitShiftRight(bits,52),toUInt64(2047))])[1],
+      [bps_arg0],[bps_arg1],[bps_arg2])[1]) AS bps_float_midpoint,
+  ((bps_arg0,bps_arg1,bps_arg2) -> arrayMap((digits,point_,bits) ->
+      if(length(digits) BETWEEN 1 AND 17 AND bps_float_midpoint(toUInt64OrZero(left(digits,17)),
+        point_-toInt64(length(digits)),bits),toString(toUInt64OrZero(left(digits,17))+1),digits),
+      [bps_arg0],[bps_arg1],[bps_arg2])[1]) AS bps_incumbent_digits,
+  ((bps_arg0,bps_arg1) -> arrayMap((parts,bits) ->
+      arrayMap((digits,point_) -> bps_render_float_text(parts[1],bps_incumbent_digits(digits,point_,bits),point_),
+        [replaceRegexpOne(bps_strip_zeros(concat(parts[2],parts[3])), '0+$','')],
+        [toInt64(length(bps_strip_zeros(concat(parts[2],parts[3])))) - toInt64(length(parts[3]))
+          + toInt64OrZero(parts[4])])[1],
+      [bps_arg0],[bps_arg1])[1]) AS bps_canonical_float_parts,
+  (bps_arg0 -> arrayMap(n -> bps_canonical_float_parts(bps_decimal_parts(toString(n)),reinterpretAsUInt64(n)),
+      [bps_arg0])[1]) AS bps_canonical_float_text,
   ((bps_arg0,bps_arg1) -> arrayMap((v,explicit_) -> multiIf(
       v.1 = 'hashed', v,
       bps_is_text(v), bps_value('string',v.2),
       explicit_ AND v.1 IN ('number','int','bool','timestamp'), bps_value('string',v.2),
-      explicit_ AND v.1 = 'float', bps_value('string',bps_canonical_float_text(toString(reinterpretAsFloat64(v.2)))),
+      explicit_ AND v.1 = 'float', bps_value('string',bps_canonical_float_text(reinterpretAsFloat64(v.2))),
       bps_error('type_mismatch')), [bps_arg0],[bps_arg1])[1]) AS bps_to_string,
   (bps_arg0 -> arrayMap(v -> if(v.1 = 'json',
       bps_value('string',bps_json_text(bps_tokens(if(v.1 = 'json',v.2,'')))), bps_to_string(v,true)),
