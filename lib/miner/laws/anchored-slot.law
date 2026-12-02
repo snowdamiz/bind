@@ -1,5 +1,6 @@
 from MinerMatch import extra_slot_evidence
 from MinerMatch import headless_anchor_floor
+from MinerMatch import terminal_slot_evidence
 
 # No extra fixed slot is introduced without a leading literal anchor.
 # Terminal delimiter labels require another literal word; without a label
@@ -19,5 +20,20 @@ law headless_anchor_floor(established_value :: Bool, incoming_class :: Bool) -> 
     3
   else
     2
+  end
+end
+
+# An otherwise compatible fixed-width record with a newly disagreeing
+# terminal literal must have either a delimiter or two independent
+# literal anchors and an already recognized value elsewhere.
+law terminal_slot_evidence(literal_anchors :: Int, established_value :: Bool, delimiter_before :: Bool) -> Bool do
+  if !delimiter_before do
+    if established_value do
+      literal_anchors > 1
+    else
+      false
+    end
+  else
+    true
   end
 end

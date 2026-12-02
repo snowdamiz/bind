@@ -46,6 +46,14 @@ fn protected_separator(tokens :: List<Token>, at :: Int) -> Bool do
     && known_value(List.get(tokens, at + 1))
 end
 
+# A lone final literal disagreement needs its own delimiter, or stronger
+# structural context than a single common label and a recognized value.
+pub fn terminal_slot_evidence(literal_anchors :: Int,
+  established_value :: Bool,
+  delimiter_before :: Bool) -> Bool do
+  delimiter_before || (literal_anchors >= 2 && established_value)
+end
+
 fn assignment_at(tokens :: List<Token>, index :: Int) -> Bool do
   index >= 0
     && index < List.length(tokens)
@@ -84,16 +92,21 @@ fn slots(template :: List<Token>,
     return None
   end
   # A literal between two already recognized values is a separator, not
-  # another untyped value. In an otherwise exact, plain-text message a
-  # changed terminal word has no evidence of being a value at all.
+  # another untyped value. An otherwise compatible message with just one
+  # newly disagreeing terminal word needs an explicit delimiter or
+  # independent literal and lexical value evidence elsewhere.
   if word(left) && word(right) do
     if protected_separator(template, at) do
       return None
     end
-    if at == width - 1
-      && matches == at
-      && List.length(List.filter(template, fn item -> word(item) end)) == width do
-      return None
+    if at > 0 && at == width - 1 && matches + wildcards == at do
+      let anchors = List.length(List.filter(template, fn item -> word(item) end)) - 1
+      let values = List.filter(template, fn item -> known_value(item) end)
+      if !terminal_slot_evidence(anchors,
+        List.length(values) > 0,
+        delimiter(List.get(template, at - 1))) do
+        return None
+      end
     end
   end
   if left.kind == TokenKind.Wildcard && left.space_before == right.space_before do

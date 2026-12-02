@@ -8,7 +8,12 @@ from Miner import (
   route_count,
   sample_prefix
 )
-from MinerMatch import extra_slot_evidence, headless_anchor_floor, same_token
+from MinerMatch import (
+  extra_slot_evidence,
+  headless_anchor_floor,
+  same_token,
+  terminal_slot_evidence
+)
 from MinerTokens import (
   Token,
   TokenKind,
@@ -191,6 +196,19 @@ test("plain static endings and literals separating typed fields stay distinct") 
   assert(opaque.id != unrelated.id)
 end
 
+test("a final untyped value can generalize with independent typed and literal anchors") do
+  let (miner, first) = observe(new_miner(), "", "transfer 17 delivered target east", 1)
+  let (miner, second) = observe(miner, "", "transfer 42 delivered target west", 2)
+  let (_, third) = observe(miner, "", "transfer 85 delivered target north", 3)
+  assert_eq(first.id, second.id)
+  assert_eq(first.id, third.id)
+  assert_eq(render(third.tokens), "transfer <*> delivered target <*>")
+  assert(!terminal_slot_evidence(1, true, false))
+  assert(!terminal_slot_evidence(3, false, false))
+  assert(terminal_slot_evidence(2, true, false))
+  assert(terminal_slot_evidence(0, false, true))
+end
+
 test("extra fixed wildcard needs independent observed literal evidence") do
   assert(!extra_slot_evidence(0, 2, false))
   assert(!extra_slot_evidence(1, 1, false))
@@ -201,12 +219,14 @@ end
 
 test("class-masked leading values share a short stable suffix but plain text does not") do
   let (miner, first) = observe(new_miner(), "", "391 queue drained", 1)
-  let (miner, second) = observe(miner, "", "request_47129 queue drained", 2)
-  let (miner, third) = observe(miner, "", "826 queue drained", 3)
-  let (_, literal) = observe(miner, "", "manual queue drained", 4)
+  let (miner, halted) = observe(miner, "", "655 queue halted", 2)
+  let (miner, second) = observe(miner, "", "request_47129 queue drained", 3)
+  let (miner, third) = observe(miner, "", "826 queue drained", 4)
+  let (_, literal) = observe(miner, "", "manual queue drained", 5)
   assert_eq(first.id, second.id)
   assert_eq(first.id, third.id)
   assert_eq(render(third.tokens), "<*> queue drained")
+  assert(first.id != halted.id)
   assert(first.id != literal.id)
   assert_eq(headless_anchor_floor(true, true), 2)
   assert_eq(headless_anchor_floor(true, false), 3)
