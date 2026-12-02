@@ -1,0 +1,11 @@
+Subject: Invitation to join Acme Corp on Bind
+
+Alex Rivera invited you to join Acme Corp on Bind with the member role.
+
+Accept the invitation using the link below:
+
+https://app.bind.example/invitations/accept?token=example-invite-token-0001
+
+This invitation was sent to sam@acme.example and expires in 7 days.
+
+If you were not expecting this invitation, you can safely ignore this email. Questions? Contact support@bind.example.

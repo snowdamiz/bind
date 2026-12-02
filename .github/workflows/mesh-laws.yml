@@ -39,6 +39,8 @@ jobs:
     timeout-minutes: 30
     env:
       BASE_SHA: ${{ inputs.baseline_ref || github.event.pull_request.base.sha }}
+      # Only this pinned pre-gate base may migrate its existing health law.
+      FIRST_INSTALL_BASE: '91948dfa1566154efb569f7fde8b931f16332f42'
       LAW_CHANGE: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'law-change') }}
       NIGHTLY: ${{ github.event_name != 'pull_request' && inputs.baseline_ref == '' }}
     steps:
@@ -94,11 +96,18 @@ jobs:
           (cd "$base_compiler"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$base_pin")
 
           gate="$RUNNER_TEMP/mesh-trusted-gate.py"
+          operation=(inventory)
           if [[ -f "$base_source/scripts/ci/mesh-laws.py" ]]; then
             cp "$base_source/scripts/ci/mesh-laws.py" "$gate"
+          elif [[ "$BASE_SHA" == "$FIRST_INSTALL_BASE" ]]; then
+            # First install on this exact base only. The reviewed migration
+            # checks the whole archive and its pin, inventories with the base
+            # compiler, and independently verifies the sole health requirement.
+            cp scripts/ci/mesh-laws.py "$gate"
+            operation=(bootstrap-inventory --base-sha "$BASE_SHA" --base-pin "$base_pin")
           else
             # First installation only: the base has no gate or policy laws.
-            # A base with existing policy files must never fall back.
+            # Any other base with existing policy files must never fall back.
             if find "$base_source" -type f -name '*.law' -print -quit | grep -q . ||
                 grep -R -E '^[[:space:]]*logic([[:space:]]|$)' --include='*.mpl' "$base_source"; then
               echo '::error::Trusted base contains policy laws but no trusted gate'
@@ -107,14 +116,24 @@ jobs:
             cp scripts/ci/mesh-laws.py "$gate"
           fi
           echo "LAW_GATE=$gate" >> "$GITHUB_ENV"
+          if [[ "$BASE_SHA" == "$FIRST_INSTALL_BASE" ]]; then cd "$base_source"; fi
           MESH_RT_LIB_PATH="$base_compiler/lib/libmesh_rt.a" MESH_TEST_RT_LIB_PATH="$base_compiler/lib/libmesh_test_rt.a" \
-            python3 "$gate" --root "$base_source" --meshc "$base_compiler/bin/meshc" inventory --output "$RUNNER_TEMP/mesh-law-baseline"
+            python3 "$gate" --root "$base_source" --meshc "$base_compiler/bin/meshc" "${operation[@]}" --output "$RUNNER_TEMP/mesh-law-baseline"
+
+      - name: Retain first-install trusted law receipt
+        if: env.BASE_SHA == env.FIRST_INSTALL_BASE
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mesh-first-install-trusted-baseline
+          path: ${{ runner.temp }}/mesh-law-baseline
+          if-no-files-found: error
 
       - name: Check candidate and preserve trusted laws
         run: |
           set -euo pipefail
           args=(--root "$PWD" --meshc "$CANDIDATE_MESHC" check)
           if [[ -n "$BASE_SHA" ]]; then args+=(--baseline "$RUNNER_TEMP/mesh-law-baseline"); fi
+          if [[ "$BASE_SHA" == "$FIRST_INSTALL_BASE" ]]; then args+=(--first-install); fi
           if [[ "$LAW_CHANGE" == true ]]; then
             echo '::notice::law-change label present; founder and independent reviewers must approve the changed requirement.'
             args+=(--law-change)

@@ -1,4 +1,4 @@
-from HoleClasses import HoleClass, redaction_stop, scalar_bound, typed_ends, wildcard_order
+from HoleClasses import HoleClass, redaction_stop, scalar_bound, typed_ends, ranked_wildcards
 from MatchTokens import TextBody, Token, char_start, slice_text, token_at, tokenize
 from ParserRuntime.Cursor import ScanInput, byte, find_literal, literal_at, min_int, scan_input
 
@@ -39,7 +39,9 @@ struct Node do
   terminal :: Option<Terminal>
   literals :: Map<Int, Map<(String, Bool, Bool), (LiteralPart, Node)>>
   wildcards :: Map<HoleClass, Node>
+  ranked_wildcards :: List<(HoleClass, Int)>
   has_joined_literal :: Bool
+  has_prefix_literal :: Bool
   max_literals :: Int
 end
 
@@ -54,7 +56,9 @@ fn empty_node(id :: Int) -> Node do
     terminal: None,
     literals: Map.new(),
     wildcards: Map.new(),
+    ranked_wildcards: [],
     has_joined_literal: false,
+    has_prefix_literal: false,
     max_literals: -1
   }
 end
@@ -151,7 +155,8 @@ fn insert(node :: Node,
       let edges = Map.put(edges, key, (part, child))
       (%{node |
           literals: Map.put(node.literals, first, edges),
-          has_joined_literal: node.has_joined_literal || part.join_before
+          has_joined_literal: node.has_joined_literal || part.join_before,
+          has_prefix_literal: node.has_prefix_literal || part.join_after
         },
         next_id)
     TypedHole(class) :: remaining ->
@@ -161,7 +166,8 @@ fn insert(node :: Node,
         None
       end
       let (child, next_id) = insert_child(existing, remaining, terminal, next_id)
-      (%{node | wildcards: Map.put(node.wildcards, class, child)}, next_id)
+      let wildcards = Map.put(node.wildcards, class, child)
+      (%{node | wildcards: wildcards, ranked_wildcards: ranked_wildcards(Map.keys(wildcards))}, next_id)
   end
 end
 
@@ -255,6 +261,10 @@ fn capture(path :: Path, rank :: Int, start :: Int, stop :: Int, prefer_longer :
     spans: List.append(path.spans, Span { start: start, stop: stop }),
     order: List.append(path.order, (rank, end_order))
   }
+end
+
+fn exact_literal_group(inside :: Bool, joined :: Bool, prefix :: Bool, siblings :: Int) -> Bool do
+  !inside && !joined && !prefix && siblings > 1
 end
 
 fn literal_fits(part :: LiteralPart,
@@ -561,44 +571,53 @@ fn walk(node :: Node,
       None -> search
     end
   else if !(inside && after_literal) && Map.has_key(node.literals, first) do
-    let edges = Map.values(Map.get(node.literals, first))
-    List.reduce(edges,
-      search,
-      fn(current, entry) do
-        let (part, child) = entry
-        if can_win(current.best, child.max_literals)
-          && literal_fits(part, body, at, token.stop, inside) do
-          walk_literal(part, child, body, index, at, token.stop, path, current)
+    let group = Map.get(node.literals, first)
+    # Whole-token siblings have exactly one possible key. Keep the bytewise
+    # scan for joined literals, partial tokens, and single-edge groups.
+    if exact_literal_group(inside, node.has_joined_literal, node.has_prefix_literal, Map.size(group)) do
+      let key = (slice_text(body.source, at, token.stop), false, false)
+      if Map.has_key(group, key) do
+        let (part, child) = Map.get(group, key)
+        if can_win(search.best, child.max_literals) do
+          walk_literal(part, child, body, index, at, token.stop, path, search)
         else
-          current
+          search
         end
-      end)
+      else
+        search
+      end
+    else
+      List.reduce(Map.values(group),
+        search,
+        fn(current, entry) do
+          let (part, child) = entry
+          if can_win(current.best, child.max_literals)
+            && literal_fits(part, body, at, token.stop, inside) do
+            walk_literal(part, child, body, index, at, token.stop, path, current)
+          else
+            current
+          end
+        end)
+    end
   else
     search
   end
   if (inside && !after_literal) || Map.size(node.wildcards) == 0 do
     return search
   end
-  let classes = wildcard_order()
-  List.reduce(for index in 0..List.length(classes) do
-      (List.get(classes, index), index + 1)
-    end,
+  List.reduce(node.ranked_wildcards,
     search,
     fn(current, edge) do
       let (class, rank) = edge
-      if Map.has_key(node.wildcards, class) do
-        walk_wildcard(class,
-          Map.get(node.wildcards, class),
-          body,
-          index,
-          at,
-          token,
-          rank,
-          path,
-          current)
-      else
-        current
-      end
+      walk_wildcard(class,
+        Map.get(node.wildcards, class),
+        body,
+        index,
+        at,
+        token,
+        rank,
+        path,
+        current)
     end)
 end
 

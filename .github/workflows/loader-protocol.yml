@@ -1,0 +1,96 @@
+name: Loader protocol model
+
+on:
+  pull_request:
+    paths:
+      - 'evals/loader-protocol/**'
+      - docs/plan/06-ingest-storage.md
+      - .github/workflows/loader-protocol.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  named-and-controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check explicit schedules, mutants and generated Mesh regressions
+        run: |
+          set -euo pipefail
+          {
+            git rev-parse HEAD
+            git rev-parse HEAD:vendor/mesh
+            python3 --version
+            python3 -B evals/loader-protocol/verify.py --named
+            python3 -B evals/loader-protocol/verify.py --controls
+            python3 -B evals/loader-protocol/mesh_vectors.py --check
+          } | tee "$RUNNER_TEMP/named-controls.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: loader-named-controls
+          path: ${{ runner.temp }}/named-controls.txt
+          if-no-files-found: error
+  campaign:
+    strategy:
+      fail-fast: false
+      matrix:
+        start: [0, 250000, 500000, 750000]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Run deterministic non-overlapping quarter-million seed shard
+        env:
+          START: ${{ matrix.start }}
+        run: |
+          set -euo pipefail
+          {
+            git rev-parse HEAD
+            git rev-parse HEAD:vendor/mesh
+            python3 --version
+            python3 -B evals/loader-protocol/verify.py --schedules 250000 --start "$START" --jobs 2
+          } | tee "$RUNNER_TEMP/seed-$START.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: loader-schedules-${{ matrix.start }}
+          path: ${{ runner.temp }}/seed-${{ matrix.start }}.txt
+          if-no-files-found: error
+
+  aggregate:
+    needs: [named-and-controls, campaign]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require every real schedule and mutant job
+        env:
+          NAMED_RESULT: ${{ needs.named-and-controls.result }}
+          CAMPAIGN_RESULT: ${{ needs.campaign.result }}
+        run: test "$NAMED_RESULT" = success && test "$CAMPAIGN_RESULT" = success
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: loader-*
+          path: ${{ runner.temp }}/loader-receipts
+          merge-multiple: true
+      - name: Consolidate exact revision, coverage and seed evidence
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s evals/loader-protocol -p test_aggregate_receipts.py -v
+          python3 -B evals/loader-protocol/aggregate_receipts.py "$RUNNER_TEMP/loader-receipts" "$RUNNER_TEMP/loader-qualification.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: loader-qualification-summary
+          path: ${{ runner.temp }}/loader-qualification.json
+          if-no-files-found: error

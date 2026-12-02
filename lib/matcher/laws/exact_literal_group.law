@@ -1,0 +1,11 @@
+from Matcher import private exact_literal_group
+
+# Only a whole-token group without joined literal variants can omit the
+# bytewise scan. With no fanout there is no need to construct the key.
+law exact_literal_group(inside :: Bool, joined :: Bool, prefix :: Bool, siblings :: Int) -> Bool do
+  if siblings <= 1 || inside || joined || prefix do
+    false
+  else
+    true
+  end
+end

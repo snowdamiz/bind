@@ -1,0 +1,51 @@
+from EmailTemplate import private valid_slot_name
+from EmailTemplate import private valid_slot_value
+from EmailTemplate import render_template
+
+# The reference grammar is regex-based; the deployed renderer is not.
+law valid_slot_name(name :: String) -> Bool do
+  Regex.is_match(~r/\A[a-z][a-z0-9_]*\z/, name)
+end
+
+# Check raw bytes, including NUL. Other bytes (including UTF-8 and braces)
+# are not interpreted or escaped by slot substitution.
+law valid_slot_value(value :: String) -> Bool do
+  let bytes = Bytes.to_list(Bytes.from_utf8(value))
+  let forbidden = List.filter(bytes, fn code -> code == 0 || code == 10 || code == 13 end)
+  List.length(bytes) > 0 && List.length(forbidden) == 0
+end
+
+# Fold over source fragments only; map values never become source fragments.
+# Use explicit membership of EVERY provided key instead of the renderer's
+# cardinality check on the set of names visited by its recursive helper.
+law render_template(template :: String, slots :: Map<String, String>) -> Result<String, String> do
+  case String.split(template, "{{") do
+    [] -> Err("empty template")
+    prefix :: parts ->
+      if String.contains(prefix, "}}") do
+        return Err("stray template slot terminator")
+      end
+      let (output, names) = List.reduce(parts, Ok((prefix, [])), fn(state, part) do
+        let (out, used) = state?
+        case String.split(part, "}}") do
+          [name, tail] ->
+            if !Regex.is_match(~r/\A[a-z][a-z0-9_]*\z/, name) || !Map.has_key(slots, name) do
+              return Err("invalid or missing template slot")
+            end
+            let value = Map.get(slots, name)
+            let bytes = Bytes.to_list(Bytes.from_utf8(value))
+            if List.length(bytes) == 0 || List.any(bytes, fn code -> code == 0 || code == 10 || code == 13 end) do
+              Err("invalid template slot value")
+            else
+              Ok((out <> value <> tail, List.append(used, name)))
+            end
+          _ -> Err("malformed template slot")
+        end
+      end)?
+      if List.all(Map.keys(slots), fn key -> List.contains(names, key) end) do
+        Ok(output)
+      else
+        Err("unexpected template slot")
+      end
+  end
+end

@@ -1,0 +1,8 @@
+[Unit]
+Requires=bind-firewall.service
+After=network-online.target bind-firewall.service
+Wants=network-online.target
+
+[Socket]
+ListenStream=
+ListenStream={{ vrack_ip }}:{{ disk_encryption_tang_port }}

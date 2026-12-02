@@ -287,6 +287,11 @@ def unsupported_diagnostic(law, diagnostic, project):
     reason = law.get("reason")
     if not isinstance(reason, str) or not reason.strip():
         return False
+    # Older pins report explicit proof holes as V0003 in both native
+    # calculi, with a declaration/location prefix on the same reason.
+    # A written `goal` is unfinished evidence, not an unsupported model.
+    if "open Mesh proof goal" in reason:
+        return False
     expected = f'Law for `{target_display(law["target"])}` did not verify: {reason}'
     if (diagnostic.get("code") != "V0003" or diagnostic.get("name") != "law-unsupported" or
             diagnostic.get("message") != expected):
@@ -308,6 +313,11 @@ def verdicts(receipt, inventory, report, project):
         raise GateError("Inventory and verification target sets differ")
     diagnostics = errors(receipt)
     problems = []
+    # verify.rs checks one logic program as a batch and copies its failure
+    # to every theorem report/diagnostic. Distinct target names and matching
+    # spans do not establish which theorem actually needs model support.
+    if sum(law["access"] == "theorem" for law in inventory.values()) > 1:
+        problems.append("Ambiguous named theorem batch: keep at most one theorem per pending file")
     for key, law in report.items():
         target = target_display(law["target"])
         original = inventory[key]

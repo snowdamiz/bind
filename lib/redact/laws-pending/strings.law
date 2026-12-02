@@ -1,0 +1,31 @@
+from Redact.Context import key_detector
+from Redact import private token
+
+# M17: String argument and String result.
+law key_detector(key :: String) -> String do
+  let name = String.to_lower(key)
+  if List.contains(["authorization", "cookie", "set-cookie"], name) do
+    "auth_header"
+  else if List.contains(["password", "passwd", "secret", "token", "api_key"], name) do
+    "kv_secret"
+  else
+    ""
+  end
+end
+
+# M17: String argument, String result and collection membership.
+law token(detector :: String) -> String do
+  if List.contains([
+    "private_key",
+    "jwt",
+    "auth_header",
+    "vendor_token",
+    "kv_secret",
+    "url_credentials",
+    "high_entropy"
+  ], detector) do
+    "<secret:" <> detector <> ">"
+  else
+    "<" <> detector <> ">"
+  end
+end

@@ -1,0 +1,49 @@
+---
+- name: Verify both delivered NIC names exist on the host
+  ansible.builtin.command:
+    argv: [ip, link, show, dev, "{{ item }}"]
+  loop: ["{{ public_interface }}", "{{ vrack_interface }}"]
+  changed_when: false
+
+- name: Install the reviewed vRack address without a default route
+  ansible.builtin.template:
+    src: vrack.yaml.j2
+    dest: /etc/netplan/90-bind-vrack.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Activate reviewed vRack configuration
+
+- name: Validate persistent network configuration before activating it
+  ansible.builtin.command: netplan generate
+  changed_when: false
+
+- name: Activate changed network configuration before readback (console recovery required)
+  ansible.builtin.meta: flush_handlers
+
+- name: Read back configured private IPv4 addresses
+  ansible.builtin.command:
+    argv: [ip, -j, -4, addr, show, dev, "{{ vrack_interface }}"]
+  register: private_network_addresses
+  changed_when: false
+
+- name: Read routes on the private NIC
+  ansible.builtin.command:
+    argv: [ip, -j, route, show, dev, "{{ vrack_interface }}"]
+  register: private_network_routes
+  changed_when: false
+
+- name: Read IPv6 routes on the private NIC
+  ansible.builtin.command:
+    argv: [ip, -j, -6, route, show, dev, "{{ vrack_interface }}"]
+  register: private_network_v6_routes
+  changed_when: false
+
+- name: Assert exact vRack IPv4 and no private default route
+  ansible.builtin.assert:
+    that:
+      - (private_network_addresses.stdout | from_json)[0].addr_info | length == 1
+      - (private_network_addresses.stdout | from_json)[0].addr_info[0].local == vrack_ip
+      - (private_network_addresses.stdout | from_json)[0].addr_info[0].prefixlen == 24
+      - "'default' not in (private_network_routes.stdout | from_json | map(attribute='dst') | list)"
+      - "'default' not in (private_network_v6_routes.stdout | from_json | map(attribute='dst') | list)"

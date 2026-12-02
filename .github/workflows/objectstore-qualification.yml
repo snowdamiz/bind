@@ -1,0 +1,58 @@
+name: Mesh object storage local qualification
+on:
+  pull_request:
+    paths:
+      - 'lib/objectstore/**'
+      - 'evals/gates/objectstore/**'
+      - 'vendor/mesh'
+      - '.github/workflows/objectstore-qualification.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  toolchain:
+    uses: ./.github/workflows/mesh-toolchain.yml
+    with:
+      artifact_suffix: '-objectstore'
+  local-minio:
+    needs: toolchain
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Require source compiler
+        env:
+          TOOLCHAIN_RESULT: ${{ needs.toolchain.result }}
+        run: test "$TOOLCHAIN_RESULT" = success
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: 'mesh-toolchain-*-linux-x86_64-objectstore.tar.gz'
+          path: ${{ runner.temp }}/objectstore-toolchain
+          merge-multiple: true
+      - name: Exercise the bounded local fixture using the exact compiler
+        run: |
+          set -euo pipefail
+          pin=$(git rev-parse HEAD:vendor/mesh)
+          toolchain="$RUNNER_TEMP/mesh-objectstore"
+          evidence="$RUNNER_TEMP/objectstore-receipt"
+          mkdir "$toolchain" "$evidence"
+          tar -xzf "$RUNNER_TEMP/objectstore-toolchain/mesh-toolchain-$pin-linux-x86_64-objectstore.tar.gz" -C "$toolchain"
+          (cd "$toolchain"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$pin")
+          "$toolchain/bin/meshc" --version | grep -F "(git $pin)"
+          export MESH_RT_LIB_PATH="$toolchain/lib/libmesh_rt.a"
+          export MESH_TEST_RT_LIB_PATH="$toolchain/lib/libmesh_test_rt.a"
+          python3 -B -m unittest discover -s evals/gates/objectstore/tests -v
+          "$toolchain/bin/meshc" test lib/objectstore
+          "$toolchain/bin/meshc" test evals/gates/objectstore
+          docker --host unix:///var/run/docker.sock pull cgr.dev/chainguard/minio@sha256:35c1d3c16b7c042cf841993813a59533ac5b05638bb0dde72ebef5af8c8104b0
+          python3 -B evals/gates/objectstore/run.py --hosted-smoke --meshc "$toolchain/bin/meshc" \
+            --report "$evidence/result.md" 2>&1 | tee "$evidence/run.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: local-objectstore-receipt
+          path: ${{ runner.temp }}/objectstore-receipt/
+          if-no-files-found: error

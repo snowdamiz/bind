@@ -1,0 +1,97 @@
+---
+# Database server keys are installed out of band. Public origin keys are
+# exclusively systemd credentials delivered by T0.4.4, never handled here.
+# No placeholder generation,
+# no shared key-reader group and no private material returned to the controller.
+- name: Define dedicated certificate/key pairs on this host
+  ansible.builtin.set_fact:
+    tls_pairs: >-
+      {{ [{'cert': tls_postgres_cert, 'key': tls_postgres_key, 'ca': tls_ca_cert,
+           'group': 'bind-pg-tls', 'verify': '-verify_ip', 'identity': vrack_ip},
+          {'cert': tls_clickhouse_cert, 'key': tls_clickhouse_key, 'ca': tls_ca_cert,
+           'group': 'bind-ch-tls', 'verify': '-verify_ip', 'identity': vrack_ip}]
+         if bind_host_role == 'api' else [] }}
+
+- name: Assert every certificate and private key has its own path
+  ansible.builtin.assert:
+    that:
+      - (tls_pairs | map(attribute='key') | list | unique | length) == (tls_pairs | length)
+      - (tls_pairs | map(attribute='cert') | list | unique | length) == (tls_pairs | length)
+      - (tls_pairs | map(attribute='key') | intersect(tls_pairs | map(attribute='cert') | list) | length) == 0
+      - (tls_pairs | map(attribute='key') | intersect([tls_ca_cert]) | length) == 0
+  no_log: true
+
+- name: Create separate key-reader groups
+  ansible.builtin.group:
+    name: "{{ item.group }}"
+    system: true
+    state: present
+  loop: "{{ tls_pairs }}"
+
+- name: Ensure public certificate directory is root owned
+  ansible.builtin.file:
+    path: "{{ tls_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Check existence and ownership of externally provisioned TLS files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  loop: >-
+    {{ (tls_pairs | map(attribute='cert') | list
+        + tls_pairs | map(attribute='key') | list
+        + tls_pairs | map(attribute='ca') | list + [tls_ca_cert]) | unique }}
+  register: tls_file_stats
+  no_log: true
+
+- name: Refuse missing, nonregular, linked or non-root-owned TLS files
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.stat.isreg
+      - not item.stat.islnk
+      - item.stat.uid == 0
+      - item.stat.nlink == 1
+  loop: "{{ tls_file_stats.results }}"
+  no_log: true
+
+- name: Make certificates and trust roots public read-only
+  ansible.builtin.file:
+    path: "{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ (tls_pairs | map(attribute='cert') | list + tls_pairs | map(attribute='ca') | list + [tls_ca_cert]) | unique }}"
+
+- name: Scope each private key to its one service identity
+  ansible.builtin.file:
+    path: "{{ item.key }}"
+    owner: root
+    group: "{{ item.group }}"
+    mode: "0640"
+  loop: "{{ tls_pairs }}"
+  no_log: true
+
+- name: Verify CA chain and address or hostname for each TLS endpoint
+  ansible.builtin.command:
+    argv: [openssl, verify, -purpose, sslserver, -CAfile, "{{ item.ca }}", "{{ item.verify }}", "{{ item.identity }}", "{{ item.cert }}"]
+  loop: "{{ tls_pairs }}"
+  changed_when: false
+
+- name: Verify certificates match their keys without returning key data
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      cert_pub=$(openssl x509 -in {{ item.cert | quote }} -noout -pubkey | openssl pkey -pubin -outform DER | sha256sum)
+      key_pub=$(openssl pkey -in {{ item.key | quote }} -pubout -outform DER | sha256sum)
+      test "$cert_pub" = "$key_pub"
+    executable: /bin/bash
+  loop: "{{ tls_pairs }}"
+  no_log: true
+  changed_when: false

@@ -1,0 +1,58 @@
+# Bind staging host firewall for Ubuntu 24.04; review before installing.
+# Replace this table atomically, preserving unrelated rules/tables.
+destroy table inet bind_staging
+table inet bind_staging {
+    set cloudflare_v4 {
+        type ipv4_addr
+        flags interval
+        auto-merge
+        elements = { ${join(", ", cloudflare_ipv4)} }
+    }
+
+    set cloudflare_v6 {
+        type ipv6_addr
+        flags interval
+        auto-merge
+        elements = { ${join(", ", cloudflare_ipv6)} }
+    }
+
+    set admin_v4 {
+        type ipv4_addr
+        flags interval
+        auto-merge
+        elements = { ${join(", ", admin_ipv4)} }
+    }
+
+    chain input {
+        type filter hook input priority filter; policy drop;
+
+        iifname "lo" accept
+        ct state invalid drop
+        ct state established,related accept
+
+        # Network control traffic, including IPv6 neighbor discovery and PMTU.
+        ip protocol icmp accept
+        meta l4proto ipv6-icmp accept
+
+        # Only Cloudflare can open a public Mesh TLS connection.
+        iifname "${public_interface}" ip saddr @cloudflare_v4 tcp dport 443 accept
+        iifname "${public_interface}" ip6 saddr @cloudflare_v6 tcp dport 443 accept
+
+        # WireGuard handshakes from approved admin egress; SSH inside the tunnel.
+        iifname "${public_interface}" ip saddr @admin_v4 udp dport 51820 accept
+        iifname "${wg_interface}" tcp dport 22 accept
+
+%{ if length(peer_tcp_ports) > 0 }
+        # Only the other staging host, on the private NIC and target address.
+        iifname "${private_interface}" ip saddr ${peer_ip} ip daddr ${private_ip} tcp dport { ${join(", ", peer_tcp_ports)} } accept
+%{ endif }
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+    }
+
+    chain output {
+        type filter hook output priority filter; policy accept;
+    }
+}

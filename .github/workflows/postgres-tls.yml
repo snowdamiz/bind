@@ -1,0 +1,73 @@
+name: PostgreSQL TLS pool qualification
+
+on:
+  pull_request:
+    paths:
+      - 'evals/gates/postgres/**'
+      - '.github/workflows/postgres-tls.yml'
+      - 'vendor/mesh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  toolchain:
+    uses: ./.github/workflows/mesh-toolchain.yml
+    with:
+      artifact_suffix: '-pg-tls'
+  pool:
+    needs: toolchain
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Require the source compiler job
+        env:
+          TOOLCHAIN_RESULT: ${{ needs.toolchain.result }}
+        run: test "$TOOLCHAIN_RESULT" = success
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: 'mesh-toolchain-*-linux-x86_64-pg-tls.tar.gz'
+          path: ${{ runner.temp }}/gate-toolchain
+          merge-multiple: true
+      - name: Extract the exact source-built artifact
+        run: |
+          set -euo pipefail
+          pin=$(git rev-parse HEAD:vendor/mesh)
+          toolchain="$RUNNER_TEMP/mesh-gate"
+          mkdir "$toolchain"
+          tar -xzf "$RUNNER_TEMP/gate-toolchain/mesh-toolchain-$pin-linux-x86_64-pg-tls.tar.gz" -C "$toolchain"
+          (cd "$toolchain"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$pin")
+          echo "MESH_TOOLCHAIN_DIR=$toolchain" >> "$GITHUB_ENV"
+          echo "MESH_REVISION=$pin" >> "$GITHUB_ENV"
+          echo "MESH_RT_LIB_PATH=$toolchain/lib/libmesh_rt.a" >> "$GITHUB_ENV"
+          echo "MESH_TEST_RT_LIB_PATH=$toolchain/lib/libmesh_test_rt.a" >> "$GITHUB_ENV"
+      - name: Install the exact PostgreSQL 18.7 fixture
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://www.postgresql.org/media/keys/ACCC4CF8.asc -o "$RUNNER_TEMP/pgdg.asc"
+          fingerprint=$(gpg --batch --show-keys --with-colons "$RUNNER_TEMP/pgdg.asc" |
+            awk -F: '$1=="pub"{primary=1;next} $1=="fpr" && primary{print $10;primary=0}')
+          test "$fingerprint" = B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+          sudo install -m 644 "$RUNNER_TEMP/pgdg.asc" /usr/share/keyrings/bind-pgdg.asc
+          echo 'deb [signed-by=/usr/share/keyrings/bind-pgdg.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' |
+            sudo tee /etc/apt/sources.list.d/bind-pgdg.list >/dev/null
+          sudo apt-get update
+          pg_pkg=$(apt-cache madison postgresql-18 |
+            awk '$3 ~ /^18[.]7-.*[.]pgdg24[.]04/ && !found {print $3; found=1}')
+          test -n "$pg_pkg"
+          sudo apt-get install -y --no-install-recommends "postgresql-18=$pg_pkg" "postgresql-client-18=$pg_pkg"
+          /usr/lib/postgresql/18/bin/postgres --version | grep -E '^postgres [(]PostgreSQL[)] 18[.]7([[:space:]]|$)'
+      - name: Run actual certificate-verified concurrent transactions
+        run: |
+          python3 -B evals/gates/postgres/run.py --mesh-artifact "$MESH_TOOLCHAIN_DIR"             --mesh-revision "$MESH_REVISION" --pg-bin /usr/lib/postgresql/18/bin --receipt .build/postgres/result.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: postgres-tls-receipt
+          path: .build/postgres/result.json
+          if-no-files-found: error

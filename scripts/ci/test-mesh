@@ -27,13 +27,16 @@ def main():
         print(f"+ meshc test {test.relative_to(root)}", flush=True)
         subprocess.run([str(compiler), "test", str(test)], cwd=root, check=True)
 
-    # The parser's consumer catches dependency-layout bugs that unit tests do not.
-    consumer = root / "lib/parser/tests/consumer"
-    if (consumer / "mesh.toml").is_file():
-        with tempfile.TemporaryDirectory(prefix="bind-parser-check-") as temp:
-            binary = Path(temp) / "consumer"
-            subprocess.run([str(compiler), "build", str(consumer), "--output", str(binary)], cwd=root, check=True)
-            subprocess.run([str(binary)], cwd=root, check=True)
+    # Standalone consumers catch dependency layout and integration failures
+    # that individual test files do not. Each fixture asserts its own output.
+    for relative, name in (("lib/parser/tests/consumer", "parser-consumer"),
+                           ("lib/registry/resolution/fixtures", "resolver-routes")):
+        fixture = root / relative
+        if (fixture / "mesh.toml").is_file():
+            with tempfile.TemporaryDirectory(prefix=f"bind-{name}-") as temp:
+                binary = Path(temp) / name
+                subprocess.run([str(compiler), "build", str(fixture), "--output", str(binary)], cwd=root, check=True)
+                subprocess.run([str(binary)], cwd=root, check=True)
     print(f"Completed {len(discovered)} Mesh regression suite(s).")
     return 0
 
