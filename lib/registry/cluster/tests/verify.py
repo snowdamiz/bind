@@ -160,14 +160,14 @@ class Gate:
                    drain_tail_key = md5(public.registry_drain_tail(pattern->'tokens')),
                    drain_head_key = md5('identifier:req_')
             FROM registry_shape_clusters WHERE project_id = 6 ORDER BY signature
-        """) == "drain-v1:101|t|t|f\ndrain-v1:103|t|t|t"
+        """) == "drain-v1:101|t|t|f\ndrain-v1:103|t|t|t\ndrain-v1:120|t|t|t"
         assert self.db.query("""
             SELECT count(*) FROM pg_indexes WHERE schemaname = 'public'
                 AND indexname IN ('registry_shape_clusters_drain_head_idx',
                                   'registry_shape_clusters_drain_tail_idx')
         """) == "2"
         assert self.db.query(scope(6, "SELECT count(*) FROM registry_shape_observations"),
-                             "bind_loader") == "2"
+                             "bind_loader") == "3"
         assert self.db.query(scope(7, "SELECT count(*) FROM registry_shape_observations"),
                              "bind_loader") == "0"
         self.db.query(scope(7, """
@@ -177,10 +177,11 @@ class Gate:
 
     def seed_legacy_patterns(self):
         # The original codec stores both identifier values and delimiters as literals.
-        for seq, branch, words in (
-            (101, "literal:worker",
+        for seq, service, branch, words in (
+            (101, "compat", "literal:worker",
              ["worker", " stopped", " reason", "=", "lost", " lease", " host", "=", "edge"]),
-            (103, "*", ["req_18452", " worker", " ready"]),
+            (103, "compat", "*", ["req_18452", " worker", " node", " ready"]),
+            (120, "compat-short", "*", ["req_18452", " worker", " ready"]),
         ):
             template = "".join(words)
             pattern = json.dumps({
@@ -194,10 +195,10 @@ class Gate:
             self.db.query(scope(6, f"""
                 INSERT INTO registry_shape_clusters (
                     project_id, service, signature, pattern, samples, drain_branch, drain_token_count
-                ) VALUES (6, 'compat', 'drain-v1:{seq}', '{pattern}', jsonb_build_array('{template}'),
+                ) VALUES (6, '{service}', 'drain-v1:{seq}', '{pattern}', jsonb_build_array('{template}'),
                           '{branch}', {len(words)});
                 INSERT INTO registry_shape_observations (project_id, rec_seq, service, signature)
-                VALUES (6, {seq}, 'compat', 'drain-v1:{seq}');
+                VALUES (6, {seq}, '{service}', 'drain-v1:{seq}');
             """), "bind_loader")
 
     def spans_across_upgrade_and_restart(self):
@@ -229,14 +230,59 @@ class Gate:
             SELECT args->>'signature' FROM mesh_jobs.jobs WHERE namespace = 'bind-project-6'
         """) == signature
 
-        # The old identifier was on the catch-all branch and the changed last
-        # word makes the head route the only route shared with the new input.
-        assert record(108, "req_92abc worker sustained") == "drain-v1:103"
-        assert record(109, "req_87192 worker sustained") == "drain-v1:103"
+        # The migrated catch-all branch is discoverable by its identifier
+        # head alone. Two independent literal anchors permit fixed-slot
+        # refinement under the current Drain terminal-evidence contract.
         assert self.db.query("""
-            SELECT pattern->'tokens'->0->>'kind', pattern->'tokens'->0->>'text'
-            FROM registry_shape_clusters WHERE project_id = 6 AND signature = 'drain-v1:103'
-        """) == "identifier|req_"
+            SELECT drain_branch, drain_head_key = md5('identifier:req_'),
+                   drain_tail_key = md5(' node ready'),
+                   drain_tail_key <> md5(' node sustained')
+            FROM registry_shape_clusters WHERE project_id = 6 AND service = 'compat'
+                AND signature = 'drain-v1:103'
+        """) == "*|t|t|t"
+        expected = "drain-v1:103"
+        assert record(103, "legacy identifier receipt after restart") == expected
+        actual = record(108, "req_92abc worker node sustained")
+        assert actual == expected, (actual, expected)
+        actual = record(109, "req_87192 worker node delayed")
+        assert actual == expected, (actual, expected)
+        assert record(108, "receipt replay with unrelated text") == expected
+        assert self.db.query("""
+            SELECT record_count, drain_token_count, pattern->>'template',
+                   pattern->'tokens'->0->>'kind', pattern->'tokens'->0->>'text',
+                   pattern->'tokens'->3->>'kind', drain_tail_key IS NULL
+            FROM registry_shape_clusters WHERE project_id = 6 AND service = 'compat'
+                AND signature = 'drain-v1:103'
+        """) == "3|4|<*> worker node <*>|identifier|req_|wildcard|t"
+        assert self.db.query("""
+            SELECT rec_seq, signature FROM registry_shape_observations
+            WHERE project_id = 6 AND service = 'compat' AND rec_seq IN (103, 108, 109)
+            ORDER BY rec_seq
+        """) == "103|drain-v1:103\n108|drain-v1:103\n109|drain-v1:103"
+
+        # Keep the original three-token witness as a negative in its own
+        # service: a common identifier head and one literal are not enough
+        # to turn distinct terminal statuses into a wildcard.
+        def short(seq, body):
+            return self.mesh("record", project=project, service="compat-short", seq=seq, body=body)
+
+        assert short(120, "legacy short receipt after restart") == "drain-v1:120"
+        actual = short(121, "req_92abc worker sustained")
+        assert actual == "drain-v1:121", actual
+        assert short(122, "req_87192 worker sustained") == "drain-v1:121"
+        assert short(123, "req_87192 worker ready") == "drain-v1:120"
+        assert short(121, "req_87192 worker ready") == "drain-v1:121"
+        assert self.db.query("""
+            SELECT signature, record_count, pattern->>'template', pattern->'tokens'->2->>'kind'
+            FROM registry_shape_clusters WHERE project_id = 6 AND service = 'compat-short'
+            ORDER BY signature
+        """) == ("drain-v1:120|2|<*> worker ready|literal\n"
+                 "drain-v1:121|2|<*> worker sustained|literal")
+        assert self.db.query("""
+            SELECT rec_seq, signature FROM registry_shape_observations
+            WHERE project_id = 6 AND service = 'compat-short' ORDER BY rec_seq
+        """) == ("120|drain-v1:120\n121|drain-v1:121\n"
+                 "122|drain-v1:121\n123|drain-v1:120")
 
         # The first observation uses both routes. Subsequent leading values
         # use the tail route, including after the stored head becomes a span.

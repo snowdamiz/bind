@@ -312,6 +312,55 @@ the registry or weakening the evidence law. #52's GA/FGA and law
 failures remain independently blocking. No compiled rerun was
 performed on this host.
 
+### Separate fixture reconciliation proposal — REVIEW REQUIRED (NOT RUN)
+
+This test-only follow-up preserves the intended head-only upgrade
+check and signature instead of unconditionally accepting the newly
+created cluster. It is separate from the evidence-only failure record
+`a21e36842a713809d4ae01998f3864ee6533e773`, on which the exact
+original failing fixture remains intact.
+
+- Positive: pre-migration signature 103 still stores a literal
+  `req_18452` on branch `*`, but now has two independent literal
+  anchors (`worker node`). The two subsequent observations with
+  identifiers `req_92abc` and `req_87192` and terminal values
+  `sustained` and `delayed` must both return **drain-v1:103**.
+  The original head/changed-tail condition is asserted directly
+  against the generated keys before recording. After each fresh
+  driver invocation and receipt replay, the positive must have
+  exactly three observations, the retained typed head `req_`,
+  one terminal Wildcard (not a Span), and no tail key.
+- Hard negative: the original three-token legacy pattern
+  `req_18452 worker ready` is still seeded verbatim before migration,
+  as signature 120 under a separate synthetic service. The original
+  fresh inputs `req_92abc worker sustained` and
+  `req_87192 worker sustained` must share a *different* signature 121.
+  A new ready observation must match 120, and replay of a sustained
+  receipt with ready text must still return 121. Assert the exact
+  counts, literal terminal words and four immutable receipt mappings.
+- Two independent Mesh regression cases call the actual registry
+  decoder, guard scrubber, tokenizer, restored-candidate miner, and
+  renderer. They use the same literal legacy tokens and inputs as the
+  PostgreSQL fixture, assert both identifier routes and distinct
+  rendered tails, test the one-anchor rejection and the two-anchor
+  refinement, and re-decode and restore the refined pattern before
+  the third positive observation. They do not call a substitute miner.
+
+Local static checks (no native run): evaluated the exact extracted
+parent scalar expression with 1 and 2 anchors (false and true,
+respectively); checked the matcher blob equals the deliberate #52
+commit's blob; compared the parsed Python seed rows with the Mesh
+test JSON, including the distinct tails and identifier grammar;
+parsed the Python fixture AST and confirmed only schema expectations,
+legacy seeding and the targeted upgrade/restart method changed. The
+production Mesh/SQL code, parent law and metrics receipt, and all four
+migration blobs are byte-identical to reviewed source `3e9a3a1`.
+No compiler, database, container, installation, deployment, or
+remote mutation was performed for this proposal. The exact pinned
+compiled cases, full disposable PG18.7/Jobs gate, law classification,
+and fresh independent review remain required. The #52 FGA HOLD is
+unchanged.
+
 ## Package contract
 
 `RegistryCluster.record_unknown` takes the loader's original `rec_seq` and the text that reached Drain for an authorized project and service. The registry scrubs the text before storing a sample or a pattern. Its transaction serializes cluster selection and cap admission within the project. The cluster signature stays fixed as the Drain pattern changes.

@@ -1,6 +1,7 @@
 from RegistryCluster import admission_allowed, has_shape, valid_rec_seq, shape_job_spec, encode_pattern, decode_pattern
-from MinerTokens import Token, TokenKind, tokenize
-from Miner import sample_prefix
+from MinerTokens import Token, TokenKind, render, tokenize
+from Miner import first_route, new_miner, observe_restored, restore_cluster, sample_prefix
+from Redact import guard_policy, scrub_scalar
 
 fn checked<T>(result :: T!String) -> T do
   case result do
@@ -115,4 +116,60 @@ test("persisted pattern codec preserves every tag and rejects unknown tags") do
     Err(message) -> assert_eq(message, "unknown registry Drain token")
     Ok(_) -> assert(false)
   end
+end
+
+fn scrubbed_tokens(body :: String) -> List<Token> do
+  let scrubbed = checked(scrub_scalar(body, "", false, guard_policy()))
+  assert_eq(scrubbed, body)
+  case tokenize(scrubbed) do
+    Some(tokens) -> tokens
+    None ->
+      assert(false)
+      []
+  end
+end
+
+test("restored identifier head is eligible but one word cannot justify terminal refinement") do
+  let legacy = """{"tokens":[{"kind":"literal","text":"req_18452","space_before":false},{"kind":"literal","text":"worker","space_before":true},{"kind":"literal","text":"ready","space_before":true}]}"""
+  let stored = checked(decode_pattern(legacy))
+  let fresh = scrubbed_tokens("req_92abc worker sustained")
+  assert_eq(first_route(stored), "identifier:req_")
+  assert_eq(first_route(fresh), first_route(stored))
+  assert_eq(render(stored), "<*> worker ready")
+  assert_eq(render(fresh), "<*> worker sustained")
+  let state = restore_cluster(new_miner(), "", stored)
+  let (state, split) = observe_restored(state, "", fresh)
+  assert_eq(split.id, 2)
+  assert_eq(render(split.tokens), "<*> worker sustained")
+  let (state, repeated) = observe_restored(state, "", scrubbed_tokens("req_87192 worker sustained"))
+  assert_eq(repeated.id, split.id)
+  assert_eq(repeated.count, 2)
+  let (_, original) = observe_restored(state, "", scrubbed_tokens("req_87192 worker ready"))
+  assert_eq(original.id, 1)
+  assert_eq(original.count, 2)
+  assert_eq(render(original.tokens), "<*> worker ready")
+end
+
+test("restored identifier head refines a final slot only with two literal anchors") do
+  let legacy = """{"tokens":[{"kind":"literal","text":"req_18452","space_before":false},{"kind":"literal","text":"worker","space_before":true},{"kind":"literal","text":"node","space_before":true},{"kind":"literal","text":"ready","space_before":true}]}"""
+  let stored = checked(decode_pattern(legacy))
+  let fresh = scrubbed_tokens("req_92abc worker node sustained")
+  assert_eq(first_route(stored), "identifier:req_")
+  assert_eq(first_route(fresh), first_route(stored))
+  assert_eq(render(stored), "<*> worker node ready")
+  assert_eq(render(fresh), "<*> worker node sustained")
+  let state = restore_cluster(new_miner(), "", stored)
+  let (_, refined) = observe_restored(state, "", fresh)
+  assert_eq(refined.id, 1)
+  assert_eq(refined.count, 2)
+  assert_eq(render(refined.tokens), "<*> worker node <*>")
+  assert(List.head(refined.tokens).kind == TokenKind.Identifier)
+  assert_eq(List.head(refined.tokens).text, "req_")
+  assert(List.last(refined.tokens).kind == TokenKind.Wildcard)
+  let persisted = checked(decode_pattern(encode_pattern(refined.tokens)))
+  let restored = restore_cluster(new_miner(), "", persisted)
+  let (_, matched) = observe_restored(restored, "", scrubbed_tokens("req_87192 worker node delayed"))
+  assert_eq(matched.id, 1)
+  assert_eq(matched.count, 2)
+  assert_eq(render(matched.tokens), "<*> worker node <*>")
 end
