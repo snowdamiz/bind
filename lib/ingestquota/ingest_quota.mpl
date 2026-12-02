@@ -71,7 +71,8 @@ service ProjectQuota do
       (current, Err(QuotaUnavailable))
     else
       let now = policy.clock()
-      if expired(started_ns, policy.timeout_ns) || !valid_quota_time(now.unix_ms, now.monotonic_ns) do
+      if expired(started_ns, policy.timeout_ns)
+        || !valid_assess_domain(policy.limits, state, now, bytes) do
         (current, Err(QuotaUnavailable))
       else
         let (next, decision) = assess(policy.limits, state, now, bytes)
@@ -265,6 +266,34 @@ pub fn rate_retry_seconds(lag_ns :: Int, refill_ns :: Int) -> Int do
   else
     let unit = nanos_per_second()
     lag_ns / unit + refill_ns / unit + round_up(lag_ns % unit + refill_ns % unit, unit)
+  end
+end
+
+# The actor's validated limits, retained state and sampled clocks define
+# the total input domain of assess. A retained day can be later than the
+# sampled day after a clock correction; startup usage can exceed the cap.
+# The checked result-law premise selects this actual boundary predicate.
+pub fn valid_assess_domain(limits :: ProjectLimits,
+  state :: ProjectState,
+  now :: QuotaTime,
+  bytes :: Int) -> Bool do
+  let valid_limits = limits.bytes_per_second > 0
+    && limits.burst_bytes > 0
+    && limits.burst_bytes <= 9223372036
+    && limits.daily_bytes >= 0
+  if valid_limits do
+    state.credit >= 0
+      && state.credit <= limits.burst_bytes * 1000000000
+      && state.monotonic_ns >= 0
+      && state.utc_day >= 0
+      && state.utc_day <= 106751991166
+      && state.used_bytes >= 0
+      && now.unix_ms >= 0
+      && now.unix_ms <= 9223372036768375807
+      && now.monotonic_ns >= 0
+      && bytes >= 0
+  else
+    false
   end
 end
 

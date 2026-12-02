@@ -3,6 +3,7 @@ context from IngestQuota import ProjectState
 context from IngestQuota import QuotaTime
 context from IngestQuota import QuotaDecision
 from IngestQuota import assess
+premise assess from IngestQuota import valid_assess_domain
 
 # Specify the actual actor transition on reachable inputs: validated
 # limits/clock, nonnegative bytes, 0 <= credit <= burst * 10^9, nonnegative

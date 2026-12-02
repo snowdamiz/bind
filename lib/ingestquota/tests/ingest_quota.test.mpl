@@ -19,6 +19,7 @@ from IngestQuota import (
   start_ingest_quota,
   start_ingest_quota_with_clock,
   utc_day,
+  valid_assess_domain,
   valid_project_limits,
   valid_quota_time,
   valid_reply_timeout
@@ -77,7 +78,8 @@ end
 
 test("project A spends its small synthetic bucket while B retains independent credit") do
   let (quota, clock) = start(config(limits(200, 400, 1_200), limits(200, 400, 1_200), 3_000),
-    time(0, 0), None)
+    time(0, 0),
+    None)
   assert_eq(admit(quota, 1, 400), Ok(Admitted))
   assert_eq(admit(quota, 1, 400), Ok(RateLimited(2)))
   assert_eq(admit(quota, 2, 200), Ok(Admitted))
@@ -90,7 +92,8 @@ end
 
 test("concurrent requests cannot overspend a project's daily bytes") do
   let (quota, _) = start(config(limits(200, 1_200, 400), limits(200, 1_200, 400), 3_000),
-    time(0, 0), None)
+    time(0, 0),
+    None)
   let calls = for _ in 0..3 do
     Job.async(fn -> admit(quota, 1, 200) end)
   end
@@ -162,7 +165,10 @@ end
 test("compiled assess observes both clocks but debits both budgets only on admission") do
   let policy = limits(2, 4, 5)
   let initial = ProjectState {
-    credit: 1_000_000_000, monotonic_ns: 2_000_000_000, utc_day: 0, used_bytes: 4
+    credit: 1_000_000_000,
+    monotonic_ns: 2_000_000_000,
+    utc_day: 0,
+    used_bytes: 4
   }
   let now = time(2_000, 2_500_000_000)
   # Daily rejection must not consume newly refilled tokens.
@@ -172,7 +178,6 @@ test("compiled assess observes both clocks but debits both budgets only on admis
   let (admitted, admission) = assess(policy, denied_daily, now, 1)
   assert_eq(admission, Admitted)
   assert_state(admitted, 1_000_000_000, 2_500_000_000, 0, 5)
-
   # A later UTC day resets usage even on rate denial. A backwards
   # monotonic observation cannot refill; neither reservation is spent.
   let (rolled, rate_decision) = assess(policy, admitted, time(86_400_000, 2_000_000_000), 2)
@@ -185,14 +190,12 @@ test("compiled assess observes both clocks but debits both budgets only on admis
   let (regressed, regressed_decision) = assess(policy, retained, time(0, 0), 1)
   assert_eq(regressed_decision, RateLimited(3))
   assert_state(regressed, 0, 2_500_000_000, 1, 1)
-
   let (partial, partial_decision) = assess(policy, regressed, time(86_400_000, 2_999_999_999), 1)
   assert_eq(partial_decision, RateLimited(1))
   assert_state(partial, 999_999_998, 2_999_999_999, 1, 1)
   let (exact, exact_decision) = assess(policy, partial, time(86_400_000, 3_000_000_000), 1)
   assert_eq(exact_decision, Admitted)
   assert_state(exact, 0, 3_000_000_000, 1, 2)
-
   let largest = 9_223_372_036_854_775_807
   let (full, full_decision) = assess(policy, exact, time(86_400_000, largest), 0)
   assert_eq(full_decision, Admitted)
@@ -218,8 +221,12 @@ test("compiled assess keeps retry and reservation arithmetic safe at signed Int 
   let (daily_denied, daily_decision) = assess(limits(1, burst, burst), empty, time(0, 0), burst)
   assert_eq(daily_decision, DailyQuotaExceeded(18_446_744_073))
   assert_state(daily_denied, 0, largest, 0, 1)
-
-  let seeded = ProjectState { credit: capacity, monotonic_ns: largest, utc_day: 0, used_bytes: largest - 1 }
+  let seeded = ProjectState {
+    credit: capacity,
+    monotonic_ns: largest,
+    utc_day: 0,
+    used_bytes: largest - 1
+  }
   let now = time(86_399_999, 0)
   let (unchanged, overflow_decision) = assess(policy, seeded, now, 2)
   # Enough held tokens means a daily-only delay even with maximum lag.
@@ -300,7 +307,8 @@ end
 test("a same-day seed already above quota denies even an empty reservation until the next day") do
   let usage = UsageSnapshot { utc_day: 0, bytes_by_project: %{1 => 11} }
   let (quota, clock) = start(config(limits(1, 10, 10), limits(1, 10, 10), 3_000),
-    time(86_399_999, 0), Some(usage))
+    time(86_399_999, 0),
+    Some(usage))
   assert_eq(admit(quota, 1, 0), Ok(DailyQuotaExceeded(1)))
   assert_eq(admit(quota, 1, 1), Ok(DailyQuotaExceeded(1)))
   assert_eq(admit(quota, 2, 10), Ok(Admitted))
@@ -309,8 +317,7 @@ test("a same-day seed already above quota denies even an empty reservation until
 end
 
 test("a regressing monotonic clock does not refill twice and an invalid clock does not reserve") do
-  let (quota, clock) = start(config(limits(2, 4, 10), limits(1, 1, 1), 3_000),
-    time(0, 0), None)
+  let (quota, clock) = start(config(limits(2, 4, 10), limits(1, 1, 1), 3_000), time(0, 0), None)
   assert_eq(admit(quota, 1, 4), Ok(Admitted))
   TestClock.set(clock, time(1_000, 1_000_000_000))
   assert_eq(admit(quota, 1, 2), Ok(Admitted))
@@ -326,7 +333,8 @@ end
 
 test("a regressing injected clock adds watermark catch-up to both denial delays") do
   let (quota, clock) = start(config(limits(2, 4, 10), limits(2, 4, 4), 3_000),
-    time(86_399_999, 5_000_000_000), None)
+    time(86_399_999, 5_000_000_000),
+    None)
   assert_eq(admit(quota, 1, 4), Ok(Admitted))
   assert_eq(admit(quota, 2, 4), Ok(Admitted))
   TestClock.set(clock, time(86_399_999, 1_500_000_000))
@@ -401,4 +409,62 @@ test("invalid startup inputs fail and a production-clock actor admits valid byte
   end
   let quota = require(start_ingest_quota(config(valid, valid, 3_000), None))
   assert_eq(admit(quota, 1, 1), Ok(Admitted))
+end
+
+test("assessment domain admits bounded reachable states including backward clocks and over-cap usage") do
+  let settings = limits(1, 9223372036, 0)
+  let state = ProjectState {
+    credit: 9223372036000000000,
+    monotonic_ns: 9223372036854775807,
+    utc_day: 106751991166,
+    used_bytes: 9223372036854775807
+  }
+  assert_eq(valid_assess_domain(settings, state, time(0, 0), 9223372036854775807), true)
+  assert_eq(valid_assess_domain(settings, state, time(9223372036768375807, 0), 0), true)
+  assert_eq(valid_assess_domain(settings, state, time(9223372036768375808, 0), 0), false)
+  assert_eq(valid_assess_domain(settings, state, time(0, -1), 0), false)
+  assert_eq(valid_assess_domain(settings, state, time(0, 0), -1), false)
+  assert_eq(valid_assess_domain(limits(1, 9223372037, 0), state, time(0, 0), 0), false)
+  assert_eq(valid_assess_domain(limits(0, 9223372036, 0), state, time(0, 0), 0), false)
+  assert_eq(valid_assess_domain(limits(1, 9223372036, -1), state, time(0, 0), 0), false)
+end
+
+test("assessment domain rejects inconsistent retained credit, usage and day") do
+  let settings = limits(1, 1, 0)
+  let now = time(0, 0)
+  assert_eq(valid_assess_domain(settings,
+      ProjectState { credit: 1000000000, monotonic_ns: 0, utc_day: 0, used_bytes: 1 },
+      now,
+      0),
+    true)
+  assert_eq(valid_assess_domain(settings,
+      ProjectState { credit: 1000000001, monotonic_ns: 0, utc_day: 0, used_bytes: 0 },
+      now,
+      0),
+    false)
+  assert_eq(valid_assess_domain(settings,
+      ProjectState { credit: -1, monotonic_ns: 0, utc_day: 0, used_bytes: 0 },
+      now,
+      0),
+    false)
+  assert_eq(valid_assess_domain(settings,
+      ProjectState { credit: 0, monotonic_ns: -1, utc_day: 0, used_bytes: 0 },
+      now,
+      0),
+    false)
+  assert_eq(valid_assess_domain(settings,
+      ProjectState { credit: 0, monotonic_ns: 0, utc_day: -1, used_bytes: 0 },
+      now,
+      0),
+    false)
+  assert_eq(valid_assess_domain(settings,
+      ProjectState { credit: 0, monotonic_ns: 0, utc_day: 106751991167, used_bytes: 0 },
+      now,
+      0),
+    false)
+  assert_eq(valid_assess_domain(settings,
+      ProjectState { credit: 0, monotonic_ns: 0, utc_day: 0, used_bytes: -1 },
+      now,
+      0),
+    false)
 end
