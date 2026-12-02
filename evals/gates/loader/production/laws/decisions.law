@@ -1,0 +1,21 @@
+from ProductionGate import valid_catalog_id
+from ProductionGate import same_capture_count
+
+# A catalog ID is the next expected positive, one-based row identity.
+law valid_catalog_id(id :: Int, expected :: Int) -> Bool do
+  if id <= 0 do
+    false
+  else
+    id == expected
+  end
+end
+
+# A capture sequence matches only if its cardinality is exactly the declared
+# cardinality, including the empty sequence. Negative counts are invalid.
+law same_capture_count(declared :: Int, actual :: Int) -> Bool do
+  if actual < 0 do
+    false
+  else
+    actual == declared
+  end
+end
