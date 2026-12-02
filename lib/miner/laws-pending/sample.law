@@ -1,0 +1,26 @@
+from Miner import sample_prefix
+
+# Longest UTF-8-decodable prefix of at most 512 bytes. Reference enumerates
+# byte lengths rather than using the implementation's backwards recursion.
+law sample_prefix(body :: String) -> String do
+  let raw = Bytes.from_utf8(body)
+  let limit = if Bytes.length(raw) < 512 do
+    Bytes.length(raw)
+  else
+    512
+  end
+  let sizes = for size in 0..(limit + 1) do
+    size
+  end
+  List.reduce(sizes, "",
+    fn best, size do
+      case Bytes.slice(raw, 0, size) do
+        Ok(part) ->
+          case Bytes.to_utf8(part) do
+            Ok(value) -> value
+            Err(_) -> best
+          end
+        Err(_) -> best
+      end
+    end)
+end

@@ -1,0 +1,6 @@
+[package]
+name = "bind-brain-eval"
+version = "0.1.0"
+
+[dependencies]
+bind-miner = { path = "../../../lib/miner" }
