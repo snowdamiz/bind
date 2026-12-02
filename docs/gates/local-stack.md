@@ -1,8 +1,14 @@
 # T0.2.1 local development stack qualification
 
-**Result (2026-12-02): FAIL.** The local development commands and storage
-smoke pass, but the native Mesh health listeners are not loopback-only.
-The existing hosted gate remains mandatory and T0.2.1 remains open.
+**Latest result (2026-12-02): combined local stack PASS.** The complete
+ordered schema, restricted migration roles and real loopback listeners pass
+in the local Docker Desktop fixture described below. Fresh hosted Linux x86_64
+qualification, the upstream D19 gate and fresh independent review remain
+mandatory; T0.2.1 remains open.
+
+**Historical result (original Mesh pin): FAIL.** The local development
+commands and storage smoke passed, but the native Mesh health listeners
+were not loopback-only.
 
 ## Source and environment
 
@@ -156,7 +162,72 @@ Retained reproducible local evidence is in
 `static-checks.log`. The clean archived source and compiled binaries are
 under `source/`. The artifact directory was mounted read-only and retained.
 
-The D19 toolchain job's successful output is not the full D19 qualification.
-Do not publish the pin on PR #15 or close T0.2.1 on this evidence. After
-D19 lands, integrate the qualified main, obtain fresh independent review
-and run the unchanged hosted local-stack gate with fresh volumes.
+At this historical stage, the D19 toolchain job's successful output was
+not the full D19 qualification. The candidate was not published on PR #15
+on this evidence alone. The ordered integration below inherits the pin
+rather than introducing a second pin change.
+
+
+## Ordered combined-schema qualification (2026-12-02)
+
+**Local scope: PASS. Hosted qualification and merge: PENDING.**
+
+- Original remote PR #15 head `f00cb4d1bceaf1811319066f9822ca56ae1278e9`;
+  preserved exact-loopback candidate `18ada83770c94f022ad29591b39f0142d479bd87`.
+- Ordered base `bind/redaction-catalog` at
+  `4c3962b7c7383449e15d767a98dcd58fdfe28916` (#65, #24, #49, #19 and
+  redaction catalog, with landed #43 and #53 coming from main
+  `4b44d3dd7d9fa18f5eeaa11a2117a8040ccab648`).
+- Tested implementation `90324ed0a523fa99f7b867dd9800818f3da11a01`.
+  Both the original remote head and ordered parent are ancestors.
+  All canonical migrations, slot/snapshot packages, storage fixture,
+  redaction code, and Mesh gitlink are identical to the ordered parent.
+  The three explicit native-loopback implementation/smoke files are
+  identical to the previous candidate.
+- Mesh pin `768c8edf54514d732982a986853ab7a8d55eeb86`, same exact
+  Linux x86_64 artifact used above, mounted read-only. Six SHA-256 checks
+  and exact compiler version passed. No second compiler build.
+- Apple M5 Pro, Docker Desktop Linux arm64 engine; disposable Ubuntu 24.04
+  x86_64 runner via Rosetta (2 CPUs, 1.8 GiB cap), Docker Compose 2.40.3
+  and local host-network access to its own loopback-published databases.
+  The PG, ClickHouse and MinIO containers used the original pinned image
+  digests. Fixture project `bind-local-ci-pr15-combined-1796190796`.
+  Database, ClickHouse HTTP/native and MinIO API/console ports: 35432,
+  38123/39002 and 39000/39001. Direct Mesh ports: 38081–38084.
+  No production services or credentials were used.
+
+The local PostgreSQL entrypoint now creates seven nonadministrative Bind
+roles on the initial empty data directory and transfers the fresh database
+to `bind_migrator`. It does so before even the earliest canonical migration,
+so the baseline registry's conditional grants apply and the snapshot
+migration's unconditional loader grant succeeds. The local helper connects
+as the restricted migrator, not the image's bootstrap administrator.
+Existing data volumes are not re-owned or silently deleted. The local
+guide documents the fresh-project path for volumes predating this setup.
+
+| Combined exact-pin local check | Result |
+| --- | --- |
+| Actual fresh-volume `make dev` | PASS: all four real stubs compiled, three dependencies healthy, three private buckets initialized, seven canonical PostgreSQL pairs and 28 ClickHouse migrations applied. |
+| PostgreSQL role authority | PASS: all seven roles are LOGIN, non-superuser, non-createdb, non-createrole, non-replication and non-bypass-RLS. Migrator owns the database, migration history and snapshot read function; loader has required execute and select grants without migrator membership. Non-default DB/admin names and a synthetic migrator password containing whitespace and a quote exercised Compose and psql quoting. |
+| Canonical migration history and replay | PASS: exact PG up/down and CH DDL SHA-256 values; CH has exactly one started and one applied row per file. Re-running the local migration helper left complete histories, including timestamps, unchanged. |
+| Actual standalone `make migrate`, twice | PASS: restarted the same retained PG/CH volumes, then ran the real target twice. Both reported up to date; all 7 PG and 56 CH full history rows before, between and after were byte-identical. |
+| Actual `make smoke`, twice | PASS: four direct HTTP 200/name checks on each run; unique 36-byte MinIO smoke record stored, returned exactly and removed twice. |
+| Socket scope | PASS: all five Compose ports published at `127.0.0.1`; actual native `ss` addresses were exactly `127.0.0.1:38081` through `127.0.0.1:38084`, despite inherited wildcard address. |
+| Lifecycle | PASS: occupied IPv4/IPv6 ports refused, duplicate supervisor refused, graceful exit, child-exit and stuck-child failure statuses, and all ports released. |
+| `make dev-down` and cleanup | PASS: containers removed, volumes retained for restart test, then only this disposable project's volumes removed. |
+| `services/smoke-health`, compiled Mesh regression tests, laws | PASS: four default health checks, explicit address and port, invalid ports/address, 2 compiled tests, existing `valid_port` law verified. |
+| Track ownership/self-tests | PASS against the exact ordered base using the existing `shared` label; 33 tests passed. No migration or protected-gate relaxation. |
+
+The local runner invoked `infra/local/verify.py` through a fixture that
+replaced only its Linux process-identity helper, accepting the Rosetta
+interpreter solely for the supervisor's owned child with the exact binary
+argument. The hosted gate retains its strict `/proc/PID/exe` identity
+check. The checked-in gate now additionally checks restricted PostgreSQL
+authority and compares **full** migration histories before and after replay.
+The existing hosted workflow remains unchanged and must run fresh on this
+stack; neither the translated local run nor the previous native-only
+fixture substitutes for it.
+
+Retained logs and local fixture source in this qualification worktree:
+`.build/pr15-combined/{Dockerfile,local-gate.py,gate.log,bind-local-dev.log,bind-local-compose.log,replay.sh,replay.log,pg-*.tsv,ch-*.tsv,ownership-tests.log,mesh-health.log}`.
+No new pull request or merge is authorized from this local receipt.
