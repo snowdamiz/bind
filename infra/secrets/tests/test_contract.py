@@ -358,15 +358,22 @@ class ContractTests(unittest.TestCase):
 
     def test_reject_insecure_store_and_symlinks(self):
         root = self.work / "store"
-        root.mkdir(mode=0o755)
+        root.mkdir(mode=0o700)
+        # mkdir applies the inherited umask (077 in the disposable host gate).
+        root.chmod(0o755)
+        self.assertEqual(root.lstat().st_mode & 0o777, 0o755)
         payload = select_host(self.source, self.manifest, "gateway")
-        with self.assertRaises(ContractError):
-            deliver.install(root, self.manifest, "gateway", payload)
-        root.chmod(0o700)
-        link = self.work / "link"
-        link.symlink_to(root)
-        with self.assertRaises(ContractError):
-            deliver.install(link, self.manifest, "gateway", payload)
+        with patch.object(deliver, "encrypt_file", side_effect=AssertionError("unsafe store reached encryption")) as encrypt:
+            with self.assertRaises(ContractError):
+                deliver.install(root, self.manifest, "gateway", payload)
+            self.assertEqual(list(root.iterdir()), [])
+            root.chmod(0o700)
+            link = self.work / "link"
+            link.symlink_to(root)
+            with self.assertRaises(ContractError):
+                deliver.install(link, self.manifest, "gateway", payload)
+            self.assertEqual(list(root.iterdir()), [])
+            encrypt.assert_not_called()
 
     def rendered(self, host=None):
         directory = self.work / "systemd"
