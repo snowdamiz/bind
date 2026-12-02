@@ -30,7 +30,7 @@ from typing import Any, Iterator
 from bind_deploy.contract import (SERVICES, UNIT, endpoints, json_load, manifest_identity, number, units)
 from bind_deploy.live_metrics import workload_snapshot, workload_delta, validate_progress
 from bind_deploy.authority import (
-    Admission, AuthorityUnavailable, AuthorityUncertain, state_binding, validate_cluster,
+    Admission, AuthorityUnavailable, AuthorityUncertain, require_empty_result, state_binding, validate_cluster,
     validate_identity, validate_migration_receipt, validate_plan, validate_reservation, validate_snapshot,
 )
 
@@ -266,30 +266,27 @@ class SystemdClient:
         return running
 
     def reset_failed(self, unit: str, *, admission=None, identity=None) -> None:
-        require_admission(not self.live, admission)
-        effect(admission, "reset-unit-failed", identity=identity, unit=unit)
         # Clear any prior StartLimitBurst / failed state before starting a fresh release (§15).
-        proc = self._run(["reset-failed", unit], timeout=10.0)
-        if proc.returncode != 0:
-            raise RuntimeError(f"reset-failed failed for {unit}")
+        self._mutate("reset-failed", "reset-unit-failed", unit, 10.0, admission, identity)
 
     def start(self, unit: str, timeout: float = 30.0, *, admission=None, identity=None) -> None:
         self.reset_failed(unit, admission=admission, identity=identity)
-        effect(admission, "start-unit", identity=identity, unit=unit)
-        proc = self._run(["start", unit], timeout=timeout)
-        if proc.returncode != 0:
-            raise RuntimeError(
-                f"systemctl start {unit} failed (rc={proc.returncode}): {(proc.stderr or proc.stdout).strip()}"
-            )
+        self._mutate("start", "start-unit", unit, timeout, admission, identity)
 
     def stop(self, unit: str, timeout: float = 45.0, *, admission=None, identity=None) -> None:
+        self._mutate("stop", "stop-unit", unit, timeout, admission, identity)
+
+    def _mutate(self, command, step, unit, timeout, admission, identity):
         require_admission(not self.live, admission)
-        effect(admission, "stop-unit", unit=unit, identity=identity)
-        proc = self._run(["stop", unit], timeout=timeout)
-        if proc.returncode != 0:
-            raise RuntimeError(
-                f"systemctl stop {unit} failed (rc={proc.returncode}): {(proc.stderr or proc.stdout).strip()}"
-            )
+        def perform(_record=None):
+            proc = self._run([command, unit], timeout=timeout)
+            if proc.returncode != 0:
+                raise RuntimeError(f"systemctl {command} {unit} failed (rc={proc.returncode}): "
+                                   f"{(proc.stderr or proc.stdout).strip()}")
+        if admission is None:
+            perform()
+        else:
+            admission.run_effect(step, perform, require_empty_result, identity=identity, unit=unit)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -517,14 +514,15 @@ def install_release(root, rid, tar, manifest_sha, synthetic, timeout, admission=
         raise ValueError("Missing expected manifest SHA-256")
     releases = root / "releases"
     with node_deploy_lock(root / "state", "install", rid, timeout):
-        effect(admission, "stage-release", release_id=rid, manifest_sha256=manifest_sha)
-        releases.mkdir(exist_ok=True)
-        if releases.is_symlink():
-            raise ValueError("Release root is a symlink")
-        with tempfile.TemporaryDirectory(prefix=".staging-", dir=releases) as scratch:
-            stage = Path(scratch) / "release"
-            stage.mkdir()
-            safe_extract_tarball(tar, stage)
+        with contextlib.ExitStack() as stack:
+            with effect(admission, "stage-release", release_id=rid, manifest_sha256=manifest_sha):
+                releases.mkdir(exist_ok=True)
+                if releases.is_symlink():
+                    raise ValueError("Release root is a symlink")
+                scratch = stack.enter_context(tempfile.TemporaryDirectory(prefix=".staging-", dir=releases))
+                stage = Path(scratch) / "release"
+                stage.mkdir()
+                safe_extract_tarball(tar, stage)
             identity = verify_release_dir(stage, rid)
             if identity["manifest_sha256"] != manifest_sha:
                 raise ValueError("Installed archive does not match expected release manifest")
@@ -536,12 +534,12 @@ def install_release(root, rid, tar, manifest_sha, synthetic, timeout, admission=
                 if verify_release_dir(final, rid) != identity:
                     raise ValueError("Immutable release id already refers to different content")
             else:
-                effect(admission, "install-release", identity=identity)
-                fsync_dir(stage)
-                os.rename(stage, final)
-                fsync_dir(releases)
-        effect(admission, "install-audit", identity=identity)
-        audit(root, "install", "succeeded", identity=identity)
+                with effect(admission, "install-release", identity=identity):
+                    fsync_dir(stage)
+                    os.rename(stage, final)
+                    fsync_dir(releases)
+        with effect(admission, "install-audit", identity=identity):
+            audit(root, "install", "succeeded", identity=identity)
         return {"ok": True, "identity": identity}
 
 
@@ -583,6 +581,17 @@ def evidence_document(sha):
     return json_load(raw)
 
 
+def release_tag_ref(ref):
+    # A concrete Git tag ref, not a branch, wildcard or detached SHA.
+    if not isinstance(ref, str) or not ref.startswith("refs/tags/"):
+        return False
+    tag = ref.removeprefix("refs/tags/")
+    return (bool(tag) and not tag.endswith(".") and ".." not in tag and "@{" not in tag
+            and not re.search(r"[\x00-\x20\x7f~^:?*\[\\]", tag)
+            and all(part and not part.startswith(".") and not part.endswith(".lock")
+                    for part in tag.split("/")))
+
+
 def require_qualification(identity, spec, synthetic):
     check_mode(identity, synthetic)
     if synthetic:
@@ -608,6 +617,28 @@ def require_qualification(identity, spec, synthetic):
                        "source_ref": "refs/heads/main", "conclusion": "success",
                        "release_artifacts_verified": True}:
         raise ValueError("Build-image provenance does not attest exact release bytes")
+    # The main-branch compiler image is necessary but is not authorization to
+    # deploy any build of that source. The separate trust-root document is
+    # produced only after verification of an authorized tag and its CI build.
+    release = receipt.get("release_tag", {})
+    if (not isinstance(release, dict) or set(release) != {"ref", "workflow_run", "attestation_sha256"}
+            or not release_tag_ref(release["ref"])
+            or not isinstance(release["workflow_run"], str)
+            or not re.fullmatch(r"https://github\.com/snowdamiz/bind/actions/runs/[0-9]+", release["workflow_run"])
+            or release["workflow_run"] == image["workflow_run"]
+            or not isinstance(release["attestation_sha256"], str)
+            or not SHA256_RE.fullmatch(release["attestation_sha256"])):
+        raise ValueError("Missing independent authorized release-tag provenance")
+    tag_provenance = evidence_document(release["attestation_sha256"])
+    if tag_provenance != {
+            "repository": "snowdamiz/bind", "identity": identity, "source_ref": release["ref"],
+            "tag_target_sha": identity["git_sha"], "tag_authorized": True,
+            "release_workflow_run": release["workflow_run"], "conclusion": "success",
+            "built_from_tag": True, "release_artifacts_verified": True,
+            "image": image["reference"], "image_attestation_sha256": image["artifact_attestation_sha256"]}:
+        raise ValueError("Release-tag provenance does not authorize exact release bytes and main image")
+    if any(tag_provenance[key] is not True for key in ("tag_authorized", "built_from_tag", "release_artifacts_verified")):
+        raise ValueError("Release-tag provenance lacks affirmative authorization/build evidence")
     checks = receipt.get("native_evidence", {})
     required = EVIDENCE - ({"worker_jobs_drain"} if spec["role"] == "gateway" else {"loader_lease_drain"})
     if (set(checks) != required or not all(isinstance(ref, str) and SHA256_RE.fullmatch(ref)
@@ -634,8 +665,7 @@ def require_admission(synthetic, admission):
 
 
 def effect(admission, step, **fields):
-    if admission is not None:
-        admission.effect(step, **fields)
+    return contextlib.nullcontext() if admission is None else admission.local_effect(step, **fields)
 
 
 def authority_call(action, payload):
@@ -770,25 +800,35 @@ def native_gate(spec, identity, action, synthetic, previous=None, migration=None
     if migration is not None:
         payload["migration"] = migration
     hook = trusted_file(TRUST_ROOT / "host-gate")
-    if action != "preflight":
-        details = {"identity": identity}
+    def validate_result(result):
+        if migration is None:
+            require_empty_result(result)
+        else:
+            validate_migration_receipt(result, migration["reservation"], identity, migration["snapshot"])
+
+    def perform(effect_record=None):
+        request = payload if effect_record is None else {**payload, "effect": effect_record}
+        proc = subprocess.run([str(hook)], input=json.dumps(request),
+                              capture_output=True, text=True, timeout=600,
+                              env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}, check=False)
+        # The hook's exact reply is an observation, not durable settlement.
+        if proc.returncode:
+            raise RuntimeError(f"Trusted native host gate did not verify {action}")
+        result = json_load(proc.stdout)
+        if not isinstance(result, dict) or result.get("verified") is not True:
+            raise RuntimeError(f"Trusted native host gate did not verify {action}")
+        receipt = result.get("receipt") if migration is not None else None
+        expected = {**request, "verified": True}
         if migration is not None:
-            details["snapshot"] = migration["snapshot"]
-        effect(admission, action, **details)
-    proc = subprocess.run([str(hook)], input=json.dumps(payload),
-                          capture_output=True, text=True, timeout=600,
-                          env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}, check=False)
-    # Hook must independently verify/prove the action; an exit code alone is not enough.
-    if proc.returncode:
-        raise RuntimeError(f"Trusted native host gate did not verify {action}")
-    result = json_load(proc.stdout)
-    if migration is not None:
-        receipt = result.get("receipt")
-        if result.get("verified") is not True or result != {**payload, "verified": True, "receipt": receipt}:
-            raise RuntimeError("Trusted native migration gate did not bind the request")
+            expected["receipt"] = receipt
+        if result != expected:
+            raise RuntimeError(f"Trusted native host gate did not verify exact {action} request")
+        validate_result(receipt)
         return receipt
-    if not isinstance(result, dict) or result.get("verified") is not True or result != {**payload, "verified": True}:
-        raise RuntimeError(f"Trusted native host gate did not verify {action}")
+
+    if action == "preflight":
+        return perform()
+    return admission.run_effect(action, perform, validate_result, hook_request=payload)
 
 
 def marker_switch(identity, synthetic, admission=None):
@@ -796,15 +836,15 @@ def marker_switch(identity, synthetic, admission=None):
     if synthetic:
         return
     for path in MARKERS:
-        effect(admission, "clear-marker", marker=path.name)
-        if path.exists() or path.is_symlink():
-            trusted_file(path)
-            path.unlink()
-            fsync_dir(path.parent)
+        with effect(admission, "clear-marker", marker=path.name):
+            if path.exists() or path.is_symlink():
+                trusted_file(path)
+                path.unlink()
+                fsync_dir(path.parent)
     if identity:
         for path in MARKERS:
-            effect(admission, "write-marker", marker=path.name, identity=identity)
-            atomic_write_json(path, identity)
+            with effect(admission, "write-marker", marker=path.name, identity=identity):
+                atomic_write_json(path, identity)
 
 
 def audit(root, action, outcome, **fields):
@@ -983,8 +1023,8 @@ def activate(root, systemd, spec, services, eps, identity, synthetic, admission,
         admission.activation(identity, state["current"], target, state, spec.get("migration_receipt"),
                              phase="activation")
     marker_switch(None, synthetic, admission)
-    effect(admission, "switch-link", identity=identity)
-    atomic_symlink(root / "releases" / identity["release_id"], root / "current")
+    with effect(admission, "switch-link", identity=identity):
+        atomic_symlink(root / "releases" / identity["release_id"], root / "current")
     marker_switch(identity, synthetic, admission)
     for unit in services:
         systemd.start(unit, timeout=spec["startup_timeout"], admission=admission, identity=identity)
@@ -1096,8 +1136,8 @@ def switch(root, systemd, spec, synthetic, action, admission=None):
         # Bind the journal to the durable operation; it cannot be reused by
         # another reservation or treated as settled on coordinator loss.
         pending["pending"]["admission"] = admission.record
-        admission.effect("begin-switch", state=state_binding(state), target=target)
-    atomic_write_json(file, pending)
+    with effect(admission, "begin-switch", state=state_binding(state), target=target):
+        atomic_write_json(file, pending)
     try:
         if not old:
             native_gate(spec, target, "drain-empty", synthetic, admission=admission)
@@ -1109,9 +1149,9 @@ def switch(root, systemd, spec, synthetic, action, admission=None):
                      "placement": {k: spec[k] for k in ("host", "role", "slot", "health_bases")}}
         if admission is not None:
             committed["last_admission"] = admission_correlation(admission)
-        effect(admission, "commit-switch", state=committed)
-        audit(root, action, "verified", current=target, previous=old, checks=checks)
-        atomic_write_json(file, committed)
+        with effect(admission, "commit-switch", state=committed):
+            audit(root, action, "verified", current=target, previous=old, checks=checks)
+            atomic_write_json(file, committed)
         return EXIT_OK, {"ok": True, "state": committed, "watch_checks": checks, "outcome": "succeeded"}
     except AuthorityUncertain:
         # No automatic rollback or further effect under a lost admission.
@@ -1119,8 +1159,8 @@ def switch(root, systemd, spec, synthetic, action, admission=None):
         raise
     except Exception as failure:
         try:
-            effect(admission, "begin-recovery", state=pending)
-            atomic_write_json(file, pending)
+            with effect(admission, "begin-recovery", state=pending):
+                atomic_write_json(file, pending)
             # Re-verify prior bytes before touching the link. A failure here
             # leaves the journal pending and never declares rollback healthy.
             if old:
@@ -1130,10 +1170,10 @@ def switch(root, systemd, spec, synthetic, action, admission=None):
             drain(root, systemd, spec, services, eps, active_identity, synthetic, recovering=True, admission=admission)
             if not old:
                 marker_switch(None, synthetic, admission)
-                effect(admission, "remove-failed-link")
-                if (root / "current").is_symlink():
-                    (root / "current").unlink()
-                    fsync_dir(root)
+                with effect(admission, "remove-failed-link"):
+                    if (root / "current").is_symlink():
+                        (root / "current").unlink()
+                        fsync_dir(root)
                 raise RuntimeError("No prior healthy release; stopped failed first activation")
             baseline = activate(root, systemd, spec, services, eps, old, synthetic, admission, state, target)
             checks = watch(root, systemd, spec, services, eps, old, baseline, synthetic,
@@ -1141,19 +1181,19 @@ def switch(root, systemd, spec, synthetic, action, admission=None):
             restored = {**state, "generation": state["generation"] + 1}
             if admission is not None:
                 restored["last_admission"] = admission_correlation(admission)
-            effect(admission, "commit-recovery", state=restored)
-            audit(root, action, "rolled_back", reason=str(failure), current=old,
-                  rejected=target, checks=checks)
-            atomic_write_json(file, restored)
+            with effect(admission, "commit-recovery", state=restored):
+                audit(root, action, "rolled_back", reason=str(failure), current=old,
+                      rejected=target, checks=checks)
+                atomic_write_json(file, restored)
             return (EXIT_ROLLED_BACK if action == "apply" else EXIT_ROLLBACK_FAILED), {
                 "ok": False, "outcome": "rolled_back", "reason": str(failure), "state": restored}
         except AuthorityUncertain:
             raise
         except Exception as rollback_failure:
             with contextlib.suppress(Exception):
-                effect(admission, "record-rollback-failure")
-                audit(root, action, "rollback_failed", reason=str(failure),
-                      rollback_error=str(rollback_failure), rejected=target)
+                with effect(admission, "record-rollback-failure"):
+                    audit(root, action, "rollback_failed", reason=str(failure),
+                          rollback_error=str(rollback_failure), rejected=target)
             return EXIT_ROLLBACK_FAILED, {"ok": False, "outcome": "rollback_failed",
                                          "reason": str(failure), "rollback_error": str(rollback_failure)}
 
@@ -1233,10 +1273,11 @@ def execute(args, root, systemd, *, synthetic, policy=None):
             scope = {k: v for k, v in spec.items() if k != "reservation"}
             admission = Admission(authority_call, cluster, policy, reservation, command, scope)
         if command == "install":
-            effect(admission, "stage-upload")
-            with tempfile.NamedTemporaryFile(prefix=".upload-", dir=root) as tar:
-                shutil.copyfileobj(sys.stdin.buffer, tar)
-                tar.flush()
+            with contextlib.ExitStack() as stack:
+                with effect(admission, "stage-upload"):
+                    tar = stack.enter_context(tempfile.NamedTemporaryFile(prefix=".upload-", dir=root))
+                    shutil.copyfileobj(sys.stdin.buffer, tar)
+                    tar.flush()
                 result = install_release(root, args.release_id, Path(tar.name),
                                          args.manifest_sha256, synthetic, args.lock_timeout, admission)
             code = EXIT_OK

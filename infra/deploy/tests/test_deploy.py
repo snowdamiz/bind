@@ -407,10 +407,19 @@ class DeployTests(unittest.TestCase):
                                "workflow": ".github/workflows/mesh-build-image.yml",
                                "source_ref": "refs/heads/main", "conclusion": "success",
                                "release_artifacts_verified": True})
+        tag_ref = "refs/tags/staging/v1"
+        release_run = "https://github.com/snowdamiz/bind/actions/runs/2"
+        tag_document = {"repository": "snowdamiz/bind", "identity": identity, "source_ref": tag_ref,
+                        "tag_target_sha": identity["git_sha"], "tag_authorized": True,
+                        "release_workflow_run": release_run, "conclusion": "success",
+                        "built_from_tag": True, "release_artifacts_verified": True,
+                        "image": reference, "image_attestation_sha256": provenance}
+        tag_sha = evidence(tag_document)
         receipt = {"identity": identity, "host": host,
                    "image": {"reference": reference, "bind_sha": identity["git_sha"],
                              "mesh_commit": identity["mesh_commit"], "workflow_run": run,
                              "artifact_attestation_sha256": provenance},
+                   "release_tag": {"ref": tag_ref, "workflow_run": release_run, "attestation_sha256": tag_sha},
                    "native_evidence": {k: evidence({"identity": identity, "host": host,
                                                     "check": k, "result": "pass"})
                                        for k in node.EVIDENCE - {"worker_jobs_drain"}}}
@@ -430,17 +439,37 @@ class DeployTests(unittest.TestCase):
             with patch.object(node.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "{}", "")):
                 with self.assertRaisesRegex(RuntimeError, "did not verify"):
                     node.native_gate(host, identity, "preflight", False)
-            for key in ("image", "native_evidence"):
+            for key in ("image", "release_tag", "native_evidence"):
                 bad = dict(receipt)
                 bad.pop(key)
                 path.write_text(json.dumps(bad))
                 with self.assertRaises(ValueError):
+                    node.require_qualification(identity, host, False)
+            for field, value in (("repository", "elsewhere/bind"), ("source_ref", "refs/heads/main"),
+                                 ("tag_target_sha", "1" * 40), ("tag_authorized", False), ("tag_authorized", 1),
+                                 ("built_from_tag", False), ("conclusion", "failure"), ("release_workflow_run", run),
+                                 ("identity", {**identity, "artifacts": {**identity["artifacts"], "api": "0" * 64}}),
+                                 ("image_attestation_sha256", "0" * 64)):
+                bad = {**receipt, "release_tag": {**receipt["release_tag"],
+                       "attestation_sha256": evidence({**tag_document, field: value})}}
+                path.write_text(json.dumps(bad))
+                with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, "Release-tag provenance"):
+                    node.require_qualification(identity, host, False)
+            for field, value in (("ref", "refs/heads/main"), ("ref", "refs/tags/"),
+                                 ("ref", "refs/tags/../v1"), ("workflow_run", run),
+                                 ("attestation_sha256", provenance)):
+                path.write_text(json.dumps({**receipt, "release_tag": {**receipt["release_tag"], field: value}}))
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                     node.require_qualification(identity, host, False)
             path.write_text(json.dumps(receipt))
             with self.assertRaisesRegex(ValueError, "stale"):
                 node.require_qualification({**identity, "mesh_commit": "0" * 40}, host, False)
             with self.assertRaisesRegex(ValueError, "mode"):
                 node.require_qualification(bundle.identity, host, False)
+            (trust / "evidence" / (tag_sha + ".json")).write_text("{}")
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                node.require_qualification(identity, host, False)
+            self.assertEqual(evidence(tag_document), tag_sha)
             (trust / "evidence" / (provenance + ".json")).write_text("{}")
             with self.assertRaisesRegex(ValueError, "digest mismatch"):
                 node.require_qualification(identity, host, False)

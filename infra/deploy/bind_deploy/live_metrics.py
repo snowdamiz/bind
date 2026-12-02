@@ -90,8 +90,14 @@ def validate_progress(before, after):
     delta = {key: after.requests[key] - value for key, value in before.requests.items()}
     if any(n < 0 for n in delta.values()):
         raise ValueError("Scoped workload counter reset")
-    if any(after.buckets[k] < n for k, n in before.buckets.items()):
+    bucket_delta = {key: after.buckets[key] - n for key, n in before.buckets.items()}
+    if any(n < 0 for n in bucket_delta.values()):
         raise ValueError("Scoped latency counter reset")
+    for route in {r for r, _ in bucket_delta}:
+        histogram = {le: n for (r, le), n in bucket_delta.items() if r == route}
+        values = [histogram[le] for le in sorted(histogram)]
+        if values != sorted(values) or histogram.get(math.inf) != delta.get((route, "200")):
+            raise ValueError("Inconsistent adjacent scoped accept latency histogram")
     return delta
 
 

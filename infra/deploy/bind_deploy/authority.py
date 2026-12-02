@@ -5,6 +5,9 @@ There is deliberately no local implementation or fallback for live hosts.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from copy import deepcopy
+
 from .contract import digest, SHA, release_id, endpoints
 
 ROLES = {"gateway", "api"}
@@ -16,6 +19,10 @@ class AuthorityUnavailable(RuntimeError):
 
 class AuthorityUncertain(RuntimeError):
     pass
+
+
+class EffectFailed(RuntimeError):
+    """Authority confirmed terminal failure; no late effect can still land."""
 
 
 def exact(value, fields, label):
@@ -171,6 +178,11 @@ class Admission:
                     raise ValueError("Snapshot placement differs from reserved rollout")
         self.effects = False
         self.lost = False
+        self.pending_effect = None
+        self.effect_count = 0
+        self.last_settlement = None
+        self.effect_ids = set()
+        self.finished = False
         try:
             result = call("admit", self.request)
             exact(result, ("request", "admission_id", "verified"), "admission")
@@ -183,9 +195,12 @@ class Admission:
         except Exception as exc:
             raise AuthorityUncertain("Admission outcome uncertain; reconcile durable authority") from exc
 
+    def _ready(self):
+        if self.lost or self.finished or self.pending_effect is not None:
+            raise AuthorityUncertain("Admission lost or effect unsettled; no further mutation permitted")
+
     def _verified(self, action, details):
-        if self.lost:
-            raise AuthorityUncertain("Admission lost; no further mutation permitted")
+        self._ready()
         request = {"admission": self.record, **details}
         try:
             response = self.call(action, request)
@@ -199,9 +214,86 @@ class Admission:
     def check(self, step, **fields):
         self._verified("check", {"step": step, **fields})
 
-    def effect(self, step, **fields):
-        self.check(step, **fields)
+    def begin_effect(self, step, **fields):
+        self._ready()
+        request = {"admission": self.record, "sequence": self.effect_count + 1,
+                   "step": step, "details": deepcopy(fields)}
         self.effects = True
+        try:
+            record = self.call("begin-effect", request)
+            exact(record, ("request", "effect_id", "verified"), "effect admission")
+            if record["request"] != request or record["verified"] is not True:
+                raise ValueError("Effect admission did not bind exact request")
+            identifier(record["effect_id"])
+            if record["effect_id"] in self.effect_ids:
+                raise ValueError("Effect identifier reused")
+            self.effect_ids.add(record["effect_id"])
+            self.pending_effect = record
+            return record
+        except Exception as exc:
+            self.lost = True
+            raise AuthorityUncertain("Effect admission uncertain; reconcile before further mutation") from exc
+
+    def settle_effect(self, record, observation, validate_result):
+        """Only the authority can settle an effect, including a lost reply.
+
+        A returned command is merely an observation. The settlement attests
+        that the exact admitted effect is terminal, reconciled, and cannot
+        land later. It must be committed before another step is admitted.
+        """
+        if self.lost or self.pending_effect is None or record != self.pending_effect:
+            raise AuthorityUncertain("No current exact effect to settle")
+        request = {"admission": self.record, "effect": record, "observation": observation}
+        try:
+            response = self.call("settle-effect", request)
+            exact(response, ("request", "verified", "settlement"), "effect settlement response")
+            if response["request"] != request or response["verified"] is not True:
+                raise ValueError("Effect settlement did not bind exact request")
+            settlement = exact(response["settlement"], ("effect", "outcome", "result", "terminal_evidence_sha256"),
+                               "terminal effect settlement")
+            if settlement["effect"] != record or settlement["outcome"] not in ("succeeded", "failed"):
+                raise ValueError("No terminal settlement for exact effect")
+            digest(settlement["terminal_evidence_sha256"])
+            result = settlement["result"]
+            if settlement["outcome"] == "succeeded":
+                if observation["kind"] == "returned" and result != observation["result"]:
+                    raise ValueError("Terminal result differs from observed result")
+                validate_result(result)
+            elif result is not None:
+                raise ValueError("Failed effect cannot supply a successful result")
+        except Exception as exc:
+            self.lost = True
+            raise AuthorityUncertain("Effect outcome uncertain; reconcile before further mutation") from exc
+        self.last_settlement = settlement
+        self.effect_count += 1
+        self.pending_effect = None
+        if settlement["outcome"] == "failed":
+            raise EffectFailed(f"Authority confirmed terminal failure of {record['request']['step']}")
+        return result
+
+    def run_effect(self, step, perform, validate_result, **fields):
+        record = self.begin_effect(step, **fields)
+        try:
+            result = perform(record)
+        except Exception:
+            # Timeout, nonzero exit, malformed or missing reply does not say
+            # whether an edge, systemd or database effect can still occur.
+            observation = {"kind": "unconfirmed"}
+        else:
+            observation = {"kind": "returned", "result": result}
+        return self.settle_effect(record, observation, validate_result)
+
+    @contextmanager
+    def local_effect(self, step, **fields):
+        record = self.begin_effect(step, **fields)
+        try:
+            yield
+            self.settle_effect(record, {"kind": "returned", "result": None}, require_empty_result)
+        except Exception as exc:
+            # Local journal/link/staging failures can leave partially written
+            # state. Do not try recovery with an unverified local transaction.
+            self.lost = True
+            raise AuthorityUncertain("Local effect not verified; reconcile state before further mutation") from exc
 
     def activation(self, identity, old, target, state, receipt, *, phase):
         """Consume authority's exact committed schema/compatibility permit.
@@ -226,8 +318,7 @@ class Admission:
                 raise ValueError("Activation receipt differs from admitted migration")
         elif operation != "rollback" or receipt is not None:
             raise ValueError("Invalid activation operation/receipt")
-        if self.lost:
-            raise AuthorityUncertain("Admission lost; no activation permitted")
+        self._ready()
         request = {"admission": self.record, "phase": phase, "identity": identity,
                    "old": old, "target": target, "state": state_binding(state),
                    "migration_receipt": receipt}
@@ -270,4 +361,11 @@ class Admission:
             self.effects = True
 
     def finish(self, outcome, result):
-        self._verified("settle", {"outcome": outcome, "result": result})
+        self._verified("settle", {"outcome": outcome, "result": result,
+                                  "effect_count": self.effect_count, "last_settlement": self.last_settlement})
+        self.finished = True
+
+
+def require_empty_result(result):
+    if result is not None:
+        raise ValueError("Unexpected successful effect result")

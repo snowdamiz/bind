@@ -101,23 +101,33 @@ The interface for a future authorized qualification producer is:
   build/upload), `host` (the exact host policy), `image` (immutable
   `ghcr.io/snowdamiz/bind-build@sha256:…`, `bind_sha`, `mesh_commit`,
   `workflow_run` of the actual successful main image workflow, and
-  `artifact_attestation_sha256`), and `native_evidence` mapping the
+  `artifact_attestation_sha256`), `release_tag` (`ref`, `workflow_run`,
+  `attestation_sha256`), and `native_evidence` mapping the
   required check names to SHA-256 evidence file names.
 - `evidence/<sha256>.json`: the actual verified evidence documents with
   matching bytes/digests, not mere nonempty paths. The image/artifact
   attestation binds full `identity`, `image`, `image_workflow_run`,
   `workflow` (`.github/workflows/mesh-build-image.yml`), `source_ref`
   (`refs/heads/main`), successful `conclusion` and
-  `release_artifacts_verified`. Native documents bind full `identity`,
+  `release_artifacts_verified`. A separate release-tag attestation must
+  bind `repository: snowdamiz/bind`, the same full `identity`, the concrete
+  `source_ref` under `refs/tags/`, `tag_target_sha` equal to the Bind SHA,
+  `tag_authorized: true`, a successful `release_workflow_run` distinct
+  from the main-image run, `built_from_tag: true`,
+  `release_artifacts_verified: true`, the immutable `image` and its
+  `image_attestation_sha256`. A main-image run is not release authorization.
+  Native documents bind full `identity`,
   `host`, exact `check` and passing `result`. Both require the following
   evidence: `native_tls`, `credential_runtime`, `private_health_metrics`,
   `origin_drain`, `previous_binary_schema_compatibility`, plus
   `loader_lease_drain` on gateway or `worker_jobs_drain` on API.
 - `host-gate`: pre-provisioned, executable, trusted native verifier. It
   receives JSON with the action, identity, previous identity (when relevant)
-  and host binding. Effectful actions also receive the durable admission;
-  the hook must independently verify its current fence and actual runtime,
-  then echo the *exact* request with `verified: true`. The preflight action
+  and host binding. Effectful actions also receive the durable admission
+  and exact individually admitted `effect` record; the hook must
+  independently verify the current fence and effect authorization, and
+  actual runtime, then echo the *exact* request with `verified: true`.
+  The echo is an observation, not permission for a next effect. The preflight action
   is strictly observational. Migration additionally returns the exact
   committed receipt described below. It is not
   a generic user command or an echo/always-success stub.
@@ -125,8 +135,10 @@ The interface for a future authorized qualification producer is:
 These root-owned documents form the administrative trust anchor, not a
 replacement for verifying CI signatures/source/build receipt and actual
 runtime results. The independent producer must authenticate the trusted
-image workflow's digest and prove that it built the exact release artifacts
-with that image/compiler, verify the native release and configured
+image workflow's digest, independently authenticate the authorized release
+tag and successful tag CI build (including exact tag target, reviewed source
+and artifact hashes), prove that the tagged build used that image/compiler,
+verify the native release and configured
 credentials on the intended host, and install the verified evidence.
 The executor validates local trust, bindings and digests; it does not
 download CI receipts or assert their authenticity by itself. No trusted
@@ -137,7 +149,7 @@ The `host-gate` actions, all checked on every invocation, are:
 
 | Action | Required real verification |
 | --- | --- |
-| `preflight` | Review/source/image and runtime evidence, actual host/credentials/listeners, previous release compatibility |
+| `preflight` | Review/source/tag authorization, tag CI artifact and main-image evidence, actual host/credentials/listeners, previous release compatibility |
 | `migrate-forward-compatible` | Once on API under durable admission, verify and apply only forward migrations compatible with the exact candidate and **both** active host releases; return the committed ledger receipt |
 | `drain-empty` | Before first activation, origin has no routed traffic and is safe to activate |
 | `drain` | Remove active origin from Cloudflare traffic, withdraw readiness and confirm completed edge drain; prepare background unit shutdown |
@@ -183,9 +195,11 @@ shared by the two hosts:
 | `acquire` | Atomically reserve the current cluster incarnation, with a unique reservation ID and monotonically increasing fence; bind the exact rollout plan (operation, both placements, ordered target roles, full release identity or previous-release assertion). Refuse overlap and any unresolved admission. Return the exact request, `verified: true`, and `reservation: {cluster, reservation_id, fence, plan}`. A busy reply binds the exact request and `code: LOCK_BUSY`. |
 | `renew` | Renew only the authenticated current holder using the authority's clock. The API holder requests renewal every five seconds while its controller stream is open. |
 | `admit` | Bind the exact reservation, trusted host, operation and scope, including manifest, generation, active snapshot and migration receipt where applicable. Atomically open **one** durable in-flight admission before any local effect; return exact request, `admission_id` and `verified: true`. Independently verify actual host/cluster state and enforce reserved plan order (install both, migrate once, then sequential apply; or the selected rollback order); never trust the coordinator's snapshot alone. |
-| `check` | Verify the current reservation **and** exact admitted operation and step, including each effect's target, identity, host state and/or receipt. Return the exact request and `verified: true`. |
+| `check` | Verify the current reservation **and** exact admitted operation and observed step, including target, identity, host state and/or receipt. Return the exact request and `verified: true`. |
+| `begin-effect` | Atomically admit the next individual effect under the exact admission, binding its monotonic sequence, step and full details. Require all prior individual effects durably terminal and state reconciled, including for compensation within the **same** admission. Return `{request, effect_id, verified: true}` with a unique effect ID. |
+| `settle-effect` | Independently reconcile the exact individual effect and commit terminal success or failure, including the observed actual state, fencing/draining every possible later completion and confirming no further manifestation of that effect is possible. A process exit, timeout, failed reply or echo is not this proof. Return the exact request and `verified: true` with the terminal settlement described below; otherwise keep the effect unresolved and deny further steps. |
 | `activation` | Verify the admitted switch, selected/old/target identities and current schema compatibility (also on rollback), at preparation and again at the real activation boundary. Return exact request, `verified: true`, `schema`, `active_snapshot`, and `compatible` described below. |
-| `settle` | Durably commit the exact independently reconciled terminal operation result. For migration, verify the database ledger commit and persist its full receipt before acknowledging. Do not clear unresolved work on an uncertain or interrupted action. |
+| `settle` | Durably commit the exact independently reconciled terminal operation result, including the complete effect count and exact last settlement (null for zero effects), verifying the whole recorded effect chain. For migration, verify the database ledger commit and persist its full receipt before acknowledging. Do not clear unresolved work on an uncertain or interrupted action. |
 | `release` | Close the reservation to new effects; confirm retirement only with **no** unresolved admitted operations. A controller disconnect is not evidence that its node actions terminated. |
 
 Renew, check, settle and release return `{request, verified: true}` only
@@ -202,6 +216,40 @@ completion. Native gate operations must also bind the admission and satisfy
 these fencing/settlement obligations. There is no force/takeover flag.
 Local `flock` and state generations only serialize and compare one host's
 observed state; they are not cluster authority.
+
+Each mutating step has an individually admitted effect record whose request
+is `{admission, sequence, step, details}`. For the native hook, `details`
+contains the whole `hook_request` (before attaching the effect record).
+The effect record is `{request, effect_id, verified: true}`. The node sends
+`settle-effect` with `{admission, effect, observation}`. `observation` is
+either `{kind: "returned", result}` (a locally validated reply / completed
+local action) or `{kind: "unconfirmed"}` (including timeout, nonzero exit,
+malformed or unbound reply). A returned result is not authoritative on
+its own. The adapter must durably return `{request, verified: true,
+settlement: {effect, outcome, result, terminal_evidence_sha256}}` only
+after independent reconciliation of that exact effect. `outcome` is
+`succeeded` or `failed`; the evidence digest identifies the durable proof
+of terminality and reconciled state. Successful migration returns its exact
+committed receipt as `result`; other successful effects and confirmed
+failures return null. A confirmed failure permits the recovery decision,
+not automatic authorization of its next action: each compensating step
+requires a fresh admission of its own under the same operation. A timeout
+can be reconciled as confirmed success without repeating the hook, or as
+confirmed failure without risking a late completion. Without a verified
+terminal receipt, the executor latches uncertainty, leaves the journal
+and admission unresolved, and does not drain, switch, rejoin, or recover
+further, even under the still-current reservation.
+
+The independent authority must account for asynchronous systemd jobs,
+native operations and external edge/database work, not just the local
+subprocess lifetime. It must authenticate callers and reconcile actual
+effects by the exact admission and effect record. A local journal or link
+write failure also freezes the operation rather than guessing what was
+made durable. Even terminal failure of one effect is not proof of a
+settled rollout; the outer operation cannot retire until its resulting
+state, ledger and any recovery are independently verified. The actual
+durable effect ledger, terminal evidence producer and reconciliation
+implementation are not provided by this consumer or the contract double.
 
 The API migration request includes the exact `cluster_snapshot` of both
 hosts (generation, current and previous full release identities and
@@ -272,7 +320,10 @@ it establishes neither distributed durability nor host/edge fencing.
    with stable explicit counter series (including 200 and 500), cumulative
    finite nonnegative integral counts, and one-second and +Inf boundaries.
    Accept latency counts successful 200s from request to acceptance;
-   +Inf must match that route's 200 counter. Check 5xx above 5% and gateway
+   +Inf must match that route's 200 counter. Every adjacent sample delta
+   must also form a cumulative histogram with +Inf equal to the delta
+   in successful requests; validity against the initial baseline alone
+   is insufficient. Check 5xx above 5% and gateway
    accept P99 at or above one second once ten scoped samples exist; refuse
    insufficient, missing, reset, inconsistent or wrong-service series.
    API uses its own `service="api"` versioned application route/status
@@ -280,7 +331,8 @@ it establishes neither distributed durability nor host/edge fencing.
    instrumentation and real workload collection; current health stubs
    cannot qualify. HTTP redirects and ambient HTTP proxies are not used.
    Synthetic tests shorten the window and retain their separate metrics.
-5. On failure with current durable admission, automatically stop candidate units and re-verify and
+5. On confirmed failure with current durable admission and no unresolved
+   individual effect, automatically stop candidate units and re-verify and
    restore the old whole-host link/set, including a new health/watch
    verification. Later hosts are untouched; a previously successful
    canary remains on its verified release if a later host fails. A
