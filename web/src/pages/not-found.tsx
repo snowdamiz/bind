@@ -1,6 +1,5 @@
 import { useDocumentTitle } from "../lib/title.ts";
-import { CenteredCard } from "../ui/centered-card.tsx";
-import { buttonClass } from "../ui/button.tsx";
+import { buttonClass, CenteredCard } from "#design";
 import styles from "./message.module.css";
 
 export function NotFound() {

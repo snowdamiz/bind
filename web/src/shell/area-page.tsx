@@ -2,7 +2,7 @@ import { createMemo, Show, useContext } from "solid-js";
 import { useParams } from "@solidjs/router";
 import { findArea } from "../lib/areas.ts";
 import { useDocumentTitle } from "../lib/title.ts";
-import { Icon } from "../ui/icon.tsx";
+import { Icon } from "#design";
 import { ProjectContext } from "./project-context.ts";
 import styles from "./area-page.module.css";
 

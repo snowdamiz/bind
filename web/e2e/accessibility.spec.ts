@@ -37,7 +37,9 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-shell.png` });
 
       await switcher(page).click();
-      await expect(page.getByRole("region", { name: "Switch project" })).toBeVisible();
+      const panel = page.getByRole("region", { name: "Switch project" });
+      await expect(panel).toBeVisible();
+      await expect(panel, "axe measures contrast after the fade-in ends").toHaveCSS("opacity", "1");
       await expectNoViolations(page);
       await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-switcher.png` });
     });

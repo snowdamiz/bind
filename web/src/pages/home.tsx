@@ -4,7 +4,7 @@ import { recallProject } from "../lib/last-project.ts";
 import { projectPath } from "../lib/paths.ts";
 import { SessionContext } from "../session/session.tsx";
 import { useRedirect } from "../session/redirect.ts";
-import { CenteredCard } from "../ui/centered-card.tsx";
+import { CenteredCard } from "#design";
 import { SignOutButton } from "../shell/sign-out-button.tsx";
 import styles from "./message.module.css";
 

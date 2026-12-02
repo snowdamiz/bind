@@ -4,7 +4,7 @@ import checkIcon from "lucide-static/icons/check.svg?raw";
 import chevronsIcon from "lucide-static/icons/chevrons-up-down.svg?raw";
 import type { Project, Session } from "../api/session.ts";
 import { switchProjectPath } from "../lib/paths.ts";
-import { Icon } from "../ui/icon.tsx";
+import { Icon } from "#design";
 import styles from "./project-switcher.module.css";
 
 const ITEM_SELECTOR = "a[data-project-link]";

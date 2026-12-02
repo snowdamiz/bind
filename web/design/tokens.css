@@ -68,7 +68,8 @@
   --shadow-popover: 0 2px 6px light-dark(oklch(23% 0.02 265 / 8%), oklch(0% 0 0 / 35%)),
     0 12px 32px light-dark(oklch(23% 0.02 265 / 12%), oklch(0% 0 0 / 45%));
 
-  --focus-ring: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-focus);
+  --focus-outline: 2px solid var(--color-focus);
+  --focus-offset: 2px;
 
   --duration-fast: 120ms;
   --duration-normal: 200ms;

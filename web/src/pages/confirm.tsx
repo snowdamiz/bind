@@ -3,10 +3,7 @@ import { useNavigate, useSearchParams } from "@solidjs/router";
 import { confirmMagicLink, type Refusal } from "../api/auth.ts";
 import { useDocumentTitle } from "../lib/title.ts";
 import { SessionContext } from "../session/session.tsx";
-import { buttonClass } from "../ui/button.tsx";
-import { CenteredCard } from "../ui/centered-card.tsx";
-import { Notice } from "../ui/notice.tsx";
-import { Spinner } from "../ui/spinner.tsx";
+import { buttonClass, CenteredCard, Notice, Spinner } from "#design";
 import styles from "./message.module.css";
 
 type Confirmation =

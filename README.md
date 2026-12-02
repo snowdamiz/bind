@@ -1,7 +1,7 @@
 <h1>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="web/public/brand/logo-inverse.svg">
-    <img src="web/public/brand/logo.svg" alt="dipper" width="270">
+    <source media="(prefers-color-scheme: dark)" srcset="web/design/public/brand/logo-inverse.svg">
+    <img src="web/design/public/brand/logo.svg" alt="dipper" width="270">
   </picture>
 </h1>
 

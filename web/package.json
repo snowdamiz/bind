@@ -5,6 +5,11 @@
   "engines": {
     "node": ">=22.12.0"
   },
+  "imports": {
+    "#design": "./design/index.ts",
+    "#design/global.css": "./design/global.css",
+    "#design/vite": "./design/vite.ts"
+  },
   "scripts": {
     "dev": "vite",
     "dev:fixture": "vite --mode fixture",

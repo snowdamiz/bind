@@ -7,11 +7,7 @@ import { safeReturnTo } from "../lib/return-to.ts";
 import { useDocumentTitle } from "../lib/title.ts";
 import { SessionContext } from "../session/session.tsx";
 import { useRedirect } from "../session/redirect.ts";
-import { Button, buttonClass } from "../ui/button.tsx";
-import { CenteredCard } from "../ui/centered-card.tsx";
-import { Icon } from "../ui/icon.tsx";
-import { Spinner } from "../ui/spinner.tsx";
-import { TextField } from "../ui/text-field.tsx";
+import { Button, buttonClass, CenteredCard, Icon, Spinner, TextField } from "#design";
 import styles from "./login.module.css";
 
 const POLL_MS = 2000;

@@ -1,8 +1,6 @@
 import { createMemo } from "solid-js";
 import { ApiFailure } from "../api/client.ts";
-import { Button } from "../ui/button.tsx";
-import { CenteredCard } from "../ui/centered-card.tsx";
-import { Notice } from "../ui/notice.tsx";
+import { Button, CenteredCard, Notice } from "#design";
 import styles from "./message.module.css";
 
 type Explanation = { title: string; detail: string };
