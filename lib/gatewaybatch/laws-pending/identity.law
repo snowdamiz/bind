@@ -1,0 +1,34 @@
+from SdkRetryCache import private valid_retry_key
+from SdkRetryCache import retry_key
+
+# Canonical project/UUID format: independently validate the decimal prefix
+# and five nonempty ASCII lowercase hexadecimal groups.
+law valid_retry_key(key :: String) -> Bool do
+  case String.split(key, "/") do
+    [project, batch] ->
+      case String.to_int(project) do
+        Some(id) ->
+          if id < 1 || id > 4294967295 || String.from(id) != project do
+            return false
+          end
+          let parts = String.split(batch, "-")
+          if List.map(parts, fn part -> String.length(part) end) != [8, 4, 4, 4, 12] do
+            return false
+          end
+          let allowed = Bytes.to_list(Bytes.from_utf8("0123456789abcdef"))
+          List.all(Bytes.to_list(Bytes.from_utf8(String.join(parts, ""))),
+            fn byte -> List.contains(allowed, byte) end)
+        None -> false
+      end
+    _ -> false
+  end
+end
+
+law retry_key(project_id :: Int, batch_id :: String) -> Option<String> do
+  if project_id <= 0 || project_id >= 4294967296
+    || !Regex.is_match(~r/\A[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\z/, batch_id) do
+    None
+  else
+    Some(String.from(project_id) <> "/" <> String.to_lower(batch_id))
+  end
+end

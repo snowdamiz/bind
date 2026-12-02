@@ -1,0 +1,18 @@
+context from SdkRetryCache import Confirmation
+context from SdkRetryCache import SdkRetryCache
+from SdkRetryCache import recently_confirmed
+
+# M17: these laws require String, Map, Queue and struct domains.
+
+# A lookup is a hit iff the exact scoped key is present with a valid
+# confirmation in the half-open interval; never refresh on lookup.
+law recently_confirmed(cache :: SdkRetryCache, key :: String, now :: Int) -> Bool do
+  List.any(Map.to_list(cache.entries), fn pair do
+    let (entry_key, stamp) = pair
+    if entry_key != key || stamp < 0 || now < stamp do
+      false
+    else
+      now - stamp < 600000000000
+    end
+  end)
+end
