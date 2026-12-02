@@ -158,3 +158,525 @@ jobs:
           path: ${{ runner.temp }}/mesh-toolchain-${{ steps.mesh.outputs.pin }}-linux-x86_64${{ inputs.artifact_suffix }}.tar.gz
           if-no-files-found: error
           archive: false
+
+  pr52-binding-diagnostic:
+    # Temporary manual dispatch only; do not turn this into a PR or reusable gate.
+    # Actions expression comparisons are case-insensitive. The first step
+    # independently rejects all non-exact identities before using any inputs.
+    needs: toolchain
+    if: >-
+      github.repository == 'snowdamiz/bind' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/t3/pr52-focused-bindings-6a530dbb-diagnostic' &&
+      github.workflow_ref == 'snowdamiz/bind/.github/workflows/mesh-toolchain.yml@refs/heads/t3/pr52-focused-bindings-6a530dbb-diagnostic' &&
+      needs.toolchain.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    env:
+      DIAGNOSTIC_PARENT: '6436f092d7d64bcf1949d805e317fbc65edf767d'
+      DIAGNOSTIC_PARENT_TREE: '437ad0c98430223b60e7cbb0dd6404de6d51b6b0'
+      DIAGNOSTIC_PIN: '6a530dbb9161ad08a8b14068e32e781cfa8b8989'
+      DIAGNOSTIC_BRANCH: 't3/pr52-focused-bindings-6a530dbb-diagnostic'
+      DIAGNOSTIC_WORKFLOW: '.github/workflows/mesh-toolchain.yml'
+      GIT_NO_REPLACE_OBJECTS: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Require the exact direct dispatch scope
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          e = os.environ
+          branch, workflow = e["DIAGNOSTIC_BRANCH"], e["DIAGNOSTIC_WORKFLOW"]
+          expected = {
+              "GITHUB_REPOSITORY": "snowdamiz/bind",
+              "GITHUB_REPOSITORY_ID": "1473591843",
+              "GITHUB_EVENT_NAME": "workflow_dispatch",
+              "GITHUB_REF_TYPE": "branch",
+              "GITHUB_REF_NAME": branch,
+              "GITHUB_REF": "refs/heads/" + branch,
+              "GITHUB_WORKFLOW": "Mesh toolchain",
+              "GITHUB_WORKFLOW_REF": "snowdamiz/bind/" + workflow + "@refs/heads/" + branch,
+              "GITHUB_RUN_ATTEMPT": "1",
+              "GITHUB_SERVER_URL": "https://github.com",
+              "GITHUB_API_URL": "https://api.github.com",
+          }
+          assert all(e.get(k) == v for k, v in expected.items()), "non-exact dispatch scope"
+          assert re.fullmatch(r"[0-9a-f]{40}", e["GITHUB_SHA"])
+          assert e["GITHUB_SHA"] == e["GITHUB_WORKFLOW_SHA"]
+          assert re.fullmatch(r"[1-9][0-9]*", e["GITHUB_RUN_ID"])
+          event = json.loads(Path(e["GITHUB_EVENT_PATH"]).read_bytes())
+          assert event["repository"]["full_name"] == "snowdamiz/bind"
+          assert event["repository"]["id"] == 1473591843
+          assert event["ref"] in (branch, "refs/heads/" + branch)
+          assert not event.get("inputs"), "unexpected dispatch inputs"
+          out = Path(e["RUNNER_TEMP"]) / "pr52-binding-receipts"
+          out.mkdir()
+          (out / "dispatch-scope.json").write_text(json.dumps(dict(expected, commit=e["GITHUB_SHA"],
+                    workflow_sha=e["GITHUB_WORKFLOW_SHA"], run_id=e["GITHUB_RUN_ID"]), sort_keys=True) + "\n")
+          PY
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Bind exact commit, tree, workflow registration and same-run artifact
+        id: identity
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pr52-binding-receipts"
+          python3 -B - <<'PY'
+          import hashlib, json, os, re, subprocess
+          from pathlib import Path
+          e = os.environ
+          out = Path(e["RUNNER_TEMP"]) / "pr52-binding-receipts"
+          def git(*args):
+              return subprocess.check_output(["git", "--no-replace-objects", *args], timeout=15)
+          def value(*args):
+              return git(*args).decode().strip()
+          def api(name, endpoint):
+              raw = subprocess.check_output(["gh", "api", "--method", "GET", endpoint], timeout=30)
+              assert len(raw) <= 1024 * 1024
+              (out / (name + ".json")).write_bytes(raw)
+              return json.loads(raw)
+          sha, parent = e["GITHUB_SHA"], e["DIAGNOSTIC_PARENT"]
+          path, branch, pin = e["DIAGNOSTIC_WORKFLOW"], e["DIAGNOSTIC_BRANCH"], e["DIAGNOSTIC_PIN"]
+          assert value("rev-parse", "HEAD^{commit}") == sha == e["GITHUB_WORKFLOW_SHA"]
+          assert value("rev-list", "--parents", "-n", "1", sha).split() == [sha, parent]
+          assert value("rev-parse", parent + "^{tree}") == e["DIAGNOSTIC_PARENT_TREE"]
+          tree = value("rev-parse", sha + "^{tree}")
+          assert re.fullmatch(r"[0-9a-f]{40}", tree)
+          assert git("diff-tree", "--no-commit-id", "--name-status", "-r", parent, sha) == ("M\t" + path + "\n").encode()
+          original, current = git("show", parent + ":" + path), git("show", sha + ":" + path)
+          assert current.startswith(original) and current[len(original):].startswith(b"\n  pr52-binding-diagnostic:\n")
+          assert Path(path).read_bytes() == current and not git("status", "--porcelain")
+          assert value("ls-tree", sha, "vendor/mesh") == "160000 commit " + pin + "\tvendor/mesh"
+          assert value("rev-parse", sha + ":lib/miner") == "f0be32bd4c3d67afa5efb8adb0a12bcaf4ec7957"
+          assert value("rev-parse", sha + ":lib/redact") == "2a657e77be19463761e7590f36441cf9ff54abe0"
+          rid = int(e["GITHUB_RUN_ID"])
+          root = "repos/snowdamiz/bind/actions/"
+          run = api("run", root + f"runs/{rid}")
+          workflow = api("workflow", root + "workflows/mesh-toolchain.yml")
+          assert run["id"] == rid and run["run_attempt"] == 1
+          assert run["event"] == "workflow_dispatch" and run["head_branch"] == branch
+          assert run["head_sha"] == sha and run["head_commit"]["id"] == sha
+          assert run["head_commit"]["tree_id"] == tree
+          assert run["path"] == path and run["name"] == "Mesh toolchain"
+          assert run["workflow_id"] == workflow["id"] and workflow["path"] == path
+          assert workflow["name"] == "Mesh toolchain" and workflow["state"] == "active"
+          for key in ("repository", "head_repository"):
+              assert run[key]["full_name"] == "snowdamiz/bind" and run[key]["id"] == 1473591843
+          jobs = api("jobs", root + f"runs/{rid}/attempts/1/jobs?per_page=100")
+          assert jobs["total_count"] == len(jobs["jobs"]) <= 10
+          producers = [j for j in jobs["jobs"] if j["name"] == "toolchain"]
+          assert len(producers) == 1
+          producer = producers[0]
+          assert producer["head_sha"] == sha and producer["run_id"] == rid
+          assert producer["status"] == "completed" and producer["conclusion"] == "success"
+          for name in ("Verify the Mesh checkout", "Verify and package the toolchain", "Run the Bind Mesh regression suites"):
+              assert [s["conclusion"] for s in producer["steps"] if s["name"] == name] == ["success"]
+          name = f"mesh-toolchain-{pin}-linux-x86_64.tar.gz"
+          listing = api("artifacts", root + f"runs/{rid}/artifacts?per_page=100")
+          assert listing["total_count"] == len(listing["artifacts"]) <= 10
+          matches = [a for a in listing["artifacts"] if a["name"] == name]
+          assert len(matches) == 1
+          artifact = api("toolchain-artifact", root + f"artifacts/{matches[0]['id']}")
+          assert artifact["id"] == matches[0]["id"] and artifact["name"] == name and not artifact["expired"]
+          assert artifact["digest"] == matches[0]["digest"]
+          assert re.fullmatch(r"sha256:[0-9a-f]{64}", artifact["digest"])
+          assert 0 < artifact["size_in_bytes"] <= 256 * 1024 * 1024
+          origin = artifact["workflow_run"]
+          assert origin["id"] == rid and origin["head_sha"] == sha and origin["head_branch"] == branch
+          assert origin["repository_id"] == origin["head_repository_id"] == 1473591843
+          identity = dict(candidate_commit=sha, candidate_tree=tree, parent=parent, mesh_pin=pin,
+                          workflow_blob=value("rev-parse", sha + ":" + path),
+                          workflow_sha256=hashlib.sha256(current).hexdigest(),
+                          original_workflow_sha256=hashlib.sha256(original).hexdigest(),
+                          run_id=rid, run_attempt=1, producer_job=producer["id"],
+                          artifact_id=artifact["id"], artifact_name=name, artifact_digest=artifact["digest"])
+          (out / "identity.json").write_text(json.dumps(identity, indent=2, sort_keys=True) + "\n")
+          print(json.dumps(identity, sort_keys=True))
+          PY
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mesh-toolchain-6a530dbb9161ad08a8b14068e32e781cfa8b8989-linux-x86_64.tar.gz
+          path: ${{ runner.temp }}/pr52-binding-toolchain-artifact
+
+      - name: Execute the seven isolated inventories and four dual verdicts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import hashlib, json, os, re, runpy, selectors, shutil, signal, subprocess, tarfile, time
+          from pathlib import Path
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          out, scratch = temp / "pr52-binding-receipts", temp / "pr52-binding-scratch"
+          scratch.mkdir()
+          identity = json.loads((out / "identity.json").read_bytes())
+          pin, commit = identity["mesh_pin"], identity["candidate_commit"]
+          cap = 2 * 1024 * 1024
+          def dump(path, data):
+              path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+          def sha(path):
+              with path.open("rb") as f:
+                  return hashlib.file_digest(f, "sha256").hexdigest()
+          def git(*args):
+              return subprocess.check_output(["git", "--no-replace-objects", *args], timeout=15)
+          def command(label, cwd, argv, seconds):
+              # Preserve exact output bytes while bounding time and each stream.
+              # Kill the whole process group on deadline or overflow.
+              files = {k: out / (label + "." + k) for k in ("stdout", "stderr")}
+              saved = {k: bytearray() for k in files}
+              child = subprocess.Popen([str(a) for a in argv], cwd=cwd, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, start_new_session=True)
+              deadline, stop = time.monotonic() + seconds, None
+              with selectors.DefaultSelector() as sel:
+                  for k in files:
+                      sel.register(getattr(child, k), selectors.EVENT_READ, k)
+                  try:
+                      while sel.get_map():
+                          remaining = deadline - time.monotonic()
+                          if remaining <= 0:
+                              stop = "timeout"
+                              break
+                          for key, _ in sel.select(min(remaining, 0.25)):
+                              buf = os.read(key.fd, 65536)
+                              if not buf:
+                                  sel.unregister(key.fileobj)
+                                  continue
+                              k = key.data
+                              room = cap - len(saved[k])
+                              saved[k].extend(buf[:room])
+                              if len(buf) > room:
+                                  stop = "output-limit"
+                                  break
+                          if stop:
+                              break
+                      if stop is None:
+                          try:
+                              child.wait(timeout=max(0.01, deadline - time.monotonic()))
+                          except subprocess.TimeoutExpired:
+                              stop = "timeout"
+                  finally:
+                      if stop is not None or child.poll() is None:
+                          try:
+                              os.killpg(child.pid, signal.SIGKILL)
+                          except ProcessLookupError:
+                              pass
+                      child.wait(timeout=5)
+                      child.stdout.close()
+                      child.stderr.close()
+              receipt = dict(argv=list(map(str, argv)), cwd=str(cwd), returncode=child.returncode,
+                             limit=stop, output_cap_bytes=cap, deadline_seconds=seconds)
+              for k, path in files.items():
+                  path.write_bytes(saved[k])
+                  receipt[k + "_sha256"] = sha(path)
+                  receipt[k + "_bytes"] = len(saved[k])
+                  try:
+                      receipt[k] = saved[k].decode("utf-8")
+                  except UnicodeDecodeError:
+                      receipt["invalid_utf8"] = True
+                      receipt[k] = ""
+              dump(out / (label + ".json"), {k: v for k, v in receipt.items() if k not in files})
+              print(label, receipt["returncode"], receipt["limit"], flush=True)
+              return receipt
+
+          archive_dir = temp / "pr52-binding-toolchain-artifact"
+          archive = archive_dir / identity["artifact_name"]
+          assert list(archive_dir.iterdir()) == [archive] and archive.is_file() and not archive.is_symlink()
+          artifact = json.loads((out / "toolchain-artifact.json").read_bytes())
+          assert archive.stat().st_size == artifact["size_in_bytes"]
+          assert "sha256:" + sha(archive) == identity["artifact_digest"] == artifact["digest"]
+          toolchain = scratch / "toolchain"
+          toolchain.mkdir()
+          expected = {"bin/meshc", "lib/libmesh_rt.a", "lib/libmesh_test_rt.a",
+                      "mesh-pin.txt", "meshc-version.txt", "build-toolchain.txt", "SHA256SUMS"}
+          seen, total = set(), 0
+          with tarfile.open(archive, "r:gz") as tar:
+              for member in tar:
+                  name = member.name
+                  assert name not in seen and len(seen) < 9
+                  seen.add(name)
+                  if member.isdir():
+                      assert name in {"bin", "lib"}
+                      (toolchain / name).mkdir(exist_ok=True)
+                      continue
+                  assert member.isreg() and name in expected and 0 < member.size <= 768 * 1024 * 1024
+                  total += member.size
+                  assert total <= 1024 * 1024 * 1024
+                  dest = toolchain / name
+                  dest.parent.mkdir(exist_ok=True)
+                  with tar.extractfile(member) as src, dest.open("xb") as dst:
+                      shutil.copyfileobj(src, dst, 1024 * 1024)
+                  assert dest.stat().st_size == member.size
+          assert seen == expected | {"bin", "lib"}
+          sums = {}
+          for line in (toolchain / "SHA256SUMS").read_text().splitlines():
+              m = re.fullmatch(r"([0-9a-f]{64})  (.+)", line)
+              assert m and m[2] not in sums
+              sums[m[2]] = m[1]
+          assert set(sums) == expected - {"SHA256SUMS"}
+          assert all(sha(toolchain / p) == value for p, value in sums.items())
+          assert (toolchain / "mesh-pin.txt").read_bytes() == (pin + "\n").encode()
+          meshc = toolchain / "bin/meshc"
+          meshc.chmod(0o755)
+          os.environ["MESH_RT_LIB_PATH"] = str(toolchain / "lib/libmesh_rt.a")
+          os.environ["MESH_TEST_RT_LIB_PATH"] = str(toolchain / "lib/libmesh_test_rt.a")
+          # No alternate compiler or unrecorded configured backend. The exact
+          # contextual laws have no authored proofs; reference admission can
+          # fail before external tools are needed. If a checker is actually
+          # required but unavailable, keep that real failure (not V0003/pass).
+          for k in ("MESH_VERIFY_BUILD_BACKEND", "MESH_VERIFY_Z3", "MESH_VERIFY_LEAN"):
+              os.environ.pop(k, None)
+          dump(out / "toolchain-hashes.json", dict(files=sums, archive_sha256=sha(archive),
+               reference_tools={k: shutil.which(k) for k in ("z3", "lean", "leanexport", "con-leche")}))
+          version = command("meshc-version", scratch, [meshc, "--version"], 15)
+          assert version["returncode"] == 0 and not version["limit"] and not version.get("invalid_utf8")
+          assert (out / "meshc-version.stdout").read_bytes() == (toolchain / "meshc-version.txt").read_bytes()
+          assert version["stdout"].strip().endswith("(git " + pin + ")")
+
+          # Read regular blobs, not checkout work files, and retain the
+          # committed package manifest before changing the isolated root.
+          snapshot = scratch / "committed"
+          snapshot.mkdir()
+          manifest, total = {}, 0
+          for row in git("ls-tree", "-r", "-z", "--full-tree", commit, "lib/miner", "lib/redact").split(b"\0"):
+              if not row:
+                  continue
+              header, raw = row.split(b"\t", 1)
+              mode, kind, oid = header.decode().split()
+              p = raw.decode("utf-8")
+              rel = Path(p)
+              assert p.startswith(("lib/miner/", "lib/redact/")) and not rel.is_absolute()
+              assert not any(x in ("", ".", "..", ".git") for x in p.split("/"))
+              assert "\\" not in p and ":" not in p and mode == "100644" and kind == "blob"
+              assert re.fullmatch(r"[0-9a-f]{40}", oid) and p not in manifest and len(manifest) < 100
+              b = git("cat-file", "blob", oid)
+              total += len(b)
+              assert total <= 2 * 1024 * 1024
+              dest = snapshot / p
+              dest.parent.mkdir(parents=True, exist_ok=True)
+              dest.write_bytes(b)
+              manifest[p] = dict(blob=oid, sha256=hashlib.sha256(b).hexdigest(), bytes=len(b))
+          dump(out / "source-manifest.json", manifest)
+          # The parent-owned gate helpers parse receipts and isolate the copied
+          # law root only; never invoke the whole strict pending gate.
+          gate_path = "scripts/ci/check-pending-laws.py"
+          assert Path(gate_path).read_bytes() == git("show", commit + ":" + gate_path)
+          gate = runpy.run_path(str(Path(gate_path).resolve()))
+          dump(out / "gate-helper.json", dict(blob=git("rev-parse", commit + ":" + gate_path).decode().strip(),
+                                               sha256=sha(Path(gate_path))))
+          def intact(tree, changed=None, removed=()):
+              # New compiler output may exist, but it cannot add source, law
+              # or package inputs to a later verifier invocation.
+              inputs = {p.relative_to(tree).as_posix() for p in tree.rglob("*")
+                        if p.is_file() and (p.suffix in (".mpl", ".law") or p.name == "mesh.toml")}
+              expected_inputs = {p for p in manifest if p.endswith((".mpl", ".law", "/mesh.toml"))}
+              assert inputs == expected_inputs - set(removed)
+              for p, item in manifest.items():
+                  dest = tree / p
+                  if p in removed:
+                      assert not dest.exists()
+                  elif changed and p in changed:
+                      assert sha(dest) == changed[p]
+                  else:
+                      assert dest.is_file() and not dest.is_symlink() and sha(dest) == item["sha256"]
+          tests = ["lib/miner/tests/miner.test.mpl",
+                   "lib/redact/tests/catalog.test.mpl", "lib/redact/tests/classifiers.test.mpl"]
+          assert set(tests) == {p for p in manifest if p.endswith(".test.mpl")}
+          test_results = []
+          for i, path in enumerate(tests):
+              tree = scratch / ("test-" + str(i))
+              shutil.copytree(snapshot, tree)
+              intact(tree)
+              r = command("test-" + str(i), tree, [meshc, "test", tree / path], 180)
+              intact(tree)
+              test_results.append(dict(file=path, source=manifest[path], returncode=r["returncode"],
+                                       limit=r["limit"], invalid_utf8=r.get("invalid_utf8", False)))
+              shutil.rmtree(tree)
+
+          # Exact function signatures and visibility, not name-only matching.
+          cases = [
+              ("first-route", "Miner", "first_route", 1, "(List<Token>) -> String", "public", "miner.mpl", True),
+              ("prefer", "Miner", "prefer", 4, "(Fit, Int, Fit, Int) -> Bool", "private", "miner.mpl", True),
+              ("fit", "MinerMatch", "fit", 3, "(List<Token>, List<Token>, Bool) -> Option<Fit>", "public", "miner_match.mpl", True),
+              ("timestamps", "MinerTokens", "bracketed_apache_end", 2, "(Input, Int) -> Int", "private", "miner_tokens.mpl", True),
+              ("tokenize-with-masking", "MinerTokens", "tokenize_with_masking", 2, "(String, Bool) -> Option<List<Token>>", "public", "miner_tokens.mpl", False),
+              ("apply-fit", "MinerMatch", "apply_fit", 3, "(List<Token>, List<Token>, Fit) -> List<Token>", "public", "miner_match.mpl", False),
+              ("routes-for", "Miner", "routes_for", 2, "(String, List<Token>) -> List<String>", "private", "miner.mpl", False),
+          ]
+          prefix = "lib/miner/laws-pending/"
+          proof_cap = 8 * 1024 * 1024
+          def bounded_receipt(r):
+              return r["limit"] is None and not r.get("invalid_utf8")
+          def parse_entry(r, name, relative, path, expected, access, decl, inventory):
+              assert bounded_receipt(r)
+              entries = gate["law_entries"](r, name, relative, manifest[path]["bytes"], inventory=inventory)
+              assert len(entries) == 1
+              law = next(iter(entries.values()))
+              assert law["target"] == expected and law["access"] == access
+              assert law["declaration"]["path"] == decl
+              return law
+          def proof_files(directory):
+              files = list(directory.iterdir())
+              assert len(files) <= 8 and all(p.is_file() and not p.is_symlink() for p in files)
+              assert sum(p.stat().st_size for p in files) <= proof_cap
+              return files
+          results = []
+          for slug, module, function, arity, signature, access, decl, dual in cases:
+              path = prefix + slug + ".law"
+              target = dict(package="bind-miner", module=module, function=function,
+                            arity=arity, signature=signature)
+              row = dict(file=path, source=manifest[path], expected_target=target, access=access)
+              results.append(row)
+              tree = scratch / slug
+              shutil.copytree(snapshot, tree)
+              intact(tree)
+              project, name, relative = gate["isolate"](tree, Path(path))
+              assert name == "bind-miner" and relative == "laws-pending/" + slug + ".law"
+              modified = "lib/miner/mesh.toml"
+              before, after = (snapshot / modified).read_bytes(), (tree / modified).read_bytes()
+              assert before.count(b'law_roots = ["laws"]') == 1
+              assert after == before.replace(b'law_roots = ["laws"]', b'law_roots = ["laws-pending"]')
+              changed = {modified: hashlib.sha256(after).hexdigest()}
+              (out / (slug + "-isolated-mesh.toml")).write_bytes(after)
+              removed = {p for p in manifest if p.startswith(prefix) and p.endswith(".law") and p != path}
+              intact(tree, changed, removed)
+              assert list((project / "laws-pending").rglob("*.law")) == [tree / path]
+              row.update(isolated_manifest_sha256=changed[modified], removed_pending_files=sorted(removed))
+              listing = command(slug + "-inventory", project, [meshc, "verify", project, "--list", "--json"], 60)
+              row["inventory_returncode"] = listing["returncode"]
+              inventory = None
+              try:
+                  assert bounded_receipt(listing) and listing["returncode"] == 0 and not gate["errors"](listing)
+                  inventory = parse_entry(listing, name, relative, path, target, access, decl, True)
+                  row["inventory"] = inventory
+                  row["inventory_status"] = "inventoried"
+              except Exception as exc:
+                  row["inventory_status"] = "failed"
+                  row["inventory_validation_error"] = repr(exc)
+                  try:
+                      row["inventory_diagnostics"] = gate["errors"](listing)
+                  except Exception as diagnostic_error:
+                      row["inventory_diagnostic_error"] = repr(diagnostic_error)
+              intact(tree, changed, removed)
+              if dual:
+                  for backend in ("native", "reference"):
+                      label = slug + "-" + backend
+                      proofs = out / (label + "-proofs")
+                      proofs.mkdir()
+                      r = command(label, project, [meshc, "verify", project, "--backend", backend,
+                                                  "--verdict", "--json", "--emit-proof", proofs], 90)
+                      v = dict(returncode=r["returncode"], limit=r["limit"], status="failed")
+                      row[backend] = v
+                      try:
+                          assert bounded_receipt(r)
+                          v["diagnostics"] = gate["errors"](r)
+                          assert inventory is not None, "inventory failed; no bound requirement"
+                          law = parse_entry(r, name, relative, path, target, access, decl, False)
+                          assert all(law.get(k) == inventory.get(k) for k in ("target", "access", "requirement_digest", "location", "declaration", "proof_location"))
+                          # This pin emits backend/assurance only for native;
+                          # reference identity is the explicit recorded argv.
+                          assert law.get("backend") == ("native" if backend == "native" else None)
+                          v["law"] = law
+                          artifacts = proof_files(proofs)
+                          v["proofs"] = [{"file": p.name, "sha256": sha(p), "bytes": p.stat().st_size} for p in artifacts]
+                          if law["status"] == "unverified" and r["returncode"] == 1:
+                              assert not artifacts
+                              if len(v["diagnostics"]) == 1 and gate["unsupported_diagnostic"](law, v["diagnostics"][0], project):
+                                  v["status"] = "target-v0003"
+                              else:
+                                  v["status"] = "unverified-other"
+                          elif law["status"] == "falsified" and r["returncode"] == 1:
+                              v["status"] = "falsified"
+                          elif law["status"] == "verified" and r["returncode"] == 0 and not v["diagnostics"]:
+                              if backend == "native":
+                                  assert law.get("assurance") == "native_second_checker"
+                                  assert len(artifacts) == 1 and artifacts[0].name.endswith(".mesh-proof.json")
+                                  replay = command(label + "-replay", project,
+                                                   [meshc, "replay", artifacts[0], "--project", project, "--verdict", "--json"], 90)
+                                  assert bounded_receipt(replay) and replay["returncode"] == 0 and not gate["errors"](replay)
+                                  evidence = gate["json_object"](replay["stdout"])
+                                  assert evidence["format"] == "mesh-native-replay-report" and evidence["status"] == "verified"
+                                  assert evidence["project_match"] == "matched" and evidence["independent_verdict"] is True
+                                  assert evidence["assurance"] == "native_second_checker" and evidence["preservation"] is None
+                                  reqs = [evidence["requirement"]] if "requirement" in evidence else [x["requirement"] for x in evidence["requirements"]]
+                                  assert len(reqs) == 1
+                                  assert all(reqs[0][k] == target[k] for k in target)
+                                  assert reqs[0]["access"] == access and reqs[0]["requirement_digest"] == inventory["requirement_digest"]
+                                  v["replay"], v["status"] = evidence, "verified-replayed"
+                              else:
+                                  # Reference evidence is a different format;
+                                  # never call it native replay. Keep actual
+                                  # verdict and artifacts, not a qualification
+                                  # when checker provenance is unestablished.
+                                  assert law.get("assurance") is None
+                                  v["status"] = ("reference-verified-inspect-artifacts" if artifacts
+                                                 else "reference-verified-no-artifact")
+                                  v["checker_provenance"] = "not independently authenticated by this diagnostic"
+                          else:
+                              v["status"] = "unexpected-status"
+                      except Exception as exc:
+                          v["validation_error"] = repr(exc)
+                      # Even failed inventory/verification receipts are real;
+                      # no promotion, no V0002 relabel and no invented digest.
+                      intact(tree, changed, removed)
+                      proof_files(proofs)
+              else:
+                  row["public_helper_binding"] = "inventory-only; unresolved until actual authority admission"
+              dump(out / (slug + "-result.json"), row)
+              shutil.rmtree(tree)
+          tests_ok = all(t["returncode"] == 0 and t["limit"] is None and not t["invalid_utf8"] for t in test_results)
+          summary = dict(identity=identity, tests=test_results, laws=results,
+                         receipt_collection_complete=True, compiled_tests_pass=tests_ok,
+                         qualification=False,
+                         disposition="diagnostic only; T2.3.1 FGA FAIL unchanged; no pending promotion or qualification")
+          dump(out / "summary.json", summary)
+          # Preserve the complete small diagnostic even for expected refusals.
+          # Unverified/falsified/binding/infrastructure results never pass.
+          print("compiled tests successful:", tests_ok)
+          for row in results:
+              print(row["file"], row["inventory_status"], row.get("native", {}).get("status"),
+                    row.get("reference", {}).get("status"))
+          raise SystemExit(1)  # This temporary job is evidence, never a qualification/merge gate.
+          PY
+
+      - name: Hash all retained raw diagnostic receipts
+        if: ${{ always() && steps.scope.outcome == 'success' }}
+        id: receipt_hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/pr52-binding-receipts"
+          python3 -B - <<'PY'
+          import hashlib
+          from pathlib import Path
+          paths = sorted(p for p in Path(".").rglob("*") if p.is_file())
+          assert len(paths) <= 250 and not any(p.is_symlink() for p in paths)
+          assert sum(p.stat().st_size for p in paths) <= 128 * 1024 * 1024
+          with Path("SHA256SUMS").open("x") as manifest:
+              for p in paths:
+                  with p.open("rb") as f:
+                      manifest.write(f"{hashlib.file_digest(f, 'sha256').hexdigest()}  {p.as_posix()}\n")
+          PY
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() && steps.receipt_hash.outcome == 'success' }}
+        with:
+          name: pr52-focused-binding-receipts
+          path: ${{ runner.temp }}/pr52-binding-receipts
+          if-no-files-found: error
+          retention-days: 7
