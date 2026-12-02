@@ -1,0 +1,51 @@
+from ProductionGate import step_from_text
+from ProductionGate import private field_classes
+from ProductionGate import render_field
+context from Matcher import Step
+context from HoleClasses import HoleClass
+
+# Every literal must be separated from adjacent holes, matching the historical
+# token-boundary grammar; no joined literal is introduced by this adapter.
+law step_from_text(text :: String) -> Step do
+  if text == "@int" do
+    Step.Wildcard(HoleClass.Integer)
+  else if text == "@float" do
+    Step.Wildcard(HoleClass.Decimal)
+  else if text == "@word" do
+    Step.Wildcard(HoleClass.Word)
+  else if text == "@until" do
+    Step.Wildcard(HoleClass.Until)
+  else
+    Step.Literal(" " <> text <> " ")
+  end
+end
+
+# Filtering literals preserves the original order of wildcard declarations.
+law field_classes(steps :: List<Step>) -> List<HoleClass> do
+  List.flatten(for step in steps do
+    case step do
+      Step.Literal(_) -> []
+      Step.Wildcard(class) -> [class]
+    end
+  end)
+end
+
+# Conversion follows the declared class, not the lexical appearance of text.
+# The independent finite test excludes both infinities and NaN.
+law render_field(class :: HoleClass, text :: String) -> Result<String, String> do
+  case class do
+    HoleClass.Word | HoleClass.Until -> Ok("s:" <> text)
+    HoleClass.Integer ->
+      case String.to_int(text) do
+        None -> Err("invalid integer capture")
+        Some(value) -> Ok("i:#{value}")
+      end
+    HoleClass.Decimal ->
+      case String.to_float(text) do
+        None -> Err("invalid float capture")
+        Some(value) when value - value == 0.0 -> Ok("f:#{value}")
+        Some(_) -> Err("nonfinite float capture")
+      end
+    _ -> Err("unsupported benchmark capture class")
+  end
+end
