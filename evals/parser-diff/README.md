@@ -10,10 +10,11 @@ This directory contains the Python 3.10+ standard-library differential conforman
 
 | File | Responsibility |
 | --- | --- |
-| `canonical.py` | Lossless JSON codec (`loads_lossless` / `dumps_lossless` via `Decimal`), exact int64 / IEEE 754 binary64 hex / timestamp / UTF-8 / JSON comparison, strict `FieldResult` validation, and SQL refusal classification. |
-| `comparer.py` | Pairwise and expected-result comparison, SQL refusal disposition accounting, deterministic reproducer minimization, and self-contained reproducer serialization. |
-| `constructed.py` | Expected field results for clean generated cases, computed from the bindings the generator chose. Fields with a literal collision or an open #45 numeric domain are counted as excluded from this oracle, never from pairwise comparison. |
-| `generator.py` | Deterministic `SplitMix64` synthetic case generator with direct `O(1)` `(seed, case_index)` replay. Spends ~50% of its budget on `until`, `rest`, `quoted`, and `json` holes next to literals (§17). |
+| `bind-oss/spec/differential/canonical.py` | Lossless JSON codec (`loads_lossless` / `dumps_lossless` via `Decimal`), exact int64 / IEEE 754 binary64 hex / timestamp / UTF-8 / JSON comparison, strict `FieldResult` validation, and SQL refusal classification. |
+| `bind-oss/spec/differential/comparer.py` | Pairwise and expected-result comparison, SQL refusal disposition accounting, deterministic reproducer minimization, and self-contained reproducer serialization. |
+| `bind-oss/spec/differential/constructed.py` | Expected field results for clean generated cases, computed from the bindings the generator chose. Fields with a literal collision or an open #45 numeric domain are counted as excluded from this oracle, never from pairwise comparison. |
+| `bind-oss/spec/differential/generator.py` | Deterministic `SplitMix64` synthetic case generator with direct `O(1)` `(seed, case_index)` replay. Spends ~50% of its budget on `until`, `rest`, `quoted`, and `json` holes next to literals (§17). |
+| `public-pin.json`, `public_checkout.py` | One explicit public Git commit/tree/blob pin shared by all Bind consumers; verifies the actual bytes and loads the public modules with no local copy or PYTHONPATH fallback. |
 | `runners.py` | Subprocess/HTTP adapters (`MeshRunner`, `TsRunner`, `SqlRunner`) with Mesh 16 MiB chunking, loopback ClickHouse enforcement, and opt-in `SeededMismatchRunner` negative controls. |
 | `cli.py` | CLI entry point with `golden`, `fuzz`, `replay`, and `self-check` subcommands. |
 | `test_parser_diff.py` | Unit tests covering lossless numerics, IEEE binary64 bits, strict status validation, SQL refusal normalization, generator invariants, chunking, and seeded mismatch controls. |
@@ -42,12 +43,23 @@ filter or whitelist these inputs to hide disagreements.
 
 ## Running the harness
 
-Run all commands from the repository root.
+Run all commands from the repository root. Set `BIND_OSS_CHECKOUT`
+to the absolute root of an already available Bind-OSS Git checkout
+at the exact commit in [public-pin.json](public-pin.json). Its public
+core, suite and TypeScript tree identities must match the pin. No consumer
+fetches or falls back to another copy at runtime.
+
+```sh
+export BIND_OSS_CHECKOUT=/absolute/path/to/bind-oss
+python3 -B evals/parser-diff/public_checkout.py --suite-root "$BIND_OSS_CHECKOUT/spec/vectors/suites"
+python3 -B evals/parser-diff/public_checkout.py --runtime-source
+```
 
 ### 1. Unit tests
 
 ```sh
-python3 -m unittest discover -s evals/parser-diff -p 'test_*.py' -v
+python3 -B -m unittest discover -s evals/parser-diff -p 'test_*.py' -v
+python3 -B -m unittest discover -s lib/parser_sql/tests/clickhouse -p test_verify_options.py -v
 ```
 
 ### 2. Build pinned Mesh/SQL CLIs and install packed `@bind/runtime-ts`
@@ -60,21 +72,28 @@ mkdir -p .build
 "$MESHC" build lib/parser_sql/tests/clickhouse --opt-level 0 --output .build/bind-parser-sql-compile
 ```
 
-Pack and install `@bind/runtime-ts` from the same merged Bind-OSS source as
-the public corpus. Use an isolated install prefix and pass its installed
-`node_modules/@bind/runtime-ts/dist/cli.js` to `--ts-runner`. Use that exact
-source for `$BIND_OSS_CORPUS`. Start or target a loopback ClickHouse server
+Pack and install `@bind/runtime-ts` from that same verified checkout.
+Use an isolated install prefix and pass its installed
+`node_modules/@bind/runtime-ts/dist/cli.js` to `--ts-runner`.
+Start or target a loopback ClickHouse server
 (e.g. `clickhouse/clickhouse-server:26.3.72.6` on `http://127.0.0.1:<port>`).
 
-| Input | Revision |
-| --- | --- |
-| Merged public corpus and packed TypeScript CLI, [PR #9](https://github.com/snowdamiz/bind-oss/pull/9) | `f8d3365e17a8e351a13a3b29a2a47741c43fe463` |
+The checkout pin in `public-pin.json` is the source of truth for the
+normal PR/nightly and reusable D19 workflows as well as direct CLI,
+replay and tests. The CLI rejects a different `--bind-oss-ref` or
+`BIND_OSS_REF`; historical **seeds** replay with the current verified
+core, not a caller-supplied historical provenance label. CI verifies
+the actual tracked TS source before it packs. For local executable
+paths the caller still must build the runners from the recorded
+sources; the checkout verifier does not authenticate arbitrary binaries.
 
-The default report provenance tag is this merged commit. The reusable
-workflow checks the exact commit and both source tree IDs before packing.
-The caller is responsible for supplying matching artifacts; the tag does
-not authenticate arbitrary binary paths. Override it with
-`--bind-oss-ref` or `BIND_OSS_REF` for historical replay.
+**Unpublished staging only:** the current pin is the reviewed public
+placement commit `b8d04fd26a6793ff99e3457960c8b1eb63ef706a`, not the
+final landed public TS/reference correction. Both hosted workflows
+refuse a pin with `publication_ready: false`. Replace the commit,
+all three tree IDs, and the four core blob IDs from the final
+reviewed landed public commit before setting that flag to true.
+No hosted qualification is implied by the staging pin.
 
 ### 3. Golden corpus conformance
 
@@ -85,7 +104,7 @@ python3 evals/parser-diff/cli.py golden \
   --ts-runner "$TS_CLI" \
   --clickhouse-url "$TEST_CLICKHOUSE_URL" \
   --strict-error-codes \
-  --suites "$BIND_OSS_CORPUS/spec/vectors/suites"
+  --suites "$BIND_OSS_CHECKOUT/spec/vectors/suites"
 ```
 
 ### 4. Seeded discrepancy negative controls (`self-check`)
@@ -99,7 +118,7 @@ python3 evals/parser-diff/cli.py self-check \
   --ts-runner "$TS_CLI" \
   --clickhouse-url "$TEST_CLICKHOUSE_URL" \
   --strict-error-codes \
-  --suites "$BIND_OSS_CORPUS/spec/vectors/suites"
+  --suites "$BIND_OSS_CHECKOUT/spec/vectors/suites"
 ```
 
 ### 5. Bounded deterministic fuzzing and replay
@@ -193,7 +212,7 @@ unchanged, including all historical seed/index mappings and mismatch controls.
   changed. The compiler is absent from the recovery checkout; the new Mesh
   tests and law have not run here.
 
-Focused check and read-only provenance commands used for recovery:
+Historical focused check and read-only provenance commands used at the recorded recovery revision (not current checkout instructions):
 
 ```sh
 git diff --stat d2b2a9a d5bf80ad -- evals/parser-diff

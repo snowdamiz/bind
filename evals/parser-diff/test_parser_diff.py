@@ -16,6 +16,10 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
+from public_checkout import load_public_core, read_pin
+
+load_public_core()
+
 from canonical import (
     INT64_MAX,
     INT64_MIN,
@@ -35,7 +39,7 @@ from canonical import (
 )
 from comparer import compare_case, compare_field_results, compare_match_results, format_reproducer, minimize_case
 from constructed import from_bindings
-from cli import DEFAULT_BIND_OSS_REF, build_parser, load_golden_suites
+from cli import DEFAULT_BIND_OSS_REF, build_parser, load_golden_suites, main
 from generator import generate_batch, generate_case
 from runners import (
     RunnerConfigError,
@@ -47,21 +51,26 @@ from runners import (
 
 
 class PinnedContractTests(unittest.TestCase):
-    def test_exact_merged_public_ref_and_historical_override(self) -> None:
-        wanted = "f8d3365e17a8e351a13a3b29a2a47741c43fe463"
+    def test_exact_public_ref_and_reject_historical_provenance_override(self) -> None:
+        from contextlib import redirect_stderr
+        from io import StringIO
+
+        wanted = read_pin()["revision"]
         self.assertEqual(DEFAULT_BIND_OSS_REF, wanted)
         with patch.dict(os.environ, {}, clear=True):
-            for lane in ("golden", "fuzz", "self-check"):
+            for lane in ("golden", "fuzz", "self-check", "replay"):
                 with self.subTest(lane=lane):
                     argv = [lane, "--suites", "fixture"] if lane == "golden" else [lane]
                     args = build_parser().parse_args(argv)
                     self.assertEqual(args.bind_oss_ref, wanted)
-        # Historical seed replays can still identify their original baseline.
-        with patch.dict(os.environ, {"BIND_OSS_REF": "corpus:32b99e0+pr6:f131008"}):
-            args = build_parser().parse_args(["replay", "--seed", "bind-t216-v1", "--case-index", "3"])
-            self.assertEqual(args.bind_oss_ref, "corpus:32b99e0+pr6:f131008")
-            args = build_parser().parse_args(["fuzz", "--bind-oss-ref", wanted])
-            self.assertEqual(args.bind_oss_ref, wanted)
+        # Historical seed replay uses the exact current core, not a provenance
+        # string which could describe different (or nonexistent) source.
+        with patch.dict(os.environ, {"BIND_OSS_REF": "corpus:32b99e0+pr6:f131008"}), redirect_stderr(StringIO()):
+            self.assertEqual(main(["replay", "--seed", "bind-t216-v1", "--case-index", "3"]), 2)
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            build_parser().parse_args(["fuzz", "--bind-oss-ref", "0" * 40])
+        args = build_parser().parse_args(["fuzz", "--bind-oss-ref", wanted])
+        self.assertEqual(args.bind_oss_ref, wanted)
 
     def test_ts_vector_adapter_preserves_exact_timestamps_and_input_envelope(self) -> None:
         # Current CLI vector output serializes unsafe integer timestamps as

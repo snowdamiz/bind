@@ -25,6 +25,12 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
+from public_checkout import (
+    PublicCheckoutError, load_public_core, read_pin, verify_runtime_source, verify_suite_paths,
+)
+
+load_public_core()
+
 from canonical import ValidationError, loads_lossless
 from comparer import (
     compare_case,
@@ -45,7 +51,8 @@ from runners import (
     TsRunner,
 )
 
-DEFAULT_BIND_OSS_REF = "f8d3365e17a8e351a13a3b29a2a47741c43fe463"
+PUBLIC_PIN = read_pin()
+DEFAULT_BIND_OSS_REF = PUBLIC_PIN["revision"]
 
 
 def _add_runner_args(parser: argparse.ArgumentParser) -> None:
@@ -88,7 +95,8 @@ def _add_runner_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--bind-oss-ref",
         default=os.environ.get("BIND_OSS_REF", DEFAULT_BIND_OSS_REF),
-        help="Pinned bind-oss baseline provenance tag recorded in reports (caller supplies matching artifacts).",
+        choices=[DEFAULT_BIND_OSS_REF],
+        help="Must equal the verified public checkout pin; historical seeds replay with that same core.",
     )
     parser.add_argument(
         "--seed-mismatch",
@@ -122,6 +130,8 @@ def _build_runners(
     *,
     seed_mismatch_override: tuple[str, str] | None = None,
 ) -> tuple[list[Any], str, dict[str, Any]]:
+    if args.bind_oss_ref != DEFAULT_BIND_OSS_REF:
+        raise RunnerConfigError("BIND_OSS_REF must equal the verified public checkout pin")
     missing = []
     if not args.mesh_runner:
         missing.append("--mesh-runner (or BIND_MESH_PARSER_CLI)")
@@ -134,6 +144,7 @@ def _build_runners(
     if missing:
         raise RunnerConfigError("Missing required explicit pinned paths: " + ", ".join(missing))
 
+    verify_runtime_source()
     mesh = MeshRunner(args.mesh_runner)
     ts = TsRunner(args.ts_runner, node_bin=args.node_bin)
     sql = SqlRunner(
@@ -157,6 +168,7 @@ def _build_runners(
         "clickhouse_url": sql.clickhouse_url,
         "clickhouse_version": ch_version,
         "bind_oss_ref": args.bind_oss_ref,
+        "bind_oss_trees": PUBLIC_PIN["trees"],
         "strict_error_codes": bool(args.strict_error_codes),
         "seeded_mismatch": (
             {"runtime": seed_spec[0], "mode": seed_spec[1]} if seed_spec is not None else None
@@ -224,8 +236,8 @@ def _write_out(out_dir: Path | None, report: dict[str, Any], reproducers: Sequen
 
 
 def _cmd_golden(args: argparse.Namespace) -> int:
+    cases, suite_paths = load_golden_suites(verify_suite_paths(args.suites))
     runners, ch_version, meta = _build_runners(args)
-    cases, suite_paths = load_golden_suites(args.suites)
     if args.select:
         cases = [c for c in cases if args.select in c["id"]]
     if not cases:
@@ -447,14 +459,14 @@ def _cmd_self_check(args: argparse.Namespace) -> int:
     started = time.monotonic()
 
     # 1. Baseline check (golden suites if given, otherwise synthetic seed batch)
-    base_runners, ch_version, base_meta = _build_runners(args, seed_mismatch_override=None)
     if args.suites:
-        baseline_cases, suite_paths = load_golden_suites(args.suites)
+        baseline_cases, suite_paths = load_golden_suites(verify_suite_paths(args.suites))
         baseline_kind = "golden"
     else:
         baseline_cases = generate_batch(args.seed, 0, args.self_check_cases)
         suite_paths = []
         baseline_kind = "synthetic"
+    base_runners, ch_version, base_meta = _build_runners(args, seed_mismatch_override=None)
 
     print(
         f"[self-check] ClickHouse {ch_version} | baseline={baseline_kind} ({len(baseline_cases)} cases)",
@@ -692,7 +704,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return args.func(args)
-    except (RunnerConfigError, RunnerExecutionError, ValidationError) as err:
+    except (RunnerConfigError, RunnerExecutionError, ValidationError, PublicCheckoutError) as err:
         print(f"ERROR: {err}", file=sys.stderr)
         return 2
 

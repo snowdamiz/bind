@@ -25,6 +25,10 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
+from public_checkout import load_public_core
+
+load_public_core()
+
 from canonical import (
     INT64_MAX,
     INT64_MIN,

@@ -8,7 +8,11 @@ import sys
 import tempfile
 import unittest
 
-from canonical import ValidationError, dumps_lossless
+from public_checkout import load_public_core, verify_checkout, verify_suite_paths
+
+load_public_core()
+
+from canonical import ValidationError, dumps_lossless, loads_lossless
 from mesh_conformance import compare_suite
 
 
@@ -227,13 +231,24 @@ class MeshConformanceTests(unittest.TestCase):
 
     def test_cli_returns_failure_for_regression(self):
         cli = Path(__file__).with_name("mesh_conformance.py")
-        self.write()
-        command = [sys.executable, "-B", str(cli), str(self.suite_path), str(self.results_path)]
+        root, _, _ = verify_checkout()
+        paths = verify_suite_paths([root / "spec/vectors/suites"])
+        # The CLI must use an actual pinned suite. Unit tests above retain
+        # their independently constructed synthetic comparison fixtures.
+        suite_path = paths[0]
+        suite = loads_lossless(suite_path.read_text(encoding="utf-8"))
+        actual = {"schema_version": 1, "suite": suite["suite"], "results": [
+            {"id": row["id"], "result": deepcopy(row["expected"])} for row in suite["vectors"]
+        ]}
+        self.results_path.write_text(dumps_lossless(actual), encoding="utf-8")
+        command = [sys.executable, "-B", str(cli), str(suite_path), str(self.results_path)]
         accepted = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        actual = deepcopy(self.actual)
-        self.fields(actual)["error"]["code"] = "cast_failed"
-        self.write(actual)
+        error = next(field for row in actual["results"]
+                     for field in row["result"].get("fields", {}).values()
+                     if field["status"] == "parse_error")
+        error["code"] = "deliberately_different_diagnostic"
+        self.results_path.write_text(dumps_lossless(actual), encoding="utf-8")
         rejected = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(rejected.returncode, 1)
         self.assertIn("parse_error code mismatch", rejected.stderr)

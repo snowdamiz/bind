@@ -49,10 +49,16 @@ jobs:
         with:
           ref: ${{ inputs.checkout_ref || github.sha }}
           persist-credentials: false
+      - name: Require the reviewed landed public differential pin
+        id: public-pin
+        run: |
+          set -euo pipefail
+          revision=$(python3 -B evals/parser-diff/public_checkout.py --ci-ref)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: snowdamiz/bind-oss
-          ref: f8d3365e17a8e351a13a3b29a2a47741c43fe463
+          ref: ${{ steps.public-pin.outputs.revision }}
           path: .build/oss-runtime
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -76,11 +82,10 @@ jobs:
           export MESH_RT_LIB_PATH="$compiler/lib/libmesh_rt.a"
           "$compiler/bin/meshc" build lib/parser --opt-level 0 --output .build/parser-diff-bin/mesh
           "$compiler/bin/meshc" build lib/parser_sql/tests/clickhouse --opt-level 0 --output .build/parser-diff-bin/sql
-          public_rev=$(git -C .build/oss-runtime rev-parse HEAD)
-          test "$public_rev" = f8d3365e17a8e351a13a3b29a2a47741c43fe463
-          test "$(git -C .build/oss-runtime rev-parse HEAD:spec/vectors)" = 37fba62080d2a8308e15a3b7fe85176cac5272b5
-          test "$(git -C .build/oss-runtime rev-parse HEAD:runtime-ts)" = fce09e5a7906f7dd0bcbefaa1a238cd90f8e09aa
-          echo "BIND_OSS_REF=$public_rev" >> "$GITHUB_ENV"
+          export BIND_OSS_CHECKOUT="$PWD/.build/oss-runtime"
+          python3 -B evals/parser-diff/public_checkout.py --suite-root "$BIND_OSS_CHECKOUT/spec/vectors/suites"
+          python3 -B evals/parser-diff/public_checkout.py --runtime-source
+          echo "BIND_OSS_CHECKOUT=$BIND_OSS_CHECKOUT" >> "$GITHUB_ENV"
           npm --prefix .build/oss-runtime/runtime-ts ci --ignore-scripts
           npm --prefix .build/oss-runtime/runtime-ts run build
           (cd .build/oss-runtime/runtime-ts; npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP")
@@ -96,13 +101,13 @@ jobs:
         continue-on-error: true
         run: |
           python3 -B evals/parser-diff/cli.py golden --sql-workers 1 --strict-error-codes \
-            --suites .build/oss-runtime/spec/vectors/suites --out-dir .build/parser-diff/golden
+            --suites "$BIND_OSS_CHECKOUT/spec/vectors/suites" --out-dir .build/parser-diff/golden
       - name: Prove the four seeded disagreement controls
         id: selfcheck
         continue-on-error: true
         run: |
           python3 -B evals/parser-diff/cli.py self-check --sql-workers 1 --strict-error-codes \
-            --suites .build/oss-runtime/spec/vectors/suites --out-dir .build/parser-diff/self-check
+            --suites "$BIND_OSS_CHECKOUT/spec/vectors/suites" --out-dir .build/parser-diff/self-check
       - name: Re-run the historical deterministic seeds
         id: historical
         continue-on-error: true

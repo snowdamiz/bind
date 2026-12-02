@@ -19,6 +19,10 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import build_opener, ProxyHandler, Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "evals/parser-diff"))
+from public_checkout import load_public_core, verify_suite_paths
+
+load_public_core()
+
 from canonical import ValidationError, validate_int64_str
 from comparer import compare_match_results
 
@@ -1212,7 +1216,7 @@ def main():
     if url.scheme != "http" or url.hostname not in {"localhost", "127.0.0.1", "::1"}:
         parser.error("use the loopback HTTP URL of a local test ClickHouse")
     vectors = list(fixture_vectors())
-    for path in options.suites:
+    for path in verify_suite_paths(options.suites) if options.suites else ():
         suite = json.loads(path.read_text(), parse_float=Decimal)
         for vector in suite["vectors"]:
             vector["context"] = suite["context"] | vector.get("context", {})

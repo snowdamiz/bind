@@ -9,6 +9,10 @@ from pathlib import Path
 import sys
 from typing import Any
 
+from public_checkout import load_public_core, verify_suite_paths
+
+load_public_core()
+
 from canonical import ValidationError, is_exact_int
 from comparer import compare_match_results
 
@@ -138,7 +142,8 @@ def main() -> int:
     parser.add_argument("results", type=Path)
     args = parser.parse_args()
     try:
-        count = compare_suite(args.suite, args.results)
+        suite, = verify_suite_paths([args.suite])
+        count = compare_suite(suite, args.results)
     except (OSError, ValueError, DecimalException) as error:
         print(f"Mesh conformance failed: {error}", file=sys.stderr)
         return 1

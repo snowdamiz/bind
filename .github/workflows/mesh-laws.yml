@@ -198,10 +198,16 @@ jobs:
         with:
           ref: ${{ inputs.checkout_ref || github.sha }}
           persist-credentials: false
+      - name: Require the reviewed landed public differential pin
+        id: public-pin
+        run: |
+          set -euo pipefail
+          revision=$(python3 -B evals/parser-diff/public_checkout.py --ci-ref)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: snowdamiz/bind-oss
-          ref: f8d3365e17a8e351a13a3b29a2a47741c43fe463
+          ref: ${{ steps.public-pin.outputs.revision }}
           path: .build/oss-golden
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -212,8 +218,9 @@ jobs:
       - name: Qualify Mesh and ClickHouse parser against the same public vectors
         run: |
           set -euo pipefail
-          test "$(git -C .build/oss-golden rev-parse HEAD)" = f8d3365e17a8e351a13a3b29a2a47741c43fe463
-          test "$(git -C .build/oss-golden rev-parse HEAD:spec/vectors)" = 37fba62080d2a8308e15a3b7fe85176cac5272b5
+          export BIND_OSS_CHECKOUT="$PWD/.build/oss-golden"
+          python3 -B evals/parser-diff/public_checkout.py --suite-root "$BIND_OSS_CHECKOUT/spec/vectors/suites"
+          python3 -B evals/parser-diff/public_checkout.py --runtime-source
           pin=$(git rev-parse HEAD:vendor/mesh)
           compiler="$RUNNER_TEMP/mesh-conformance"
           mkdir "$compiler"
@@ -222,12 +229,12 @@ jobs:
           export MESH_RT_LIB_PATH="$compiler/lib/libmesh_rt.a"
           export MESH_TEST_RT_LIB_PATH="$compiler/lib/libmesh_test_rt.a"
           python3 -B -m unittest discover -s lib/parser_sql/tests/clickhouse -p test_verify_options.py -v
-          scripts/ci/check-parser-conformance "$compiler/bin/meshc" .build/oss-golden/spec/vectors/suites http://127.0.0.1:8123
+          scripts/ci/check-parser-conformance "$compiler/bin/meshc" "$BIND_OSS_CHECKOUT/spec/vectors/suites" http://127.0.0.1:8123
           # M18 affected compiled parser consumers and vector execution, not
           # just the focused tests. Qualify all three under GC stress.
           (
             export MESH_GC_STRESS=1
-            scripts/ci/check-parser-conformance "$compiler/bin/meshc" .build/oss-golden/spec/vectors/suites http://127.0.0.1:8123 --mesh-only
+            scripts/ci/check-parser-conformance "$compiler/bin/meshc" "$BIND_OSS_CHECKOUT/spec/vectors/suites" http://127.0.0.1:8123 --mesh-only
             "$compiler/bin/meshc" test lib/parser
             "$compiler/bin/meshc" build lib/parser/tests/consumer --opt-level 0 --output "$RUNNER_TEMP/parser-stress-consumer"
             "$RUNNER_TEMP/parser-stress-consumer"

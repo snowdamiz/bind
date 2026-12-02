@@ -6,6 +6,8 @@ suites=$(realpath "$2")
 clickhouse=$3
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$root"
+BIND_OSS_CHECKOUT=$(python3 -B evals/parser-diff/public_checkout.py --suite-root "$suites")
+export BIND_OSS_CHECKOUT
 temp=$(mktemp -d)
 trap 'python3 -c "import shutil, sys; shutil.rmtree(sys.argv[1])" "$temp"' EXIT
 shopt -s nullglob
@@ -25,6 +27,6 @@ if [[ ${4:-} != --mesh-only ]]; then
   # The shared hosted runner can queue four heavyweight single-row expression
   # evaluations behind one another. Give the isolated correctness fixture a
   # sequential lane and bounded server/client deadlines, not production limits.
-  python3 lib/parser_sql/tests/clickhouse/verify.py --meshc "$meshc" --url "$clickhouse" \
+  python3 -B lib/parser_sql/tests/clickhouse/verify.py --meshc "$meshc" --url "$clickhouse" \
     --workers 1 --query-timeout 60 "${files[@]}"
 fi

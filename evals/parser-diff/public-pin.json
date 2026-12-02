@@ -1,0 +1,15 @@
+{
+  "publication_ready": false,
+  "revision": "b8d04fd26a6793ff99e3457960c8b1eb63ef706a",
+  "trees": {
+    "spec/differential": "61b5f07c0ef64439de293c73e4feb6c08bab3dc9",
+    "spec/vectors": "37fba62080d2a8308e15a3b7fe85176cac5272b5",
+    "runtime-ts": "fce09e5a7906f7dd0bcbefaa1a238cd90f8e09aa"
+  },
+  "core_blobs": {
+    "canonical": "237109867f687a020826648caa4810f5a490fa6a",
+    "constructed": "683b975957784c193935ebfc4bf727e2a18f2386",
+    "generator": "ce1194fddf8b9a60a789c364d822f007df4c2fe1",
+    "comparer": "a52f7fd23e8775dadaa593c39f8d13e7f7724418"
+  }
+}
