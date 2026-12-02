@@ -12,6 +12,7 @@ This directory contains the Python 3.10+ standard-library differential conforman
 | --- | --- |
 | `canonical.py` | Lossless JSON codec (`loads_lossless` / `dumps_lossless` via `Decimal`), exact int64 / IEEE 754 binary64 hex / timestamp / UTF-8 / JSON comparison, strict `FieldResult` validation, and SQL refusal classification. |
 | `comparer.py` | Pairwise and expected-result comparison, SQL refusal disposition accounting, deterministic reproducer minimization, and self-contained reproducer serialization. |
+| `constructed.py` | Expected field results for clean generated cases, computed from the bindings the generator chose. Fields with a literal collision or an open #45 numeric domain are counted as excluded from this oracle, never from pairwise comparison. |
 | `generator.py` | Deterministic `SplitMix64` synthetic case generator with direct `O(1)` `(seed, case_index)` replay. Spends ~50% of its budget on `until`, `rest`, `quoted`, and `json` holes next to literals (§17). |
 | `runners.py` | Subprocess/HTTP adapters (`MeshRunner`, `TsRunner`, `SqlRunner`) with Mesh 16 MiB chunking, loopback ClickHouse enforcement, and opt-in `SeededMismatchRunner` negative controls. |
 | `cli.py` | CLI entry point with `golden`, `fuzz`, `replay`, and `self-check` subcommands. |

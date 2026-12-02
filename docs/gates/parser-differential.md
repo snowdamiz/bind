@@ -1,5 +1,98 @@
 # T2.1.6 parser differential qualification
 
+## December 2, 2026 — Candidate pin `768c8edf` and constructed-value oracle
+
+**Decision: hold.** Local evidence on an unpublished branch. The candidate
+pin belongs to the unmerged D19 bump (#65); this branch must not be published
+before that lands. The section below this one records the older `f8050490` pin.
+
+Source: PR #47 head `03ac762f` with main `4b44d3d` and `vendor/mesh` at
+`768c8edf54514d732982a986853ab7a8d55eeb86`. Mesh binaries came from the
+verified Linux x86-64 artifact for that commit, run in Docker. The corpus,
+TypeScript runtime and ClickHouse revisions are unchanged from below.
+
+The golden, seeded-control, fixed-seed and pending-law runs preceded the merge
+of main `4b44d3d` (from `e1bd800`), which adds only the registry snapshot
+package, its migration, workflow and gate report. The 600-second run, the
+Python tests and the registry snapshot checks ran after it.
+
+| Check | Result |
+| --- | --- |
+| Golden corpus, strict codes | 761/761 (733 SQL evaluated, 28 documented refusals) |
+| Seeded controls | 4/4 caught and replayed |
+| Harness unit tests | 24/24 |
+| Seeds v1 / v2 / v3 | 195/200, 99/100, 194/200 |
+| `bind-t216-current`, 600 seconds | **1,921/1,950**, 29 disagreements; 0 diagnostic-code differences |
+| Matcher tests, normal and `MESH_GC_STRESS=1` | 18/18 both |
+| Parser tests, candidate pin | **FAIL**, SIGSEGV after 23 tests |
+| Parser tests, pin plus the Mesh fix below, normal and GC stress | 42/42 both (macOS arm64 debug build) |
+| Active laws, `otlp_retry` and `registry/snapshot` | verified |
+| Pending laws | 3 registry slot files qualified unsupported; **3 parser files FAIL inventory** |
+
+### Parser crash: root cause
+
+The crash is a Mesh lowering defect, not a parser or tuple-layout defect. For
+`for (line, value, tail) in ...`, the compiler lowered the loop body before
+the pattern's names were in scope, so `tail` resolved to the builtin
+`mesh_list_tail` function instead of the string. A body that reads an outer
+variable with the same name is affected in the same way.
+
+Mesh commit `5b4db57b671d0a29c288a2b2f97621211ec66568` (local branch
+`t3/pr47-loop-pattern-scope`, based on `768c8edf`, not pushed) lowers the
+pattern first and adds a regression that aborts on the candidate pin. The
+`e2e_language_fixes` suite passes 220/220 with it. The rest of the Mesh suite
+was not run. The Bind test keeps its `tail` binding; no workaround was added.
+
+### Constructed-value oracle
+
+Clean generated cases now carry expected field results computed from the
+bindings the generator chose, so an error shared by all three runtimes fails.
+In the 600-second run 962 cases carried the oracle, checking 2,473 fields in
+each evaluated runtime with no mismatch. Adding it left the specs, inputs and
+seed mappings unchanged.
+
+68 fields had no oracle value and are counted in each report: 36 where a
+binding contains a template literal, 29 structured JSON numbers and 3
+timestamps in the open #45 domains. Pairwise comparison still covers them, and
+it is what reports the 29 disagreements. Mutated cases have no oracle.
+
+### Remaining disagreements
+
+All 29 disagreements, and all 12 in the older seeds, are `as_json` number
+precision. Mesh and SQL agree on the exact value; TypeScript returns the
+binary64 rounding (`9007199254740993` becomes `9007199254740992`). No other
+field or category disagrees. The plan sets no JSON number domain, so this
+needs the [#45](https://github.com/snowdamiz/bind/issues/45) decision and then
+a change in the public TypeScript runtime or the shared contract.
+
+### Pending parser laws
+
+The candidate's contextual imports do not cover these obligations. Unchanged,
+they fail inventory with E0069, E0004 and E0069. In isolated experiments with
+explicit context imports, `ScanInput` and `FieldValue` are rejected with V0101
+because only Int, Bool and tuple fields are supported. M17
+([#41](https://github.com/snowdamiz/bind/issues/41)) still has to add this.
+
+### Still required
+
+- #65 merged, and the Mesh loop-pattern fix merged and pinned.
+- M17 support that lets the three parser obligations reach a checker verdict.
+- The #45 decision and its runtime change, then zero disagreements in the
+  600-second PR and 3,600-second nightly runs. The nightly run was not attempted.
+- The full golden corpus under `MESH_GC_STRESS=1`, which was not run here.
+- Hosted required checks and a fresh independent Sol review.
+
+Raw reports are in `.build/pr47-d19-receipts/` in the qualification worktree.
+
+| Raw report | SHA-256 |
+| --- | --- |
+| `golden/report.json` | `835b270e535dde5fa248c152608af09b6006d0ec89504ee803f951bea623c764` |
+| `self-check/report.json` | `5ec27ecbedee4ed24bb88880390e2ee1875a8a080163b1348fb32e080e0d5ada` |
+| `bind-t216-v1/report.json` | `079c57b16d89a86df55a321b16dd7de24bec1ee8d92e4f2f480f0a605582a2f1` |
+| `bind-t216-v2/report.json` | `9f3b8d78b6cadc10b54d9cbc04b60dd80b1aa5c8a058cb07d326dc34f86c47cf` |
+| `bind-t216-v3/report.json` | `b849a43e157efa4d5230c1957c3d8f1e374b0f5668e55d8100bb9b1a01a6f868` |
+| `current-600s/report.json` | `5668d2251a7d64aa48eece893f03a5d53ff50877ef17b57397cdc9b49a703a04` |
+
 ## December 2, 2026 — Retarget to the integrated law gate
 
 **Decision: hold.** This is a local qualification receipt, not an assertion

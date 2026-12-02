@@ -53,3 +53,10 @@ The exact-pin isolated inventory fails with E0004 (undefined
 helper and parser regressions in `tests/section5.test.mpl` cover exact
 sub-millisecond truncation, leading-dot exponent notation, malformed input,
 and both Int64 endpoints and their overflows. No active law was moved.
+
+## Candidate pin `768c8edf` (2026-12-02)
+
+All three files still fail isolated inventory with the same errors. In
+isolated experiments, explicit context imports of `ScanInput` and `FieldValue`
+fail with V0101 because only Int, Bool and tuple fields are supported. These
+are failed gates, not unsupported-model verdicts; M17 #41 remains the blocker.
