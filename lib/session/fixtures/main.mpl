@@ -227,7 +227,7 @@ fn run() -> Unit!String do
       |> HTTP.on_get("/session-fixture/ready", ready)
       |> HTTP.on_post("/session-fixture/confirm/serial", confirm_serial)
       |> HTTP.on_post("/session-fixture/confirm/concurrent", confirm_concurrent)
-      |> HTTP.serve(port)
+      |> HTTP.serve_on("127.0.0.1", port)
     if !Process.shutdown_requested() do
       return Err("session fixture listener stopped unexpectedly")
     end

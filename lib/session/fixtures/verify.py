@@ -2,8 +2,8 @@
 """Qualify bind-session with native Mesh and a disposable local PostgreSQL.
 
 This is the opt-in integration driver, not the hermetic Mesh test runner.
-Run only on an isolated test runner: Mesh at the target revision binds its
-HTTP listener to all interfaces. Clients and PostgreSQL use loopback.
+Run only on an isolated test runner. The native Mesh listener, clients
+and PostgreSQL bind to loopback.
 """
 
 import argparse

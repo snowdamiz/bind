@@ -69,8 +69,8 @@ jobs:
           "$MESH_TOOLCHAIN_DIR/bin/meshc" --version | grep -F "(git $MESH_REVISION)"
           mkdir -p .build/session
           python3 -B -m unittest discover -s lib/session/fixtures -p 'test_*.py' -v
-          # The pinned HTTP API does not yet accept an explicit address.
-          # A private network namespace restricts the synthetic fixture to loopback.
+          # The fixture binds native Mesh HTTP to loopback. Retain the private
+          # network namespace as an independent isolation boundary.
           sudo unshare --net -- bash -c '
             set -euo pipefail
             ip link set lo up
