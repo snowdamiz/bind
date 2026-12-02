@@ -100,3 +100,26 @@ actual forward-only migrations must first be qualified. Then the real
 five-minute watch, direct-origin release checks, full host rollback and
 audit receipts must pass. No operator marker or fixture result substitutes
 for that run.
+
+
+## Current combined-tree synthetic regression (2026-12-02)
+
+Source commit: `ef35dcb314f6405ee5ed4c725e753e976cd61a2d`.
+Integrated Bind main: `a823f9f` (#21); includes the prepared #25
+credential-contract and host-configuration restack. The inherited Mesh
+gitlink is `768c8edf54514d732982a986853ab7a8d55eeb86`.
+
+The complete sequential deployment regression above ran in an isolated
+Linux/amd64 container with networking disabled, using an exact source
+checkout. All **14/14 tests passed** in 354.397 seconds. The log SHA-256 is
+`3aa55dff6f7d7014de8773dd3fd1fb554ff34d01de0e809a63406a93de047340`; local receipt: `/tmp/bind-pr61-local-receipts.5WzORY/deploy-linux-run.log`.
+The cases use synthetic release bytes, local fixture processes and a
+synthetic systemd driver, not staging credentials or live hosts.
+
+The preliminary macOS execution failed when the synthetic-directory
+guard encountered the host's /tmp symlink to /private/tmp. The Linux
+result does not weaken that guard and does not establish macOS fixture
+portability or real systemd qualification.
+
+Current staging acceptance remains **NOT RUN**. No live deployment,
+native release build or host activation was performed.
