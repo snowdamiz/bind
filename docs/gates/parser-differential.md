@@ -1,5 +1,94 @@
 # T2.1.6 parser differential qualification
 
+## December 2, 2026 — R1 arithmetic/epoch source-kind correction, execution hold
+
+**Decision: source-only candidate; SQL qualification not run.** Fresh
+independent R1 review of `0805ff1e9771f6c47721debf060da546c3426852`
+found six missed explicit numeric JSON scalar consumers. The prior
+branch and all receipts are preserved. This isolated branch,
+`t3/pr47-json-numeric-arithmetic-r2`, inherits landed main
+`48fc8f8ed346a6513c0cbd51c603dcc1a44f69f8`, whose tree is identical to
+the previously qualified #67 candidate. The exact recorded Mesh pin
+remains `26acb0a048f590ed79d419cdee3caa04f71e621c`. Source commit
+`862cb3d5bed2196f6e0d952bbd3e38970062fe4a`; no task-owned gitlink,
+schema, or pending-law changes.
+
+### Complete scoped source-kind boundary audit
+
+The same `bps_json_number_value` that already guards typed int/float/bool
+conversions accepts a complete JSON numeric scalar without decoding it
+through binary64. R1 identified two additional arithmetic operations and
+all four explicit Unix formats that bypassed this boundary. The prior
+helper calls accepted raw numeric, text, int or float tags, not an
+intermediate JSON numeric tag. This is a source-inspected explanation
+of the R1 finding, not a newly executed old SQL reproduction.
+
+| Consumer | Corrected boundary |
+| --- | --- |
+| Typed int/float/final conversions and bool | Existing guarded conversion retained |
+| Scale multiply/divide | Retag exact JSON number before the existing binary64 conversion, in both ordinary and special int-hole paths |
+| Unit identity, multiply/divide, reduced cross-base ratio | Retag before the existing binary64 conversion |
+| Explicit unix_s | Retag before existing exact decimal seconds-to-ms truncation |
+| Explicit unix_ms/us/ns | Retag before existing exact integral and signed Int64 checks; divide only after success |
+| Implicit timestamp | Existing tag guard unchanged; no #45 policy expansion |
+| Explicit JSON stringify, calendar time, lower, enum, hash, mask, drop | Existing source-kind behavior unchanged |
+
+Nonnumeric JSON never becomes a typed number. Existing explicit
+structured decimal-string paths and implicit string rejection remain
+unchanged. Arithmetic still consumes the existing binary64 representation;
+epoch conversion retains the original numeric token. No scale factor,
+timestamp result domain, or wider #45 acceptance rule changed.
+
+The 73 new private native SQL fixture definitions and isolated standalone
+probes cover ordinary arithmetic/epoch successes for object/args/text,
+multiply/divide and unit ratios, signed zero, fractions that round in
+binary64, exact fractional seconds, safe timestamp boundaries, signed
+Int64 endpoints for ns (safe result), signed overflow before division,
+JSON bool/string/null/container refusals and ordinary typed-text controls.
+The leading int-hole cast/scale path is separately exercised. All
+timestamp success expectations are in the existing shared safe result
+domain; no out-of-domain positive result is asserted. No public golden
+was added.
+
+| Check | Result |
+| --- | --- |
+| New standalone probe schema and independent reference (including embedded tests) | **73/73** |
+| Exact packed merged-public TS runner, strict against probe expectations | **73/73**, zero diagnostic-code differences |
+| Python differential / SQL option harness tests | 24/24 / 3/3 |
+| Track ownership | pass with required `shared` |
+| New compiled SQL fixture execution / old SQL reproduction | **NOT RUN** |
+| New Mesh/SQL/TS strict HTTP probes, 777, 41 + 16 + 59, seeded controls | **NOT RUN on this source** |
+
+Only small local source/reference/packed-TS checks ran. The founder
+ordered a workload hold after free disk dropped below 12 GiB (observed
+about 9.2 GiB). No new container, server, compiler build, or large
+execution occurred after that instruction; no resources were deleted.
+The existing #67 executable receipts below remain evidence for their
+own source only. The two M17 pending obligations are untouched.
+
+Required before qualification: actual retained SQL failure replay and
+fresh compiled SQL fixture, strict HTTP probes/complete corpus and
+negative controls when capacity permits, fresh independent R2 review;
+full GC-stress/nightly and unresolved M17 binder support remain mandatory.
+No push, retarget, merge or waiver.
+
+Raw source audit, generated isolated suite, reference and packed-TS
+comparison receipts: `.build/pr47-json-numeric-arithmetic-r2-receipts/`.
+The initial probe generator schema/embedded expectation errors are
+preserved; only fixture metadata/sample corrections were made before
+the final schema/reference pass.
+
+| Raw report | SHA-256 |
+| --- | --- |
+| `numeric-arithmetic-probes.json` | `7cd90edb06ecedd98a9de222550b30d4951658797f15b73d0408bb51ac23429a` |
+| `generate-probes.py` | `c1286dea298ea57816e81bc4818b6ae81aa7d783a2fa3a113ad0cc60d642bc6f` |
+| `validate-reference.mjs` | `c02ef41cad964d4595148aa6edcce3e9280a58afb28a00171765a41e3adbcafd` |
+| `reference-validation.log` | `820f8fe4d2ef678827c86053bc457b52af1fc99eea041e4651576bb4493f0750` |
+| `packed-ts-strict-report.json` | `fa15f2fffc78508a4dcd59ccead24bf92ca388ae3b6025c2273b9f35a48590f6` |
+| `source-audit.log` | `9dc432cc86574943d6a6be38708f0e543625fd91b73c5407fc12c5f725325284` |
+| `harness-unit.log` | `bfffb1d40679de2506a9846159e550bba2373c83cd4c1c81e017c22976bc2d2b` |
+| `sql-options.log` | `199ba496f288116d36c62f29346d4fbf0bd75745a1c893abfcbdaa4c6d5b1033` |
+
 ## December 2, 2026 — Exact #67 D19 candidate, Mesh 26acb0a0
 
 **Decision: hold for two pending-law inventory failures, nightly qualification
