@@ -1,0 +1,114 @@
+context from SigV4 import QueryParameter
+from SigV4 import uri_encode
+from SigV4 import canonical_query
+from SigV4 import private compare_text
+from SigV4 import private compare_parameters
+from SigV4 import private encode_byte
+
+# For every reachable UTF-8 byte, choose from the literal pass-through
+# alphabet or write one uppercase escape. The fallback also specifies the
+# slice calculation on Int inputs outside the byte domain (which uri_encode
+# never produces).
+law encode_byte(byte :: Int, preserve_slash :: Bool) -> String do
+  let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+  let allowed = if preserve_slash do
+    alphabet <> "/"
+  else
+    alphabet
+  end
+  let values = Bytes.to_list(Bytes.from_utf8(allowed))
+  let offsets = for i in 0..List.length(values) when List.get(values, i) == byte do
+    i
+  end
+  case offsets do
+    i :: rest -> String.slice(allowed, i, i + 1)
+    [] ->
+      let digits = "0123456789ABCDEF"
+      let high = byte / 16
+      let low = byte % 16
+      "%" <> String.slice(digits, high, high + 1) <> String.slice(digits, low, low + 1)
+  end
+end
+
+# The literal alphabet independently fixes which bytes may pass unchanged.
+# Every other byte emits one uppercase percent escape of exactly two digits.
+law uri_encode(text :: String, preserve_slash :: Bool) -> String do
+  let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+  let allowed = if preserve_slash do
+    alphabet <> "/"
+  else
+    alphabet
+  end
+  let values = Bytes.to_list(Bytes.from_utf8(allowed))
+  let digits = "0123456789ABCDEF"
+  String.join(List.map(Bytes.to_list(Bytes.from_utf8(text)), fn byte do
+    if List.contains(values, byte) do
+      let offsets = for i in 0..List.length(values) when List.get(values, i) == byte do
+        i
+      end
+      let at = List.head(offsets)
+      String.slice(allowed, at, at + 1)
+    else
+      let hi = byte / 16
+      let lo = byte % 16
+      "%" <> String.slice(digits, hi, hi + 1) <> String.slice(digits, lo, lo + 1)
+    end
+  end), "")
+end
+
+# Compare the exact unsigned UTF-8 byte sequences, not character counts.
+law compare_text(left :: String, right :: String) -> Int do
+  let a = Bytes.to_list(Bytes.from_utf8(left))
+  let b = Bytes.to_list(Bytes.from_utf8(right))
+  let size = if List.length(a) < List.length(b) do
+    List.length(a)
+  else
+    List.length(b)
+  end
+  let differences = for i in 0..size when List.get(a, i) != List.get(b, i) do
+    i
+  end
+  let order = case differences do
+    [] -> List.length(a) - List.length(b)
+    i :: rest -> List.get(a, i) - List.get(b, i)
+  end
+  if order < 0 do
+    -1
+  else if order > 0 do
+    1
+  else
+    0
+  end
+end
+
+law compare_parameters(left :: QueryParameter, right :: QueryParameter) -> Int do
+  let name_order = compare_text(left.name, right.name)
+  if name_order != 0 do
+    name_order
+  else
+    compare_text(left.value, right.value)
+  end
+end
+
+# Independently sort by grouping all encoded values for each distinct encoded
+# name, then sort each such group. Duplicated names and values stay present.
+law canonical_query(parameters :: List<QueryParameter>) -> String do
+  let encoded = List.map(parameters, fn parameter -> QueryParameter {
+    name: uri_encode(parameter.name, false),
+    value: uri_encode(parameter.value, false)
+  } end)
+  let names = List.reduce(encoded, [], fn acc, parameter do
+    if List.contains(acc, parameter.name) do
+      acc
+    else
+      List.append(acc, parameter.name)
+    end
+  end)
+  let names = List.sort(names, compare_text)
+  let groups = List.map(names, fn name do
+    let members = List.filter(encoded, fn parameter -> parameter.name == name end)
+    let values = List.sort(List.map(members, fn parameter -> parameter.value end), compare_text)
+    String.join(List.map(values, fn value -> name <> "=" <> value end), "&")
+  end)
+  String.join(groups, "&")
+end

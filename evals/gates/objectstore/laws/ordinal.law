@@ -1,0 +1,9 @@
+from GateRules import valid_gate_ordinal
+
+law valid_gate_ordinal(index :: Int) -> Bool do
+  if index <= 0 || index >= 1001 do
+    false
+  else
+    true
+  end
+end
