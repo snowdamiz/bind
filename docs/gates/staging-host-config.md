@@ -1,0 +1,119 @@
+# T0.4.3 staging host configuration — local restack qualification
+
+**Status: offline qualification passed; the named staging smoke check remains
+open.** The existing PR #25 is unchanged remotely. This is an unpublished
+local integration for the coordinator, not a deployment or merge approval.
+
+## Exact source
+
+- Original PR #25 head: `3b55d252ced567fac40065fa576aa6b78e122db0`.
+- Landed Bind main: `9987dba3ad7c5153c84b692e37bb3e059d2394b9`
+  (includes #24 and #65).
+- History-preserving merge: `7839dbed3cc39982c8d83e09cd0ec15f0c6703d9`
+  (both above commits are parents).
+- Qualified implementation: `3c924ae2412f476fe4d51012ae9b2365ea27d5ff`,
+  local branch `t3/pr25-staging-host-restack`.
+- Mesh gitlink and checked-out submodule:
+  `768c8edf54514d732982a986853ab7a8d55eeb86`. Mesh was not built.
+- `infra/secrets/`, `infra/tofu/`, the Makefile, plan, and Mesh gitlink
+  are byte-identical to the specified landed main. The existing #25
+  qualification workflow is retained unchanged.
+
+## Integration
+
+The host service role derives its local unit names and Unix users from
+the landed public credential manifest, rather than independent placement
+defaults. A controller-only fixture exercises that real Ansible task file.
+Gateway and loader are on the gateway host; API, worker and sandbox are
+on the API host. Only their root-owned generated drop-ins are installed.
+The receiver and validation module plus matching public manifest are copied
+to the documented `/opt/bind/secrets/` path with root ownership, without
+invoking the receiver or granting sudo. The base role no longer creates
+a credential-store directory; both fixed credential storage paths must
+already be backed by the verified mapper.
+
+Origin TLS remains in Mesh on 443. Only gateway/API have
+`BIND_TLS_CERT=%d/tls_certificate_pem` and
+`BIND_TLS_KEY_PATH=%d/tls_private_key_pem` via their own generated
+`LoadCredentialEncrypted` drop-ins under
+`/etc/credstore.encrypted/bind-current/<unit>/`. The sandbox retains
+only its restricted PostgreSQL password. No Envoy or other front
+proxy, second plaintext origin listener, or service startup is added.
+The current main has health-only services, not a qualified native TLS
+origin runtime; its safeguards and the pending release qualification
+markers are not relaxed.
+
+## Local evidence (2026-12-02)
+
+macOS arm64, Python 3.13.16. Ansible Core 2.20.12, ansible-lint 26.11.1
+and yamllint 1.38.0 were installed exclusively into an isolated temporary
+venv (same pins as the existing hosted workflow). OpenTofu 1.9.4 was
+downloaded into the same scratch area and checked against its release
+SHA256SUMS. All evaluation used synthetic inputs, empty or isolated HOME
+where applicable, and no staging address, actual credential, or cloud
+API request. No user OS setup, service activation, package installation on
+hosts, infrastructure plan/apply, DNS publication, or Mesh build.
+
+| Command / check | Result |
+| --- | --- |
+| `python3 -B infra/config/scripts/validate.py` | PASS: 15 passed, 1 skipped (real util-linux `findmnt` unavailable on macOS); both rendered credential audits pass. |
+| `python -B infra/config/scripts/validate.py --render` | PASS: same suite, 52 placed strict Jinja template renders, XML/YAML/unit invariants, root ownership/install task assertions and actual controller-only Ansible role selection (6 tasks per host, 0 changes/unreachable/failures). |
+| `ansible-inventory --list` from `infra/config` | PASS: synthetic inventory resolved. |
+| `ansible-playbook --syntax-check` for all six `playbooks/*.yml` | PASS: databases, edge, preflight, site, storage, WireGuard. |
+| `yamllint .`; `ansible-lint --offline` | PASS: production profile, 86 files processed, 0 failures and 0 lint warnings. Dependency DSA deprecation warning is nonfatal. |
+| Controller-only role fixture with `-e bind_credstore_dir=/synthetic/wrong-credstore` | Expected rejection of wrong credential root on both synthetic hosts. |
+| Preflight using explicit local connection and committed fixture | Expected refusal before facts or remote connections. |
+| `prepare_inventory.py … --fixture`, then `cmp` | PASS: byte-identical committed inventory, mode 0600; expected gap report retained. |
+| `python3 -B infra/secrets/scripts/render-dropins.py --check`; `audit-secrets.py` | PASS: all five generated drop-ins and credential policy. |
+| `python3 -B -m unittest discover -s infra/secrets/tests -v` | PASS: 19/19 including synthetic host placement, role/file isolation, atomic generation/rollback, receiver and direct Mesh TLS contract. |
+| `bash -n infra/secrets/scripts/roundtrip-test.sh`; `sh -n infra/config/roles/disk_encryption/files/assert-encrypted-mount.sh` | PASS: shell syntax only. |
+| `python3 -B -m unittest discover -s infra/tofu/tests -v` | PASS: 16/16 including R2 lifecycle, pin and network/DNS constraints. |
+| `bash infra/tofu/tests/qualify.sh validate` | PASS: actual OpenTofu 1.9.4 fmt check, readonly locked init with signed OVH 2.26.0 and Cloudflare 5.29.0 providers, validate, unchanged lock; no backend, live state, or API credentials. |
+| Actual OpenTofu `templatefile` on synthetic inputs, followed by host inventory importer | PASS: both historical rendered files exactly match fixture bytes; both current-example renders with peer Tang 7500 import and retain their exact SHA-256. |
+| `node --test scripts/check-track-ownership.test.mjs` | PASS: 33/33. |
+| `node scripts/check-track-ownership.mjs --base 9987dba --head HEAD --labels shared` | PASS: existing workflow (evaluation) plus host infrastructure require the exact `shared` label; candidate-local simulation, not forge approval. |
+| Git diff and ancestry checks | PASS: original source and landed main both retained; plan and landed dependency trees unchanged. |
+
+The historical fixture deliberately lacks peer Tang and all three optional
+remote metrics allowances. The current #48 example already includes Tang
+on both peers (with 5432/8443 on API); only the three remote metrics gaps
+remain in that synthetic variant. No firewall allowances were added to the
+host role. The real rendered SHA-256 values are:
+
+| Fixture | Gateway | API |
+| --- | --- | --- |
+| Historical | `9d201dcecd9361366488b9f67842d4483143f39b7cda6fe894751a6aa7249e2c` | `1bc94850742701426b849d38d5873f47226e557e595d0f727220d7dd0e7b56d0` |
+| Current example | `b2f11aaba84a457650bd625f8ec8a4af7ebb50a12b0de4856b7cf1e736ebb560` | `6e3c15eb534a0cdaa09e423cb9a214616410af99e255172b86d919d700d34a26` |
+
+Raw local receipts (including the provider-free templatefile test driver,
+actual rendered rules, inventory and Ansible outputs) are in
+`/private/tmp/bind-pr25-restack.3Lry1L/`. No real inputs are stored there.
+See `infra/config/VALIDATION.md` for prior historical evidence.
+
+## Remaining qualification
+
+- Fresh independent Sol review and applicable hosted qualification of
+  the exact eventual published head, including the unchanged protected
+  workflow and `shared` label. This implementation does not run or poll
+  CI while the coordinator's queue is saturated.
+- Disposable Ubuntu 24.04 systemd/nftables and encrypted-volume checks:
+  actual `findmnt` fixture, nft syntax in a fresh network namespace,
+  effective units and cross-UID isolation, mount/boot/failure behavior,
+  packages, TLS database authentication/roles. The real #24 isolated
+  systemd gate is landed but was not rerun on this macOS host. These
+  checks are separate from the successful static/render checks.
+- Service work: qualify the actual direct Mesh TLS and service consumer
+  release at the recorded pin, scopes and separate writer identity,
+  private listener and origin handshake; M27/M28/M30 where applicable.
+  The current root Makefile has no `smoke` target, and T0.4.5 deploy,
+  health and rollback still require their own qualification. Do not
+  substitute a synthetic green result for the named live check.
+- Founder-controlled live prerequisites: approved OVH and Cloudflare
+  accounts/servers, reviewed OpenTofu output and network/firewall ownership,
+  WireGuard/SSH CA and recovery access, LUKS2/Tang enrollment and encrypted
+  credential paths, destination-specific real certificates/credentials,
+  scoped delivery/rollback authorization and actual DB role provision/review.
+  Only once these and the service/acceptance gates are ready can the
+  authorized operator qualify the two live hosts and run
+  `make smoke ENV=staging`. No DNS publication or plan checkpoint is
+  authorized by this receipt.
