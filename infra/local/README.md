@@ -1,0 +1,91 @@
+# Bind's local development stack (T0.2.1)
+
+This Compose project is **only for local development**. All published container
+ports bind to `127.0.0.1`, and the images are locked to the versions/digests
+used by Bind's database and historical local qualification.
+
+| Dependency | Local endpoint |
+| --- | --- |
+| PostgreSQL 18.7 | `127.0.0.1:5432` |
+| ClickHouse 26.3.72.6 | `127.0.0.1:8123` (HTTP), `127.0.0.1:9002` (native) |
+| MinIO (pinned Chainguard image) | `127.0.0.1:9000` (S3), `127.0.0.1:9001` (console) |
+
+ClickHouse uses embedded Keeper, the `SQL_` settings prefix, strict access
+control and the `hot_cold` storage policy (local disk for the cold volume).
+The stack applies **the same versioned migrations** in `db/migrations/` through
+`scripts/migrate`; there is no separate local application schema. The pinned
+MinIO client creates private `segments`, `backups` and `exports` buckets.
+
+## Run the stack
+
+Install the pinned Mesh toolchain, Docker Compose v2, Python 3, `psql` and
+`curl` on your development host.
+
+```sh
+make dev
+```
+
+This first checks the native service ports, builds the four Mesh services, waits
+for the three Compose dependencies to be healthy, initializes the private
+buckets, applies the canonical database migrations and starts the Mesh
+processes in the foreground. The direct host health endpoints are:
+
+- `http://127.0.0.1:8081/healthz` (gateway)
+- `http://127.0.0.1:8082/healthz` (api)
+- `http://127.0.0.1:8083/healthz` (loader)
+- `http://127.0.0.1:8084/healthz` (worker)
+
+The published **container** ports are loopback-only. Native listener binding
+is supplied by the pinned Mesh runtime, not by the supervisor. Historical
+Mesh `HTTP.serve(port)` bound all interfaces; a loopback URL alone is not
+proof of a loopback-only listener. Use a trusted, isolated development host
+until the native loopback check is qualified on the current pin.
+
+In another terminal, run:
+
+```sh
+make smoke
+```
+
+The smoke checks HTTP 200 and the exact expected service names directly and
+uses the local MinIO client to write a unique fixture record, read and compare
+its bytes, and delete the object. These are health-only Mesh stubs; the
+MinIO check is **not** an ingest-to-storage pipeline test.
+
+Ctrl-C stops the foreground Mesh services with bounded shutdown. If a service
+exits unexpectedly, the supervisor stops the others. Stop the Docker
+dependencies separately with `make dev-down` (data volumes are retained).
+
+## Local overrides
+
+Copy `.env.example` to `.env` in this directory for Compose configuration, or
+export the variables in your shell. The local migration helper derives its
+loopback endpoints, database names, and credentials from the resolved Compose
+configuration; do not supply production endpoints or credentials. The normal
+`make migrate` command remains independently configurable as documented in
+[`scripts/migrate.md`](../../scripts/migrate.md).
+
+To override native health ports, export `GATEWAY_PORT`, `API_PORT`,
+`LOADER_PORT` or `WORKER_PORT` in both terminals (Compose's `.env` is not sourced
+by the host supervisor). Ports must be valid, different and unoccupied. Use
+the same Compose project and overrides for all local commands.
+
+For dependency-only inspection or troubleshooting, from the repository root:
+
+```sh
+local_compose() {
+    docker compose --project-directory "$PWD/infra/local" -f "$PWD/infra/local/compose.yml" "$@"
+}
+local_compose config --quiet
+local_compose up -d --wait --wait-timeout 180 postgres clickhouse minio
+local_compose run --rm --no-deps -T minio-init
+local_compose config --format json | infra/local/migrate
+local_compose --profile init down --remove-orphans
+```
+
+Only use a local Docker engine. Do not expose this development stack to
+the internet. To discard **local** data as well, add `--volumes` to the
+`down` command.
+
+The Make targets reject TCP/SSH/other remote Docker endpoints before changing
+containers. Only a local Unix socket or Windows named pipe is accepted.

@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Run the four local Mesh service binaries as one foreground process group."""
+
+import argparse
+import errno
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVICES = (("gateway", 8081), ("api", 8082), ("loader", 8083), ("worker", 8084))
+START_TIMEOUT = 30
+STOP_TIMEOUT = 10
+
+
+def service_ports():
+    ports = {}
+    for name, default in SERVICES:
+        key = name.upper() + "_PORT"
+        value = os.environ.get(key, str(default))
+        if not value.isascii() or not value.isdecimal() or len(value) > 5 or not 1 <= int(value) <= 65535:
+            raise ValueError(f"{key} must be an integer from 1 to 65535")
+        port = int(value)
+        if port in ports.values():
+            raise ValueError(f"Duplicate service port {port} ({key})")
+        ports[name] = port
+    return ports
+
+
+def require_free_ports(ports):
+    # Probe the actual health endpoints and wildcard addresses. On macOS,
+    # a wildcard bind with SO_REUSEADDR can coexist with a specific listener.
+    # SO_REUSEADDR permits restart after the previous connections' TIME_WAIT.
+    # Release the specific probes before binding wildcard probes, then hold
+    # the wildcard probes until every service port has passed the preflight.
+    sockets = []
+    try:
+        for name, port in ports.items():
+            addresses = ((socket.AF_INET, "127.0.0.1", False),
+                         (socket.AF_INET6, "::1", False),
+                         (socket.AF_INET, "0.0.0.0", True),
+                         (socket.AF_INET6, "::", True))
+            for family, address, hold in addresses:
+                probe = None
+                try:
+                    probe = socket.socket(family, socket.SOCK_STREAM)
+                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    if family == socket.AF_INET6:
+                        probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    probe.bind((address, port))
+                    probe.listen()
+                    if hold:
+                        sockets.append(probe)
+                        probe = None
+                except OSError as error:
+                    if family == socket.AF_INET6 and error.errno in (
+                        errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT, errno.EADDRNOTAVAIL
+                    ):
+                        continue
+                    raise RuntimeError(f"{name}: port {port} on {address} is unavailable: {error}") from error
+                finally:
+                    if probe is not None:
+                        probe.close()
+    finally:
+        for probe in sockets:
+            probe.close()
+
+
+def health(name, port):
+    expected = f'{{"status":"ok","name":"{name}"}}\n200'
+    try:
+        result = subprocess.run(
+            ["curl", "--disable", "--noproxy", "*", "--silent", "--max-time", "2",
+             "--write-out", "\n%{http_code}", f"http://127.0.0.1:{port}/healthz"],
+            capture_output=True, text=True, timeout=3,
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return result.returncode == 0 and result.stdout == expected
+
+
+def check(ports):
+    for name, port in ports.items():
+        if not health(name, port):
+            raise RuntimeError(f"{name}: expected HTTP 200 and its service name at http://127.0.0.1:{port}/healthz")
+        print(f"{name} ready at http://127.0.0.1:{port}/healthz", flush=True)
+
+
+def stop(processes):
+    # Reap only our own children. Give them a shared deadline for graceful
+    # shutdown, then forcibly stop any remaining child rather than hang.
+    for child in processes.values():
+        if child.poll() is None:
+            child.terminate()
+    deadline = time.monotonic() + STOP_TIMEOUT
+    while any(child.poll() is None for child in processes.values()) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    graceful = True
+    for name, child in processes.items():
+        if child.poll() is None:
+            print(f"{name}: did not exit after SIGTERM; killing", file=sys.stderr)
+            child.kill()
+            graceful = False
+        # poll()/wait() reap our child; the post-SIGKILL wait is bounded too.
+        try:
+            status = child.wait(timeout=2)
+            if status != 0:
+                graceful = False
+                print(f"{name}: exited with status {status}", file=sys.stderr)
+        except subprocess.TimeoutExpired:
+            graceful = False
+            print(f"{name}: unable to reap child {child.pid}", file=sys.stderr)
+    return graceful
+
+
+def start(ports):
+    # Recheck even when make already preflighted before bringing up Compose.
+    require_free_ports(ports)
+    for name in ports:
+        binary = ROOT / ".build/bin" / name
+        if not binary.is_file() or not os.access(binary, os.X_OK):
+            raise RuntimeError(f"Missing executable {binary}; run make build first")
+
+    processes = {}
+    stopping = None
+
+    def request_stop(signum, _frame):
+        nonlocal stopping
+        stopping = signum
+
+    for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+        signal.signal(signum, request_stop)
+
+    def require_running():
+        for name, child in processes.items():
+            status = child.poll()
+            if status is not None:
+                raise RuntimeError(f"{name}: service process exited unexpectedly (status {status})")
+
+    status = 0
+    try:
+        for name, port in ports.items():
+            if stopping is not None:
+                break
+            env = {**os.environ, "HTTP_PORT": str(port)}
+            env.setdefault("MESH_SCHEDULER_WORKERS", "2")
+            # The supervisor handles terminal signals and forwards SIGTERM, so
+            # Ctrl-C cannot prematurely interrupt Mesh's graceful shutdown.
+            processes[name] = subprocess.Popen([ROOT / ".build/bin" / name],
+                                               env=env, start_new_session=True)
+
+        pending = dict(ports)
+        deadline = time.monotonic() + START_TIMEOUT
+        while pending and stopping is None:
+            require_running()
+            for name, port in list(pending.items()):
+                if stopping is not None or time.monotonic() >= deadline:
+                    break
+                if health(name, port):
+                    require_running()
+                    print(f"{name} ready at http://127.0.0.1:{port}/healthz", flush=True)
+                    del pending[name]
+            if pending and time.monotonic() >= deadline:
+                raise RuntimeError(f"Timed out waiting for service health: {', '.join(pending)}")
+            time.sleep(0.2)
+
+        while stopping is None:
+            require_running()
+            time.sleep(0.2)
+    except (OSError, RuntimeError) as error:
+        print(error, file=sys.stderr)
+        status = 1
+    finally:
+        if not stop(processes):
+            status = 1
+
+    return status
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", nargs="?", choices=("start", "check", "preflight"), default="start")
+    args = parser.parse_args()
+    try:
+        ports = service_ports()
+        if args.action == "preflight":
+            require_free_ports(ports)
+        elif args.action == "check":
+            check(ports)
+        else:
+            return start(ports)
+    except (OSError, RuntimeError, ValueError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
