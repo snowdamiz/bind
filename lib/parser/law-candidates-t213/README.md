@@ -46,9 +46,11 @@ natural cursor end; adjacent holes do not backtrack. UUID/time/quoted/JSON
 are self-delimiting; their internal grammar wins over following literal
 occurrences. Until/rest can return empty text. The enclosing parser
 checks the literal and whole line afterwards. Redaction token dispatch
-is not part of these cursor contracts: a bounded scrub token may fill
-any class, and inner-edge span masking is applied later by
-`scan_segments`. Do not convert that override into a fake rejection.
+is not part of these isolated cursor contracts, but is an unresolved
+part of the full scan_hole contract specified below. Rest and Until
+select their captures before token probing. Other classes may take a
+bounded scrub token instead of an ordinary lexeme; later
+`scan_segments` applies inner-edge span masking.
 
 The oracles intentionally enumerate prefixes, delimiters or grammar
 weights, not the production recursive scans. They need not be linear
@@ -69,7 +71,18 @@ independently re-encodes single quotes and apostrophe escapes by escape
 parity; the structural cursor intentionally accepts more than the
 decoder. JSON end is likewise structural; matching bracket types,
 object/array grammar, the parsed value, and exact original JSON spelling
-must not be inferred from depth alone.
+must not be inferred from depth alone. The structural oracle now
+projects each byte to a single ASCII symbol, retaining quotes,
+backslashes and both bracket kinds, then removes complete quote
+units and tests bracket-prefix depths. It has no UTF-8 decoding
+precondition on a recursive suffix: at=2 in UTF-8 `{é}` sees the
+continuation byte 0xA9 and returns 4 at depth 1. Initial callers still
+start just after an object/array opener; recursive entries cover all
+byte offsets through EOF and positive depths, including immediate
+depth-130 rejection. Rest reconstructs the selected byte list; its
+`Bytes.from_list` error is a distinct, unreachable domain violation
+for a coherent ScanInput, not a UTF-8 error. The subsequent
+`Bytes.to_utf8` Result preserves the exact decoding error.
 
 ## Exact remaining composition requirements
 
@@ -77,10 +90,68 @@ The following equations are part of the intended class contracts, not
 additional claimed bound laws. They make explicit what is not proved
 by a helper-target result law. `H` means the real public
 `ParserRuntime.Scan.scan_hole(src,a,class,following,remaining)`.
-For non-Rest/Until classes use the ordinary grammar branch only when
-no scrub-token override was selected by the actual dispatch. Following
-literal context is the actual `None` or `Some((lit,scan_input(lit)))`
-from `scan_segments`.
+Following literal context is the actual `None` or
+`Some((lit,scan_input(lit)))` from `scan_segments`. The following
+selection equation is part of the full intended requirement; it does
+not condition the ordinary grammar branch on what the implementation
+happens to select.
+
+### Token override selection and capture (unresolved composition)
+
+Define `t` independently from bytes at `a` (no calls to actual token
+selection):
+
+- A known token prefix has the exact shape `<K>` or `<K:P>`, where
+  `K` is in the fixed set below, and `P` is one or more bytes in
+  [33,126] except `<` and `>`. Its endpoint is immediately after the
+  closing `>`. The kind grammar is `[a-z][a-z0-9_]*`.
+  Known kinds at the exact source:
+
+  `address, auth_header, card, email, free_text, hash, high_entropy,
+  ip, jwt, kv_secret, long_digits, name, phone, private_key,
+  pseudonymous_id, redacted, secret, url_credentials, us_ssn,
+  vendor_token`.
+
+- If no known-token prefix exists, a complete inner-edge prefix
+  `<K:~[0-9a-f]{64}>` with the same kind grammar (including custom,
+  not necessarily known kinds) gives its endpoint. Otherwise set
+  `t=a`. This is the selection precedence of
+  `scan.mpl:217–259,341–346`; payload classification does not change
+  the captured bytes. In particular an ordinary unknown marker or
+  unknown final pseudonym is not a token override.
+
+For `class` other than Rest and Until, set
+`O = (t > a) && Boundary(t)`, where
+
+| Context | Boundary(t) |
+| --- | --- |
+| `Some((lit,_))` | `B[t:t+len(UTF8(lit))] = UTF8(lit)` in bounds |
+| `None`, Word | `t=N` or `B[t] in {9,10,13,32}` |
+| `None`, every other non-Rest/Until class | `t=N` or `remaining != 0` |
+
+The complete selection requirement for H is:
+
+1. Rest or Until uses its own equation below, **before** token
+   selection, regardless of any token prefix/boundary.
+2. Otherwise, if independently computed `O` is true, expect
+   `S(a,t).map(s => (t,CapturedText(s)))` with exact propagated
+   decoding error. This is raw text even for IntegerHole, FloatHole,
+   Quoted or JsonHole; no typed or decoded capture, no consumed
+   following literal, and no `InnerEdgeCapture` at this stage.
+3. Otherwise, apply that class's ordinary equation below. In particular
+   a known or inner-edge prefix without the required boundary does
+   not become a special rejection, nor may it override ordinary
+   delimiter selection.
+
+This obligation covers `scan.mpl:328–359`; the later nonempty
+inner-edge span overlap and decoded-value redaction belong to
+`scan_segments` and field handling, not H's raw capture. This
+selection/capture equation remains unbound for the same pinned
+conditional-law and named-logic limitations described below.
+The manifest links the existing token-focused regressions and public
+goldens without changing the previous class-specific links.
+
+### Ordinary class equations and first-priority branches
 
 - Scalar class: let `b` be the least exact literal occurrence at/after
   `a` if there is an immediate literal, otherwise `N`. If a required
@@ -110,13 +181,13 @@ from `scan_segments`.
   Expect its exact error or `Ok((e,CapturedJson(s,value)))`. This is
   independent of hole scanning/selection; the existing decoder is the
   authority for the value, not a proposed new JSON parser.
-- Until (no token override): with `Some((lit,_))`, set
+- Until (before token probing): with `Some((lit,_))`, set
   `e = min { i in [a,N-len(UTF8(lit))] | B[i:i+len(UTF8(lit))] =
   UTF8(lit) }`. If absent, expect `Err("literal missing")`.
   Otherwise expect `S(a,e).map(t => (e,CapturedText(t)))`; the
   following literal remains unconsumed. An absent following literal
   gives `Err("until requires a literal")` (invalid compiled spec).
-- Rest (no token override): for all valid starts, independent of
+- Rest (before token probing): for all valid starts, independent of
   `following` and `remaining`, expect
   `S(a,N).map(t => (N,CapturedText(t)))`. This includes an empty suffix,
   embedded newline, whitespace, and any valid Unicode. Compiled Rest
@@ -130,16 +201,17 @@ Option/Result or their constructors (see
 `compiler/meshc/src/verify_logic_model.rs::BuiltinValue::from_name`
 and `builtin_constructor`). Private imports are also unavailable in
 that named-logic grammar. A genuine result law for `scan_hole/5`
-would instead have to cover the entire signature, including unrelated
-redaction and all dispatch cases: a result-law premise cannot select
+would instead have to cover the entire signature, including the
+independently specified token override and all dispatch cases: a
+result-law premise cannot select
 a class without a real compiled predicate. Public helper imports in a
 result law would be interpreted as additional targets requiring their
 own laws, not as expected-function bindings
 (`compiler/meshc/src/verify.rs::bind_file`, context binder;
 `verify_private_helpers.rs::bind` admits only the target's own
 checked private helpers). In particular `RecordJson.parse_json_value`
-cannot be imported as such a helper. The class-conditioned formulas
-above preserve the exact remaining requirements rather than writing
+cannot be imported as such a helper. The class-conditioned and token
+selection formulas above preserve the exact remaining requirements rather than writing
 a fake always-true or self-referential law, inventing a decoder,
 or claiming the helper-target drafts alone prove full dispatch.
 
@@ -238,6 +310,63 @@ without invoking Mesh:
   base `2808d0af50f51790d4e0a0f396e3d0a66fbff27a`: pass, only
   structuring touched, no shared label required.
 
-No checker command, build, runtime test, executable, or forge change
+No Mesh checker command, build, runtime test, or forge change
 was performed. These static results do not establish Mesh syntax
 binding, semantic admission, model support, proof or conformance.
+
+## Source review correction (exact predecessor)
+
+Fresh independent source review of
+`aee5b0c660e5b6f8debc07f0dcfc470f49dd9122`
+(tree `ec45d43153b5a6d7e99aa8da1d7bd7847885bdf0`) found four
+corrections before any checker classification:
+
+| Prior source location | Finding | Correction |
+| --- | --- | --- |
+| `word-scalar-end.law:55,75`; `ip-end.law:44,64` | Newline after `when` before guard expression | Move guard's first token onto same line; predicates unchanged. |
+| `rest-text-capture.law:15` | `Bytes.from_list` returns `Result<Bytes,BytesError>`, not the law's String error type | Explicit construction Result case, unreachable error on coherent bytes, independent UTF-8 Result and exact error retained. |
+| `json-end.law:13–18` | Recursive at=2 in UTF-8 `{é}`, depth=1, yields 4 in the inspected scanner, but the old strict UTF-8 suffix decode rejects | Byte-preserving ASCII structural projection; all recursive byte offsets and positive depths, no UTF-8 suffix decode. |
+| Dispatch composition, `scan.mpl:341–358` | Ordinary equations depended on actual dispatch not selecting a token; omitted independent selection/capture requirement | Complete independent token prefix/precedence/boundary/capture equation above, with Rest and Until first. |
+
+Pinned source evidence read by exact Git object, not compiled:
+`compiler/mesh-parser/src/parser/expressions.rs::parse_for_in_expr`
+(the `when` clause advances directly to `expr_before_do`);
+`compiler/mesh-typeck/src/infer.rs` Bytes table (`checked_bytes_result`
+for `from_list`, String-error Result for `to_utf8`);
+`compiler/mesh-rt/src/bytes.rs::mesh_bytes_from_list`,
+`mesh_bytes_to_list`, and `mesh_bytes_to_utf8`; and
+`compiler/mesh-rt/src/string.rs::mesh_string_slice` (codepoint
+indices, exact byte count in the ASCII projection).
+
+Re-run the correction's static receipt using local checkouts containing
+the exact recorded Git objects (the checked-out branches do not matter):
+
+```sh
+python3 -B lib/parser/law-candidates-t213/source-check.py \
+  --mesh-checkout /path/to/mesh-lang \
+  --public-checkout /path/to/bind-oss
+```
+
+Actual local result:
+
+```text
+PASS pinned guard parser and Bytes API signatures (source inspection)
+PASS four corrected guards, identical predicates, separate Bytes.from_list/to_utf8 Results
+PASS reviewed recursive continuation witness: prior=-1, corrected formula=4; 11 fixed structural reference cases
+PASS 9 classes/10 target names, visibility, signatures, hashes; 933 public-vector metadata and preserved regression links
+PASS exact earlier pending sources, unchanged roots/production/tests/pin; 4 law corrections, 6 draft laws unchanged
+No Mesh source compiled, bound, verified or executed; static reference/metadata only.
+```
+
+The finite structural check extracts the projection and quote pattern
+from the current law source, and compares the prior strict-decoding
+formula on the reported continuation witness. It does not execute
+the Mesh law or the production scanner, and is not proof of syntax
+admission or universal equivalence. The manifest hashes the script
+and records the predecessor and corrected candidate hashes. All
+previous class-specific regression and golden references remain;
+the added override links cover the unresolved composition only.
+
+The corrected source is for fresh independent review before separate
+actual checker inventory/verdict/replay classification. No queue,
+root assignment, production or acceptance requirement changed.

@@ -45,12 +45,12 @@
           "visibility": "private",
           "production_source": "lib/parser/parser_runtime/scan.mpl",
           "declaration_line": 403,
-          "sha256": "6bcdb802c900d612bc466c28e21311baa238effa0e4a684c813a189cb4e7aac9",
+          "sha256": "d65c344f58a0091fa17505b904fc7772bc4fc81c10e5dbd5d0d6f9f9227cedcf",
           "classification": "not_run"
         }
       ],
       "expected_formula": "For Word and coherent B with 0<=a<=limit<=N, return min({i in [a,limit) : B[i] in {9,10,13,32}} union {limit}). Other class arguments have independent full scalar grammar expectations in the same law; nonscalar tags return a.",
-      "remaining_composition": "scan_hole selects literal bound and rejects empty/incomplete ordinary word (README scalar equation).",
+      "remaining_composition": "scan_hole selects literal bound and rejects empty/incomplete ordinary word (README scalar equation). Ordinary class equation is selected only if the independent token_override_contract predicate is false; full selection/capture remains unresolved.",
       "focused_regressions": [
         {
           "path": "lib/parser/tests/section5.test.mpl",
@@ -107,7 +107,7 @@
         }
       ],
       "expected_formula": "Return a+36 iff the complete 36-byte UTF-8 prefix matches [0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}; otherwise a. Following literal is irrelevant to this cursor.",
-      "remaining_composition": "scan_hole maps the fixed end to exact text, and the enclosing matcher checks trailing input.",
+      "remaining_composition": "scan_hole maps the fixed end to exact text, and the enclosing matcher checks trailing input. Ordinary class equation is selected only if the independent token_override_contract predicate is false; full selection/capture remains unresolved.",
       "focused_regressions": [
         {
           "path": "lib/parser/tests/section5.test.mpl",
@@ -160,7 +160,7 @@
         }
       ],
       "expected_formula": "If [a,a+2) inside bound is 0x or 0X, maximize e<=limit with B[a:e] matching 0[xX][0-9A-Fa-f]+, else maximize with [0-9A-Fa-f]+. Empty set returns a; an incomplete 0x does not backtrack to 0.",
-      "remaining_composition": "scan_hole enforces complete bounded capture; redaction override and field transforms separate.",
+      "remaining_composition": "scan_hole enforces complete bounded capture; redaction override and field transforms separate. Ordinary class equation is selected only if the independent token_override_contract predicate is false; full selection/capture remains unresolved.",
       "focused_regressions": [
         {
           "path": "lib/parser/tests/section5.test.mpl",
@@ -203,12 +203,12 @@
           "visibility": "public",
           "production_source": "lib/parser/parser_runtime/address.mpl",
           "declaration_line": 117,
-          "sha256": "3f3d153500ac8e1b56f9037dfd31a216a06f95a6aeeeecbdd97f85764996a952",
+          "sha256": "70e09755b421447ddb8f2c9a4cf80cd1638170657315544b5552851f5a85b717",
           "classification": "not_run"
         }
       ],
       "expected_formula": "Let d be the maximal decimal/dot run stopping at limit. If 1..15 bytes and exactly four canonical decimal octets each 0..255, return d. Otherwise let e be maximal hex/colon/dot run; 1..45 bytes, contains colon, each 1..4 hex digit group weighs 1 and only final IPv4 tail weighs 2. With no :: require exactly total 8; with one :: require total <8 and no dotted group on its left. Invalid groups/compression or empty candidate return a; no shorter-prefix retry.",
-      "remaining_composition": "scan_hole enforces whole bounded lexeme before literal; no mask conversion is proved.",
+      "remaining_composition": "scan_hole enforces whole bounded lexeme before literal; no mask conversion is proved. Ordinary class equation is selected only if the independent token_override_contract predicate is false; full selection/capture remains unresolved.",
       "focused_regressions": [
         {
           "path": "lib/parser/tests/section5.test.mpl",
@@ -275,7 +275,7 @@
         }
       ],
       "expected_formula": "Maximize complete calendar-valid prefix with YYYY-MM-DD[Tt ]hh:mm:ss optional .digits then Z/z, ±hhmm or ±hh:mm; Apache d{1,2}/Mon/YYYY:hh:mm:ss ±hhmm optionally paired brackets; syslog Mon SP{1,2}d{1,2} SP hh:mm:ss. Gregorian/UTC validity through pinned DateTime decoder after normalization; leap year 2000 only for lexical syslog. No valid prefix returns a.",
-      "remaining_composition": "Self-delimited cursor cannot be truncated by following literal; later field parse may use a different year.",
+      "remaining_composition": "Self-delimited cursor cannot be truncated by following literal; later field parse may use a different year. Ordinary class equation is selected only if the independent token_override_contract predicate is false; full selection/capture remains unresolved.",
       "focused_regressions": [
         {
           "path": "lib/parser/tests/section5.test.mpl",
@@ -337,7 +337,7 @@
         }
       ],
       "expected_formula": "After opening quote q=34/39, first endpoint e after an unescaped matching q with preceding complete non-q/non-backslash units or backslash+unit; none=-1. On structurally closed span, translate apostrophe escapes by odd backslash parity and escape bare double quotes in single-quoted form; JSON string decoder defines exact value/error, with existing explicit NUL normalization error.",
-      "remaining_composition": "Class-specific opener/no-close and capture/error equations in README; quoted_end is not a complete escape decoder.",
+      "remaining_composition": "Class-specific opener/no-close and capture/error equations in README; quoted_end is not a complete escape decoder. Ordinary class equation is selected only if the independent token_override_contract predicate is false; full selection/capture remains unresolved.",
       "focused_regressions": [
         {
           "path": "lib/parser/tests/section5.test.mpl",
@@ -390,12 +390,12 @@
           "visibility": "private",
           "production_source": "lib/parser/parser_runtime/scan.mpl",
           "declaration_line": 126,
-          "sha256": "7b2ee0fc8b35992935877fb35ba6c945fbd5e556849c3e3378b6ce767cabeb4b",
+          "sha256": "8ba743320708e5a483f7967f63fa26a7bb57bf4215abb8aad99b84170dea563c",
           "classification": "not_run"
         }
       ],
-      "expected_formula": "After opener at depth 1 (or recursive entry with 1<=depth<=129), remove complete quoted string units; earliest closing-bracket endpoint whose proper bracket-prefix depths lie in [1,129] and final depth is zero; otherwise -1. Bracket pairing and valid values are not inferred from structural depth.",
-      "remaining_composition": "Full JSON class requires actual scan_hole opener + independent structural endpoint + parse_json_value exact Result and CapturedJson(raw,value); exact formula and syntax/binder blocker recorded in README.",
+      "expected_formula": "Initial after a top-level opener at depth 1 and UTF-8 boundary; recursive entries admit every byte offset 0<=a<=N (including continuation bytes) with positive depth; depth>129 returns -1. Project every byte to one ASCII symbol preserving quote, backslash and both bracket kinds, neutralizing all others; no source suffix UTF-8 decode. Remove complete quoted units; earliest closing-bracket endpoint whose proper bracket-prefix depths lie in [1,129] and final depth is zero; otherwise -1. JSON grammar/typed capture is separate.",
+      "remaining_composition": "Full JSON class requires actual scan_hole opener + independent structural endpoint + parse_json_value exact Result and CapturedJson(raw,value); exact formula and syntax/binder blocker recorded in README. Ordinary class equation is selected only if the independent token_override_contract predicate is false; full selection/capture remains unresolved.",
       "focused_regressions": [
         {
           "path": "lib/parser/tests/section5.test.mpl",
@@ -457,7 +457,7 @@
         }
       ],
       "expected_formula": "Nonempty literal L, a/limit UTF-8 boundaries, 1<=width<=131072. Return Ok(min{i in [a,limit-len(L)] where B[i:i+len(L)]==L}); empty set Err(\"literal missing\"). Independent of window width, no literal consumed.",
-      "remaining_composition": "Until scan_hole must use width 32 and limit N, then exact text capture at first endpoint; missing following error/empty capture equation in README.",
+      "remaining_composition": "Until scan_hole must use width 32 and limit N, then exact text capture at first endpoint; missing following error/empty capture equation in README. Branch precedes any token probing.",
       "focused_regressions": [
         {
           "path": "lib/parser/tests/section5.test.mpl",
@@ -500,12 +500,12 @@
           "visibility": "private",
           "production_source": "lib/parser/parser_runtime/scan.mpl",
           "declaration_line": 323,
-          "sha256": "7954adb5770fecea885c0e17f045871aeea0050cdca7b12cf659cc6932a641c7",
+          "sha256": "afb64ab39c4af4030046e54541adfa5d7d2b758fadeb2eddc3c2ee010748a99a",
           "classification": "not_run"
         }
       ],
-      "expected_formula": "For coherent B and 0<=a<=stop<=N, decode independently enumerated B[a:stop] as UTF-8; return exact Err or Ok((stop,CapturedText(decoded))). Rest instantiates stop=N, including a=N. Until also uses helper at its first delimiter.",
-      "remaining_composition": "Rest-specific public scan_hole equation must select stop=N regardless of following/remaining; no class-conditioned body or checked premise syntax for that actual target; README records exact requirement.",
+      "expected_formula": "For coherent B and 0<=a<=stop<=N, independently enumerate B[a:stop] into Bytes. Bytes.from_list construction error is unreachable in-domain (0..255) and handled separately outside domain; decode exact UTF-8 Result, returning its exact String error or Ok((stop,CapturedText(decoded))). Rest instantiates stop=N, including a=N. Until also uses helper at its first delimiter.",
+      "remaining_composition": "Rest-specific public scan_hole equation must select stop=N regardless of following/remaining; no class-conditioned body or checked premise syntax for that actual target; README records exact requirement. Branch precedes any token probing.",
       "focused_regressions": [
         {
           "path": "lib/parser/tests/section5.test.mpl",
@@ -549,5 +549,195 @@
       ]
     }
   ],
-  "scope": "No compiler inventory, verifier, proof replay, test, executable, fuzz, build, install, push, PR or dispatch performed. No new requirement digest has been computed."
+  "scope": "No compiler inventory, verifier, proof replay, test, executable, fuzz, build, install, push, PR or dispatch performed. No new requirement digest has been computed.",
+  "source_review": {
+    "predecessor_head": "aee5b0c660e5b6f8debc07f0dcfc470f49dd9122",
+    "predecessor_tree": "ec45d43153b5a6d7e99aa8da1d7bd7847885bdf0",
+    "findings": [
+      {
+        "locations": [
+          "word-scalar-end.law:55,75",
+          "ip-end.law:44,64"
+        ],
+        "finding": "newline after when before guard",
+        "correction": "same-line first guard token, identical predicate"
+      },
+      {
+        "locations": [
+          "rest-text-capture.law:15"
+        ],
+        "finding": "Bytes.from_list has BytesError, target error String",
+        "correction": "construction Result explicit; error unreachable under coherent-byte domain; decoder String error unchanged"
+      },
+      {
+        "locations": [
+          "json-end.law:13-18"
+        ],
+        "finding": "recursive byte cursor may start on UTF-8 continuation: {é}, at=2, depth=1, target inspected endpoint=4, prior strict decode=-1",
+        "correction": "one structural ASCII symbol per byte, no UTF-8 suffix decode; arbitrary recursive byte offsets, positive depth, >129 failure"
+      },
+      {
+        "locations": [
+          "lib/parser/parser_runtime/scan.mpl:341-358"
+        ],
+        "finding": "unresolved override omitted; ordinary branch predicated on actual dispatch",
+        "correction": "independent token grammar, precedence, class boundary and exact raw capture, Rest/Until first; full dispatch still unbound"
+      }
+    ],
+    "changed_laws": [
+      "word-scalar-end.law",
+      "ip-end.law",
+      "rest-text-capture.law",
+      "json-end.law"
+    ],
+    "static_regression": "source-check.py",
+    "classification": "not_run",
+    "static_check_sha256": "1784cfec53686257701d89c8ee2cb8eb6222b6323b626005192bf2d621418e26",
+    "static_check_result": "pass; exact pinned guard/API source, four guard edits unchanged predicates, predecessor continuation formula=-1 corrected formula=4, 11 fixed structural reference cases, exact 10 target declarations and signatures, all original links and 933-vector metadata, unchanged law sources/roots/production; not compiler admission"
+  },
+  "token_override_contract": {
+    "status": "unbound composition; exact source requirement only",
+    "target": "ParserRuntime.Scan.scan_hole/5",
+    "source": "lib/parser/parser_runtime/scan.mpl:163-259,328-359",
+    "first_priority": "Rest and Until take own selection/capture equations unconditionally before token probing.",
+    "known_kinds": [
+      "address",
+      "auth_header",
+      "card",
+      "email",
+      "free_text",
+      "hash",
+      "high_entropy",
+      "ip",
+      "jwt",
+      "kv_secret",
+      "long_digits",
+      "name",
+      "phone",
+      "private_key",
+      "pseudonymous_id",
+      "redacted",
+      "secret",
+      "url_credentials",
+      "us_ssn",
+      "vendor_token"
+    ],
+    "endpoint": "t is endpoint of complete known <K> or <K:P> prefix, K in catalog, P nonempty ASCII bytes 33..126 except < and >. Otherwise endpoint of complete <K:~[0-9a-f]{64}> with any K matching [a-z][a-z0-9_]*, otherwise a.",
+    "predicate": "Non-Rest/Until and t>a and Boundary(t). Some((literal,_)): exact whole literal bytes in bounds at t. None/Word: t=N or B[t] in {9,10,13,32}. None/other: t=N or remaining!=0.",
+    "capture": "If predicate true, propagate exact S(a,t) error or return Ok((t,CapturedText(decoded))); even numeric, quoted or JSON classes produce raw text. Otherwise ordinary class equation; literal not consumed. Later span overlap is separate.",
+    "focused_regressions": [
+      {
+        "path": "lib/parser/tests/section5.test.mpl",
+        "name": "lexical success keeps overflow and redaction separate from no-match"
+      },
+      {
+        "path": "lib/parser/tests/section5.test.mpl",
+        "name": "only a complete recognized captured value is a redaction token"
+      },
+      {
+        "path": "lib/parser/tests/section5.test.mpl",
+        "name": "custom inner-edge spans mask both sides of a literal boundary"
+      },
+      {
+        "path": "lib/parser/tests/section5.test.mpl",
+        "name": "empty holes and holes that touch a token boundary keep their values"
+      },
+      {
+        "path": "lib/parser/tests/section5.test.mpl",
+        "name": "a following colon takes a whole custom word token only at its end"
+      }
+    ],
+    "goldens": [
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_mask_in_word_001",
+        "matched": true
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_mask_in_int_002",
+        "matched": true
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_mask_in_float_003",
+        "matched": true
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_mask_in_uuid_004",
+        "matched": true
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_mask_in_hex_005",
+        "matched": true
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_mask_in_ip_006",
+        "matched": true
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_mask_in_time_007",
+        "matched": true
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_mask_in_quoted_008",
+        "matched": true
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_mask_in_json_009",
+        "matched": true
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_mask_in_until_010",
+        "matched": true
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_mask_in_rest_011",
+        "matched": true
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_reject_unknown_nil_in_int_007",
+        "matched": false
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_token_before_colon_literal_pseudonym_001",
+        "matched": true
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_inner_edge_custom_kind_user_single_int_016",
+        "matched": true
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_inner_edge_custom_kind_user_word_colon_rest_split_023",
+        "matched": true
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_inner_edge_custom_kind_user_word_colon_rest_full_tag_024",
+        "matched": true
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_inner_edge_until_colon_split_across_holes_008",
+        "matched": true
+      },
+      {
+        "suite": "05-transforms-privacy-and-redaction.json",
+        "id": "vec_redact_inner_edge_embedded_in_rest_010",
+        "matched": true
+      }
+    ]
+  }
 }

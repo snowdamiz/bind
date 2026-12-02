@@ -41,8 +41,7 @@ law ip_hole_end(src :: ScanInput, at :: Int, limit :: Int) -> Int do
       end
     end
   end
-  let v4_breaks = for i in at..limit when
-    !List.contains([46, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57], List.get(src.bytes, i)) do
+  let v4_breaks = for i in at..limit when !List.contains([46, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57], List.get(src.bytes, i)) do
     i
   end
   let v4_stop = case v4_breaks do
@@ -61,8 +60,7 @@ law ip_hole_end(src :: ScanInput, at :: Int, limit :: Int) -> Int do
   else
     false
   end
-  let v6_breaks = for i in at..limit when
-    !List.contains([46, 58, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57,
+  let v6_breaks = for i in at..limit when !List.contains([46, 58, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57,
       65, 66, 67, 68, 69, 70, 97, 98, 99, 100, 101, 102], List.get(src.bytes, i)) do
     i
   end

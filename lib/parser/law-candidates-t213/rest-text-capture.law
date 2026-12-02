@@ -12,7 +12,14 @@ law text_capture(src :: ScanInput, at :: Int, stop :: Int) -> (Int, ParserCaptur
   let selected = for i in at..stop do
     List.get(src.bytes, i)
   end
-  let raw = Bytes.from_list(selected)?
-  let text = Bytes.to_utf8(raw)?
-  Ok((stop, CapturedText(text)))
+  case Bytes.from_list(selected) do
+    Ok(raw) ->
+      case Bytes.to_utf8(raw) do
+        Ok(text) -> Ok((stop, CapturedText(text)))
+        Err(reason) -> Err(reason)
+      end
+    # Only outside the coherent-byte domain: every selected value is a
+    # byte of raw and is in 0..255, so this branch is unreachable there.
+    Err(_) -> Err("law domain: invalid byte list")
+  end
 end
