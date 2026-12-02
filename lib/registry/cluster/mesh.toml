@@ -1,0 +1,10 @@
+[package]
+name = "bind-registry-cluster"
+version = "0.1.0"
+
+[dependencies]
+bind-miner = { path = "../../miner" }
+bind-redact = { path = "../../redact" }
+
+[verify]
+law_roots = ["laws"]
