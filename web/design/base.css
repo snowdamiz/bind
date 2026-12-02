@@ -16,6 +16,7 @@ body {
   color: var(--color-text);
   font-family: var(--font-sans);
   font-size: var(--text-md);
+  font-weight: var(--weight-medium);
   line-height: var(--leading-normal);
   font-kerning: normal;
   font-variant-numeric: tabular-nums;

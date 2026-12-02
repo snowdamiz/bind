@@ -1,0 +1,20 @@
+@layer components {
+/* Forced colors draw the transparent outline when they remove the shadow. */
+.raised,
+.inset {
+  outline: 1px solid transparent;
+  outline-offset: -1px;
+}
+
+.raised {
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.inset {
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  box-shadow: var(--shadow-sm);
+}
+}

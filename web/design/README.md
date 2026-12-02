@@ -9,7 +9,7 @@
 | Entry | Who imports it | What it gives |
 | --- | --- | --- |
 | `#design/global.css` | Each document entry, once (`src/main.tsx`, `site/src/layouts/page.astro`) | The layer order, the tokens on `:root`, the base styles in `base`, and `:focus-visible`, `.sr-only` and `.skip-link` in `utilities` |
-| `#design` | Any `.tsx` file in either surface | `Button`, `buttonClass`, `CenteredCard`, `Icon`, `Logo`, `Notice`, `Spinner`, `TextField`. It imports `global.css` first. |
+| `#design` | Any `.tsx` file in either surface | `Button`, `buttonClass`, `CenteredCard`, `Icon`, `Logo`, `Notice`, `Spinner`, `TextField`, and three recipes for elements of your own: `displayClass(size)`, the condensed heading face at one of the display steps in `tokens.css`, `raisedClass`, the card surface, and `insetClass`, a card of window ground set into a raised surface. It imports `global.css` first. |
 | `#design/vite` | Each build config (`vite.config.ts`, `site/astro.config.ts`) | `design()`, the plugin that sets the CSS build and serves `design/public/` at `/` |
 
 ```tsx

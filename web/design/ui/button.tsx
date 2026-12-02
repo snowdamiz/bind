@@ -2,7 +2,7 @@ import { omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import styles from "./button.module.css";
 
-type ButtonVariant = "primary" | "secondary" | "ghost";
+type ButtonVariant = "primary" | "accent" | "secondary" | "ghost";
 type ButtonSize = "sm" | "md" | "lg";
 
 type Look = { variant?: ButtonVariant; size?: ButtonSize; block?: boolean };

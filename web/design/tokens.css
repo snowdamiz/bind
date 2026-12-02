@@ -72,12 +72,25 @@
   --text-xl: 1.25rem;
   --text-2xl: 1.625rem;
   --text-3xl: 2rem;
+  --text-touch: 0.9375rem;
   --text-body: 1.0625rem;
   --text-lede: clamp(1rem, 0.94rem + 0.3vw, 1.25rem);
+
+  --text-display-2xs: 1.5rem;
+  --text-display-xs: 2rem;
   --text-display-sm: clamp(1.75rem, 1.3rem + 1.6vw, 2.625rem);
   --text-display-md: clamp(2.125rem, 1.4rem + 2.6vw, 3.75rem);
+  --text-display-lg: clamp(2.125rem, min(5vw, 8.2svh), 4.75rem);
+  --text-display-xl: clamp(2.5rem, 1.6rem + 3.6vw, 5rem);
+  --leading-display-2xs: 1.15;
+  --leading-display-xs: 1.25;
+  --leading-display-sm: 1.05;
+  --leading-display-md: 1;
+  --leading-display-lg: 0.96;
+  --leading-display-xl: 0.96;
+  --tracking-display: -0.03em;
+  --tracking-display-2xs: -0.02em;
 
-  --leading-display: 0.96;
   --leading-tight: 1.25;
   --leading-snug: 1.4;
   --leading-normal: 1.5;
@@ -86,7 +99,6 @@
   --weight-medium: 500;
   --weight-semibold: 600;
   --tracking-tight: -0.011em;
-  --tracking-display: -0.03em;
 
   --space-0-5: 0.125rem;
   --space-1: 0.25rem;
