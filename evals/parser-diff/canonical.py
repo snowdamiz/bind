@@ -90,7 +90,7 @@ def float64_to_hex(value: float) -> str:
 
 def validate_float64_hex(hex_str: Any) -> str:
     """Validate a canonical 16-char lowercase finite IEEE 754 binary64 hex string."""
-    if not isinstance(hex_str, str) or not _FLOAT64_HEX_RE.match(hex_str):
+    if not isinstance(hex_str, str) or not _FLOAT64_HEX_RE.fullmatch(hex_str):
         raise ValidationError(
             f"float value must be 16 lowercase hex chars, got {hex_str!r}"
         )
@@ -109,7 +109,7 @@ def hex_to_float64(hex_str: str) -> float:
 
 def validate_int64_str(text: Any) -> int:
     """Validate a canonical signed 64-bit decimal integer string."""
-    if not isinstance(text, str) or not _INT64_RE.match(text):
+    if not isinstance(text, str) or not _INT64_RE.fullmatch(text):
         raise ValidationError(
             f"int value must be canonical base-10 decimal string, got {text!r}"
         )

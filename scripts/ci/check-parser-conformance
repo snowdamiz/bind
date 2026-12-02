@@ -14,12 +14,11 @@ if (( ${#files[@]} == 0 )); then
   echo "No golden vectors: $suites" >&2
   exit 1
 fi
+python3 -B -m unittest discover -s evals/parser-diff -p 'test_mesh_conformance.py'
 "$meshc" build lib/parser --opt-level 0 --output "$temp/parser"
 for suite in "${files[@]}"; do
   "$temp/parser" "$suite" "$temp/parser-results.json"
-  jq -S '{schema_version, suite, results: [.vectors[] | {id, result: .expected}]}' "$suite" > "$temp/expected.json"
-  jq -S . "$temp/parser-results.json" > "$temp/actual.json"
-  diff -u "$temp/expected.json" "$temp/actual.json"
+  python3 -B evals/parser-diff/mesh_conformance.py "$suite" "$temp/parser-results.json"
 done
 echo "Mesh parser passed ${#files[@]} golden suites."
 if [[ ${4:-} != --mesh-only ]]; then
