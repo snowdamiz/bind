@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Local-only Compose targets must not accidentally target a remote engine.
+set -euo pipefail
+if [[ -n ${DOCKER_CONTEXT:-} ]]; then
+  endpoint=$(docker context inspect "$DOCKER_CONTEXT" --format '{{.Endpoints.docker.Host}}')
+elif [[ -n ${DOCKER_HOST:-} ]]; then
+  endpoint=$DOCKER_HOST
+else
+  endpoint=$(docker context inspect "$(docker context show)" --format '{{.Endpoints.docker.Host}}')
+fi
+if [[ "$endpoint" == *$'\n'* || "$endpoint" == *$'\r'* ]]; then
+  echo 'Local stack requires one local Docker socket endpoint.' >&2
+  exit 1
+fi
+case "$endpoint" in
+  unix:///*|npipe:////./pipe/*) ;;
+  *)
+    echo 'Local stack refuses a non-local Docker daemon. Select a local Docker context.' >&2
+    exit 1
+    ;;
+esac

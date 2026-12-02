@@ -1,0 +1,21 @@
+from RouteKeys import sdk_arity_matches
+from Resolve import edge_version_allowed
+
+# The guard makes the subtraction safe even for the full signed Int domain.
+law sdk_arity_matches(part_count :: Int, argument_count :: Int) -> Bool do
+  if part_count <= 0 || argument_count < 0 do
+    false
+  else
+    part_count - argument_count == 1
+  end
+end
+
+# Edge version numbers must fit the positive UInt32 storage domain and
+# meet the minimum issued version. Exact version membership is separate.
+law edge_version_allowed(version :: Int, minimum :: Int) -> Bool do
+  if version < 1 || version > 4294967295 do
+    false
+  else
+    minimum <= version
+  end
+end
