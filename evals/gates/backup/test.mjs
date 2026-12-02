@@ -31,6 +31,9 @@ import {
   computeVerdict,
   expectedDeletedRows,
   expectedFixture,
+  expectedRollupRows,
+  rollupQuery,
+  verifyOrderedRollupRows,
   failWithCleanup,
   hashOrderedRows,
   localDocker,
@@ -411,9 +414,11 @@ function snapshotForTest(workload, phase) {
     },
     template_counts_1m: {
       total_record_count: String(expected.logs), total_body_bytes: expected.bodyBytes, by_project: [],
+      buckets: payload(expected.logs), expected_buckets: payload(expected.logs),
     },
     event_counts_1m: {
       total_event_count: String(expected.eventsBeforeDelete), distinct_actors: String(expected.distinctActors), by_project: [],
+      buckets: payload(expected.eventsBeforeDelete), expected_buckets: payload(expected.eventsBeforeDelete),
     },
   };
 }
@@ -451,6 +456,167 @@ test('same-count duplicates, content tampering, missing stream evidence and doub
   corrupt((s) => { s.template_counts_1m.total_record_count = '200000'; }, /total_record_count/, /total_record_count/);
 });
 
+test('rollup comparison rejects a wholesale minute-key shift with unchanged totals', async () => {
+  const source = snapshotForTest(SCALES.standard, 1);
+  const anchor = 1700000039;
+  const tables = ['template_counts_1m', 'event_counts_1m'];
+  for (const table of tables) {
+    source[table].buckets = await hashOrderedRows(expectedRollupRows(table, SCALES.standard, 1, anchor));
+    source[table].expected_buckets = source[table].buckets;
+    assert.equal(source[table].buckets.rows, 100_000);
+  }
+  assert.equal(compareFixture(source, SCALES.standard, 1, 'source').ok, true);
+  assert.equal(compareSnapshots(source, structuredClone(source), 'correct').ok, true);
+  for (const table of tables) {
+    const restored = structuredClone(source);
+    // Move every minute into a disjoint interval without changing any
+    // global/project aggregate, key dimensions other than minute, or values.
+    const shifted = function* () {
+      for (const chunk of expectedRollupRows(table, SCALES.standard, 1, anchor)) {
+        yield chunk.replace(/^([0-9]+)\t/gm, (_, minute) => `${Number(minute) + 6_000_000}\t`);
+      }
+    };
+    restored[table].buckets = await hashOrderedRows(shifted());
+    assert.equal(source[table].buckets.rows, restored[table].buckets.rows);
+    assert.equal(source[table].buckets.bytes, restored[table].buckets.bytes);
+    assert.match(compareSnapshots(source, restored, 'shifted').diffs.join(' '), new RegExp(table + '\\.buckets'));
+    assert.equal(compareSnapshots(restored, restored, 'same_wrong').ok, true);
+    assert.match(compareFixture(restored, SCALES.standard, 1, 'same_wrong').diffs.join(' '), new RegExp(table + '\\.buckets'));
+    await assert.rejects(
+      () => verifyOrderedRollupRows(shifted(), expectedRollupRows(table, SCALES.standard, 1, anchor), table),
+      /logical bucket key or merged value mismatch/,
+    );
+    delete restored[table].buckets;
+    assert.match(compareFixture(restored, SCALES.standard, 1, 'missing').diffs.join(' '), /invalid logical bucket evidence/);
+  }
+});
+
+test('logical rollup SQL groups every key and merges values rather than physical part rows', () => {
+  for (const [table, key, values] of [
+    ['template_counts_1m', 'project_id, env, service, template_id, event_id, severity', 'sum(record_count), sum(body_bytes)'],
+    ['event_counts_1m', 'project_id, event_id, env', 'sumMerge(event_count), uniqMerge(distinct_actors)'],
+  ]) {
+    const sql = rollupQuery('fixture', table);
+    assert.match(sql, /SELECT toUnixTimestamp\(minute\) AS minute_epoch/);
+    assert.ok(sql.includes(`GROUP BY minute, ${key}`));
+    assert.ok(sql.includes(`ORDER BY minute_epoch, ${key}`));
+    assert.ok(sql.includes(`${key}, ${values}`));
+  }
+});
+
+test('independent logical bucket oracle handles unaligned minutes, phase offsets and alpha/beta body bytes', async () => {
+  const workload = { logsPhase1: 3, logsPhase2: 2, eventsPhase1: 3, eventsPhase2: 2, payloadBytes: 10 };
+  const anchor = 1700000039; // first input is one second before a minute boundary
+  const expected = {
+    template_counts_1m: [
+      '1699999980\t1\tprod\tgateway\t1000\t2000\t9\t1\t73',
+      '1700000040\t2\tstaging\tapi\t1001\t2001\t2\t1\t49',
+      '1700000040\t3\tdev\tloader\t1002\t2002\t3\t1\t49',
+      '1700172780\t1\tprod\tgateway\t1000\t2000\t9\t1\t72',
+      '1700172840\t2\tstaging\tapi\t1001\t2001\t2\t1\t49',
+    ],
+    event_counts_1m: [
+      '1699999980\t1\t2000\tprod\t1\t1',
+      '1700000040\t2\t2001\tstaging\t1\t1',
+      '1700000040\t3\t2002\tdev\t1\t1',
+      '1700172780\t1\t2000\tprod\t1\t1',
+      '1700172840\t2\t2001\tstaging\t1\t1',
+    ],
+  };
+  for (const [table, lines] of Object.entries(expected)) {
+    for (const phase of [1, 2]) {
+      const want = Buffer.from(lines.slice(0, phase === 1 ? 3 : 5).join('\n') + '\n');
+      const evidence = await verifyOrderedRollupRows(
+        [want.subarray(0, 11), want.subarray(11, 87), want.subarray(87)],
+        expectedRollupRows(table, workload, phase, anchor), table,
+      );
+      assert.deepEqual(evidence.buckets, await hashOrderedRows([want]));
+      assert.deepEqual(evidence.expected_buckets, evidence.buckets);
+    }
+  }
+});
+
+test('rollup oracle merges repeated cycles and overlapping phases without subtracting pre-delete event inputs', () => {
+  const anchor = 1700000040;
+  const workload = { logsPhase1: 172802, logsPhase2: 2, eventsPhase1: 604801, eventsPhase2: 94, payloadBytes: 10 };
+  // n=1 and n=172801 share all template keys, including severity. The
+  // event time cycle repeats n=0 and n=604800; actor 0 and 300 are distinct.
+  const firstTemplateMinute = expectedRollupRows('template_counts_1m', workload, 2, anchor).next().value;
+  assert.ok(firstTemplateMinute.includes('1700000040\t2\tstaging\tapi\t1001\t2001\t2\t2\t98\n'));
+  const firstEventMinute = expectedRollupRows('event_counts_1m', workload, 2, anchor).next().value;
+  assert.ok(firstEventMinute.includes('1700000040\t1\t2000\tprod\t2\t2\n'));
+  // Phase 1 n=172800 overlaps phase 2 n=0. No count or actor state is
+  // lost on phase union. n=92 in phase 2 is still in the pre-delete rollup.
+  let overlap = false, deleted = false, eventTotals = 0;
+  for (const rows of expectedRollupRows('event_counts_1m', workload, 2, anchor)) {
+    overlap ||= rows.includes('1700172840\t1\t2000\tprod\t2\t2\n');
+    deleted ||= rows.includes('1700172900\t3\t2004\tdev\t2\t2\n');
+    for (const row of rows.trimEnd().split('\n')) eventTotals += Number(row.split('\t')[4]);
+  }
+  assert.equal(overlap, true);
+  assert.equal(deleted, true);
+  assert.equal(eventTotals, workload.eventsPhase1 + workload.eventsPhase2);
+  // More than five cycles repeat an actor within the same logical bucket.
+  // The merged uniq value must be 5, not the sum of seven partial counts.
+  const repeatedActors = expectedRollupRows('event_counts_1m', SCALES['multi-gb'], 2, anchor).next().value;
+  assert.ok(repeatedActors.includes('1700000040\t1\t2000\tprod\t7\t5\n'));
+});
+
+test('multi-GB rollup oracle accounts for every pre-delete event and log byte without materializing all buckets', () => {
+  const workload = SCALES['multi-gb'];
+  const expected = expectedFixture(workload, 2);
+  const totals = {};
+  for (const table of ['template_counts_1m', 'event_counts_1m']) {
+    let count = 0, value = 0, buckets = 0;
+    for (const chunk of expectedRollupRows(table, workload, 2, 1700000039)) {
+      for (const row of chunk.trimEnd().split('\n')) {
+        const fields = row.split('\t');
+        count += Number(fields.at(-2));
+        value += Number(fields.at(-1));
+        buckets++;
+      }
+    }
+    totals[table] = { count, value, buckets };
+  }
+  assert.equal(totals.template_counts_1m.count, expected.logs);
+  assert.equal(totals.template_counts_1m.value, Number(expected.bodyBytes));
+  assert.ok(totals.template_counts_1m.buckets < expected.logs);
+  assert.equal(totals.event_counts_1m.count, expected.eventsBeforeDelete);
+  assert.ok(totals.event_counts_1m.buckets < expected.eventsBeforeDelete);
+});
+
+
+test('exact rollup stream rejects changed keys, redistributed values, duplicate/missing and truncated rows', async () => {
+  for (const [table, rows] of [
+    ['template_counts_1m', ['1700000040\t1\tprod\tgateway\t1000\t2000\t1\t2\t80\n', '1700000100\t1\tprod\tgateway\t1000\t2000\t1\t3\t90\n']],
+    ['event_counts_1m', ['1700000040\t1\t2000\tprod\t2\t1\n', '1700000100\t1\t2000\tprod\t3\t2\n']],
+  ]) {
+    const good = rows.join('');
+    const keys = table === 'template_counts_1m'
+      ? ['1700000040', '1', 'prod', 'gateway', '1000', '2000', '1']
+      : ['1700000040', '1', '2000', 'prod'];
+    const replacement = table === 'template_counts_1m'
+      ? ['1700000160', '2', 'staging', 'loader', '1001', '2001', '9']
+      : ['1700000160', '2', '2001', 'staging'];
+    const first = rows[0].trimEnd().split('\t');
+    for (let field = 0; field < keys.length; field++) {
+      assert.equal(first[field], keys[field]);
+      const altered = [...first];
+      altered[field] = replacement[field];
+      await assert.rejects(() => verifyOrderedRollupRows([altered.join('\t') + '\n' + rows[1]], rows, table), /mismatch/);
+    }
+    const second = rows[1].trimEnd().split('\t');
+    for (let field = keys.length; field < first.length; field++) {
+      const a = [...first], b = [...second];
+      [a[field], b[field]] = [b[field], a[field]]; // keep total of this value unchanged
+      await assert.rejects(() => verifyOrderedRollupRows([a.join('\t') + '\n' + b.join('\t') + '\n'], rows, table), /mismatch/);
+    }
+    for (const invalid of [rows[0], good + rows[1], rows[0] + rows[0], good.slice(0, -1), good + 'HTTP error']) {
+      await assert.rejects(() => verifyOrderedRollupRows([invalid], rows, table), /logical bucket/);
+    }
+    assert.deepEqual((await verifyOrderedRollupRows([good], rows, table)).buckets, await hashOrderedRows(rows));
+  }
+});
 
 test('S3 evidence pagination is complete or fails closed (mocked fetch only)', async (t) => {
   const config = {

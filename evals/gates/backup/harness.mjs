@@ -142,17 +142,151 @@ export async function hashOrderedRows(chunks) {
   return { sha256: hash.digest('hex'), rows, bytes };
 }
 
-async function capturePayload(baseUrl, database, table) {
+async function openOrderedRows(baseUrl, sql, label) {
   const res = await loopbackHttpRequest(baseUrl, {
     method: 'POST',
     signal: AbortSignal.timeout(1_800_000),
-    body: `SELECT * FROM ${database}.${table} ORDER BY rec_seq FORMAT TabSeparated`,
+    body: `${sql} FORMAT TabSeparated`,
   });
   if (!res.ok) {
     res.body.destroy();
-    throw new Error(`Failed to read ordered ${table} payload (HTTP ${res.status}).`);
+    throw new Error(`Failed to read ordered ${label} (HTTP ${res.status}).`);
   }
-  return hashOrderedRows(res.body);
+  return res.body;
+}
+
+async function capturePayload(baseUrl, database, table) {
+  return hashOrderedRows(await openOrderedRows(
+    baseUrl, `SELECT * FROM ${database}.${table} ORDER BY rec_seq`, `${table} payload`,
+  ));
+}
+
+// The physical rows of either MergeTree can change as parts merge. Read
+// logical bucket keys and merged values, including event aggregate states.
+export function rollupQuery(database, table) {
+  const spec = {
+    template_counts_1m: {
+      key: 'project_id, env, service, template_id, event_id, severity',
+      values: 'sum(record_count), sum(body_bytes)',
+    },
+    event_counts_1m: {
+      key: 'project_id, event_id, env',
+      values: 'sumMerge(event_count), uniqMerge(distinct_actors)',
+    },
+  }[table];
+  if (!spec) throw new Error(`Unknown fixture rollup: ${table}`);
+  return `SELECT toUnixTimestamp(minute) AS minute_epoch, ${spec.key}, ${spec.values}
+    FROM ${database}.${table}
+    GROUP BY minute, ${spec.key}
+    ORDER BY minute_epoch, ${spec.key}`;
+}
+
+// Independent rollup oracle: enumerate every synthetic input, including the
+// pre-delete event inputs in phase 2. Work one UTC minute at a time, merging
+// overlapping phase/time cycles before sorting/emitting keys. Even at the
+// multi-GB scale, memory is bounded by a single minute, not fixture size.
+export function* expectedRollupRows(table, workload, phase, anchorEpochSec) {
+  const template = table === 'template_counts_1m';
+  if (!template && table !== 'event_counts_1m') throw new Error(`Unknown fixture rollup: ${table}`);
+  const period = template ? 172800 : 604800;
+  const base = template ? 'logs' : 'events';
+  const phases = [{ start: anchorEpochSec, count: workload[`${base}Phase1`], sentinel: 'BindBackupSentinelAlpha ' }];
+  if (phase === 2) phases.push({
+    start: anchorEpochSec + 2 * 86400, count: workload[`${base}Phase2`], sentinel: 'BindBackupSentinelBeta ',
+  });
+  const lastSecond = Math.max(...phases.map(({ start, count }) => start + Math.min(count, period) - 1));
+  const ordinaryBodyBytes = 'request completed status=200 project=1 '.length + workload.payloadBytes;
+  for (let minute = Math.floor(anchorEpochSec / 60) * 60; minute <= lastSecond; minute += 60) {
+    const groups = new Map();
+    for (const { start, count, sentinel } of phases) {
+      // n % period is the input's elapsed second. Enumerate all n mapping to
+      // that second (a large fixture wraps the time period many times).
+      const end = Math.min(period, count, minute + 60 - start);
+      for (let second = Math.max(0, minute - start); second < end; second++) {
+        for (let n = second; n < count; n += period) {
+          const project = n % 5 + 1;
+          const env = ['prod', 'staging', 'dev'][n % 3];
+          const event = 2000 + n % 8;
+          const key = (template
+            ? [project, env, ['gateway', 'api', 'loader', 'worker'][n % 4], 1000 + n % 12, event, n % 17 === 0 ? 9 : project]
+            : [project, event, env]).join('\t');
+          let group = groups.get(key);
+          if (!group) {
+            group = { count: 0, bodyBytes: 0, actors: template ? null : new Set() };
+            groups.set(key, group);
+          }
+          group.count++;
+          if (template) group.bodyBytes += ordinaryBodyBytes + (n % 10 === 0 ? sentinel.length : 0);
+          else group.actors.add(n % 500); // bijection with the seeded usr_N strings
+        }
+      }
+    }
+    // All non-time numeric key components have fixed decimal widths in this
+    // fixture; ASCII string sorting is the same as SQL's typed key ordering.
+    if (groups.size) yield [...groups.keys()].sort().map((key) => {
+      const { count, bodyBytes, actors } = groups.get(key);
+      return `${minute}\t${key}\t${count}\t${template ? bodyBytes : actors.size}\n`;
+    }).join('');
+  }
+}
+
+// Compare exact bytes regardless of HTTP chunk boundaries, not just hashes
+// or aggregate totals. Keep both stream fingerprints as compact receipts.
+export async function verifyOrderedRollupRows(actualChunks, expectedChunks, label) {
+  const expectedIterator = expectedChunks[Symbol.iterator]();
+  const expectedHash = crypto.createHash('sha256');
+  let expectedBuffer = Buffer.alloc(0);
+  let expectedOffset = 0;
+  let expectedRows = 0;
+  let expectedBytes = 0;
+  let comparedBytes = 0;
+  const advance = () => {
+    for (let next = expectedIterator.next(); !next.done; next = expectedIterator.next()) {
+      expectedBuffer = Buffer.from(next.value);
+      expectedOffset = 0;
+      if (!expectedBuffer.length) continue;
+      expectedHash.update(expectedBuffer);
+      expectedBytes += expectedBuffer.length;
+      for (let i = expectedBuffer.indexOf(10); i !== -1; i = expectedBuffer.indexOf(10, i + 1)) expectedRows++;
+      return true;
+    }
+    return false;
+  };
+  const checked = async function* () {
+    for await (const chunk of actualChunks) {
+      const actual = Buffer.from(chunk);
+      let offset = 0;
+      while (offset < actual.length) {
+        if (expectedOffset === expectedBuffer.length && !advance()) {
+          throw new Error(`${label}: unexpected logical bucket content after byte ${comparedBytes}`);
+        }
+        const length = Math.min(actual.length - offset, expectedBuffer.length - expectedOffset);
+        if (!actual.subarray(offset, offset + length).equals(expectedBuffer.subarray(expectedOffset, expectedOffset + length))) {
+          let mismatch = 0;
+          while (actual[offset + mismatch] === expectedBuffer[expectedOffset + mismatch]) mismatch++;
+          throw new Error(`${label}: logical bucket key or merged value mismatch in stream at byte ${comparedBytes + mismatch}`);
+        }
+        offset += length;
+        expectedOffset += length;
+        comparedBytes += length;
+      }
+      yield actual;
+    }
+    if (expectedOffset !== expectedBuffer.length || advance()) {
+      throw new Error(`${label}: missing logical bucket content after byte ${comparedBytes}`);
+    }
+  };
+  const buckets = await hashOrderedRows(checked());
+  const expectedBuckets = { sha256: expectedHash.digest('hex'), rows: expectedRows, bytes: expectedBytes };
+  return { buckets, expected_buckets: expectedBuckets };
+}
+
+async function captureRollup(baseUrl, database, table, workload, phase, anchorEpochSec) {
+  return verifyOrderedRollupRows(
+    await openOrderedRows(baseUrl, rollupQuery(database, table), `${table} logical buckets`),
+    expectedRollupRows(table, workload, phase, anchorEpochSec),
+    `${database}.${table} phase ${phase}`,
+  );
 }
 
 function extractS3ProfileSummary(profileEvents) {
@@ -336,7 +470,7 @@ GROUP BY project_id, event_id, env, minute
   }
 }
 
-async function captureDatabaseSnapshot(baseUrl, database, workload, phase) {
+async function captureDatabaseSnapshot(baseUrl, database, workload, phase, anchorEpochSec) {
   // rec_seq is globally unique in this synthetic fixture, with each phase
   // occupying a contiguous range before DELETE. Reconstruct numbers() input
   // from identities rather than trusting source counts or restored counts.
@@ -478,8 +612,14 @@ async function captureDatabaseSnapshot(baseUrl, database, workload, phase) {
     tables,
     logs: { ...logsSummary, by_project: logsByProject, payload: await capturePayload(baseUrl, database, 'logs') },
     events: { ...eventsSummary, by_project: eventsByProject, payload: await capturePayload(baseUrl, database, 'events') },
-    template_counts_1m: { ...templateRollup, by_project: templateRollupByProject },
-    event_counts_1m: { ...eventRollup, by_project: eventRollupByProject },
+    template_counts_1m: {
+      ...templateRollup, by_project: templateRollupByProject,
+      ...await captureRollup(baseUrl, database, 'template_counts_1m', workload, phase, anchorEpochSec),
+    },
+    event_counts_1m: {
+      ...eventRollup, by_project: eventRollupByProject,
+      ...await captureRollup(baseUrl, database, 'event_counts_1m', workload, phase, anchorEpochSec),
+    },
     parts: partsStats,
   };
 }
@@ -545,6 +685,20 @@ export function compareFixture(snapshot, workload, phase, label) {
   // deliberately not a qualification of the current dirty-rollup protocol.
   eq('event_counts_1m.total_event_count', snapshot.event_counts_1m.total_event_count, expected.eventsBeforeDelete);
   eq('event_counts_1m.distinct_actors', snapshot.event_counts_1m.distinct_actors, expected.distinctActors);
+  for (const [table, maxRows] of [
+    ['template_counts_1m', expected.logs],
+    ['event_counts_1m', expected.eventsBeforeDelete],
+  ]) {
+    const { buckets, expected_buckets: oracle } = snapshot[table];
+    for (const evidence of [buckets, oracle]) {
+      if (!/^[a-f0-9]{64}$/.test(evidence?.sha256 ?? '') ||
+          !Number.isSafeInteger(evidence?.rows) || evidence.rows <= 0 || evidence.rows > maxRows ||
+          !Number.isSafeInteger(evidence?.bytes) || evidence.bytes <= 0) {
+        diffs.push(`${label}.${table}: missing or invalid logical bucket evidence`);
+      }
+    }
+    eq(`${table}.buckets`, JSON.stringify(buckets), JSON.stringify(oracle));
+  }
   return { ok: diffs.length === 0, diffs, expected };
 }
 
@@ -618,6 +772,10 @@ export function compareSnapshots(expected, actual, label) {
     actual.event_counts_1m.by_project,
   );
 
+  for (const table of ['template_counts_1m', 'event_counts_1m']) {
+    checkEq(`${table}.buckets`, expected[table].buckets, actual[table].buckets);
+    checkEq(`${table}.expected_buckets`, expected[table].expected_buckets, actual[table].expected_buckets);
+  }
   return { ok: diffs.length === 0, diffs };
 }
 
@@ -877,7 +1035,7 @@ export async function runBackupGate({
       sentinelToken: 'BindBackupSentinelAlpha',
     });
     const seed1Ms = Date.now() - seed1Start;
-    const phase1Source = await captureDatabaseSnapshot(sourceUrl, database, workload, 1);
+    const phase1Source = await captureDatabaseSnapshot(sourceUrl, database, workload, 1, anchorEpochSec);
     const phase1Fixture = compareFixture(phase1Source, workload, 1, 'phase1_source');
     if (!phase1Fixture.ok) throw new Error(phase1Fixture.diffs.join('\n'));
 
@@ -924,7 +1082,7 @@ export async function runBackupGate({
       { params: { lightweight_deletes_sync: 2 } },
     );
     const seed2Ms = Date.now() - seed2Start;
-    const phase2Source = await captureDatabaseSnapshot(sourceUrl, database, workload, 2);
+    const phase2Source = await captureDatabaseSnapshot(sourceUrl, database, workload, 2, anchorEpochSec);
     const phase2Fixture = compareFixture(phase2Source, workload, 2, 'phase2_source');
     if (!phase2Fixture.ok) throw new Error(phase2Fixture.diffs.join('\n'));
 
@@ -952,7 +1110,7 @@ export async function runBackupGate({
     const fullTargetInitialTables = await verifyEmptyNode(fullTargetUrl);
     log(`[backup-gate] Restoring FULL backup into fresh node: ${sqlOps.restoreFull}`);
     const fullRestore = await runAsyncBackupOrRestore(fullTargetUrl, sqlOps.restoreFull, 'RESTORED');
-    const fullRestoredSnapshot = await captureDatabaseSnapshot(fullTargetUrl, `${database}_full`, workload, 1);
+    const fullRestoredSnapshot = await captureDatabaseSnapshot(fullTargetUrl, `${database}_full`, workload, 1, anchorEpochSec);
     const fullFixture = compareFixture(fullRestoredSnapshot, workload, 1, 'full_restore');
     const fullComparison = compareSnapshots(phase1Source, fullRestoredSnapshot, 'full_restore');
     if (!fullFixture.ok || !fullComparison.ok) {
@@ -965,7 +1123,7 @@ export async function runBackupGate({
     const incrementalTargetInitialTables = await verifyEmptyNode(incrementalTargetUrl);
     log(`[backup-gate] Restoring incremental chain into separate fresh node: ${sqlOps.restoreIncremental}`);
     const incrRestore = await runAsyncBackupOrRestore(incrementalTargetUrl, sqlOps.restoreIncremental, 'RESTORED');
-    const incrRestoredSnapshot = await captureDatabaseSnapshot(incrementalTargetUrl, database, workload, 2);
+    const incrRestoredSnapshot = await captureDatabaseSnapshot(incrementalTargetUrl, database, workload, 2, anchorEpochSec);
     const incrFixture = compareFixture(incrRestoredSnapshot, workload, 2, 'incremental_restore');
     const incrComparison = compareSnapshots(phase2Source, incrRestoredSnapshot, 'incremental_restore');
 
@@ -1030,6 +1188,7 @@ export async function runBackupGate({
         minioImageId,
       },
       workload,
+      fixtureAnchorEpochSec: anchorEpochSec,
       liveQualification,
       checks: {
         targetStartedEmpty: fullTargetInitialTables === 0 && incrementalTargetInitialTables === 0,
@@ -1272,6 +1431,20 @@ export function renderMarkdownReport(result, { jsonSha256 = null } = {}) {
     ].flatMap(([label, snapshot, expected]) => ['logs', 'events'].map((table) => {
       const row = snapshot[table];
       return `| ${label} | ${table} | ${expected[table]} | ${row.row_count} | ${row.distinct_rec_seq} | ${row.invalid_identity_count} | ${row.payload.rows} / ${row.payload.bytes} | \`${row.payload.sha256}\` |`;
+    })),
+    '',
+    '### Logical rollup buckets (complete key, merged values, exact stream comparison)',
+    '',
+    `- Synthetic fixture anchor (UTC epoch seconds): ${result.fixtureAnchorEpochSec}.`,
+    '',
+    '| Snapshot | Rollup | Actual / expected buckets | Actual / expected TSV bytes | Actual / expected SHA-256 |',
+    '| --- | --- | ---: | ---: | --- |',
+    ...[
+      ['Phase 1 source', p1], ['Full restore', rFull],
+      ['Phase 2 source', p2], ['Incremental restore', rIncr],
+    ].flatMap(([label, snapshot]) => ['template_counts_1m', 'event_counts_1m'].map((table) => {
+      const { buckets, expected_buckets: oracle } = snapshot[table];
+      return `| ${label} | ${table} | ${buckets.rows} / ${oracle.rows} | ${buckets.bytes} / ${oracle.bytes} | \`${buckets.sha256}\` / \`${oracle.sha256}\` |`;
     })),
     '',
     `- Live qualification predicates (all required): ${JSON.stringify(result.liveQualification)}.`,
