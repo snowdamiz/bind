@@ -68,7 +68,7 @@ end
 test("object paths use raw-key lexical order, with parent before descendants") do
   assert_eq(signature("""{"b":1,"a":{"z":1}}"""),
     Ok("73583fea2408543d4537fa644b31c8ed6bf8831734bf836e29a8123a6316eb5a"))
-  assert_eq(signature("""{"🧾":0,"é":0,"a\"":0,"a":{"z":0}}"""),
+  assert_eq(signature("{\"🧾\":0,\"é\":0,\"a\\\"\":0,\"a\":{\"z\":0}}"),
     Ok("a6fb696c8ca213e8644d49ec16d10b92f6b719ea71640f1510c12f618bd84d05"))
 end
 

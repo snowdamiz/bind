@@ -60,7 +60,8 @@ law sdk_literal_hash(strings :: List<String>) -> String do
     end)
     let mixed = low - bottom + xored
     let product = mixed * 435
-    ((high * 435 + mixed * 256 + product / base) % base, product % base)
+    let next = ((high * 435 + mixed * 256 + product / base) % base, product % base)
+    next
   end)
   let weights = [268435456, 16777216, 1048576, 65536, 4096, 256, 16, 1]
   let digits = "0123456789abcdef"
