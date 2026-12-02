@@ -117,3 +117,51 @@ See `infra/config/VALIDATION.md` for prior historical evidence.
   authorized operator qualify the two live hosts and run
   `make smoke ENV=staging`. No DNS publication or plan checkpoint is
   authorized by this receipt.
+
+## Concurrent main advancement — final local source
+
+The shared local `origin/main` reference advanced during the earlier
+qualification to `50405c24ca072d88ed21a1c09cfc2124dce06d62` (landed #49,
+#19 and #18). The specified `9987dba3` restack and its receipt remain in
+the branch history. The descendant was integrated without fetching or
+changing any remote state:
+
+- Integration merge: `663b6298218e6640c781106cd22176f4a0f75d92`.
+- Qualified subsequent implementation: `eacdb9168c5a6f7e436925ac8fa0552042818a9f`.
+- The Mesh pin is unchanged. The previously qualified #24/#48 trees,
+  plan, Makefile and service sources are unchanged in this advance.
+
+The newly landed canonical storage bootstrap requires seven restricted
+PostgreSQL migration/runtime roles. The host SQL scaffold was missing
+`bind_load_dispatcher`, so it now creates that separate restricted role
+if absent. This does not authorize a dispatcher login, password,
+ClickHouse writer credential or service activation. The full template
+check compares the actual rendered PostgreSQL role inventory (plus the
+separate ops agent) against `evals/storage/bootstrap_postgres.sql`.
+It also checks the ClickHouse embedded Keeper secure settings and
+default replica macros, the landed events DDL's `hot_cold` policy and
+cold volume, and noncollision of the XML profiles with the landed
+SQL-managed profile names. This is source/render evidence, not a
+database migration or TLS test.
+
+The new ClickHouse migration README describes a three-node Keeper
+ensemble and object-backed cold volume for staging/production. The
+authorized two-server staging footprint here has only one ClickHouse
+host, an embedded Keeper, and a local encrypted cold stand-in pending
+T0.3.12. That discrepancy remains open for topology and cold-volume
+qualification; this task does not add a host, change the plan, or
+claim the full storage layout is accepted.
+
+**Requalification:** the full offline Ansible/render lane passed again
+on the final implementation (15 passing fixture tests, 1 macOS skip;
+52 placed templates; both controller-only manifest role checks; all
+six playbook syntax checks; production lint 86 files, zero failures
+or warnings). The #24 and #48 synthetic tests were rerun (19/19 and
+16/16); generation parity and credential audit passed. Ownership with
+`shared`, ancestry, dependency identity and diff checks also passed
+against `50405c2`. The same scratch directory contains
+`render-50405c.log`, `ansible-50405c.log`, `inventory-50405c.json`,
+`credentials-50405c.log`, `tofu-50405c.log` and `ownership-50405c.log`.
+The earlier actual OpenTofu provider validation and templatefile
+receipts still bind the unchanged OpenTofu and inventory source.
+All staging acceptance and hosted qualification holds above remain.
