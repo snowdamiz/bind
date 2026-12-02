@@ -1,0 +1,4 @@
+[Unit]
+Requires=bind-firewall.service
+After=network-online.target bind-firewall.service
+Wants=network-online.target

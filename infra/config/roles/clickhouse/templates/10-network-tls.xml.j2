@@ -1,0 +1,48 @@
+<?xml version="1.0"?>
+<!-- Managed by Ansible (Bind ClickHouse network & TLS on vRack, sections 14 and 15) -->
+<clickhouse>
+    <!-- Bind strictly to vRack private IP (including local clients) -->
+    <listen_host replace="replace">{{ vrack_ip }}</listen_host>
+
+    <!-- Disable unencrypted HTTP and native TCP listeners -->
+    <http_port remove="1"/>
+    <mysql_port remove="1"/>
+    <postgresql_port remove="1"/>
+    <grpc_port remove="1"/>
+    <tcp_with_proxy_port remove="1"/>
+    <tcp_port remove="1"/>
+    <interserver_http_port remove="1"/>
+
+    <!-- Encrypted listeners using internal CA certificates -->
+    <https_port>{{ bind_clickhouse_https_port }}</https_port>
+    <tcp_port_secure>{{ bind_clickhouse_tcp_tls_port }}</tcp_port_secure>
+    <interserver_https_port>{{ bind_clickhouse_interserver_https_port }}</interserver_https_port>
+    <interserver_http_host>{{ vrack_ip }}</interserver_http_host>
+
+    <openSSL>
+        <server>
+            <certificateFile>{{ tls_clickhouse_cert }}</certificateFile>
+            <privateKeyFile>{{ tls_clickhouse_key }}</privateKeyFile>
+            <caConfig>{{ tls_ca_cert }}</caConfig>
+            <verificationMode>relaxed</verificationMode>
+            <loadDefaultCAFile>false</loadDefaultCAFile>
+            <cacheSessions>true</cacheSessions>
+            <disableProtocols>sslv2,sslv3,tlsv1,tlsv1_1</disableProtocols>
+            <preferServerCiphers>true</preferServerCiphers>
+        </server>
+        <client>
+            <caConfig>{{ tls_ca_cert }}</caConfig>
+            <loadDefaultCAFile>false</loadDefaultCAFile>
+            <verificationMode>strict</verificationMode>
+            <extendedVerification>true</extendedVerification>
+            <cacheSessions>true</cacheSessions>
+            <disableProtocols>sslv2,sslv3,tlsv1,tlsv1_1</disableProtocols>
+            <invalidCertificateHandler>
+                <name>RejectCertificateHandler</name>
+            </invalidCertificateHandler>
+        </client>
+    </openSSL>
+
+    <!-- Enable SQL-driven access control for service roles, row policies, and quotas -->
+    <access_control_path>{{ clickhouse_data_dir }}/access/</access_control_path>
+</clickhouse>

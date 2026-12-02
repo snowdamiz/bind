@@ -1,0 +1,11 @@
+---
+- name: Restart tangd socket
+  ansible.builtin.systemd_service:
+    name: tangd.socket
+    state: restarted
+    daemon_reload: true
+
+- name: Update initramfs for Clevis LUKS unlock
+  ansible.builtin.command:
+    cmd: update-initramfs -u -k all
+  changed_when: true

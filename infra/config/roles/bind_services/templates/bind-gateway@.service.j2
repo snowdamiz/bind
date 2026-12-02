@@ -1,0 +1,48 @@
+[Unit]
+Description=Bind Gateway (slot %i)
+After=network-online.target bind-firewall.service bind-encrypted-data-ready.service bind-encrypted-credentials-ready.service
+Wants=network-online.target
+Requires=bind-firewall.service bind-encrypted-data-ready.service bind-encrypted-credentials-ready.service
+RequiresMountsFor=/etc/credstore.encrypted /var/lib/systemd
+BindsTo=bind-encrypted-data-ready.service
+AssertPathIsMountPoint=/srv/bind
+# T0.4.4/T0.4.5 must qualify the real runtime, not the placeholder binaries.
+AssertPathExists=/etc/bind/service-runtime-qualified
+AssertPathExists=/etc/bind/native-tls-qualified
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=bind-gateway
+Group=bind-gateway
+# Non-secret runtime parameters only; all secrets arrive via systemd credentials ($CREDENTIALS_DIRECTORY, T0.4.4).
+# Provisional deploy contract; qualify consumption by HTTP.serve_tls before activation.
+Environment=BIND_LISTEN_ADDR=0.0.0.0:{{ tls_port }}
+Environment=BIND_TLS_HOSTNAME={{ tls_hostname }}
+Environment=BIND_PRIVATE_LISTEN_ADDR={{ vrack_ip }}
+Environment=BIND_ENV={{ bind_env }}
+Environment=BIND_SHARD_COUNT={{ bind_services_shard_count }}
+Environment=BIND_PG_HOST={{ bind_services_postgres_host }}
+Environment=BIND_PG_PORT={{ bind_services_postgres_port }}
+Environment=BIND_PG_SSLMODE=verify-full
+Environment=BIND_PG_SSLROOTCERT={{ tls_ca_cert }}
+Environment=BIND_R2_ENDPOINT={{ bind_services_r2_endpoint }}
+Environment=BIND_R2_SEGMENTS_BUCKET={{ bind_services_r2_segments_bucket }}
+Environment=BIND_OVERRIDES_PATH={{ bind_config_dir }}/overrides.json
+Environment=MESH_SCHEDULER_MAX_WORKERS=64
+ExecStart={{ bind_current_release_link }}/gateway
+Restart=always
+RestartSec=2
+TimeoutStopSec=30
+MemoryMax=2G
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadOnlyPaths={{ bind_config_dir }} {{ tls_dir }} {{ bind_releases_dir }}
+
+[Install]
+WantedBy=multi-user.target

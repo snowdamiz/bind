@@ -1,0 +1,17 @@
+# LUKS2 volume previously provisioned and enrolled by the founder.
+[Unit]
+Description=Bind encrypted data volume
+Wants=network-online.target
+After=network-online.target bind-firewall.service
+Requires=bind-firewall.service
+Requires=systemd-cryptsetup@bind\x2ddata.service
+After=systemd-cryptsetup@bind\x2ddata.service
+
+[Mount]
+What=/dev/mapper/bind-data
+Where=/srv/bind
+Type=ext4
+Options=defaults,noatime,_netdev,nofail
+
+[Install]
+WantedBy=multi-user.target

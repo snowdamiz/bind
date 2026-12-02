@@ -1,0 +1,12 @@
+# Only the explicitly reviewed vRack NIC is managed here.
+network:
+  version: 2
+  ethernets:
+    {{ vrack_interface }}:
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      link-local: []
+      optional: true
+      addresses:
+        - {{ vrack_address }}

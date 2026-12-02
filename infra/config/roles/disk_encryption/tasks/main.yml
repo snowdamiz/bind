@@ -1,0 +1,287 @@
+---
+- name: Reject missing Tang peer policy and unapproved storage layout
+  ansible.builtin.assert:
+    that:
+      - 7500 in peer_tcp_ports
+      - disk_encryption_tang_port == 7500
+      - disk_encryption_tang_peer_url == 'http://' ~ vrack_peer_ip ~ ':7500'
+      - disk_encryption_mount_point == '/srv/bind'
+      - disk_encryption_mapper_name == 'bind-data'
+      - disk_encryption_fs_type == 'ext4'
+      - bind_storage_preprovisioned | bool
+      - disk_encryption_data_device is match('^/dev/disk/by-id/[A-Za-z0-9_.:+-]+$')
+      - disk_encryption_tang_thumbprint is match('^[A-Za-z0-9_-]{43}$')
+      - disk_encryption_luks_uuid is match('^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')
+  no_log: true
+
+# Query only: the systemd module is for altering service state, not this assertion.
+- name: Require the reviewed firewall to be active before starting Tang # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl is-active bind-firewall.service
+  changed_when: false
+
+- name: Read installed reviewed firewall digest
+  ansible.builtin.stat:
+    path: /etc/nftables.d/bind-staging.nft
+    checksum_algorithm: sha256
+  register: disk_encryption_storage_firewall
+
+- name: Require exact current firewall handoff
+  ansible.builtin.assert:
+    that:
+      - disk_encryption_storage_firewall.stat.checksum == bind_nftables_sha256
+  no_log: true
+
+- name: Install encryption and Tang packages without starting public defaults
+  ansible.builtin.apt:
+    name: "{{ disk_encryption_packages }}"
+    state: present
+    update_cache: true
+    policy_rc_d: 101
+
+- name: Verify operator-selected device is LUKS2
+  ansible.builtin.command:
+    argv: [cryptsetup, isLuks, --type, luks2, "{{ disk_encryption_data_device }}"]
+  changed_when: false
+
+- name: Read the selected LUKS UUID
+  ansible.builtin.command:
+    argv: [cryptsetup, luksUUID, "{{ disk_encryption_data_device }}"]
+  register: disk_encryption_actual_luks_uuid
+  changed_when: false
+
+- name: Require the approved LUKS UUID
+  ansible.builtin.assert:
+    that:
+      - disk_encryption_actual_luks_uuid.stdout | trim == disk_encryption_luks_uuid
+  no_log: true
+
+- name: Ensure Tang socket drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/tangd.socket.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Bind Tang exclusively to the verified vRack address
+  ansible.builtin.template:
+    src: tangd-override.conf.j2
+    dest: /etc/systemd/system/tangd.socket.d/10-vrack.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart tangd socket
+
+- name: Start Tang on both peers after firewall and address configuration
+  ansible.builtin.systemd_service:
+    name: tangd.socket
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Complete both socket updates before trying peer connectivity
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify peer Tang socket is reachable over vRack
+  ansible.builtin.wait_for:
+    host: "{{ vrack_peer_ip }}"
+    port: "{{ disk_encryption_tang_port }}"
+    timeout: 15
+
+- name: Inspect previously enrolled Clevis policy
+  ansible.builtin.command:
+    argv: [clevis, luks, list, -d, "{{ disk_encryption_data_device }}"]
+  register: disk_encryption_clevis_policy
+  changed_when: false
+  no_log: true
+
+- name: Verify exact pinned peer Tang enrollment before unlock
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, -c, "{{ lookup('ansible.builtin.file', role_path + '/files/check-tang-binding.py') }}"]
+    stdin: "{{ {'listing': disk_encryption_clevis_policy.stdout, 'url': disk_encryption_tang_peer_url, 'thp': disk_encryption_tang_thumbprint} | to_json }}"
+  changed_when: false
+  no_log: true
+
+- name: Open the already encrypted and enrolled volume via Clevis
+  ansible.builtin.command:
+    argv: [clevis, luks, unlock, -d, "{{ disk_encryption_data_device }}", -n, "{{ disk_encryption_mapper_name }}"]
+    creates: "/dev/mapper/{{ disk_encryption_mapper_name }}"
+  no_log: true
+
+- name: Install root-owned encrypted mount verifier
+  ansible.builtin.copy:
+    src: assert-encrypted-mount.sh
+    dest: /usr/local/sbin/bind-assert-encrypted-mount
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install root-owned credential storage verifier
+  ansible.builtin.copy:
+    src: assert-encrypted-credentials.py
+    dest: /usr/local/sbin/bind-assert-encrypted-credentials
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Verify exact LUKS mapping before mounting
+  ansible.builtin.command:
+    argv:
+      - /usr/local/sbin/bind-assert-encrypted-mount
+      - "{{ disk_encryption_mount_point }}"
+      - "{{ disk_encryption_mapper_name }}"
+      - "{{ disk_encryption_data_device }}"
+      - "{{ disk_encryption_luks_uuid }}"
+      - --mapping-only
+  changed_when: false
+
+- name: Check mapper filesystem is already initialized
+  ansible.builtin.command:
+    argv: [blkid, -o, value, -s, TYPE, "/dev/mapper/{{ disk_encryption_mapper_name }}"]
+  register: disk_encryption_current_fs
+  changed_when: false
+
+- name: Refuse missing or unexpected filesystems
+  ansible.builtin.assert:
+    that:
+      - disk_encryption_current_fs.stdout | trim == disk_encryption_fs_type
+
+- name: Register the approved volume for network-bound boot unlock
+  ansible.builtin.lineinfile:
+    path: /etc/crypttab
+    create: true
+    owner: root
+    group: root
+    mode: "0600"
+    regexp: "^{{ disk_encryption_mapper_name }}\\s+"
+    line: "{{ disk_encryption_mapper_name }} UUID={{ disk_encryption_luks_uuid }} none luks,_netdev,nofail"
+  notify: Update initramfs for Clevis LUKS unlock
+
+- name: Enable Clevis LUKS askpass for boot unlock
+  ansible.builtin.systemd_service:
+    name: clevis-luks-askpass.path
+    enabled: true
+    state: started
+
+- name: Inspect existing mount at the intended location
+  ansible.builtin.command:
+    argv: [findmnt, --mountpoint, "{{ disk_encryption_mount_point }}"]
+  register: disk_encryption_existing_mount
+  failed_when: disk_encryption_existing_mount.rc not in [0, 1]
+  changed_when: false
+
+- name: Refuse an already mounted wrong volume
+  ansible.builtin.command:
+    argv:
+      - /usr/local/sbin/bind-assert-encrypted-mount
+      - "{{ disk_encryption_mount_point }}"
+      - "{{ disk_encryption_mapper_name }}"
+      - "{{ disk_encryption_data_device }}"
+      - "{{ disk_encryption_luks_uuid }}"
+  when: disk_encryption_existing_mount.rc == 0
+  changed_when: false
+
+- name: Prepare inaccessible underlying mount directory only if unmounted
+  when: disk_encryption_existing_mount.rc == 1
+  block:
+    - name: Inspect mount point before creating it
+      ansible.builtin.stat:
+        path: "{{ disk_encryption_mount_point }}"
+        follow: false
+      register: disk_encryption_mount_dir
+    - name: Refuse an unexpected mountpoint type
+      ansible.builtin.assert:
+        that:
+          - not disk_encryption_mount_dir.stat.exists or disk_encryption_mount_dir.stat.isdir
+    - name: Refuse to hide existing unencrypted data
+      ansible.builtin.command:
+        argv: [find, "{{ disk_encryption_mount_point }}", -mindepth, '1', -maxdepth, '1', -print, -quit]
+      when: disk_encryption_mount_dir.stat.exists
+      register: disk_encryption_mount_contents
+      changed_when: false
+      failed_when: disk_encryption_mount_contents.rc != 0 or disk_encryption_mount_contents.stdout != ''
+    - name: Create root-owned inaccessible fallback directory
+      ansible.builtin.file:
+        path: "{{ disk_encryption_mount_point }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0000"
+
+- name: Install persistent encrypted mount and readiness units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [srv-bind.mount, bind-encrypted-data-ready.service, bind-encrypted-credentials-ready.service]
+
+- name: Start encrypted data mount
+  ansible.builtin.systemd_service:
+    name: srv-bind.mount
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Verify exact encrypted mount before creating any data directories
+  ansible.builtin.command:
+    argv:
+      - /usr/local/sbin/bind-assert-encrypted-mount
+      - "{{ disk_encryption_mount_point }}"
+      - "{{ disk_encryption_mapper_name }}"
+      - "{{ disk_encryption_data_device }}"
+      - "{{ disk_encryption_luks_uuid }}"
+  changed_when: false
+
+- name: Set permissions on verified encrypted filesystem root
+  ansible.builtin.file:
+    path: "{{ disk_encryption_mount_point }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Read the verified encrypted root directory device
+  ansible.builtin.stat:
+    path: "{{ disk_encryption_mount_point }}"
+    follow: false
+    get_checksum: false
+  register: disk_encryption_core_mount
+
+- name: Inspect existing core dump directory without following links
+  ansible.builtin.stat:
+    path: "{{ disk_encryption_mount_point }}/coredumps"
+    follow: false
+    get_checksum: false
+  register: disk_encryption_core_directory
+
+- name: Refuse unsafe existing core dump storage without changing its permissions
+  ansible.builtin.assert:
+    that:
+      - not disk_encryption_core_directory.stat.exists or (disk_encryption_core_directory.stat.isdir
+        and disk_encryption_core_directory.stat.uid == 0 and disk_encryption_core_directory.stat.gid == 0
+        and disk_encryption_core_directory.stat.dev == disk_encryption_core_mount.stat.dev
+        and disk_encryption_core_directory.stat.mode == '0700')
+
+- name: Create encrypted core dump directory
+  ansible.builtin.file:
+    path: "{{ disk_encryption_mount_point }}/coredumps"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+    follow: false
+
+- name: Enable boot-time encrypted mount verification
+  ansible.builtin.systemd_service:
+    name: bind-encrypted-data-ready.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Verify both pre-provisioned credential paths on the approved encrypted mapper
+  ansible.builtin.systemd_service:
+    name: bind-encrypted-credentials-ready.service
+    state: started
+    daemon_reload: true
