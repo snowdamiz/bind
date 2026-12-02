@@ -242,3 +242,153 @@ The new predicate does not prove reachability, division semantics,
 or the transition itself. Fresh independent review of this
 follow-up, D19 integration and further M17 work remain mandatory.
 No push, live test or hosted qualification is claimed.
+
+
+## Current-main source composition and focused qualification plan (2026-12-02)
+
+**Source composed; qualification not run.** The local source-only merge
+`4dac0ab8f34aa0346b6fb1835be20ca8b6a77542` (tree
+`f6ab6d96af192610e96cf3b63bc6cb7da591ddcd`) joins the retained checked-premise
+handoff `0a6ce1adac589dfdf3cbbb8e2575d8ebce5e0471` and Bind main
+`8194b459e1d006babcfe783425bb66a00edb1fca`. Published #57 head
+`1cc3456fffbc67bf9a290cec325d7525312ab5f3` remains an ancestor.
+All seven package files and the gate report at the source merge are
+byte-identical to the handoff. The only addition beyond that merge is
+this qualification plan. The main-side gitlink is
+`ebd49fece6a0d000604eb2c4c7e4b1b20c587469`; no arithmetic
+draft pin is included. All law bodies, roots, policy, actor behavior and
+regression tests remain unchanged. The prior 20 tests, five independent
+proofs/replays and pending-gate result belong to the earlier staged
+`284e8485a86bb2f172521bd54f7b6b5b37135090` compiler, not this pin.
+
+### Toolchain and evidence boundaries
+
+1. **Recorded pin:** qualify the exact source merge with a native Linux
+   x86-64 compiler and its normal/test runtimes from the landed D19
+   `ebd49fece6a0d000604eb2c4c7e4b1b20c587469` artifact.
+   Match exact source/build provenance, archive SHA-256, inner
+   `SHA256SUMS`, `mesh-pin.txt` and `meshc --version` (full git SHA).
+2. **Future compiler, separate diagnostic:** Mesh supplemental source
+   `13ab66b2` and diagnostic workflow run
+   [46899214795](https://github.com/snowdamiz/mesh-lang/actions/runs/46899214795)
+   are reported successful in the handoff. The independent evidence
+   audit is in progress. The full supplemental source SHA and artifact
+   manifest were not present in the narrow local Git inspection. Require
+   the audited exact run/head, full SHA, verified compiler archive and
+   matching runtimes before using this compiler; do not use a branch
+   name, short SHA alone or a binary from another run. Run against
+   the **same** immutable quota package bytes in a separate diagnostic
+   lane. The authoritative Mesh Q gate has not run. Neither the assess
+   obligation nor automatic round_up admission is closed. This lane
+   is off-pin and not D19, PR law qualification or a promotion.
+3. Record the actual candidate commit, tree, package tree, gitlink,
+   compiler source SHA, manifest/archive and binary/runtime hashes,
+   platform, commands, stdout, stderr, exit codes, inventory and proof
+   digests for each lane. Use disjoint fresh output directories.
+   Do not reuse older receipts or proof files. This plan does not
+   authorize a new gitlink, checkout, build, install, dispatch or push.
+
+### Focused package commands (future authorized native runner)
+
+Materialize only the committed package with Git archive, outside the
+candidate checkout. Keep the complete `laws/` root and tests intact for
+the actual package run. For each audited compiler artifact, set
+`MESHC` to the absolute compiler binary and
+`MESH_RT_LIB_PATH` / `MESH_TEST_RT_LIB_PATH` to its matching archives.
+Use a fresh `SRC` and `OUT` directory per compiler, both outside the
+checkout. The following commands are a plan, not execution evidence:
+
+```sh
+git archive 4dac0ab8f34aa0346b6fb1835be20ca8b6a77542 lib/ingestquota | tar -xf - -C "$SRC"
+P="$SRC/lib/ingestquota"
+"$MESHC" --version
+"$MESHC" test "$P" --json
+"$MESHC" verify "$P" --backend native --list --json
+"$MESHC" verify "$P" --backend native --json
+"$MESHC" verify "$P" --backend native --json --verdict --emit-proof "$OUT/proofs"
+# For each emitted .mesh-proof.json, with an explicit expected target:
+"$MESHC" replay "$ARTIFACT" --project "$P" --verdict --json
+```
+
+Capture each exit status and both streams independently (including
+nonzero exits); continue collecting diagnostic evidence after a known
+failure without turning its exit into success. Check exactly 20 passing
+compiled package tests, no failed/skipped tests, and an inventory of
+seven active requirements. Record native and independent verdicts for
+every target below, including file/span, function/arity/signature,
+requirement digest, status, reason and the matching compiler diagnostic
+code/name/message/location. Preserve and compare the actual current-pin
+inventory on the future compiler with
+`verify "$P" --backend native --json --preserve "$CURRENT_ACTIVE_INVENTORY"`;
+a digest, binding or preservation mismatch is a blocker to investigate,
+not grounds to replace the law. Replay each newly emitted artifact
+against the unchanged complete package with matched project and
+independent verdict, comparing its exact target and requirement digest.
+
+| Active file | Exact target (IngestQuota) | Earlier 284e diagnostic, not a new result |
+| --- | --- | --- |
+| laws/policy.law | valid_quota_time/2 | verified |
+| laws/policy.law | max_value/2 | verified |
+| laws/policy.law | daily_usage/3 | verified |
+| laws/policy.law | quota_admitted/3 | verified |
+| laws/domain.law | valid_assess_domain/4 | verified, source-bound proof |
+| laws/policy.law | reserve_budget/3 | V0002, 500,000 BDD node limit |
+| laws/transition.law | assess/4 | V0002, division in reachable helper |
+
+The tool has no per-target CLI selector at the landed pin; inspect the
+individual result and diagnostic for each exact target, not the overall
+exit as a proxy for individual success. If extra isolation is needed,
+use separate disposable copies with just the exact target import and
+unchanged law/proof block; for assess keep the entire transition file,
+its contexts and its checked source-bound premise. Require the isolated
+inventory target and digest to match the intact source. Such a slice
+is diagnostic only. There must be no committed root/body change.
+Check the previously recorded domain and assess requirement digests
+above against the new inventories. Do not collapse a failure into
+unsupported or infer an assess proof from the domain predicate.
+
+### Pending arithmetic targets (separate diagnostics)
+
+Use another fresh copy of the same archived package per compiler.
+Only in that copy set `[verify].law_roots = ["laws-pending"]`, selecting
+the unchanged `laws-pending/division.law`. Leave the original active
+root on the real source untouched. Run:
+
+```sh
+"$MESHC" verify "$PENDING_COPY" --backend native --list --json
+"$MESHC" verify "$PENDING_COPY" --backend native --json
+"$MESHC" verify "$PENDING_COPY" --backend native --json --verdict --emit-proof "$OUT/pending-proofs"
+# Replay any emitted proof with --project "$PENDING_COPY" --verdict --json.
+```
+
+Compare the six exact targets and requirement digests using the
+inventory and target-specific diagnostic receipts (not the exit
+alone): `valid_reply_timeout/1`, `valid_project_limits/3`,
+`utc_day/1`, `round_up/2`, `refill_credit/4`,
+`rate_retry_seconds/2`. All six were V0003 on the earlier pins;
+their status on the current and future compiler is unknown. Check the
+unique exact V0003 LawUnsupported diagnostic and source span against
+each unverified target, as required by
+`scripts/ci/check-pending-laws.py`. A V0002, falsification, binding
+mistake, crash, resource failure, unmatched diagnostic or missing
+target is not a pending qualification. If a target now verifies,
+record its independent proof and matching replay; the strict pending
+gate must fail on that now-verifiable obligation until a separately
+reviewed promotion. In particular, a supplemental arithmetic proof
+or a favorable diagnostic for a different/helper target does not
+establish that the unchanged automatic `round_up/2` law is admitted.
+For ambiguously aggregated diagnostics, repeat using the single
+unchanged law and its exact import in a fresh scratch pending root;
+match its inventory digest back to the intact six-law file.
+
+The focused pending-root check is not the repository-wide strict pending
+gate. That gate also binds the compiler version to the gitlink, so do
+not run or reinterpret it with an off-pin compiler. Before ordinary
+qualification, use the trusted base inventory and the real candidate
+pin for the existing CI active/preservation and strict pending checks
+without exceptions, and run the complete required checks. Any remaining
+active failure means the package and full law gate are not qualified,
+even if all focused supported proofs replay. A full green diagnostic
+would still not replace the independent review, authoritative Mesh Q
+gate, D19 acceptance or gateway-native HTTP flood check (429 and
+Retry-After, second project unaffected). T1.3.4 remains open.
