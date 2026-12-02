@@ -1,12 +1,14 @@
 # T1.5.5 — first email templates
 
-**Status (2026-12-02):** reference and compiled Mesh snapshots and regressions
-passed on both tested pins. Three result laws qualified as unsupported;
-the full nominal email-content law remains blocked by M17 checker
-context binding, now specifically the String/Result restriction of
-the D19 candidate. This is an unpublished blocked qualification, not
-a merge-ready task. No email
-delivery or auth-flow check is claimed here.
+**Status (2026-12-02):** the unpublished candidate stacked on exact D19
+#67 passes the full local active and pending law gates and both compiled
+and Node snapshot suites. Two scalar laws are verified and independently
+replayed; all four original result-law obligations are now classified
+as genuine, target-specific V0003 unsupported-model requirements.
+The nominal email law binds but is not proved. No push or merge-readiness
+claim: #67 must qualify and land, then the feature must pass required
+hosted checks and fresh independent review. No email delivery or
+auth-flow check is claimed here.
 
 ## Recovered artifact
 
@@ -136,7 +138,7 @@ Raw local receipts (unpublished) are in `.build/pr4-receipts/`, including
 `published-active-gate.log`, `published-pending-gate.jsonl`,
 `pending-gate.jsonl`, `split-active-gate.log`, and `native-tests.log`.
 
-## Unpublished D19 candidate requalification (2026-12-02)
+## Historical D19 #65 candidate requalification (2026-12-02)
 
 The exact D19 candidate Bind #65 commit
 `3679671956a07493ab82ca4545d150108cbfc753` records Mesh
@@ -211,6 +213,100 @@ Raw local receipts are in `.build/pr4-nominal-receipts/`; the external
 archived baseline sources, inventories and emitted proof artifacts are
 in the directory recorded by `scratch-dir.txt`. The prior author's
 branch and original receipts remain untouched.
+
+## Exact D19 #67 stacked qualification (2026-12-02)
+
+This supersedes the previous binding-blocked classification, not the
+prior receipts. The preserved source branch at
+`35d5e7d5bb5f29b9e87dfa57bb36a4e09cd60e28` is unchanged. The task files
+were restacked onto exact D19 #67
+`0f908f712fede5210f9e9a60aacfa4cdd0a63156`, whose sole change from actual
+main `78ce31802bad97280b537a3c0ca20b655a88e86a` is the inherited Mesh
+gitlink `26acb0a048f590ed79d419cdee3caa04f71e621c`. No task commit
+changes the gitlink. The restacked pre-classification source was
+`25688433dfb1137a3c659ef2de98c69d0a5396e8`; the exact committed classified
+source under test was `e460a67c5064ad8b5faf12454335c3264ec91275`,
+before this evidence-only update.
+
+The Linux x86_64 hosted source-built artifact from #67's Jobs
+qualification run 46838905209 was mounted read-only in the existing
+network-disabled amd64 Ubuntu container image. All six SHA256SUMS
+entries and the raw artifact SHA-256
+`7400ca44dbb69f1a43818fc92adb8b60a43a135a948f483be5f8dc435bc9d973`
+matched before and after testing. The compiler reported precisely
+`meshc 0.1.13 (git 26acb0a048f590ed79d419cdee3caa04f71e621c)`.
+The runtime archives came from the same artifact. No Mesh toolchain
+build was repeated.
+
+### Actual nominal requirement classification
+
+With the complete actual nominal law still provisionally active, the
+exact compiler independently returned inventory exit 0, ordinary
+verification exit 1, and independent verdict exit 1. Both verification
+runs verified the two scalar laws and returned this one diagnostic:
+
+```text
+V0003 law-unsupported
+Law for `bind-templates::EmailTemplate.email_content/1 (String) -> Result<EmailContent, String>` did not verify:
+contextual proof model does not support checked signature type `String`
+```
+
+The law inventory binds the public implementation in
+`email_template.mpl` with arity 1, exact signature
+`(String) -> Result<EmailContent, String>`, and requirement digest
+`7ee0c8d0acb6d6b149ec74d44e0ab7bdfcfaab2bceb58fc38fcdeeea7499db73`.
+The ordinary and independent verdicts are both `unverified` and
+contain no assurance or proof. The diagnostic's primary span matches
+the actual law; neither run reports a binding failure or open proof.
+Mesh #78's semantic admission enables this binding, not a String/Result
+proof.
+
+Under unchanged AGENTS section 8, this never-verified law belongs in
+executable `templates/laws-pending/email_content.law`. Only the file
+location and explanatory comment changed. The post-move inventory,
+ordinary pending gate and isolated independent verdict retain the
+same target, access and digest and the exact V0003 reason. The other
+three pending law identities and both active scalar law identities
+are unchanged. No existing verified requirement was moved or weakened.
+
+### Local qualification
+
+| Check | Exact result |
+| --- | --- |
+| Full pre-move template inventory | PASS — exit 0, three exact targets |
+| Full pre-move ordinary and independent verdict | Expected exit 1 in both: two verified scalars, one genuine V0003 for actual nominal target |
+| Isolated post-move nominal inventory and independent verdict | Exit 0 inventory; exit 1 V0003, same target/access/digest |
+| Complete repository active-law gate against exact trusted #67 inventory | PASS — exit 0, 56 verified, all 54 trusted requirements preserved with zero changes |
+| Actual old-main vs candidate compiler inventory | PASS — all seven package inventory objects exactly equal, 54 requirements; local supplement, not the mandatory hosted D19 gate |
+| Final active template inventory, ordinary and independent verdict | PASS — 2/2; published template baseline preserved, zero changes |
+| Final active template emitted proof replay | PASS — 2/2 project-matched, independent verdict, preserved published baseline |
+| Complete committed pending gate | PASS — exit 0, 11 executable files, 26 target-specific V0003 diagnostics, including all four template requirements |
+| Compiled Mesh template regression/snapshot tests | PASS — 8/8, both real snapshots and exact key mutation tests |
+| Node snapshot and regression suites | PASS — two snapshots, seven contract groups, 8/8 |
+| Active and pending gate self-tests | PASS — 19/19 and 24/24 |
+| Original artifacts and source comparison | PASS — 9/9 original public blobs, 4/4 original contract declaration bodies, both scalar declarations, implementation, tests and manifest unchanged |
+| Track ownership against exact stacked base | PASS — templates track only, no shared label or task-owned gitlink |
+
+The trusted active baseline was generated outside the candidate from
+an archive of exact #67, using the exact new-pin compiler and unchanged
+base gate. The existing downloaded old-pin compiler
+`284e8485a86bb2f172521bd54f7b6b5b37135090` independently inventories an
+archive of actual old-pin main; all six checksums passed. Its seven
+package JSON inventory objects are exactly equal to the trusted #67
+inventory. The candidate gate preserved those 54 requirements as well
+as verifying the two new active template laws. Independent template
+replay additionally preserved the previously published template
+inventory. Hosted D19 old-vs-new-pin preservation remains mandatory.
+
+The exact classification is now **two verified active scalar laws,
+four genuine V0003 executable pending result laws**, with the M17 #41
+remaining proof-model gap. There is no task-scoped snapshot parity
+discrepancy. Full parser conformance and other hosted qualification
+remain outside this local requalification. Raw receipts are retained
+in `.build/pr4-26acb0a0-receipts/`, with the trusted archives, inventories
+and emitted proof artifacts in the external directory recorded by
+`scratch-dir.txt`. The prior branch and receipts remain intact. No
+push, retarget, GitHub merge, or new PR was performed.
 
 ## Deferred to T1.5.2
 
