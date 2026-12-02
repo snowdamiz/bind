@@ -293,7 +293,7 @@ def report(args, prefix, count, samples, errors, pin, compiler_verified):
     complete = complete and compiler_verified
     outcome = ("PASS" if complete else "FAIL") + ("" if args.r2 else " (local smoke)")
     lines = [
-        "# T0.3.4 signed object-store gate", "",
+        "# Signed object-store bulk gate (T0.3.4 component)", "",
         f"- Run UTC: {datetime.now(timezone.utc).isoformat()}",
         f"- Target: {mode}",
         f"- Machine: {platform.system()} {platform.release()} {platform.machine()}",
@@ -303,7 +303,9 @@ def report(args, prefix, count, samples, errors, pin, compiler_verified):
         f"- Run prefix: `{prefix}`",
         f"- Workload: {count:,} objects × {OBJECT_BYTES:,} bytes",
         f"- Errors: {len(errors):,}",
-        f"- Result: **{outcome}**", "",
+        f"- Bulk PUT/LIST/GET result: **{outcome}**",
+        "- Full T0.3.4 acceptance: **PENDING** — this gate does not qualify conditional writes, "
+        "exact-key confirmation, or close-sentinel and retirement-marker fencing against delayed appends.", "",
         "| Operation | Successful | P50 | P99 |", "| --- | ---: | ---: | ---: |",
     ]
     if args.hosted_smoke:

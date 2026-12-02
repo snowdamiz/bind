@@ -82,7 +82,7 @@ qualification lane before activating supported ones. A local pass means
 8 successful PUT, GET and LIST operations, exact bytes, no errors and
 first-list visibility. It is never a pass for the 1,000-object R2 task.
 
-## Founder-only live US R2 acceptance (pending)
+## Founder-only live US R2 bulk component (pending)
 
 T0.3.4 requires a separately provisioned, disposable bucket in Cloudflare
 R2's US jurisdiction and bucket-scoped credentials with read, write, and
@@ -93,12 +93,12 @@ and writes 1,000 objects of 8,000,000 bytes each under a unique prefix.
 It prints the prefix in the report for cleanup. Plan to remove that prefix
 or discard the test bucket after the run. [Cloudflare R2 jurisdiction documentation](https://developers.cloudflare.com/r2/reference/data-location/)
 
-The historical full-run mode is retained for a separately authorized
+The historical 1,000-object bulk mode is retained for a separately authorized
 founder qualification, not as part of the hosted fixture or recovery
 checks. It must not run automatically or receive production credentials.
 The founder owns the disposable bucket, credential grant and cleanup.
-Supply the validated compiler and preserve a separate actual acceptance
-receipt when the authorized run is scheduled.
+Supply the validated compiler and preserve a separate actual bulk
+qualification receipt when the authorized run is scheduled.
 
 The writer and observer are separate Mesh processes. After each successful
 PUT the harness immediately dispatches a single ListObjectsV2 request from
@@ -116,8 +116,12 @@ response. It returns one page and the truncation flag. Use the last key as
 standalone dot path segments, so the client rejects keys with those
 components.
 
-Live R2 acceptance remains pending until the full gate runs in the US
-jurisdiction. Local MinIO timing describes the smoke environment.
+A successful 1,000-object R2 run reports only a bulk PUT/LIST/GET pass.
+Full T0.3.4 acceptance remains pending until the bulk component and the
+conditional-write, exact-key confirmation, close-sentinel and
+retirement-marker fence requirements are qualified. A failure in the
+bulk component remains a failure. Local MinIO timing describes only
+the smoke environment.
 
 ## Terminal stream fence
 

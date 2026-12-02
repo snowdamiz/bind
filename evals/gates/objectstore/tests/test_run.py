@@ -113,6 +113,33 @@ class ReportAndFixtureTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(gate.report(args, "fixture/", 8, samples, [], None, False), 1)
 
+    def test_full_r2_bulk_report_never_claims_full_task_acceptance(self):
+        args = gate.argparse.Namespace(r2=True, hosted_smoke=False, report=None)
+        complete = {op: [1_000_000] * gate.R2_COUNT for op in gate.OPERATIONS}
+        incomplete = {**complete, "LIST": complete["LIST"][:-1]}
+        for samples, errors, compiler_verified, expected in [
+            (complete, [], True, 0),
+            (incomplete, [], True, 1),
+            (complete, ["GET content mismatch"], True, 1),
+            (complete, [], False, 1),
+        ]:
+            with self.subTest(errors=errors, compiler_verified=compiler_verified,
+                              listing_count=len(samples["LIST"])):
+                with redirect_stdout(io.StringIO()) as output:
+                    status = gate.report(args, "fixture/", gate.R2_COUNT, samples,
+                                         errors, "a" * 40, compiler_verified)
+                self.assertEqual(status, expected)
+                text = output.getvalue()
+                outcome = "PASS" if expected == 0 else "FAIL"
+                self.assertIn("# Signed object-store bulk gate (T0.3.4 component)", text)
+                self.assertIn(f"- Bulk PUT/LIST/GET result: **{outcome}**", text)
+                self.assertIn("- Full T0.3.4 acceptance: **PENDING**", text)
+                self.assertIn("conditional writes", text)
+                self.assertIn("close-sentinel", text)
+                self.assertIn("retirement-marker", text)
+                self.assertNotIn("- Result:", text)
+                self.assertNotIn("Full T0.3.4 acceptance: **PASS**", text)
+
     def test_smoke_sized_samples_cannot_be_reported_as_full_r2_pass(self):
         samples = {op: [1_000_000] * gate.HOSTED_COUNT for op in gate.OPERATIONS}
         args = gate.argparse.Namespace(r2=True, hosted_smoke=False, report=None)

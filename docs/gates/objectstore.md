@@ -1,9 +1,11 @@
 # Object-store gate (T0.3.4)
 
-**Recovery status (2026-12-01): offline harness tests pass; current Mesh
-artifact, bounded hosted smoke and full US R2 acceptance remain
-unqualified.** No live service, cloud account or credential was accessed
-for this recovery. The plan task remains open.
+**Current local status (2026-12-02): exact-pin native tests, active-law
+preservation, strict pending-law qualification and offline reporting
+regressions pass.** Hosted bounded smoke, live US R2 bulk measurements,
+and full T0.3.4 conditional-write/fence acceptance remain unqualified.
+No live service, cloud account or credential was accessed. The plan task
+remains open; see the staged D19 #68 and reporting-correction receipts below.
 
 ## Historical receipt
 
@@ -88,26 +90,29 @@ observer process, and exact GET payload comparison.
 | --- | --- | --- | --- | --- | --- |
 | Historical local smoke | 12 objects, MinIO | Not reported | Not reported | Not reported | Historical local pass only |
 | Current bounded hosted smoke | 8 × 8,000,000 bytes, disposable loopback MinIO | — | — | — | Not run |
-| T0.3.4 target | 1,000 × 8,000,000 bytes, US-jurisdiction R2 | — | — | — | **Founder pending** |
+| T0.3.4 bulk component | 1,000 × 8,000,000 bytes, US-jurisdiction R2 | — | — | — | **Founder pending** |
 | Terminal stream-fence gate | Conditional writes, closure and durable cursor/evidence | n/a | n/a | n/a | Separate T1.4.0/loader integration qualification pending |
 
 The [bounded hosted fixture](../../evals/gates/objectstore/README.md#hosted-bounded-local-fixture-separate-from-acceptance)
 uses the production Mesh worker and a credential-isolated, digest-pinned
-disposable MinIO instance. The historical full R2 adapter retains the
+disposable MinIO instance. The historical R2 bulk adapter retains the
 fixed 1,000-object workload and the US endpoint/region contract for the
-founder-owned test. Only the actual US gate with zero errors, measured
-P50/P99 for PUT and GET, first-response LIST visibility of all 1,000
-acknowledged objects from the independent process, and exact readback
-qualifies the task. The terminal stream-fence source and combined loader
-settlement test require their own evidence under
-[section 6](../plan/06-ingest-storage.md); an ordinary potentially
-truncated one-key listing does not prove the absence of later slots.
+founder-owned test. Zero errors, measured P50/P99 for PUT and GET,
+first-response LIST visibility of all 1,000 acknowledged objects from
+the independent process, and exact readback qualify only the bulk
+component. Full T0.3.4 also requires conditional writes, exact-key
+confirmation, and proof that delayed conditional appends cannot
+overwrite close sentinels or retirement markers. The terminal
+stream-fence source and combined loader settlement test require their
+own evidence under [section 6](../plan/06-ingest-storage.md); an ordinary
+potentially truncated one-key listing does not prove the absence of
+later slots.
 
-**T0.3.4 acceptance: NOT PASSED (founder-owned US R2 measurement
-outstanding).**
+**T0.3.4 acceptance: NOT PASSED (founder-owned US R2 bulk measurement
+and conditional-write/fence qualification outstanding).**
 
 
-## Current local combined-tree qualification (2026-12-02)
+## Historical local combined-tree qualification (Mesh 768c8edf, 2026-12-02)
 
 Local source `38659af5454a1d1a23e765c24f78ad6d3328321e` incorporates
 landed Bind main `7afa32d286d41b74163bf958d8f0d82883bd74e3`.
@@ -159,7 +164,7 @@ storage measurements. Current local qualification is incomplete.
 T0.3.4 remains open, and no real credentials or live endpoints
 were used.
 
-## Staged D19 exact-pin requalification (2026-12-02)
+## Historical staged D19 exact-pin requalification (Mesh 26acb0a0, 2026-12-02)
 
 The local combined source `e4e66b50ac67322451adc4c4cc95ccb088002c48`
 is based on the staged PR #67 commit
@@ -247,3 +252,122 @@ T0.3.12 cold-volume acceptance (move/merge/read/delete/mask/restore,
 latencies and request counts) is a separate open live gate; neither the
 native tests nor the synthetic adapter tests establish it. Fresh
 independent review and #67 landing are required before any PR delivery.
+
+## Staged D19 #68 exact-pin qualification (2026-12-02)
+
+The following receipts are for the exact local source
+`56a50714fb7832bb1d076a543dc6b45371497b6e`, staged on PR #68
+`c82a79e9dfe72861ca04f2e261ecc6eb6068fd53` (main
+`d63901bc0070328081c74c26b94e9e576bcfbfb1`), with gitlink
+`749fab8e1137305258015af2b7b7a27632bf06e3`. They supersede the old
+pin's binding failures, not its historical receipts. The only task
+source change from the preceding candidate was explicit context
+selection of the actual `SigV4.SigningScope` in `object_path.law`.
+Its body and the three existing SigningHeader contexts were preserved.
+
+On the macOS arm64 host, a single network-disabled Linux/amd64
+container reused the existing runner image, with the authenticated
+source-built artifact mounted read-only. It used a 512 MiB tmpfs,
+1,800 MiB memory limit and 1.5 CPUs. No compiler rebuild or live
+service was required. Artifact `15597943737` from workflow run
+`46867684006` has raw SHA-256
+`f584a08dd2aebcdd7f180757d2668fc7fabdf1ac29a30de4ef80eac9d6680a39`;
+all six compiler/runtime/metadata checks passed, and the running
+compiler identified the exact gitlink. The container exited zero and
+was removed. Minimum observed host free memory was 48%, pressure
+remained normal, and available disk stayed above 7 GiB.
+
+| Check on exact source | Outcome |
+| --- | --- |
+| Trusted staged-base active inventory | PASS, 56 |
+| Native active verification and requirement preservation | PASS, 63/63, all 56 inherited requirement digests preserved, seven PR #23 requirements verified |
+| Strict pending gate against committed source | PASS, all 51 targets in 21 files inventoried and qualified unsupported (26 inherited, 25 PR #23) |
+| Python adapter package | PASS, 11/11 |
+| Mesh object-store package | PASS, 21/21 |
+| Mesh gate package | PASS, 3/3 |
+| Actual hosted bounded smoke | NOT RUN |
+| Live US R2 bulk and conditional-write/fence qualification | NOT RUN |
+| T0.3.12 live cold-volume qualification | NOT RUN |
+
+The unmodified trusted pending gate on the exact pin accepted the
+following four previously unbound obligations only after successful
+inventory and matching target-specific V0003 diagnostics:
+
+| Actual target | Unsupported checked signature type |
+| --- | --- |
+| `object_path` | `String` |
+| `conditional_header` | `Result<SigningHeader, String>` |
+| `valid_metadata` | `List<SigningHeader>` |
+| `signed_metadata` | `String` |
+
+None was verified for promotion. These are genuine proof-model
+unsupported verdicts, not V0101 inventory failures or proof of the
+runtime semantics. No active requirement was demoted and no pending
+target was removed. Artifact qualification is local; #68 qualification
+and landing, fresh independent review and hosted checks remain
+required for PR #23.
+
+Raw receipts under `/tmp/bind-pr23-749fab8e-qualification.H7uvzz`:
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `toolchain-host.log` | `b26ee62138b6c13843ab784543ea6eb5ddffd828d5b21de9cfd50832d51b142b` |
+| `base-inventory.log` | `70eaefaf7438f1d439c25ca3ae4dbdac72c6e5d93c26df82514c6f04baa2566b` |
+| `active-preserve.log` | `a84f4878a7537836f7560f125be2268b18ce3e47a10e13b44e38d4db56745aa8` |
+| `pending.log` | `25c3d63391fa7a00f2d1924002ccf209d87da19e5014743a0df303fb7acb9656` |
+| `python.log` | `f2a45ae5d32aceff46a8dd2f73f937a5338efb10b14a83405805f2c872fd0154` |
+| `objectstore-tests.log` | `d58494fefc282db94cd660d3014a114ecf98b79b8bab8d036d44a63026ba9978` |
+| `gate-tests.log` | `aa47bd54aa6997cb37146dbc4ca549e70ef0d10c9b066459df4c5eceaa651cff` |
+| `status.log` | `5d360a46727fb3f9c8a2ab013456b3fb7cfbd1066656099d46f80805795f1a0c` |
+| `runner.log` | `781f5bd7381e92daf0cb7a44f4603b6a0daea984f71fb76033e0ea917ea168aa` |
+| `resource-monitor.log` | `582ee915e71e1e2ed18770b2d9971ca5e2d26330b9a4932c42539ebc88c6b4cb` |
+| `host-result.log` | `a3fac066001b065226034e7f788d3425fb620fb36c19d28f1e58bb947b3e2302` |
+
+## R1 review reporting correction (2026-12-02)
+
+R1 accepted the exact-pin evidence above but found that a successful
+ordinary PUT/LIST/GET bulk run could be labeled as a full T0.3.4 pass.
+The report now labels its measured result as the bulk component and
+always marks full T0.3.4 acceptance pending, explicitly naming the
+untested conditional-write, exact-key confirmation, and close-sentinel
+and retirement-marker fence requirements. The completion predicate,
+exit status, operation dispatch, workload, live consent controls and
+hosted fixture are unchanged. The correction makes no acceptance
+claim based on synthetic timing.
+
+The corrected Python sources descend from
+`56a50714fb7832bb1d076a543dc6b45371497b6e`:
+
+- `evals/gates/objectstore/run.py` blob
+  `aad34654a50fc0f0b150eb7e12eaa4c15d365894`
+- `evals/gates/objectstore/tests/test_run.py` blob
+  `02299d738c2a9b6588e6f27c2cbd6e76400e81df`
+
+Commands run on the macOS host, with no container, build, install,
+credentials, or live endpoint access:
+
+```sh
+python3 -B -m unittest discover -s evals/gates/objectstore/tests -p test_run.py \
+  -k test_full_r2_bulk_report_never_claims_full_task_acceptance -v
+python3 -B -m unittest discover -s evals/gates/objectstore/tests -p test_run.py -v
+```
+
+The focused synthetic regression failed before the report fix (the
+unqualified heading), then passed all four cases: 1,000-object
+bulk success, missing LIST, GET mismatch and unverified compiler.
+The complete offline suite passed 12/12. The prior exact-pin
+Mesh test and law receipts remain bound to their source above;
+they were not rerun on the Python-only correction under low disk
+capacity.
+
+Raw receipts under `/tmp/bind-pr23-r1-report-fix.K7kkdV`:
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `red.log` | `20f23c4c9969bf0990bba5087a0caad2a2b4ac2005f427d3078f899052338f95` |
+| `green.log` | `7ca98e06838e5b914488ff9b0158e7d3ac58eeb344d56358f7b2691183d85f46` |
+| `full-python.log` | `9d53d240590533efe201e3b0bf53c2d54470c23b764e3999cfa79248467743fa` |
+
+Fresh independent R2 review of the correction and actual hosted
+bounded MinIO qualification are outstanding, as is #68 landing.
+**Full T0.3.4 and T0.3.12 live acceptance remain pending.**
