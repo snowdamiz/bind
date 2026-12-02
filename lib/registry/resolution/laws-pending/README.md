@@ -16,11 +16,18 @@ Result-law expected bodies are type-checked in isolation (see
 composing arbitrary nominal constructors and imported private functions is
 not an established workflow.
 
-The compiler is unavailable on the implementation host. **Neither active
-nor pending laws have been parsed, type-checked or verified by Mesh here.**
-The domain limitations are from the documented checker contract, not an
-observed checker verdict. All regressions remain in `../tests/`, and the
-historical executable remains in `../fixtures/`.
+With the D19 candidate Mesh pin
+`768c8edf54514d732982a986853ab7a8d55eeb86`, the checked-in
+`scripts/ci/check-pending-laws.py` gate classified all four executable
+result laws in `keys.law` as **qualified-unsupported**: inventory exited 0,
+verification exited 1, and each target reported V0003 (`law-unsupported`)
+for its non-Int/Bool signature. No pending law was verified or falsified.
+The FNV reference's tuple expression required a local binding to avoid
+parsing it as part of the preceding multiplication; the formula and golden
+keys are unchanged. Both active scalar laws verified and independently
+replayed. All regressions remain in `../tests/`, and the historical executable
+remains in `../fixtures/`. See the
+[local qualification receipt](../../../../docs/gates/resolver-routes.md).
 
 ## Concrete pending result laws
 

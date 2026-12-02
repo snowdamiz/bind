@@ -123,8 +123,12 @@ keys, and 4,000-member objects. The two scalar result laws are in the active
 are in [laws-pending/](laws-pending/README.md), tracked under
 [M17 issue #41](https://github.com/snowdamiz/bind/issues/41).
 
-Native execution and verification are pending on the hosted pinned
-toolchain; no passing compile, test, or law verdict is claimed here.
+Local native execution passed with the D19 candidate toolchain at
+`768c8edf54514d732982a986853ab7a8d55eeb86`: both resolver suites, both
+active laws and their independent proof replays passed. The four executable
+pending laws have target-specific unsupported verdicts. See the
+[qualification receipt](../../../docs/gates/resolver-routes.md) for the
+exact tested tree, fixture output and remaining integration checks.
 
 ## Compiled fixture
 
