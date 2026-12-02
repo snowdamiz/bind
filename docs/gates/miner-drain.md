@@ -1,6 +1,6 @@
 # T2.3.1 — native Drain recovery
 
-**Latest qualification:** [local exact-pin receipt (2026-12-02)](#local-exact-pin-receipt-2026-12-02). The earlier R1 recovery receipt is retained below.
+**Latest qualification:** [lexical-structure continuation (2026-12-02)](#lexical-structure-continuation-2026-12-02). The [earlier exact-pin receipt](#local-exact-pin-receipt-2026-12-02) and R1 recovery receipt remain below.
 
 **Status: R1 source and projection tests; not a green grouping gate.**
 The standalone targets from [section 17](../plan/17-testing-evaluation.md#the-miner-comparison-decides-between-drain-and-brain)
@@ -436,3 +436,227 @@ This is local unpublished evidence only. No Brain or durable cluster/job
 changes; no real customer logs or live services. Retain the original
 T2.3.1 targets and require qualified laws and independent review before
 publication or merge. No task checkbox changed.
+
+
+## Lexical-structure continuation (2026-12-02)
+
+**FAIL — improved grouping, not T2.3.1 qualification.** GA passes;
+FGA and the previously identified law blockers remain. These are
+local, unpublished observations, not hosted CI evidence.
+
+### Exact source and limits
+
+The earlier local branch `t3/pr52-drain-50405c2-local` still points at
+`4cc4a0478a49e449b35f9b61f6624fd7b91d941b`; its raw receipts were not
+modified. A separate branch
+`t3/pr52-drain-284e8485-lexical-local` starts at actual main
+`57a29987b7f7c0fbeffe8a441c89d424316bdf81`. The prior candidate's
+changes were cherry-picked, not merged or pushed. Baseline
+`668e1a0f198143ed1eba4eb64915630280928dc4` reproduces the previous
+scores on the new pin. Qualified implementation source:
+`867789638e449abc17943a1bb03bd651be946c1c`.
+This receipt is a documentation-only follow-up.
+
+The read-only shared artifact path from
+`/tmp/bind-pin-284e848-handoff` is
+`/tmp/bind-pin-284e848.5hQW9U` with gitlink/actual compiler
+`284e8485a86bb2f172521bd54f7b6b5b37135090` (Mesh 0.1.13). All
+SHA256SUMS entries passed verification. Compiler SHA-256:
+`904249e942618a122c226467432c54fbc90bb4924cd12b0c55fd445ecd3256a9`.
+Normal/test runtime hashes are identical to the earlier receipt.
+Scored final ELF SHA-256:
+`8e6b0c12927f82d8e1a6ed78c1ded7567e6722fed2112a88291099f1fa6e6664`.
+Baseline ELF SHA-256:
+`6596359ee6aed230e2cc7db23dfa47046a8326cb555801d0e58f114100bf020c`.
+
+All builds were only the focused native miner test/replay packages
+using the already-local Linux/amd64 image
+`bind-pr15-combined-runner:768c8edf`, 2 CPUs, 4 GiB, no network.
+No new images, compiler source builds, production service, customer
+logs, or other downstream branch edits. Host free space was checked
+before every build and gate; it fluctuated from about 20 GiB initially
+to 10–13 GiB at completion, so exploration was stopped without any
+cleanup of the user's data or other workloads.
+
+### Production behavior implemented
+
+The fixed-depth routes, project/scope separation, 256-cluster limit,
+two route references, 20 bounded samples, one Span token, body/token
+caps, creation-order tie break, and original UTF-8 provenance are
+unchanged. No vocabulary, dictionary, cross-project evidence, input
+IDs, labels, or new persisted state is introduced; matching only sees
+the existing scrubbed Token lists. Class masking is unchanged.
+
+- A retained Span aligns its fixed prefix from the left and fixed
+  suffix from the right, including previously established Wildcard
+  slots. It cannot move across a retained literal, become two spans,
+  or absorb a new adjacent literal from an existing fixed wildcard
+  merely because of a new disagreement.
+- A separately evidenced fixed-width value can vary outside the
+  variable-width gap: an interior value before a shared terminal
+  delimiter/label, or a right-aligned final value after two matching
+  literal positions and a matching leading word. The ordinary
+  adjacency, nonempty gap, assignment and anchor checks still apply.
+  The right-aligned final pattern generalizes its fixed suffix against
+  the same positions of each observation, not by searching for value
+  strings. Repeated anchor-looking text in the gap is covered by a
+  compiled native replay regression.
+- Different recognized classes at the head can use the existing
+  scoped two-word suffix route when both provide positive evidence
+  of a value, including an established span followed by a newly
+  class-masked token. Arbitrary untyped leading words still need the
+  prior stronger three-literal suffix evidence.
+- Protect literals between recognized value slots. An otherwise
+  compatible fixed-width message differing only in its last literal
+  must have a preceding delimiter or at least two matching literal
+  positions and a recognized/established value elsewhere. Identical
+  plain prefixes or a single common word and a masked token are
+  insufficient evidence of an untyped terminal value.
+
+The last rule was tested independently of corpus labels. On two
+explicit synthetic inputs `391 queue drained` and
+`655 queue halted`, the intermediate structural binary assigned
+both group 1 and masked both status words. A blanket terminal guard
+split them correctly but its rule also rejected a terminal value
+following an otherwise compatible typed and literal prefix. Its
+measured canonical default GA/FGA were 0.85100/0.16327. The final observed-evidence
+rule both splits the status witness (IDs 1 and 2, literal statuses)
+and passes the independent structured positive control and all
+existing controls. Both experimental binaries/results retained;
+only the final behavior committed. No corpus label was used to select
+individual lexical terms or modify the generator. This is a conservative
+heuristic, not a semantic guarantee that all equally shaped static
+messages can be distinguished.
+
+### Actual bounded scores
+
+All three `mined/{bare,pino,prefix}` profiles were run separately
+with a fresh production miner, masking on, exactly 4,000 inputs
+each and no truth in the miner. On each order the scores agreed
+across profiles. The alternative arrival order uses shuffle seed
+3109 with the same generated values; it is one additional order,
+not the five-shuffle comparison or a throughput measurement.
+
+| Order | Implementation | GA (≥ .85) | FGA (≥ .60) | PA | FTA | Groups / exact | Exact templates |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | Prior candidate, current pin | .86050 | .194444 | .85950 | .185185 | 188 / 21 | 20 |
+| Default | Final candidate | .88450 | .209524 | .87275 | .200000 | 182 / 22 | 21 |
+| 3109 | Prior candidate, current pin | .86050 | .198113 | .86425 | .188679 | 184 / 21 | 20 |
+| 3109 | Final candidate | .90850 | .227488 | .89675 | .218009 | 183 / 24 | 23 |
+
+The target gate exited 1 on all runs. Repeat of the final default
+run is byte-identical for scores and all three prediction files.
+Final default: 3,538 correctly grouped and 3,491 correctly parsed
+lines/profile; reordered: 3,634 and 3,587 respectively.
+
+The merged #40 source archive at
+`a58fd8cd30318edcd73df8a514fc3721a6f81c73` generated all eight
+variants, manifest and truth byte-identical to the integrated
+candidate (seed 1729, 28 templates, 30/30 CallSites, 5,029 hole
+values, all 101 collisions retained). Canonical truth SHA-256
+`c8a3a06baba91ad46bdaab0c19a7407299a75dd67be6b33df5f1db401fbfee08`
+and other file hashes match the previous receipt. The shipped
+generator, scorer, fixtures, tokenizer and canonical tests are
+identical Git blobs. Only the new native regression file changes.
+
+An independent native replay of each emitted canonical input file
+produced the same 4,000 ordered prediction objects as the gate,
+including exact ID membership (no missing/duplicate/extra cases).
+The unchanged external scorer returned identical complete metric
+records. The inputs expose only ID/body, and the adapter uses the ID
+only for record correspondence. The score path consumes actual
+final emitted cluster revisions and exact raw byte spans. No errors
+or skipped native regressions.
+
+### Remaining root fragmentation (post-hoc truth audit)
+
+The default final opaque template's 145 anchorless lines occupy
+119 pure clusters (104 in the previous candidate). Fewer unrelated
+short static words are swallowed as a variable suffix. Despite
+that, other produced groups fell from 84 to 63; the two-variable
+embedded and terminal-label shapes now group correctly in default
+order. Two untyped leading-word shapes still split (20 and 18
+pure groups); one other state shape splits into two, and a paid/
+refunded pair remains merged. The latter figures are post-hoc
+diagnosis, not algorithm inputs.
+
+Conditional ceiling if the 119 opaque clusters remain and all
+27 other ground-truth templates become exact:
+`FGA = 54 / (119 + 27 + 28) = 0.31034`. With 27 exact groups,
+.60 requires at most 62 produced groups; the 119 pure opaque
+clusters alone exceed that. This is not an intrinsic upper bound
+for all miners. It demonstrates why solely improving the anchored
+routes cannot qualify the fixed target.
+
+An anchorless value-only template and multiple unrelated static
+messages can yield the very same scrubbed text stream with the
+same formatter/schema. A consumer that sees only that stream
+cannot establish which generating partition is correct. Treating
+all arbitrary words or prose as a single rest-hole cluster would
+merge the latter case and violate the negative controls. The
+miner conservatively retains such evidence-poor clusters for the
+existing §6 singleton/deferred review policy; no new durable
+workflow is introduced. Further progress needs additional
+sound observed evidence or a separately reviewed approach to
+the inherently ambiguous cases, not weakening the metric.
+
+### Compiled and law qualification
+
+- 29/29 Mesh regressions, including every preceding test, pass;
+  52/52 canonical/native replay Python tests pass, no skips.
+- Exact-pin formatting passes; native build succeeds.
+- New active laws `extra_slot_evidence`,
+  `headless_anchor_floor`, `terminal_slot_evidence` each report
+  `verified` with `native_checked` assurance. The existing
+  `whitespace_width/3` requirement digest is unchanged and its
+  actual verdict remains V0003 (unsupported explicit return);
+  active law gate exits 1. No proof claim for collection alignment.
+- Pending-law gate self-tests: 24/24 on Linux. The unchanged strict
+  gate was rerun on the committed implementation: **9/11**
+  executable files qualified with actual V0003 (including miner
+  `sample.law` and `token-identity.law`); `patterns.law`
+  fails inventory E0069 unknown Fit; `timestamps.law` fails
+  E0069 unknown Input. No V0002 was relabeled, no active law moved.
+  The known M17 stage at 26acb0a0 is not the recorded D19 pin and
+  was not tested or claimed as resolving these failures.
+- Current main's redaction, global law workflow and pending gate
+  are byte-identical. Local ownership check passes with simulated
+  `shared`; protected path review and hosted checks remain.
+
+The first sealed pending-gate rerun encountered a concurrent shared Git
+configuration read failure. The receipt retains that failure; the
+successful diagnostic rerun used a disposable Git directory containing
+the exact commit object (verified by its SHA), with root and object
+database access read-only. The unmodified committed-source gate
+materialized the exact blobs itself, checked the same pin and returned
+the explicit binding failures above.
+
+### Reproduce/raw artifacts
+
+Use the exact implementation commit and read-only artifact above
+with the existing image. The commands from the preceding receipt
+are unchanged; additionally run
+`python3 -B -m evals.grouping.native_gate --binary /receipt/sealed-drain --shuffle-seed 3109 --check-targets --out /receipt/sealed-shuffle`
+on each source-built replay executable, then independent
+`native_drain` and `score` on the emitted #40 inputs.
+
+Local receipts: `/tmp/bind-pr52-lexical.FcGeqD`.
+The default and reordered baseline/final prediction files,
+independent scores, initial structural and blanket-guard variants,
+the positive/negative witness, exact compiler reports, and the
+separately generated canonical corpus are all retained there.
+Principal SHA-256 receipts:
+
+| File | SHA-256 |
+| --- | --- |
+| sealed-run.log | 7692ad894977e92684f86e80b9abfb8206f763c88154e3b0309c355892590d50 |
+| sealed-scores/scores.jsonl | 57a4bf0ff3d123d7c38fb4204cb37e5d6670f2cd96039c80c3584b2676133ef1 |
+| sealed-shuffle/scores.jsonl | d84823aca6e31bd667632ed69a62959d5191be04f320e2612b7957ec0710e06f |
+| sealed-work-identity.log | df36ab369b8f50c43ffa0ba57c2142aa68157fadd339224ef70e68453a241561 |
+| sealed-law-verdict.json | b633096286770a3c3afd8056ed0ff1bcaa1c4914e931c1091d63c24cdc0de847 |
+| sealed-pending-retry.jsonl | 6c6be55b64248f6bbd2dbe4f971c47937d6d13120051afd5906bbebf8d16bab4 |
+
+No remote publication or merge. No target, corpus, canonical scorer,
+or T2.3.1 checkbox changed. The candidate is partial improvement
+only; further sound FGA work, current law qualification, independent
+review, and required hosted checks remain outstanding.
