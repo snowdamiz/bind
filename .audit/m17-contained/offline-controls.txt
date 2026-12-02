@@ -2,9 +2,10 @@ test_central_authority_cannot_enable (__main__.Adapter.test_central_authority_ca
 test_exact_shared_schema_and_project_projection (__main__.Adapter.test_exact_shared_schema_and_project_projection) ... ok
 
 ----------------------------------------------------------------------
-Ran 2 tests in 0.114s
+Ran 2 tests in 0.159s
 
 OK
+{"identity_bytes": 7392, "identity_upper_fixture_bytes": 7403, "journal_fixture": {"allocated": 90112, "files": 22, "inodes": 24, "logical": 2874}, "journal_reserve": {"allocated": 151552, "inodes": 25, "logical": 70912}, "max_projected_id_metadata": 3252, "outer_reserve": {"allocated": 79115408, "inodes": 2932, "metadata_files": 437, "publication_logical": 29097984}, "raw_members": 1463, "receipt_reserve": {"allocated": 520192, "inodes": 39}, "scope": "synthetic-source-control-only"}
 test_exact_inventory_and_manifest_bindings (__main__.Contract.test_exact_inventory_and_manifest_bindings) ... ok
 test_exact_source_law_counts_and_package_paths (__main__.Contract.test_exact_source_law_counts_and_package_paths) ... ok
 test_hold_without_mount_or_producer (__main__.Contract.test_hold_without_mount_or_producer) ... ok
@@ -12,7 +13,7 @@ test_ledger_and_proof_reservation (__main__.Contract.test_ledger_and_proof_reser
 test_relay_plan_exact_fixture_and_test_only_delta (__main__.Contract.test_relay_plan_exact_fixture_and_test_only_delta) ... ok
 
 ----------------------------------------------------------------------
-Ran 5 tests in 4.514s
+Ran 5 tests in 3.989s
 
 OK
 test_clean_source_rejects_wrong_revision_tree_and_dirty_checkout (__main__.QualificationContract.test_clean_source_rejects_wrong_revision_tree_and_dirty_checkout) ... ok
@@ -20,7 +21,7 @@ test_exact_refusal_and_inventory_identity (__main__.QualificationContract.test_e
 test_full_baseline_source_and_span (__main__.QualificationContract.test_full_baseline_source_and_span) ... ok
 
 ----------------------------------------------------------------------
-Ran 3 tests in 0.296s
+Ran 3 tests in 0.187s
 
 OK
 {

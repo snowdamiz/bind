@@ -52,7 +52,7 @@ def fixture(root):
                 "reason":"synthetic-only",
             },c.META))
     (root/"cleanup.json").write_bytes(c.encode({"proof_unmounted":True,"build_unmounted":True,
-        "relay_target_unmounted":True,"relay_receipts_unmounted":True,"proof_before":{"allocated":0,"inodes_free":c.PROOF_INODES-1}},c.META))
+        "relay_target_unmounted":True,"relay_receipts_unmounted":True,"relay_journal_unmounted":True,"proof_before":{"allocated":0,"inodes_free":c.PROOF_INODES-1}},c.META))
     for label in c.RELAY_PLAN:
         (root/f"relay-{label}.json").write_text("synthetic-only\n")
     (root/"relay-identity.json").write_text("synthetic-only\n")
@@ -104,7 +104,8 @@ class Contract(unittest.TestCase):
         self.assertEqual(git("rev-parse","HEAD").decode().strip(), c.MESH)
         self.assertEqual(git("rev-parse","HEAD^{tree}").decode().strip(), c.TREE)
         self.assertEqual(set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines()),
-            {"compiler/meshc/tests/e2e_context_derived_eq.rs","scripts/tests/m17-derived-eq-bind.py"})
+            {"compiler/meshc/tests/e2e_context_derived_eq.rs","scripts/tests/m17-derived-eq-bind.py",
+             "compiler/meshc/tests/support/m17_outer_adapter.rs"})
         fixture = "compiler/meshc/tests/fixtures/context/bind_miner_first_route"
         tokens, miner, law = [git("show", f"{c.MESH}:{fixture}/{name}")
                               for name in ("miner_tokens.mpl","miner.mpl","first-route.law")]
@@ -138,6 +139,11 @@ class Contract(unittest.TestCase):
     def test_ledger_and_proof_reservation(self):
         self.assertEqual((len(c.COMMANDS),len(c.CAPS)),(397,1463))
         self.assertEqual(sum(c.SLOTS.values()),268)
+        self.assertEqual(sum(name.endswith(".json") and not name.endswith(".mesh-proof.json")
+                             for name in c.CAPS),c.relay.OUTER_METADATA_FILES)
+        self.assertLessEqual(c.relay.OUTER_PUBLICATION_BOUND,c.UPLOAD)
+        self.assertLessEqual(c.relay.OUTER_WORK_ALLOCATED_BOUND,c.relay.STORAGE_PROFILE["outer_work_required_live"])
+        self.assertLessEqual(c.relay.OUTER_WORK_INODE_BOUND,c.relay.STORAGE_PROFILE["outer_work_required_inodes"])
         self.assertEqual(sum(name.endswith(".mesh-proof.json") for name in c.CAPS),212)
         self.assertEqual(sum(c.SLOTS.values())*c.PROOF_FILE,8232960)
         budget=c.Budget(c.PROOF_TOTAL)

@@ -32,8 +32,8 @@ common.STREAM = STREAM
 HERE = Path(__file__).resolve().parent
 PACKAGE_COUNTS = json.loads(bounded_read(HERE / "packages.json", 16*K))
 PACKAGE_COUNTS["candidate"] = PACKAGE_COUNTS["return"]
-MESH = "308d4cf49b9bd4588a22db8370223ae6602801a3"
-TREE = "f858a3aa97044eb1695876c5021eac65e5a08cb3"
+MESH = "7f01784b67fc1ea219af716d6d199bbb67f1b11d"
+TREE = "7599e4acf1f9abf73154c08bd7a4500694700624"
 BIND = "8547edcf6454c323333dd6625b074ee864e523cc"
 MESH_BASE = "ebd49fece6a0d000604eb2c4c7e4b1b20c587469"
 LLVM_VERSION = "21.1.8"
@@ -198,6 +198,7 @@ def verify_ledger(raw):
     cleanup = json.loads(bounded_read(raw / "cleanup.json", META))
     require(cleanup["proof_unmounted"] is True and cleanup["build_unmounted"] is True and
             cleanup["relay_target_unmounted"] is True and cleanup["relay_receipts_unmounted"] is True and
+            cleanup["relay_journal_unmounted"] is True and
             cleanup["proof_before"]["allocated"] == 0 and
             cleanup["proof_before"]["inodes_free"] == PROOF_INODES-1, "cleanup-summary")
 
@@ -385,6 +386,11 @@ class Diagnostic:
                                      profile["target_inodes"], None, True, 0o755)
         self.relay_receipt_fs = Mount(base/"relay-receipts", uid, gid, profile["nested_receipts_live"],
                                       profile["nested_receipts_inodes"], PROOF_FILE, False)
+        require(re.fullmatch(r"[1-9][0-9]{0,19}",context["run_id"]), "relay-run-id")
+        # Shared external authority requires protected root ancestry. The
+        # runner-owned RUNNER_TEMP path cannot be used for this journal.
+        self.relay_journal_fs = Mount(Path("/run")/("bind-m17-derived-eq-journal-"+context["run_id"]),
+                                     0,0,profile["journal_live"],profile["journal_inodes"],None,False,0o755)
         self.bound_relay = None
         self.workflow = Budget(WORKFLOW)
         # Reserve the entire nested stream envelope before any test launch;
@@ -588,7 +594,8 @@ printf "%s\n" "$rust"
         if self.active:
             self.active.close()
             self.active = None
-        require(not self.relay_target_fs.created and not self.relay_receipt_fs.created, "relay-mount-cleanup")
+        require(not self.relay_target_fs.created and not self.relay_receipt_fs.created
+                and not self.relay_journal_fs.created, "relay-mount-cleanup")
         proof_before = self.proof_fs.snapshot()
         build_before = self.build_fs.snapshot()
         require(proof_before["inodes_free"] == PROOF_INODES-1 and proof_before["allocated"] == 0,
@@ -598,7 +605,8 @@ printf "%s\n" "$rust"
         self.record("cleanup", {"proof_before": proof_before, "build_before": build_before,
             "proof_unmounted": not self.proof_fs.created, "build_unmounted": not self.build_fs.created,
             "relay_target_unmounted": not self.relay_target_fs.created,
-            "relay_receipts_unmounted": not self.relay_receipt_fs.created})
+            "relay_receipts_unmounted": not self.relay_receipt_fs.created,
+            "relay_journal_unmounted": not self.relay_journal_fs.created})
 
 
 def main():
@@ -622,7 +630,8 @@ def main():
         cleanup_errors = []
         # Attempt every owned teardown independently. A failed cgroup or
         # proof unmount must not suppress the separate build unmount attempt.
-        operations = [("relay-target-mount", lane.relay_target_fs.close),
+        operations = [("relay-journal-mount", lane.relay_journal_fs.close),
+                      ("relay-target-mount", lane.relay_target_fs.close),
                       ("relay-receipt-mount", lane.relay_receipt_fs.close),
                       ("proof-mount", lane.proof_fs.close), ("build-mount", lane.build_fs.close)]
         if lane.active:
