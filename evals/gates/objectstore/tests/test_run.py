@@ -167,6 +167,47 @@ class ReportAndFixtureTest(unittest.TestCase):
         run.assert_not_called()
         self.assertIn("hosted smoke must not receive R2 credentials", output.getvalue())
 
+    def test_hosted_subprocess_failure_reports_phase_and_safe_details(self):
+        private_detail = "synthetic-private-subprocess-detail"
+        for failure in ("bucket", "port", "writer"):
+            with self.subTest(failure=failure), \
+                 patch.dict(gate.os.environ, {"PATH": "/synthetic/bin"}, clear=True), \
+                 patch.object(sys, "argv", ["run.py", "--hosted-smoke"]), \
+                 patch.object(gate, "recorded_mesh_pin", return_value="a" * 40), \
+                 patch.object(gate, "require_mesh_pin"), \
+                 patch.object(gate, "await_minio"), \
+                 patch.object(gate.secrets, "token_bytes", return_value=b""), \
+                 patch.object(Path, "write_bytes"), \
+                 patch.object(gate.subprocess, "run") as run, \
+                 patch.object(gate.subprocess, "check_output") as check_output, \
+                 patch.object(gate.subprocess, "Popen") as popen, \
+                 redirect_stdout(io.StringIO()) as output:
+                def run_command(argv, **kwargs):
+                    if failure == "bucket" and argv[0] == "aws":
+                        raise FileNotFoundError(2, private_detail, "/synthetic/aws")
+                    return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+                run.side_effect = run_command
+                check_output.return_value = "127.0.0.1:9000\n"
+                if failure == "port":
+                    check_output.side_effect = subprocess.CalledProcessError(
+                        17, [private_detail], stderr=private_detail)
+                if failure == "writer":
+                    popen.side_effect = PermissionError(13, private_detail)
+
+                self.assertEqual(gate.main(), 1)
+                text = output.getvalue()
+                expected = {
+                    "bucket": "disposable bucket creation (FileNotFoundError, errno=2)",
+                    "port": "disposable MinIO port lookup (CalledProcessError, exit=17)",
+                    "writer": "Mesh writer startup (PermissionError, errno=13)",
+                }
+                self.assertIn(expected[failure], text)
+                self.assertNotIn(private_detail, text)
+                self.assertIn("FAIL (local smoke)", text)
+                self.assertIn("Full T0.3.4 acceptance: **PENDING**", text)
+                self.assertEqual(run.call_args_list[-1].args[0][-3:-1], ["rm", "--force"])
+
     def test_compiler_pin_mismatch_fails(self):
         with patch.object(gate.subprocess, "run", return_value=subprocess.CompletedProcess(
             [], 0, stdout="meshc 0.1.8 (git " + "b" * 40 + ")\n"

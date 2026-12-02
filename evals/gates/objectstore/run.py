@@ -40,6 +40,25 @@ class GateError(Exception):
     pass
 
 
+def subprocess_failure(phase, error):
+    # Exception strings can contain subprocess arguments, paths, or output.
+    # Keep only a fixed phase and structured status, never raw exception data.
+    details = [type(error).__name__]
+    if isinstance(error, OSError) and isinstance(error.errno, int):
+        details.append(f"errno={error.errno}")
+    if isinstance(error, subprocess.CalledProcessError) and isinstance(error.returncode, int):
+        details.append(f"exit={error.returncode}")
+    return f"gate subprocess or I/O failed during {phase} ({', '.join(details)})"
+
+
+@contextmanager
+def subprocess_phase(phase):
+    try:
+        yield
+    except (OSError, subprocess.SubprocessError) as error:
+        raise GateError(subprocess_failure(phase, error)) from None
+
+
 def r2_config():
     if any(not os.environ.get(name) for name in R2_ENV):
         raise GateError("missing BIND_R2_* environment configuration")
@@ -177,24 +196,30 @@ def hosted_minio_config(directory):
     # Explicit local daemon (not a user's configured remote Docker context).
     docker = ["docker", "--host", "unix:///var/run/docker.sock"]
     try:
-        subprocess.run([
-            *docker, "run", "--pull=never", "--detach", "--rm", "--name", name,
-            "--publish", "127.0.0.1::9000", "--tmpfs", "/data:rw,mode=1777,size=2g",
-            "--env", "MINIO_ROOT_USER", "--env", "MINIO_ROOT_PASSWORD",
-            "--env", "MINIO_BROWSER", MINIO_IMAGE, "server", "/data",
-        ], env=env, check=True, stdout=subprocess.DEVNULL, timeout=30)
-        host = subprocess.check_output(
-            [*docker, "port", name, "9000/tcp"], env=env, text=True, timeout=10,
-        ).strip()
+        with subprocess_phase("disposable MinIO container startup"):
+            subprocess.run([
+                *docker, "run", "--pull=never", "--detach", "--rm", "--name", name,
+                "--publish", "127.0.0.1::9000", "--tmpfs", "/data:rw,mode=1777,size=2g",
+                "--env", "MINIO_ROOT_USER", "--env", "MINIO_ROOT_PASSWORD",
+                "--env", "MINIO_BROWSER", MINIO_IMAGE, "server", "/data",
+            ], env=env, check=True, stdout=subprocess.DEVNULL, timeout=30)
+        with subprocess_phase("disposable MinIO port lookup"):
+            host = subprocess.check_output(
+                [*docker, "port", name, "9000/tcp"], env=env, text=True, timeout=10,
+            ).strip()
         if not re.fullmatch(r"127\.0\.0\.1:[0-9]+", host):
             raise GateError("disposable MinIO must bind IPv4 loopback")
-        await_minio(host, lambda: True)
-        yield create_bucket(host, directory, access_key, secret)
+        with subprocess_phase("disposable MinIO readiness"):
+            await_minio(host, lambda: True)
+        with subprocess_phase("disposable bucket creation"):
+            config = create_bucket(host, directory, access_key, secret)
+        yield config
     finally:
-        cleanup = subprocess.run(
-            [*docker, "rm", "--force", name], env=env, capture_output=True,
-            text=True, timeout=15,
-        )
+        with subprocess_phase("disposable MinIO cleanup"):
+            cleanup = subprocess.run(
+                [*docker, "rm", "--force", name], env=env, capture_output=True,
+                text=True, timeout=15,
+            )
         if cleanup.returncode and "No such container" not in cleanup.stderr:
             raise GateError("disposable MinIO cleanup failed")
 
@@ -210,11 +235,12 @@ def worker(binary, config):
                 raise GateError("Mesh worker initialization failed")
             yield process
         finally:
-            process.stdin.close()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                stop_process(process)
+            with subprocess_phase("Mesh worker cleanup"):
+                process.stdin.close()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    stop_process(process)
 
 
 def dispatch(process, operation, index):
@@ -347,38 +373,49 @@ def main():
     errors = []
     pin = None
     compiler_verified = False
+    phase = "gate configuration"
     try:
         if args.hosted_smoke and any(name in os.environ for name in R2_ENV):
             raise GateError("hosted smoke must not receive R2 credentials or account configuration")
         config = r2_config() if args.r2 else None
+        phase = "gate temporary workspace"
         with tempfile.TemporaryDirectory(prefix="bind-objectstore-") as directory, ExitStack() as stack:
             directory = Path(directory)
             binary = directory / "gate"
             build_env = {name: value for name, value in os.environ.items() if name not in R2_ENV}
+            phase = "recorded Mesh gitlink lookup"
             pin = recorded_mesh_pin()
+            phase = "Mesh compiler version check"
             require_mesh_pin(args.meshc, pin, build_env)
             compiler_verified = True
+            phase = "Mesh worker compilation"
             subprocess.run(
                 [args.meshc, "build", str(HERE), "--opt-level", "2", "--output", str(binary)],
                 env=build_env, check=True, timeout=180,
             )
             if config is None:
+                phase = "disposable MinIO setup"
                 fixture_store = hosted_minio_config(directory) if args.hosted_smoke else minio_config(args.minio, directory)
                 config = stack.enter_context(fixture_store)
             config["BIND_OBJECTSTORE_PREFIX"] = prefix
+            phase = "synthetic payload preparation"
             fixture = directory / "payload"
             fixture.write_bytes(secrets.token_bytes(OBJECT_BYTES - ORDINAL_BYTES))
+            phase = "Mesh writer startup"
             writer = stack.enter_context(worker(binary, {
                 **config,
                 "BIND_OBJECTSTORE_FIXTURE": str(fixture),
                 "BIND_OBJECTSTORE_FIXTURE_SIZE": str(OBJECT_BYTES - ORDINAL_BYTES),
             }))
+            phase = "Mesh observer startup"
             observer = stack.enter_context(worker(binary, config))
+            phase = "bulk worker exercise"
             exercise(writer, observer, count, samples, errors)
+            phase = "gate resource cleanup"
     except GateError as error:
         errors.append(str(error))
-    except (OSError, subprocess.SubprocessError):
-        errors.append("gate subprocess or I/O failed")
+    except (OSError, subprocess.SubprocessError) as error:
+        errors.append(subprocess_failure(phase, error))
     return report(args, prefix, count, samples, errors, pin, compiler_verified)
 
 

@@ -371,3 +371,80 @@ Raw receipts under `/tmp/bind-pr23-r1-report-fix.K7kkdV`:
 Fresh independent R2 review of the correction and actual hosted
 bounded MinIO qualification are outstanding, as is #68 landing.
 **Full T0.3.4 and T0.3.12 live acceptance remain pending.**
+
+## Hosted bulk failure and diagnostic continuation (2026-12-02)
+
+Both bounded hosted attempts ran on PR #23 published head
+`ed8d045628751cbcaa61791c993140fc7493b086` against landed base
+`21cb173a4fe8ad8c7eab18a6b5459e8a8bbec9c6`, at Mesh pin
+`749fab8e1137305258015af2b7b7a27632bf06e3`. The job checkout
+`ffa4e13b57ac057414fb52bc52bde2cf6f8e1a2c` has those exact parents
+and the same tree as the published head
+(`e62254c15ddeecdd12bbc39b16a24689f01c37e3`).
+
+| Workflow run | Job | Receipt artifact | Outcome |
+| --- | --- | --- | --- |
+| 46874529219 | 143446536252 | 15598804964 (1,800 bytes) | FAIL, 0 PUT/LIST/GET |
+| 46874529730 | 143446251777 | 15601625361 (1,799 bytes) | FAIL, 0 PUT/LIST/GET |
+
+Both authenticated receipt ZIPs contain only `result.md` and
+`run.log`. Their SHA-256 digests match the published digests:
+
+- `15598804964`: `49c53cae5776a9ca1fd4c179ec6242b3f15f44c702a552b8929b5af3b663115a`
+- `15601625361`: `a5ed01ef51d975a440e254bbcd4e2fd84a50299f71131dc0a1bf5c2603d40b01`
+
+Both jobs passed the pin check, 12 Python tests, 21 native object-store
+tests, and three native gate tests. They pulled the pinned MinIO
+image and successfully compiled the worker. Each failed approximately
+half a second after the compilation message, before any successful
+operation, with the identical report: `gate subprocess or I/O failed`.
+No real storage timings or successful smoke are established.
+
+The job logs and both receipt members contain no further subprocess
+stderr for this failure. The source discards AWS CLI and Mesh worker
+stderr and catches any `OSError` or `subprocess.SubprocessError` in
+the same generic report. Docker startup/port lookup, disposable bucket
+bootstrap, payload preparation, worker startup, exercise and cleanup
+therefore cannot be distinguished from the existing evidence.
+Compilation alone does not establish that the resulting executable
+launched successfully. No particular underlying fixture or Mesh
+defect is established, and no speculative runtime fix is applied.
+
+The local diagnostic-only continuation reports a fixed failure phase,
+exception class, and numeric errno or child exit code where available.
+It separates hosted MinIO startup, port lookup, readiness, bucket
+creation and cleanup, and distinguishes writer/observer startup,
+payload preparation, exercise and worker cleanup. Raw exception
+strings, commands, environment and captured stderr are not emitted
+as diagnostic fields. The existing measured workload, compiler and
+loopback checks, live consent controls, cleanup actions, completion
+predicate, result scope and failure exit status remain unchanged.
+
+The focused offline regression failed against the old generic report
+then passed for simulated bucket-executable absence, Docker port
+lookup failure and writer launch permission failure. It checks nonzero
+gate status, preserved cleanup, no private exception content, and
+pending full T0.3.4 acceptance. The complete offline tests passed
+13/13 without running subprocesses, compiling, or contacting storage.
+These mock exception cases demonstrate diagnostic discrimination;
+none is evidence of the actual hosted cause.
+
+Receipts: `/tmp/bind-pr23-hosted-r3.GFAHre`.
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `job-143446536252.log` | `95aab8d98302edeb3c20f956bb880ec5799c3de8e53e8c9ca481a0401a8bb1bb` |
+| `job-143446251777.log` | `b596530ee5202fbc313f8291686baf0716a005ef29eee175ca2163358520e837` |
+| `hosted-merge-identity.json` | `a000f6b16e6b64b816590059fa803a5b2958f0c0f6befd256c14cd79f9f91973` |
+| `diagnostic-red.log` | `a968d147d892b6eff271ad50fc479af72b22012a65df0f53535192d5883a6c05` |
+| `diagnostic-green.log` | `d5e73d764a818e4972326463ea52627b6b6bab4478981d2b4544a2af29300c82` |
+| `diagnostic-final-python.log` | `800726944b91fa98ad5f5a2440cdbd56d5b07a1545c18a28b66d5ba6fd2eba66` |
+
+Next: obtain fresh independent R3 review, then one constrained hosted
+bounded run using the same pinned source-built compiler and synthetic
+fixture. Use the precise failure phase/status to target the actual
+root cause; if still insufficient, collect only the identified
+subprocess's safe diagnostic output. If that points to Mesh, isolate
+the defect upstream rather than work around it in Bind. Do not retry
+unchanged blindly. No hosted run was triggered by this continuation.
+**Hosted smoke remains failed and full live acceptance remains open.**
