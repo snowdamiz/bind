@@ -1,0 +1,33 @@
+from Slots import private nonblank
+from Slots import private valid_id
+from Slots import private same_unit
+
+law nonblank(text :: String) -> Bool do
+  String.length(text) > 0 && text == String.trim(text) && !String.contains(text, "\0")
+end
+
+law valid_id(id :: String) -> Bool do
+  if String.starts_with(id, "fld_") do
+    let suffix = List.drop(Bytes.to_list(Bytes.from_utf8(id)), 4)
+    let alphabet = Bytes.to_list(Bytes.from_utf8("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"))
+    let invalid = List.filter(suffix, fn byte -> !List.contains(alphabet, byte) end)
+    List.length(suffix) >= 4 && List.length(suffix) <= 64 && List.length(invalid) == 0
+  else
+    false
+  end
+end
+
+law same_unit(first :: Option<String>, second :: Option<String>) -> Bool do
+  case first do
+    None ->
+      case second do
+        None -> true
+        _ -> false
+      end
+    Some(unit) ->
+      case second do
+        Some(other) -> unit == other
+        _ -> false
+      end
+  end
+end
