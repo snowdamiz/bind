@@ -45,6 +45,17 @@ test("every #design specifier is an entry declared in package.json", () => {
   expect(unlisted).toEqual([]);
 });
 
+test(".astro files take only the global stylesheet, so components are used from typechecked .tsx", () => {
+  const astro = files.filter((file) => file.endsWith(".astro"));
+  const misuse = astro.flatMap((file) =>
+    specifiers(file)
+      .filter((spec) => spec.startsWith("#design") && spec !== "#design/global.css")
+      .map((spec) => `${relative(web, file)} imports ${spec}`),
+  );
+  expect(astro.length).toBeGreaterThan(0);
+  expect(misuse).toEqual([]);
+});
+
 test("every component stylesheet sits in the components layer", () => {
   const ui = join(web, "design", "ui");
   const unlayered = readdirSync(ui)

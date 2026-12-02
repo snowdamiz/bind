@@ -1,0 +1,12 @@
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-6);
+}
+
+.home {
+  display: flex;
+}

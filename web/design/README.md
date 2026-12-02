@@ -1,6 +1,6 @@
 # dipper design system
 
-`web/design/` holds the tokens, base styles, components and brand files of every dipper web surface. Today that is the app in `web/src`, served at `app.<domain>`. A change to a file here reaches every surface on its next build.
+`web/design/` holds the tokens, base styles, components and brand files of every dipper web surface. Those are the app in `web/src`, served at `app.<domain>`, and the marketing site in `web/site`, served at `<domain>`. A change to a file here reaches both on their next build.
 
 ## Import it through three entries
 
@@ -8,9 +8,9 @@
 
 | Entry | Who imports it | What it gives |
 | --- | --- | --- |
-| `#design/global.css` | Each document entry, once (`src/main.tsx`) | The layer order, the tokens on `:root`, the base styles in `base`, and `:focus-visible`, `.sr-only` and `.skip-link` in `utilities` |
-| `#design` | Any `.tsx` file | `Button`, `buttonClass`, `CenteredCard`, `Icon`, `Logo`, `Notice`, `Spinner`, `TextField`. It imports `global.css` first. |
-| `#design/vite` | Each Vite config (`vite.config.ts`) | `design()`, the plugin that sets the CSS build and serves `design/public/` at `/` |
+| `#design/global.css` | Each document entry, once (`src/main.tsx`, `site/src/layouts/page.astro`) | The layer order, the tokens on `:root`, the base styles in `base`, and `:focus-visible`, `.sr-only` and `.skip-link` in `utilities` |
+| `#design` | Any `.tsx` file in either surface | `Button`, `buttonClass`, `CenteredCard`, `Icon`, `Logo`, `Notice`, `Spinner`, `TextField`. It imports `global.css` first. |
+| `#design/vite` | Each build config (`vite.config.ts`, `site/astro.config.ts`) | `design()`, the plugin that sets the CSS build and serves `design/public/` at `/` |
 
 ```tsx
 import { buttonClass, CenteredCard, Notice } from "#design";
@@ -22,15 +22,19 @@ import { buttonClass, CenteredCard, Notice } from "#design";
 ```ts
 // vite.config.ts
 plugins: [solid(), design(), useFixture && fixtureApi()],
+// site/astro.config.ts
+vite: { plugins: [design()] },
 ```
+
+On the site, `.astro` files import only `#design/global.css` and arrange sections and islands. Use components from `.tsx` files, which `tsc` checks. `astro check` does not support TypeScript 7.
 
 ## Rules the tests enforce
 
-- `global.css` declares `@layer base, components, utilities` once. `base.css` sits in `base`, each `ui/*.module.css` opens with `@layer components {`, and `utilities.css` sits in `utilities`. Surface CSS stays unlayered, so it wins over all three in any bundle order. `boundary.test.ts` fails on a component stylesheet outside the layer.
+- `global.css` declares `@layer base, components, utilities` once. `base.css` sits in `base`, each `ui/*.module.css` opens with `@layer components {`, and `utilities.css` sits in `utilities`. Surface CSS stays unlayered, so it wins over all three in any bundle order. `boundary.test.ts` fails on a component stylesheet outside the layer. `e2e/design-parity.spec.ts` checks that both builds ship the three layer blocks in that order, byte for byte.
 - The focus ring is an `outline` (`--focus-outline`, `--focus-offset`), and elevation is a `box-shadow`. A surface's shadow cannot hide the ring. A surface rule that sets `outline` on a focusable element can, and `e2e/focus.spec.ts` fails on any tab stop without an outline.
-- `design()` builds CSS with Lightning CSS for `es2023` (Chrome 110, Safari 16.4) in every Vite environment. It lowers every `light-dark()` and `oklch()` the same way on every surface, so a nested `color-scheme: dark` section does not work in production. `vite.test.ts` checks an environment that a framework pins to `esnext`.
-- Brand SVGs live in `public/brand/` and every build serves them at `/brand/`. Use them as [docs/brand.md](../../docs/brand.md) describes. Put only files that every surface serves in `public/`.
-- Code outside `design/` imports it only through the three entries. `design/` imports nothing outside itself. `boundary.test.ts` fails on a relative import that crosses either way and on an undeclared `#design/...` path.
+- `design()` builds CSS with Lightning CSS for `es2023` (Chrome 110, Safari 16.4) in every Vite environment. It lowers every `light-dark()` and `oklch()` the same way on every surface, so a nested `color-scheme: dark` section does not work in production. `vite.test.ts` checks an environment that a framework pins to `esnext`, as Astro pins its client environment. `e2e/design-parity.spec.ts` checks that both builds ship the same token rules.
+- Brand SVGs live in `public/brand/` and every build serves them at `/brand/`. Use them as [docs/brand.md](../../docs/brand.md) describes. Put only files that every surface serves in `public/`. Each build generates its own root files, such as `robots.txt`.
+- Code outside `design/` imports it only through the three entries. `design/` imports nothing outside itself, and the site imports no app code. `boundary.test.ts` fails on a relative import that breaks one of these rules, on an undeclared `#design/...` path, and on an `.astro` file that imports a component.
 
 ## Rebase a branch cut before the move
 

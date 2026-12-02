@@ -1,0 +1,16 @@
+.hero {
+  display: grid;
+  gap: var(--space-5);
+  justify-items: start;
+}
+
+.title {
+  max-width: 20ch;
+  font-size: var(--text-2xl);
+}
+
+.lede {
+  max-width: 48ch;
+  color: var(--color-text-muted);
+  font-size: var(--text-lg);
+}

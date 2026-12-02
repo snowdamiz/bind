@@ -1,0 +1,12 @@
+---
+import Page from "../layouts/page.astro";
+import { Hero } from "../sections/hero.tsx";
+import TurnDemo from "../islands/turn-demo.tsx";
+---
+
+<Page title="dipper" description="dipper turns every log line into fields you can query.">
+  <Hero />
+  <section id="demo" aria-label="Demo">
+    <TurnDemo client:visible />
+  </section>
+</Page>
