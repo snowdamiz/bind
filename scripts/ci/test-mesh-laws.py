@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 spec = importlib.util.spec_from_file_location("mesh_laws", Path(__file__).with_name("mesh-laws.py"))
 gate = importlib.util.module_from_spec(spec)
@@ -124,6 +124,84 @@ class MeshLawGateTests(unittest.TestCase):
         with patch.object(gate, "command", return_value=response({"schema_version": 1, "laws": []})):
             with self.assertRaisesRegex(gate.GateError, "empty law inventory"):
                 gate.inventory("compiler", self.candidate)
+
+    def test_empty_packages_also_run_ordinary_verification(self):
+        self.package(self.base, "lib/other", "other")
+        self.package(self.candidate, "lib/other", "other")
+        empty = response(error=EMPTY)
+        with patch.object(gate, "command", return_value=empty) as command:
+            gate.write_baseline(self.base, "trusted", self.baseline)
+            gate.check(self.candidate, "candidate", self.baseline)
+        self.assertEqual(json.loads((self.baseline / "packages.json").read_text()), {})
+        self.assertEqual(command.call_args_list, [
+            call("trusted", "verify", self.base / "lib/other", "--list", "--json"),
+            call("trusted", "verify", self.base / "lib/policy", "--list", "--json"),
+            call("candidate", "verify", self.candidate / "lib/other", "--list", "--json"),
+            call("candidate", "verify", self.candidate / "lib/other", "--json"),
+            call("candidate", "verify", self.candidate / "lib/policy", "--list", "--json"),
+            call("candidate", "verify", self.candidate / "lib/policy", "--json"),
+        ])
+
+    def test_empty_inventory_requires_exact_no_laws_from_ordinary_verification(self):
+        with patch.object(gate, "command", return_value=response(error=EMPTY)):
+            gate.write_baseline(self.base, "trusted", self.baseline)
+        project = self.candidate / "lib/policy"
+        failures = {
+            "nonempty report": response({"schema_version": 1, "laws": [dict(LAW, status="verified")]}),
+            "successful empty report": response({"schema_version": 1, "laws": []}),
+            "successful no-laws diagnostic": subprocess.CompletedProcess([], 0, "", json.dumps(EMPTY)),
+            "compiler error": response(error={"code": "E0001", "severity": "error", "message": "compile failed"}),
+            "different V0002": response(error=dict(EMPTY, message="unverified law")),
+            "wrong severity": response(error=dict(EMPTY, severity="warning")),
+            "stdout present": response(data={}, error=EMPTY),
+            "additional diagnostic": subprocess.CompletedProcess([], 1, "", json.dumps(EMPTY) + "\n" +
+                                                                json.dumps(dict(EMPTY, severity="warning"))),
+            "non-JSON diagnostic": subprocess.CompletedProcess([], 1, "", "unexpected error"),
+            "crash": subprocess.CompletedProcess([], -9, "", ""),
+            "wrong exit code": subprocess.CompletedProcess([], 2, "", json.dumps(EMPTY)),
+        }
+        for label in (False, True):
+            for description, verification in failures.items():
+                with self.subTest(label=label, response=description), contextlib.redirect_stderr(self.output):
+                    with patch.object(gate, "command", side_effect=[response(error=EMPTY), verification]) as command:
+                        with self.assertRaises(gate.GateError):
+                            gate.check(self.candidate, "candidate", self.baseline, law_change=label)
+                    self.assertEqual(command.call_args_list, [
+                        call("candidate", "verify", project, "--list", "--json"),
+                        call("candidate", "verify", project, "--json"),
+                    ])
+
+    def test_nonempty_inventory_cannot_verify_as_no_laws(self):
+        with patch.object(gate, "command", side_effect=[
+            response({"schema_version": 1, "laws": [LAW]}), response(error=EMPTY),
+        ]), contextlib.redirect_stderr(self.output):
+            with self.assertRaises(gate.GateError):
+                gate.check(self.candidate, "candidate")
+
+    def test_nightly_checks_empty_package_without_proof_export(self):
+        self.package(self.candidate, "lib/other", "other")
+        _, active_runner = self.compiler()
+        empty_project = self.candidate / "lib/other"
+        active_project = self.candidate / "lib/policy"
+        proofs = self.root / "proofs"
+
+        def run(meshc, *args):
+            if args[0] == "verify" and args[1] == empty_project:
+                return response(error=EMPTY)
+            return active_runner(meshc, *args)
+
+        with patch.object(gate, "command", side_effect=run) as command:
+            gate.check(self.candidate, "candidate", proof_directory=proofs)
+        artifact = proofs / "1/Proof_1.mesh-proof.json"
+        self.assertEqual(command.call_args_list, [
+            call("candidate", "verify", empty_project, "--list", "--json"),
+            call("candidate", "verify", empty_project, "--json"),
+            call("candidate", "verify", active_project, "--list", "--json"),
+            call("candidate", "verify", active_project, "--json", "--verdict", "--emit-proof", proofs / "1"),
+            call("candidate", "replay", artifact, "--project", active_project, "--verdict", "--json"),
+        ])
+        self.assertEqual(list(proofs.iterdir()), [proofs / "1"])
+        self.assertTrue(artifact.is_file())
 
     def test_nightly_emits_and_replays_with_project(self):
         calls, runner = self.compiler()
