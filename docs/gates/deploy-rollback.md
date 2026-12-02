@@ -139,3 +139,84 @@ paths and gate report; ownership passes with shared. The 14/14
 synthetic Linux result above qualifies that earlier source and
 fixture, not a fresh combined parent run. Fresh hosted qualification
 and independent review remain required after #25 lands.
+
+## R2 local recovery — fenced admission and committed schema (2026-12-02)
+
+**Scoped local implementation/consumer-contract regression: PASS.
+Actual distributed authority and real staging qualification: NOT RUN /
+UNAVAILABLE.** The prior API pipe lock is now fixture-only; it is not a
+distributed authority. The R1 fixes are on
+`t3/pr61-deploy-rollback-r2-local`, based on the preserved R1 source
+`f2dbabc688d707988d9eb0a645b43ecdd3c52d54`. The exact tested code/README
+commit is `a4a03c5c0413e21b2a7d4e2af38fd709ecb3f5c6`, with the R2 #25
+parent `fbf0f3f7eca6100d3d9136c371f06be06431ca9c`, integrated main
+`57a29987b7f7c0fbeffe8a441c89d424316bdf81` and unchanged Mesh gitlink
+`284e8485a86bb2f172521bd54f7b6b5b37135090` in its ancestry/tree.
+The earlier Linux receipt remains intact; it qualifies only its earlier
+source.
+
+- The installed privileged entrypoint selects fixed live paths and systemd,
+  with no fixture/root flags. The disposable fixture is a separate test
+  entrypoint. Canonical temporary roots also allow the guarded fixture
+  to run on this macOS host without loosening the live boundary.
+- Live install, migration, apply and rollback must obtain exact durable
+  authority admission before effects. The reservation binds the whole
+  ordered rollout plan, cluster and node incarnations, and a fence;
+  node effects recheck the admission. Holder loss stops additional effects
+  or compensation and never permits replacement while in-flight effects
+  remain unresolved. Pending/locally committed journals correlate admissions.
+- Migration uses both exact active release identities as well as the
+  candidate, returns the committed ledger/compatibility receipt, and
+  settles through authority. Each apply requires the receipt and verifies
+  the committed schema/active-set permit at actual activation. Recovery
+  and manual rollback independently require compatibility with the current
+  schema; neither runs a down migration.
+- Live watch is scoped to the two planned HTTP ingest routes and uses
+  stable route/status and successful-accept histogram series; malformed,
+  missing, wrong service, reset or insufficient series cannot qualify.
+  Generic synthetic metrics remain confined to the fixture.
+
+On a clean checkout of the exact source SHA above, using Darwin arm64
+and Python 3.13.16, the following sequential scoped command completed
+without a compiler build, container, live node, remote service, credentials
+or host systemd modification:
+
+```sh
+python3 -B -m unittest discover -s infra/deploy/tests -v
+```
+
+**27/27 passed in 111.059 seconds** (the 14 inherited disposable process
+controls and 13 new authority/lifecycle/receipt/metric controls).
+The authority and live-boundary tests use in-process contract doubles;
+the inherited processes use only disposable loopback HTTP listeners and
+fake systemd. The additional tests establish consumer behavior, including
+refusal before local mutation when authority is absent, lost in-flight
+admission, stale incarnation/fence and reserved scope rejection, refusal
+to infer settlement from disconnect, exact committed receipt and current
+compatibility binding, and scoped metrics. They do not establish a
+distributed authority implementation.
+
+Local evidence:
+- `/tmp/bind-pr61-r2-final.yUlmQQ/source.txt` records the clean tested
+  source, Mesh gitlink and environment.
+- `/tmp/bind-pr61-r2-final.yUlmQQ/scoped.log`, SHA-256
+  `ea8f2374bffa337886957750bc5725ee3ace6021205d834226575ff93f43451c`.
+- `/tmp/bind-pr61-r2-final.yUlmQQ/ownership.log`: track ownership PASS
+  against exact #25 R2 with `shared` (the inherited workflow is protected).
+  AST parsing of all 17 deployment sources/entrypoints and
+  `git diff --check` passed. No CI qualification was run here.
+
+The root-owned live `cluster-authority` adapter, authenticated current
+cluster/node registry, durable linearizable admission/settlement and
+reconciliation implementation, and actual migration ledger producer are
+not available in this tree. The live path explicitly refuses mutation
+without them. See the [contract](../../infra/deploy/README.md). Real
+authority must qualify controller/holder loss at every admission and
+effect boundary, node and cluster replacement, uncertain OS/edge/ledger
+effects, and recovery without premature fence transfer. Native image,
+TLS, credential/runtime, drain/lease/Jobs, workload metric producer and
+forward-compatibility proofs remain blocking handoffs. Fresh independent
+Sol review, final combined-parent/hosted CI qualification, and the actual
+staging broken-build five-minute watch/rollback named check are still
+required. T0.4.5 remains unchecked; no push, PR, merge or staging action
+was performed.
