@@ -34,7 +34,7 @@ The coordinator starts tasks whose inputs exist within the integration capacity 
 
 ### E0.1 Repos and toolchain (section 3)
 
-- [x] **T0.1.1** (S, Sol) Create the private `bind` repo and the public `bind-oss` repo with the directory layout from section 3. Check. CI runs a no-op job on both. [Bind](https://github.com/snowdamiz/bind/pull/1) · [Bind-OSS](https://github.com/snowdamiz/bind-oss/pull/1).
+- [x] **T0.1.1** (S, Sol) Create the `bind` repo (private when created; public since 2026-12-02, D10) and the public `bind-oss` repo with the directory layout from section 3. Check. CI runs a no-op job on both. [Bind](https://github.com/snowdamiz/bind/pull/1) · [Bind-OSS](https://github.com/snowdamiz/bind-oss/pull/1).
 - [ ] **T0.1.2** (S, Sol) Add `mesh-lang` as the `vendor/mesh` submodule at the newest `main`, with `branch = main` in `.gitmodules`. Record the policy of D19 in `docs/mesh-pin.md`. Check. `git submodule status` prints the commit that upstream `main` pointed at when the task ran.
 - [ ] **T0.1.3** (M, Sol) Build `meshc` from the submodule in CI with Rust and LLVM 21 for Linux x86_64, and cache the result (M1). Check. The `toolchain` job uploads `meshc` keyed by the commit that `vendor/mesh` records, and the uploaded `meshc --version` runs.
 - [ ] **T0.1.4** (S, Sol) Publish a build image that holds the toolchain. Check. `docker run bind-build meshc --version` works on a clean machine.
