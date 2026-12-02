@@ -85,7 +85,7 @@ export function ConfirmLink() {
         <Match when={refusal()}>
           {(r) => (
             <div class={styles.message}>
-              <h1>Bind could not sign you in</h1>
+              <h1>Logturn could not sign you in</h1>
               <Notice tone="danger" title={r().message}>
                 {r().fix}
               </Notice>
@@ -99,7 +99,7 @@ export function ConfirmLink() {
         </Match>
         <Match when={confirmation().kind === "failed"}>
           <div class={styles.message}>
-            <h1>Bind could not check your link</h1>
+            <h1>Logturn could not check your link</h1>
             <Notice tone="danger" title="The sign-in service did not answer.">
               Your link is probably still valid. Check your connection, then open the link again.
             </Notice>

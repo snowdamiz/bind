@@ -1,4 +1,4 @@
-# Bind web app
+# Logturn web app
 
 The SolidJS 2 single-page app at `app.<domain>`. It holds the sign-in pages, the project shell with its ten areas, the project switcher, the design tokens, and the base components (section 13 of the plan, task T1.8.1).
 
