@@ -168,6 +168,7 @@ test("retains bounded UTF-8 samples and distinguishes empty traces from rejectio
           assert_eq(sample, prefix)
           assert_eq(Bytes.length(Bytes.from_utf8(sample)), 511)
         end
+        ()
       22 ->
         assert_eq(group.line_ids, [21, 22])
         assert_eq(List.length(group.cluster.tokens), 0)
@@ -177,6 +178,7 @@ test("retains bounded UTF-8 samples and distinguishes empty traces from rejectio
             None -> assert(false)
           end
         end
+        ()
       _ ->
         assert_eq(group.cluster.count, 1)
         assert_eq(List.length(group.cluster.samples), 0)
