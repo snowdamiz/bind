@@ -1,0 +1,28 @@
+.message {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.message h1 {
+  font-size: var(--text-xl);
+}
+
+.message p {
+  color: var(--color-text-muted);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+}
+
+.splash {
+  min-height: 100dvh;
+}

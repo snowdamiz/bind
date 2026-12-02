@@ -1,0 +1,35 @@
+name: Registry migration qualification
+
+on:
+  pull_request:
+    paths:
+      - 'db/migrations/postgres/**'
+      - 'db/tests/migrations/registry/**'
+      - 'scripts/migrate'
+      - .github/workflows/registry-migrations.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  registry-migrations:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Prepare a disposable pinned Postgres fixture with Python
+        run: |
+          set -euo pipefail
+          docker build --tag bind-registry-fixture:test - <<'DOCKERFILE'
+          FROM postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+          RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+      - name: Exercise real canonical registry migration replay, isolation and rollback
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --user postgres --entrypoint bash \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/repo,readonly" bind-registry-fixture:test \
+            -ec 'cd /repo; export PG_BINDIR=/usr/lib/postgresql/18/bin; "$PG_BINDIR/postgres" --version; python3 --version; python3 -B db/tests/migrations/registry/verify.py'
