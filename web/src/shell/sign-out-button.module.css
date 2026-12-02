@@ -1,0 +1,10 @@
+.wrap {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: start;
+}
+
+.error {
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+}

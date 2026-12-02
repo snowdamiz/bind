@@ -1,0 +1,71 @@
+{
+  "candidate_source_commit": "e89f75de709da92addc3475eab192c7707eeed0b",
+  "parent_commit": "7f1cdef8c3ea86a32e62e11a51a037a2726182dc",
+  "mesh_pin": "768c8edf54514d732982a986853ab7a8d55eeb86",
+  "active_law_gate": {
+    "result": "pass",
+    "trusted_packages": [
+      "bind-health",
+      "bind-otlp-retry",
+      "bind-redact",
+      "bind-resolution",
+      "bind-registry-snapshot"
+    ],
+    "preserved_verified_laws": 26,
+    "project_bound_independent_replays": 26,
+    "raw_output_sha256": "d4a35e24dcd57ed576ac3435e442b00f897c8e6b21cccdc01cfb94148cba4886"
+  },
+  "pending_qualification": {
+    "result": "pass",
+    "scope": "all executable pending law files in committed archive, qualified individually using the parent gate helper",
+    "files": [
+      {
+        "path": "lib/indexing/service_paths/laws-pending/decisions.law",
+        "targets": 2,
+        "result": "qualified-unsupported"
+      },
+      {
+        "path": "lib/indexing/service_paths/laws-pending/scope.law",
+        "targets": 1,
+        "result": "qualified-unsupported"
+      },
+      {
+        "path": "lib/redact/laws-pending/collections.law",
+        "targets": 1,
+        "result": "qualified-unsupported"
+      },
+      {
+        "path": "lib/redact/laws-pending/scan.law",
+        "targets": 1,
+        "result": "qualified-unsupported"
+      },
+      {
+        "path": "lib/redact/laws-pending/strings.law",
+        "targets": 2,
+        "result": "qualified-unsupported"
+      },
+      {
+        "path": "lib/registry/resolution/laws-pending/keys.law",
+        "targets": 4,
+        "result": "qualified-unsupported"
+      },
+      {
+        "path": "lib/registry/slots/laws-pending/columns.law",
+        "targets": 4,
+        "result": "qualified-unsupported"
+      },
+      {
+        "path": "lib/registry/slots/laws-pending/entity_roles.law",
+        "targets": 4,
+        "result": "qualified-unsupported"
+      },
+      {
+        "path": "lib/registry/slots/laws-pending/validation.law",
+        "targets": 3,
+        "result": "qualified-unsupported"
+      }
+    ],
+    "total_targets": 22,
+    "raw_output_sha256": "4b2c41990eddd1150e5f754ac721580d4703d969af40662129e91932857b5df6"
+  }
+}

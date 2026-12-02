@@ -5,3 +5,6 @@ description = "Bind's text template prefix tree"
 
 [dependencies]
 bind-parser = { path = "../parser" }
+
+[verify]
+law_roots = ["laws"]

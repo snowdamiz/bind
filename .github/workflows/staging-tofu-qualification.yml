@@ -1,0 +1,34 @@
+name: Staging OpenTofu qualification
+
+on:
+  pull_request:
+    paths:
+      - 'infra/tofu/**'
+      - .github/workflows/staging-tofu-qualification.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: opentofu/setup-opentofu@9d84900f3238fab8cd84ce47d658d25dd008be2f # v1.0.8
+        with:
+          tofu_version: '1.9.4'
+          tofu_wrapper: false
+      - name: Source and lifecycle regression checks
+        run: python3 -B -m unittest discover -s infra/tofu/tests -v
+      - name: Validate locked providers without API credentials or state
+        run: bash infra/tofu/tests/qualify.sh validate
+      - name: Install nftables for isolated syntax qualification
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nftables
+      - name: Render and check host firewall in throwaway network namespaces
+        run: sudo env "PATH=$PATH" bash infra/tofu/tests/qualify.sh firewall

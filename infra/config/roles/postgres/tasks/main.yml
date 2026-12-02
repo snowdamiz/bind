@@ -1,0 +1,207 @@
+---
+- name: Require the single-node staging database and reviewed mount
+  ansible.builtin.assert:
+    that:
+      - bind_host_role == 'api'
+      - not (postgres_ha_enabled | bool)
+      - 5432 in peer_tcp_ports
+      - not (postgres_pgbackrest_enabled | bool)
+      - not (postgres_apply_role_bootstrap | bool) or (bind_db_credentials_verified | default(false) | bool)
+
+- name: Check encrypted mount before package install or cluster creation
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/bind-assert-encrypted-mount, /srv/bind, bind-data, "{{ disk_encryption_data_device }}", "{{ disk_encryption_luks_uuid }}"]
+  changed_when: false
+
+- name: Install deb822 repository support
+  ansible.builtin.apt:
+    name: [python3-debian, gnupg, ca-certificates]
+    state: present
+    update_cache: true
+    policy_rc_d: 101
+
+- name: Download PostgreSQL PGDG APT signing key
+  ansible.builtin.get_url:
+    url: "{{ postgres_apt_key_url }}"
+    dest: /tmp/postgresql-pgdg.asc
+    mode: "0644"
+
+- name: Dearmor PostgreSQL PGDG signing key into keyring
+  ansible.builtin.command:
+    cmd: "gpg --dearmor --yes -o {{ postgres_apt_keyring_path }} /tmp/postgresql-pgdg.asc"
+    creates: "{{ postgres_apt_keyring_path }}"
+
+- name: Configure PostgreSQL PGDG deb822 APT repository
+  ansible.builtin.deb822_repository:
+    name: postgresql-pgdg
+    types:
+      - deb
+    uris:
+      - "{{ postgres_apt_repo_url }}"
+    suites:
+      - "noble-pgdg"
+    components:
+      - main
+    signed_by: "{{ postgres_apt_keyring_path }}"
+    state: present
+
+- name: Install PostgreSQL cluster tools without starting package services
+  ansible.builtin.apt:
+    name: [postgresql-common, python3-debian]
+    state: present
+    update_cache: true
+    policy_rc_d: 101
+
+- name: Disable automatic unencrypted default cluster creation
+  ansible.builtin.lineinfile:
+    path: /etc/postgresql-common/createcluster.conf
+    regexp: '^#?\s*create_main_cluster\s*='
+    line: 'create_main_cluster = false'
+
+- name: Refuse an existing default cluster on unencrypted storage
+  ansible.builtin.stat:
+    path: "/var/lib/postgresql/{{ postgres_version }}/{{ postgres_cluster_name }}/PG_VERSION"
+  register: postgres_plaintext_cluster
+
+- name: Stop rather than migrate an existing unencrypted cluster silently
+  ansible.builtin.assert:
+    that:
+      - not postgres_plaintext_cluster.stat.exists
+
+- name: Install PostgreSQL 18 and pgBackRest packages
+  ansible.builtin.apt:
+    name:
+      - "postgresql-{{ postgres_version }}"
+      - "postgresql-client-{{ postgres_version }}"
+      - pgbackrest
+    state: present
+    update_cache: true
+    policy_rc_d: 101
+
+- name: Assign only the PostgreSQL TLS key reader group to postgres
+  ansible.builtin.user:
+    name: postgres
+    groups: bind-pg-tls
+    append: false
+  notify: Restart PostgreSQL
+
+- name: Create encrypted PostgreSQL data and config directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ disk_encryption_mount_point }}/postgresql", owner: postgres, group: postgres, mode: "0750" }
+    - { path: "{{ disk_encryption_mount_point }}/postgresql/{{ postgres_version }}", owner: postgres, group: postgres, mode: "0750" }
+    - { path: "/etc/pgbackrest", owner: postgres, group: postgres, mode: "0750" }
+    - { path: "/etc/pgbackrest/conf.d", owner: postgres, group: postgres, mode: "0750" }
+    - { path: "{{ postgres_bootstrap_dir }}", owner: postgres, group: postgres, mode: "0750" }
+
+- name: Check whether encrypted PostgreSQL data directory is initialized
+  ansible.builtin.stat:
+    path: "{{ postgres_data_dir }}/PG_VERSION"
+  register: postgres_pg_version_stat
+
+- name: Initialize PostgreSQL 18 cluster on encrypted volume when absent
+  ansible.builtin.command:
+    cmd: >-
+      pg_createcluster
+      --start-conf=manual
+      --datadir={{ postgres_data_dir }}
+      --encoding=UTF8
+      --locale=C.UTF-8
+      {{ postgres_version }}
+      {{ postgres_cluster_name }}
+      -- --data-checksums
+    creates: "{{ postgres_data_dir }}/PG_VERSION"
+  when:
+    - not (postgres_ha_enabled | bool)
+    - not postgres_pg_version_stat.stat.exists
+
+- name: Create the configuration drop-in after cluster creation
+  ansible.builtin.file:
+    path: "/etc/postgresql/{{ postgres_version }}/{{ postgres_cluster_name }}/conf.d"
+    state: directory
+    owner: root
+    group: postgres
+    mode: "0750"
+
+- name: Install database encrypted-mount dependency directory
+  ansible.builtin.file:
+    path: "/etc/systemd/system/postgresql@{{ postgres_version }}-{{ postgres_cluster_name }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Require verified storage before PostgreSQL startup
+  ansible.builtin.template:
+    src: storage-guard.conf.j2
+    dest: "/etc/systemd/system/postgresql@{{ postgres_version }}-{{ postgres_cluster_name }}.service.d/10-bind-storage.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart PostgreSQL
+
+- name: Render PostgreSQL Bind configuration drop-in
+  ansible.builtin.template:
+    src: 99-bind.conf.j2
+    dest: "/etc/postgresql/{{ postgres_version }}/{{ postgres_cluster_name }}/conf.d/99-bind.conf"
+    owner: root
+    group: postgres
+    mode: "0640"
+  notify: Restart PostgreSQL
+
+- name: Render PostgreSQL strict TLS pg_hba.conf
+  ansible.builtin.template:
+    src: pg_hba.conf.j2
+    dest: "/etc/postgresql/{{ postgres_version }}/{{ postgres_cluster_name }}/pg_hba.conf"
+    owner: root
+    group: postgres
+    mode: "0640"
+  notify: Reload PostgreSQL
+
+- name: Render pgBackRest client-side encrypted backup configuration
+  ansible.builtin.template:
+    src: pgbackrest.conf.j2
+    dest: /etc/pgbackrest/pgbackrest.conf
+    owner: root
+    group: postgres
+    mode: "0640"
+
+- name: Render PostgreSQL role and timeout bootstrap SQL
+  ansible.builtin.template:
+    src: init-roles.sql.j2
+    dest: "{{ postgres_bootstrap_dir }}/init-roles.sql"
+    owner: root
+    group: postgres
+    mode: "0640"
+
+- name: Enable automatic start only after TLS and mount guards exist
+  ansible.builtin.copy:
+    content: "auto\n"
+    dest: "/etc/postgresql/{{ postgres_version }}/{{ postgres_cluster_name }}/start.conf"
+    owner: root
+    group: postgres
+    mode: "0644"
+
+- name: Enable and start standalone PostgreSQL 18 service
+  ansible.builtin.systemd_service:
+    name: "postgresql@{{ postgres_version }}-{{ postgres_cluster_name }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not (postgres_ha_enabled | bool)
+
+- name: Flush PostgreSQL handlers before optional role bootstrap
+  ansible.builtin.meta: flush_handlers
+
+- name: Apply PostgreSQL role and timeout bootstrap SQL when enabled
+  ansible.builtin.command:
+    cmd: "psql -X -v ON_ERROR_STOP=1 -f {{ postgres_bootstrap_dir }}/init-roles.sql"
+  become: true
+  become_user: postgres
+  when: postgres_apply_role_bootstrap | bool
+  changed_when: true

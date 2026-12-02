@@ -1,0 +1,62 @@
+-- Managed by Ansible (Bind ClickHouse database bootstrap, privileged migration role, and ops_agent; sections 6, 9, and 15).
+-- Passwords are NEVER embedded here; T0.4.4 provisions per-user SHA-256 credentials separately.
+--
+-- Separation of duties:
+--   1. Node bootstrap (this script, executed by the local ClickHouse superuser during host provisioning):
+--      - Creates the Atomic application database (`{{ clickhouse_database_name }}`).
+--      - Cleans up legacy duplicate quota `bind_project_read_quota` if present so versioned migrations
+--        own the sole per-project read quota (`bind_project_quota`).
+--      - Provisions `bind_migrator_role` with the minimal granular grants needed by `scripts/migrate`
+--        and `db/migrations/clickhouse/*.sql` (no CREATE/ALTER/DROP USER, no ROLE ADMIN, no global *.*
+--        data access, and no permissive row policy on tenant tables).
+--      - Provisions `bind_admin_role` with database-scoped DR grants only (no WITH GRANT OPTION,
+--        no global role/profile/quota DDL).
+--      - Provisions `ops_agent_role` for read-only system monitoring (section 15).
+--   2. Versioned migrations (`db/migrations/clickhouse/*.sql`, run via `scripts/migrate` as `bind_migrator`
+--      with `DEFAULT ROLE bind_migrator_role`):
+--      - Own all application tables, SQL settings profiles (`bind_*_profile`), runtime roles
+--        (`bind_chat_role`, `bind_chat_long_range_role`, `bind_dash_role`, `bind_dash_long_range_role`,
+--         `bind_load_role`, `bind_backfill_role`), table grants, tenant/system row policies, and `bind_project_quota`.
+--      - Runtime roles are NOT pre-created empty here so migration `CREATE ROLE IF NOT EXISTS ... SETTINGS PROFILE`
+--        and `ALTER ROLE ... SETTINGS PROFILE` always enforce the authoritative CONST limits.
+--   3. Per-environment user provisioning (T0.4.4, bound strictly to one DEFAULT ROLE per user):
+--      - `bind_migrator`  -> DEFAULT ROLE bind_migrator_role        (migrations only; never held by any service)
+--      - `bind_admin`     -> DEFAULT ROLE bind_admin_role           (DR runbooks only; never held by any service)
+--      - `bind_chat`      -> DEFAULT ROLE bind_chat_role            (chat short-range: 10s, 1B rows, 5k result rows)
+--      - `bind_chat_long` -> DEFAULT ROLE bind_chat_long_range_role (chat long-range >60d: 15s, 1B rows, 5k result rows)
+--      - `bind_dash`      -> DEFAULT ROLE bind_dash_role            (dashboard short-range: 5s, 500M rows, 10k result rows)
+--      - `bind_dash_long` -> DEFAULT ROLE bind_dash_long_range_role (dashboard long-range >60d: 15s, 500M rows, 10k result rows)
+--      - `bind_load`      -> DEFAULT ROLE bind_load_role            (loader ingest + rec_seq recovery)
+--      - `bind_backfill`  -> DEFAULT ROLE bind_backfill_role        (worker backfill/deletion/rollup rebuild)
+--      - `ops_agent`      -> DEFAULT ROLE ops_agent_role            (system.* monitoring only)
+
+CREATE DATABASE IF NOT EXISTS {{ clickhouse_database_name }} ENGINE = Atomic;
+
+-- Remove legacy pre-migration quota name so `bind_project_quota` (versioned migrations) is the sole read quota
+DROP QUOTA IF EXISTS bind_project_read_quota;
+
+-- Explicit privileged migration role (minimal granular DDL + SQL access-object provisioning;
+-- cannot create/alter/drop users, cannot assign roles to users, cannot read tenant rows under unmatched row policies)
+CREATE ROLE IF NOT EXISTS bind_migrator_role SETTINGS PROFILE 'bind_migrator';
+ALTER ROLE bind_migrator_role SETTINGS PROFILE 'bind_migrator';
+GRANT ALL ON {{ clickhouse_database_name }}.* TO bind_migrator_role WITH GRANT OPTION;
+GRANT SELECT ON system.databases TO bind_migrator_role;
+GRANT CREATE ROLE, ALTER ROLE, SHOW ROLES ON *.* TO bind_migrator_role;
+GRANT CREATE SETTINGS PROFILE, ALTER SETTINGS PROFILE, SHOW SETTINGS PROFILES ON *.* TO bind_migrator_role;
+GRANT CREATE QUOTA, ALTER QUOTA, SHOW QUOTAS ON *.* TO bind_migrator_role;
+
+-- Database-scoped admin role for disaster recovery runbooks (no WITH GRANT OPTION, no access-control DDL)
+CREATE ROLE IF NOT EXISTS bind_admin_role SETTINGS PROFILE 'bind_admin';
+ALTER ROLE bind_admin_role SETTINGS PROFILE 'bind_admin';
+GRANT ALL ON {{ clickhouse_database_name }}.* TO bind_admin_role;
+
+-- Operations agent reaches read-only system monitoring tables only (section 15)
+CREATE ROLE IF NOT EXISTS ops_agent_role SETTINGS PROFILE 'ops_agent';
+ALTER ROLE ops_agent_role SETTINGS PROFILE 'ops_agent';
+GRANT SELECT ON system.parts TO ops_agent_role;
+GRANT SELECT ON system.merges TO ops_agent_role;
+GRANT SELECT ON system.replicas TO ops_agent_role;
+GRANT SELECT ON system.replication_queue TO ops_agent_role;
+GRANT SELECT ON system.disks TO ops_agent_role;
+GRANT SELECT ON system.metrics TO ops_agent_role;
+GRANT SELECT ON system.asynchronous_metrics TO ops_agent_role;

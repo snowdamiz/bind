@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<!-- Never let a package-default anonymous account serve runtime queries.
+     T0.4.4 must install a separately authenticated bootstrap identity. -->
+<clickhouse>
+    <users>
+        <default remove="1"/>
+    </users>
+</clickhouse>

@@ -29,6 +29,13 @@ pub fn wildcard_order() -> List<HoleClass> do
   [Uuid, Ip, Time, Quoted, JsonValue, Integer, Decimal, Hex, Word, Until, Rest]
 end
 
+pub fn ranked_wildcards(present :: List<HoleClass>) -> List<(HoleClass, Int)> do
+  let classes = wildcard_order()
+  for index in 0..List.length(classes) when List.contains(present, List.get(classes, index)) do
+    (List.get(classes, index), index + 1)
+  end
+end
+
 fn uuid_stop(source :: ScanInput, at :: Int, limit :: Int) -> Int do
   let stop = at + 36
   if stop > limit do

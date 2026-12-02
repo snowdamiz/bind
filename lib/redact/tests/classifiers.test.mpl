@@ -1,5 +1,5 @@
 from Redact import guard_policy, secrets_policy, with_vendor_prefixes, scan_scalar, scrub_scalar
-from Redact.Lexer import input, digit, alpha, alnum, hex, word, space, horizontal
+from Redact.Lexer import Input, input, byte, digit, alpha, alnum, hex, word, space, horizontal
 from Redact.Context import ContextMatch, key_detector, assignment, url_credentials
 from Redact.Personal import email, phone, ip
 from Redact.Secrets import jwt
@@ -65,19 +65,20 @@ test("context classifiers locate synthetic named values and keep boundaries") do
       let prefix = name <> ":\t"
       let start = String.length(prefix)
       let stop = start + String.length("fixture")
-      check_context(assignment(input(prefix <> "fixture\nnext"), 0, 0),
-        start, stop, stop, detector)
+      check_context(assignment(input(prefix <> "fixture\nnext"), 0, 0), start, stop, stop, detector)
     end
   end
   assert_eq(key_detector("elapsed"), "")
-  check_context(assignment(input("password=fixture;"), 0, 0),
-    9, 16, 16, "kv_secret")
+  check_context(assignment(input("password=fixture;"), 0, 0), 9, 16, 16, "kv_secret")
   let fixture = "fixture:synthetic"
   for scheme in ["https://", "fixture+v1.test-scheme://"] do
     let start = String.length(scheme)
     let stop = start + String.length(fixture)
     check_context(url_credentials(input(scheme <> fixture <> "@example.test/"), 0),
-      start, stop, stop + 1, "url_credentials")
+      start,
+      stop,
+      stop + 1,
+      "url_credentials")
   end
 end
 
@@ -106,6 +107,44 @@ test("secret and heuristic callers preserve synthetic detector thresholds") do
   assert_eq(long_digits(input("12345678"), 0), 0)
 end
 
+test("long digits respects every bounded view of a synthetic digit run") do
+  for prefix in ["", "x", "é"] do
+    let start = Bytes.length(Bytes.from_utf8(prefix))
+    for length in 0..13 do
+      let fixture = prefix <> String.repeat("7", length) <> "z"
+      let fixture_bytes = Bytes.to_list(Bytes.from_utf8(fixture))
+      let source = input(fixture)
+      assert_eq(source.size, List.length(fixture_bytes))
+      let sizes = source.size + 1
+      for size in 0..sizes do
+        let view = Input { raw: source.raw, bytes: source.bytes, size: size }
+        let run_end = start + length
+        let stop = if size < run_end do
+          size
+        else
+          run_end
+        end
+        assert_eq(byte(view, -1), -1)
+        let offsets = size + 1
+        for at in 0..offsets do
+          let expected_byte = if at == size do
+            -1
+          else
+            List.get(fixture_bytes, at)
+          end
+          assert_eq(byte(view, at), expected_byte)
+          let expected_end = if at == start && stop - start >= 9 do
+            stop
+          else
+            at
+          end
+          assert_eq(long_digits(view, at), expected_end)
+        end
+      end
+    end
+  end
+end
+
 test("redact configuration and existing canonical tokens retain their contracts") do
   let prefixes = ["fixture-provider-", "fixture_X"]
   case with_vendor_prefixes(secrets_policy(), prefixes) do
@@ -119,9 +158,11 @@ test("redact configuration and existing canonical tokens retain their contracts"
     end
   end
   let guard = guard_policy()
-  for value in ["<email:0123456789abcdef>",
+  for value in [
+    "<email:0123456789abcdef>",
     "<phone:0123456789abcdef>",
-    "<email:~" <> String.repeat("0123456789abcdef", 4) <> ">"] do
+    "<email:~" <> String.repeat("0123456789abcdef", 4) <> ">"
+  ] do
     assert_eq(List.length(scan_scalar(value, "", false, guard)), 0)
     case scrub_scalar(value, "", false, guard) do
       Ok(clean) -> assert_eq(clean, value)

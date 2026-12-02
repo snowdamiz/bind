@@ -1,0 +1,42 @@
+---
+- name: Import preflight playbook
+  ansible.builtin.import_playbook: preflight.yml
+
+# Fail on the missing #48 Tang/database ports before changing either host.
+- name: Check complete staging handoff
+  hosts: staging
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Require reviewed peer ports and storage prerequisites
+      ansible.builtin.assert:
+        that:
+          - 7500 in peer_tcp_ports
+          - bind_host_role != 'api' or (5432 in peer_tcp_ports and 8443 in peer_tcp_ports)
+          - bind_storage_preprovisioned | default(false) | bool
+          - disk_encryption_data_device is defined
+          - disk_encryption_tang_thumbprint is defined
+          - disk_encryption_luks_uuid is defined
+          - disk_encryption_data_device is match('^/dev/disk/by-id/[A-Za-z0-9_.:+-]+$')
+          - disk_encryption_tang_thumbprint is match('^[A-Za-z0-9_-]{43}$')
+          - disk_encryption_luks_uuid is match('^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')
+      tags: [always]
+      no_log: true
+
+- name: Import wireguard playbook
+  ansible.builtin.import_playbook: wireguard.yml
+- name: Import storage playbook
+  ansible.builtin.import_playbook: storage.yml
+
+- name: Configure base hardening and private monitoring after encrypted mounts
+  hosts: staging
+  become: true
+  any_errors_fatal: true
+  roles:
+    - role: base
+    - role: monitoring
+
+- name: Import databases playbook
+  ansible.builtin.import_playbook: databases.yml
+- name: Import edge playbook
+  ansible.builtin.import_playbook: edge.yml

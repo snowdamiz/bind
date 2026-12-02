@@ -1,0 +1,121 @@
+#!/bin/sh
+set -eu
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+log=$(mktemp)
+pid=
+
+cleanup() {
+    if [ -n "$pid" ]; then
+        # The normal path already checks graceful shutdown. Do not hang if a
+        # failed or interrupted smoke test leaves an unresponsive process.
+        kill -KILL "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    rm -f "$log"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# Bound both shutdown and invalid-port checks, including a regression that
+# unexpectedly keeps serving on a default or ephemeral port.
+wait_for_exit() {
+    remaining=10
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$remaining" -eq 0 ]; then
+            printf '%s did not exit within 10 seconds.\n' "$service" >&2
+            return 1
+        fi
+        remaining=$((remaining - 1))
+        sleep 1
+    done
+    exit_status=0
+    wait "$pid" || exit_status=$?
+    pid=
+}
+
+check_health() {
+    service=$1
+    port=$2
+    executable="$root/.build/bin/$service"
+    if [ ! -x "$executable" ]; then
+        printf 'Missing %s. Run scripts/build-services first.\n' "$executable" >&2
+        return 1
+    fi
+
+    for address in 127.0.0.1 '[::1]'; do
+        connected_port=$(curl --disable --noproxy '*' --silent --max-time 1 \
+            --output /dev/null --write-out '%{remote_port}' \
+            "http://$address:$port/healthz" || true)
+        if [ "$connected_port" = "$port" ]; then
+            printf 'Port %s on %s is already in use.\n' "$port" "$address" >&2
+            return 1
+        fi
+    done
+
+    "$executable" >"$log" 2>&1 &
+    pid=$!
+
+    expected=$(printf '{"status":"ok","name":"%s"}\n200' "$service")
+    if ! response=$(curl --disable --noproxy '*' --silent \
+        --retry 10 --retry-connrefused --retry-delay 1 --max-time 2 \
+        --write-out '\n%{http_code}' "http://127.0.0.1:$port/healthz") ||
+        [ "$response" != "$expected" ]; then
+        printf '%s port %s expected HTTP 200 and its service name. Received %s\n' \
+            "$service" "$port" "${response:-no response}" >&2
+        cat "$log" >&2
+        return 1
+    fi
+
+    if ! kill -TERM "$pid" || ! wait_for_exit || [ "$exit_status" -ne 0 ]; then
+        printf '%s did not shut down gracefully after SIGTERM.\n' "$service" >&2
+        cat "$log" >&2
+        return 1
+    fi
+    printf '%s port %s GET /healthz returned 200; SIGTERM exited 0\n' "$service" "$port"
+}
+
+check_invalid_port() {
+    service=$1
+    override=$2
+    executable="$root/.build/bin/$service"
+    HTTP_PORT="$override" "$executable" >"$log" 2>&1 &
+    pid=$!
+
+    if ! wait_for_exit || [ "$exit_status" -ne 1 ] ||
+        ! grep -Fxq "$service: HTTP_PORT must be an integer from 1 to 65535" "$log"; then
+        printf '%s failed to reject HTTP_PORT="%s" with exit 1 and a diagnostic.\n' \
+            "$service" "$override" >&2
+        cat "$log" >&2
+        return 1
+    fi
+    printf '%s rejected HTTP_PORT="%s" with exit 1\n' "$service" "$override"
+}
+
+unset HTTP_PORT HTTP_BIND_ADDRESS
+check_health gateway 8081
+check_health api 8082
+check_health loader 8083
+check_health worker 8084
+
+export HTTP_PORT="${BIND_HEALTH_TEST_PORT:-18081}"
+export HTTP_BIND_ADDRESS=127.0.0.1
+check_health gateway "$HTTP_PORT"
+
+for override in '' not-a-port 1.5 0 -1 65536 9223372036854775808; do
+    check_invalid_port gateway "$override"
+done
+check_invalid_port api 0
+check_invalid_port loader 0
+check_invalid_port worker 0
+
+# An invalid explicit bind address must not start a wildcard listener.
+service=gateway
+HTTP_BIND_ADDRESS=not-an-ip "$root/.build/bin/$service" >"$log" 2>&1 &
+pid=$!
+if ! wait_for_exit || [ "$exit_status" -ne 1 ]; then
+    printf '%s failed to reject an invalid HTTP_BIND_ADDRESS.\n' "$service" >&2
+    cat "$log" >&2
+    exit 1
+fi
+printf '%s rejected invalid HTTP_BIND_ADDRESS with exit 1\n' "$service"

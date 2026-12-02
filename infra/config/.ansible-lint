@@ -1,0 +1,9 @@
+---
+profile: production
+offline: true
+exclude_paths:
+  - .git/
+  - scripts/
+skip_list: []
+warn_list:
+  - experimental

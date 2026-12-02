@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Executable wrapper for the Bind deploy command (`infra/deploy/bind-deploy`)."""
+
+from __future__ import annotations
+
+import sys
+sys.dont_write_bytecode = True
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from bind_deploy.cli import main
+
+if __name__ == "__main__":
+    sys.exit(main())

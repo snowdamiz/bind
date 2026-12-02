@@ -1,0 +1,63 @@
+from SigV4 import is_unreserved
+from ObjectStore import valid_key_length
+from ObjectStore import valid_list_limit
+from StreamFence import valid_slot_index
+from StreamFence import valid_stream_cursor
+from StreamFence import valid_retirement_index
+
+# RFC 3986's ASCII unreserved set. Byte values outside ASCII are escaped.
+law is_unreserved(byte :: Int) -> Bool do
+  case byte do
+    45 -> true
+    46 -> true
+    95 -> true
+    126 -> true
+    _ ->
+      if byte < 48 || byte > 122 do
+        false
+      else if byte > 57 && byte < 65 do
+        false
+      else if byte > 90 && byte < 97 do
+        false
+      else
+        true
+      end
+  end
+end
+
+# S3 key lengths are in UTF-8 bytes, not Unicode characters.
+law valid_key_length(byte_count :: Int) -> Bool do
+  if byte_count <= 0 || byte_count >= 1025 do
+    false
+  else
+    true
+  end
+end
+
+# A single ListObjectsV2 request allows from one to one thousand keys.
+law valid_list_limit(max_keys :: Int) -> Bool do
+  if max_keys <= 0 || max_keys >= 1001 do
+    false
+  else
+    true
+  end
+end
+
+law valid_slot_index(index :: Int) -> Bool do
+  !(index < 0)
+end
+
+# Signed Int64 arithmetic: only a nonnegative predecessor with a
+# representable successor may be used for an append/close attempt.
+law valid_stream_cursor(previous :: Int) -> Bool do
+  if previous < 0 || previous == 9223372036854775807 do
+    false
+  else
+    true
+  end
+end
+
+# Slot zero is a cursor anchor, not a data slot eligible for retirement.
+law valid_retirement_index(index :: Int) -> Bool do
+  index > 0
+end

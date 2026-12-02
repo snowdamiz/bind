@@ -1,0 +1,12 @@
+---
+- name: Import preflight playbook
+  ansible.builtin.import_playbook: preflight.yml
+
+- name: Configure reviewed private network, WireGuard and exact host firewall
+  hosts: staging
+  become: true
+  any_errors_fatal: true
+  roles:
+    - role: private_network
+    - role: wireguard
+    - role: firewall

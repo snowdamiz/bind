@@ -1,0 +1,3 @@
+[Unit]
+Requires=bind-firewall.service wg-quick@{{ wireguard_interface }}.service
+After=bind-firewall.service wg-quick@{{ wireguard_interface }}.service

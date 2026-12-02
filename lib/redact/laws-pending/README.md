@@ -8,17 +8,27 @@ remaining obligations are against the original privacy catalog, not a
 numeric proxy or the separate parser/matcher token grammar.
 
 Tracked follow-up: [Bind M17 issue #41](https://github.com/snowdamiz/bind/issues/41).
-The native checker is unavailable in this checkout. These are known
-domain limitations from the plan and proposed laws/theorems, not newly
-observed `unverified` diagnostics. No existing active law has been moved.
+On the recorded Mesh pin `f8050490b4c5729505fa6028deaa2dd2607fb789`,
+the three legacy String/List result-law targets report target-specific
+`V0003` (automatic result laws require Int/Bool). The previous scan
+result law failed even to inventory: its isolated expected-body type
+environment did not admit `Input` (`E0069` in hosted job
+[143165986238](https://github.com/snowdamiz/bind/actions/runs/46794688565/job/143165986238)).
+The named theorem in `scan.law` now states the same maximal-run
+obligation over the real scan and byte-view accessor. The theorem
+inventories, but its actual imported byte-view model reports `V0003`:
+`helper `byte`: missing checked source owner for kernel model type `Bytes``.
+No proof has been established; once the model is supported, the theorem
+needs an authored proof, and the independent raw-byte/index obligation
+for `byte` below must also be discharged. No active law has been moved.
 
-## Concrete result laws
+## Concrete law and theorem obligations
 
 | File | Actual target | Domain still needing qualification |
 | --- | --- | --- |
 | [strings.law](strings.law) | `key_detector`, `token` | Case-insensitive key classification, canonical replacement strings; String inputs/results and collection membership. |
 | [collections.law](collections.law) | `valid_prefixes` | All suffix entries satisfy the configured prefix grammar; List<String>, UTF-8 bytes and collection operations. Valid starting index includes the empty suffix. |
-| [scan.law](scan.law) | `long_digits` | Reference selects the first non-digit boundary inside a valid byte view, with the existing minimum run length; nominal Input with Bytes/List<Int> and a bounded comprehension. |
+| [scan.law](scan.law) | `long_digits_maximal_run` (imports actual `long_digits` and `byte`) | For a valid byte view and nonnegative offset, the maximal digit run selected by the independent ASCII range and boundary predicates returns its end iff it starts at a digit boundary and contains at least nine digits; otherwise returns the offset. Nominal Input with Bytes/List<Int>, quantified indices and byte-view correctness. |
 
 ## Remaining structural and scan obligations
 
@@ -54,9 +64,11 @@ explicit proof obligations, not executed theorems.
 | Redact: `scan_value`, `scan_scalar` | The public result agrees with the configured policy and named-field selection for the entire scalar; guard-only digits honor the typed-number flag and do not change always-on secret selection. Return ranges in original UTF-8 bytes. |
 | Redact: `render`, `scrub_scalar` | Given ordered disjoint valid spans, render is the concatenation of each untouched region and the corresponding replacement, followed by the original tail, or propagates a slicing error. No selected source bytes are copied as raw values from those ranges. With no hits, return the original scalar unchanged. |
 
-The historical catalog and the new `tests/classifiers.test.mpl` exercise
-these functions through the compiled public APIs when the compiler is
-available. Finite regression cases do not establish these universal
+The historical catalog and `tests/classifiers.test.mpl` exercise
+these functions through the compiled public APIs. The bounded-view test
+checks the byte accessor against independently generated fixture bytes and
+checks the scan end against the generated run start/length, including
+empty/truncated views, interior offsets and multi-byte prefixes. Finite regression cases do not establish these universal
 properties. In particular, the 200 generated positive cases and 200 clean
 guard controls do not prove all possible inputs, gateway durability, or
 cross-runtime agreement.

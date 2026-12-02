@@ -1,6 +1,8 @@
 # T2.3.1 — native Drain recovery
 
-**Status: R1 source and projection tests; not a green grouping gate.**
+**Latest evidence:** [causal premise audit and hosted comparison (2026-12-02)](#causal-premise-audit-and-hosted-comparison-2026-12-02). T2.3.1 remains **FAIL**. The [lexical-structure continuation](#lexical-structure-continuation-2026-12-02), [earlier exact-pin receipt](#local-exact-pin-receipt-2026-12-02), and R1 recovery receipt remain below.
+
+**Historical R1 status: source and projection tests; not a green grouping gate.**
 The standalone targets from [section 17](../plan/17-testing-evaluation.md#the-miner-comparison-decides-between-drain-and-brain)
 are GA ≥ 0.85 and FGA ≥ 0.60 on the `mined` condition. There is no measured
 current GA, FGA, PA or FTA from a compiled Mesh replay yet.
@@ -218,3 +220,730 @@ projection integration tests, and a current-corpus native metric run.
 Record the observed scores and compiler evidence before marking T2.3.1
 done. T2.3.2 (durable samples/jobs), T2.6.4 (Brain and its comparison), and
 the production loader are separate tasks.
+
+
+## Local exact-pin receipt (2026-12-02)
+
+**FAIL — T2.3.1 remains open.** The compiled candidate reaches the
+standalone GA target on all three mined profiles, not the FGA target.
+The active law and executable pending-law gates also remain red.
+
+### Integration and compiler identity
+
+- Original PR #52 head: `26e0cfaa4a6de0c57f01652cbdeb463bc6cf3bea`.
+- Local integration: `3cb586fc2659c2554cc7b9a44373ac369c773221`,
+  with the original PR head and landed main
+  `50405c24ca072d88ed21a1c09cfc2124dce06d62` as its two parents.
+- Qualified implementation source:
+  `418b237bf8fb2e2884f6dc3d6bf288022e33de00`.
+  This receipt is a subsequent documentation-only change.
+- Recorded Mesh gitlink and actual `meshc --version` identify
+  `768c8edf54514d732982a986853ab7a8d55eeb86` (0.1.13).
+  Verified every entry in the shared artifact
+  `/tmp/bind-pin-768c8edf.t7HxLL/SHA256SUMS` before use.
+  Compiler SHA-256:
+  `ec07710cfa47e1049e86e6238bba3ba2193cc1b4623d77e7d963faf4e91fd33b`.
+  Normal and test runtime SHA-256:
+  `c13cd0a4e2e01e3139eeaaaaa929dfc6988d1ec1e33f160e48cd56de207f8dcb`,
+  `95d890984f0fb19ad26a5192fc272038dea24fbb78cb52984ecfc00df80bd95f`.
+  Scored executable SHA-256:
+  `92a42a257c127f1c55a7b3baac76c14de42d6ec643b524dbc343af332baf7ed6`.
+- Local Linux/amd64 disposable container, existing
+  `bind-pr15-combined-runner:768c8edf` image, Python 3.12.3,
+  no network, two CPUs/4 GiB; no duplicate toolchain source build or
+  live service. Build and checks ran sequentially.
+
+The integrated redaction package, current main law workflow, pending-law
+gate and self-tests, Makefile, and authoritative #40 generator/scorer are
+unchanged relative to landed main. The original Drain workflow and all
+historical receipts remain. The local track check passes with simulated
+`shared` (structuring plus evaluation); the protected workflow path still
+requires independent review. No forge publication, merge or CI run was made.
+
+The initial integrated runtime passed 20 Mesh tests but had a raw Pino
+expected-token mismatch (the canonical scorer includes the leading brace).
+It scored GA 0.58775, FGA 0.1141141141, PA 0.791, FTA 0.1081081081,
+305 produced and 19 exact groups per profile. The two implementation
+fixes permit a two-word label and explicit terminal delimiter to anchor a
+free-text span, and split a colon-joined decimal candidate after an
+ASCII letter or underscore before ordinary numeric/unit masking.
+The latter must not split malformed bracketed timestamps at their numeric
+clock colons. They preserve the one-span representation, existing
+assignment/route/cap constraints, original byte provenance, and mask-off
+lexical boundaries. New compiled tests cover both fixes and exact
+token identity. Pino's erroneous assertion now expects the actual
+raw scorer token; no scorer change. Formatting was applied with the
+same pinned compiler.
+
+### Measured default canonical corpus
+
+The initial and final runs use the actual production
+`Miner.observe_traced` with class masking on, no registry input, and a
+fresh miner per profile. Seed 1729, default arrival order; 4,000 records
+per profile, 28 templates, 30/30 emitting CallSites, 5,029 hole values,
+101/101 injected and observed next-literal collisions (731 eligible).
+All eight generated variants, CallSites, manifest and truth are
+byte-identical to generation in a separate archive of merged #40
+`a58fd8cd30318edcd73df8a514fc3721a6f81c73`; the canonical generators,
+fixtures, tokenization, metric implementation, reference implementation
+and tests are identical Git blobs. Full distribution retained.
+
+| Profile | GA (≥ .85) | FGA (≥ .60) | PA | FTA | Produced / exact groups | Exact templates |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| mined/bare | 0.8605 | 0.1944444444 | 0.8595 | 0.1851851852 | 188 / 21 | 20 |
+| mined/pino | 0.8605 | 0.1944444444 | 0.8595 | 0.1851851852 | 188 / 21 | 20 |
+| mined/prefix | 0.8605 | 0.1944444444 | 0.8595 | 0.1851851852 | 188 / 21 | 20 |
+
+Each profile: 3,442 correct grouping lines, 3,438 correct parsing lines.
+The named gate exited 1 on both repeats, with byte-identical prediction
+and score output directories. The independent `native_drain` replay of the
+emitted #40 files has the identical 4,000 JSON prediction objects in the
+same order per profile (JSON whitespace differs), and the unchanged
+`evals.grouping score` independently returns the same complete metric
+record. Input rows contain only `id` and `body`; unique predicted IDs,
+input IDs, and truth IDs agree exactly. No missing, duplicate, unexpected
+or failed native records. All native regressions ran (no skips).
+
+Canonical file SHA-256 values:
+
+| File | SHA-256 |
+| --- | --- |
+| manifest.json | 362aaf06691dda3e71873c3888c8328cbbfd067225206842aee8b3b745308f85 |
+| truth.jsonl | c8a3a06baba91ad46bdaab0c19a7407299a75dd67be6b33df5f1db401fbfee08 |
+| mined-bare.jsonl | 6a9c032e9fd5c0730ed3b0e908e5dfc227b6ead8a71c25b5f06b88dbaa1e8769 |
+| mined-pino.jsonl | 3945c8dbcd0da5b0e1f66df36209ea5b817c5c598847cee0058fbfb39384a910 |
+| mined-prefix.jsonl | b65f073c924a5661accc4277000d4fe375556ac8b1de21fffd4e5f9a1feff986 |
+
+This is a deterministic accuracy qualification, not a throughput,
+latency or five-shuffle Drain/Brain comparison. No performance claim.
+
+**FGA failure analysis (truth used only after prediction):**
+the 145 all-variable opaque lines split into 104 pure predicted groups.
+The 127 stopped-worker and 40 started-worker lines split into 20 and 18
+groups, respectively, with cross-template merges. The 93 embedded-value
+lines split into 25 groups; 57 failed-order lines split into 17.
+The 53 paid and 43 refunded order lines merge into one group.
+Even if all other 27 groups were made exactly correct while the 104
+opaque groups remain, FGA would be only (54 / (131 + 28) approx 0.340).
+This is not an intrinsic upper bound for a different miner, but shows
+why incremental fixes to the non-opaque anchors alone cannot meet the
+target. The fully opaque shape has no static anchor; collapsing all
+arbitrary literal text into one group would lack evidence and risk
+merging unrelated logs. Further miner algorithm work is needed, not a
+narrower distribution or an altered acceptance threshold.
+
+### Actual compiled tests and laws
+
+| Check | Outcome |
+| --- | --- |
+| `meshc fmt --check lib/miner`, replay package formatting | PASS |
+| `meshc test lib/miner` | 23 passed |
+| `meshc build evals/grouping/drain --opt-level 2` | PASS |
+| Canonical and native replay Python suites, compiled binary supplied | 51 passed; no skips |
+| `meshc verify` on landed redaction package | PASS |
+| `meshc verify . --list --json` in miner | PASS; active `whitespace_width/3` |
+| `meshc verify . --json` in miner | FAIL, V0003: implementation in `whitespace_width`: unsupported explicit return |
+| Unchanged pending-law gate self-tests on Linux | 24 passed |
+| Unchanged pending-law gate reading committed source | FAIL, 8/10 files qualify as unsupported; 2 inventory errors |
+| Full default native score gate | FAIL, all profiles miss FGA |
+
+An initial macOS direct run of the pending gate's self-tests failed its
+temporary-root spelling comparison; the actual Linux CI-style retry
+passed all 24. No gate code was modified.
+
+The original active scalar law is retained byte-for-byte; the implementation
+was not rewritten merely to satisfy the verifier. The pending gate
+independently binds and examines each committed file:
+
+- `sample.law`: target-specific V0003, automatic result laws require
+  Int/Bool, found `(String) -> String`.
+- `token-identity.law`: named `same_token_fields/6`, bound to the actual
+  `same_token` predicate and both outcomes for all Token field values.
+  Target-specific V0003: helper `same_token` missing checked source
+  owner for kernel model type `String`. No proof established.
+- `patterns.law`: E0069, unknown `Fit` in the first remaining result law.
+  Isolating every prior result-law body unchanged in disposable copies
+  found E0069 for `first_route`, `fit`, `apply_fit`, `routes_for`,
+  `tokenize_with_masking` (unknown `Token`), and `prefer`
+  (unknown `Fit`). These are binding failures, not unsupported verdicts.
+- `timestamps.law`: E0069, unknown `Input` in the private
+  `bracketed_apache_end` contract. Same classification.
+- All six landed redaction/registry-slots pending files qualify with
+  their own actual V0003 diagnostics.
+
+The two invalid binding files remain visible to the strict failing gate;
+they are not classified as qualified unsupported, omitted, or relabeled
+as successful proof. The nominal-context and collection-model gaps
+remain under M17 (upstream stage #78 pending); the current contextual
+result-law binder only admits limited target-local scalar nominal layouts,
+not these imported String/List/Bytes-bearing types. No upstream PR was
+opened, modified, or polled.
+
+### Reproduction and retained raw evidence
+
+From the local implementation commit above, extract an isolated source
+archive. Run in Linux/amd64 with the shared exact-pin toolchain (mounted
+read-only as `/pin`) and a writable receipt directory:
+
+```sh
+(cd /pin && sha256sum -c SHA256SUMS)
+export MESH_RT_LIB_PATH=/pin/lib/libmesh_rt.a
+export MESH_TEST_RT_LIB_PATH=/pin/lib/libmesh_test_rt.a
+/pin/bin/meshc --version
+/pin/bin/meshc fmt --check lib/miner
+/pin/bin/meshc fmt --check evals/grouping/drain
+/pin/bin/meshc test lib/miner
+(cd lib/miner && /pin/bin/meshc verify . --list --json)
+(cd lib/miner && /pin/bin/meshc verify . --json) # exit 1 retained
+(cd lib/redact && /pin/bin/meshc verify . --json)
+/pin/bin/meshc build evals/grouping/drain --opt-level 2 --output /receipt/final-drain
+BIND_DRAIN_BINARY=/receipt/final-drain python3 -B -m unittest \
+  evals.grouping.test_native_drain evals.grouping.test_grouping -v
+python3 -B -m evals.grouping.native_gate --binary /receipt/final-drain \
+  --check-targets --out /receipt/final-scores # exit 1 retained
+python3 -B -m evals.grouping generate --out /receipt/candidate-corpus
+for profile in bare pino prefix; do
+  python3 -B -m evals.grouping.native_drain --binary /receipt/final-drain \
+    --profile "$profile" --input "/receipt/candidate-corpus/mined-$profile.jsonl" \
+    > "/receipt/external-replay-$profile.jsonl"
+  python3 -B -m evals.grouping score --variant "mined/$profile" \
+    --truth /receipt/candidate-corpus/truth.jsonl \
+    --predictions "/receipt/final-scores/drain-$profile-shuffle-None-mask-True.predictions.jsonl"
+done
+```
+
+Run the unmodified committed-source pending gate from a real Git
+checkout of the implementation commit, not the source archive:
+
+```sh
+python3 -B scripts/ci/test-pending-laws.py
+python3 -B scripts/ci/check-pending-laws.py --root . --meshc /pin/bin/meshc
+# Expected exit 1; two invalid inventories, all other files V0003.
+```
+
+Local raw receipt directory (host): `/tmp/bind-pr52-drain.6AKskd`.
+`final-run.log`, `final-pending.jsonl`, `work-and-score-identity.log`,
+`canonical-corpus-sha256.txt`, `final-scores/`, and initial
+`run.log` preserve actual diagnostics, all predictions, independent
+scores and pre-fix observations. SHA-256:
+
+- `final-run.log`: `5e29ccb91e3e0bc2413958ee9f48a47dc2a795d8e1870d8fe98d6ce9f4dfcb5e`
+- `final-pending.jsonl`: `358366f75748cbbb70df432072a002fe0ee3c5348e9ba6a86266ea200716f7e4`
+- `work-and-score-identity.log`: `f362ccbc082ceaab0bad8fc76468ddbf1ed13e43090f93ce04d02aaf96fb173e`
+- `final-scores/scores.jsonl`: `09dcfe70c779af4deda195c2f0f45c37e4acc45809f01d10c5eceec0fd71fa31`
+
+This is local unpublished evidence only. No Brain or durable cluster/job
+changes; no real customer logs or live services. Retain the original
+T2.3.1 targets and require qualified laws and independent review before
+publication or merge. No task checkbox changed.
+
+
+## Lexical-structure continuation (2026-12-02)
+
+**FAIL — improved grouping, not T2.3.1 qualification.** GA passes;
+FGA and the previously identified law blockers remain. These are
+local, unpublished observations, not hosted CI evidence.
+
+### Exact source and limits
+
+The earlier local branch `t3/pr52-drain-50405c2-local` still points at
+`4cc4a0478a49e449b35f9b61f6624fd7b91d941b`; its raw receipts were not
+modified. A separate branch
+`t3/pr52-drain-284e8485-lexical-local` starts at actual main
+`57a29987b7f7c0fbeffe8a441c89d424316bdf81`. The prior candidate's
+changes were cherry-picked, not merged or pushed. Baseline
+`668e1a0f198143ed1eba4eb64915630280928dc4` reproduces the previous
+scores on the new pin. Qualified implementation source:
+`867789638e449abc17943a1bb03bd651be946c1c`.
+This receipt is a documentation-only follow-up.
+
+The read-only shared artifact path from
+`/tmp/bind-pin-284e848-handoff` is
+`/tmp/bind-pin-284e848.5hQW9U` with gitlink/actual compiler
+`284e8485a86bb2f172521bd54f7b6b5b37135090` (Mesh 0.1.13). All
+SHA256SUMS entries passed verification. Compiler SHA-256:
+`904249e942618a122c226467432c54fbc90bb4924cd12b0c55fd445ecd3256a9`.
+Normal/test runtime hashes are identical to the earlier receipt.
+Scored final ELF SHA-256:
+`8e6b0c12927f82d8e1a6ed78c1ded7567e6722fed2112a88291099f1fa6e6664`.
+Baseline ELF SHA-256:
+`6596359ee6aed230e2cc7db23dfa47046a8326cb555801d0e58f114100bf020c`.
+
+All builds were only the focused native miner test/replay packages
+using the already-local Linux/amd64 image
+`bind-pr15-combined-runner:768c8edf`, 2 CPUs, 4 GiB, no network.
+No new images, compiler source builds, production service, customer
+logs, or other downstream branch edits. Host free space was checked
+before every build and gate; it fluctuated from about 20 GiB initially
+to 10–13 GiB at completion, so exploration was stopped without any
+cleanup of the user's data or other workloads.
+
+### Production behavior implemented
+
+The fixed-depth routes, project/scope separation, 256-cluster limit,
+two route references, 20 bounded samples, one Span token, body/token
+caps, creation-order tie break, and original UTF-8 provenance are
+unchanged. No vocabulary, dictionary, cross-project evidence, input
+IDs, labels, or new persisted state is introduced; matching only sees
+the existing scrubbed Token lists. Class masking is unchanged.
+
+- A retained Span aligns its fixed prefix from the left and fixed
+  suffix from the right, including previously established Wildcard
+  slots. It cannot move across a retained literal, become two spans,
+  or absorb a new adjacent literal from an existing fixed wildcard
+  merely because of a new disagreement.
+- A separately evidenced fixed-width value can vary outside the
+  variable-width gap: an interior value before a shared terminal
+  delimiter/label, or a right-aligned final value after two matching
+  literal positions and a matching leading word. The ordinary
+  adjacency, nonempty gap, assignment and anchor checks still apply.
+  The right-aligned final pattern generalizes its fixed suffix against
+  the same positions of each observation, not by searching for value
+  strings. Repeated anchor-looking text in the gap is covered by a
+  compiled native replay regression.
+- Different recognized classes at the head can use the existing
+  scoped two-word suffix route when both provide positive evidence
+  of a value, including an established span followed by a newly
+  class-masked token. Arbitrary untyped leading words still need the
+  prior stronger three-literal suffix evidence.
+- Protect literals between recognized value slots. An otherwise
+  compatible fixed-width message differing only in its last literal
+  must have a preceding delimiter or at least two matching literal
+  positions and a recognized/established value elsewhere. Identical
+  plain prefixes or a single common word and a masked token are
+  insufficient evidence of an untyped terminal value.
+
+The last rule was tested independently of corpus labels. On two
+explicit synthetic inputs `391 queue drained` and
+`655 queue halted`, the intermediate structural binary assigned
+both group 1 and masked both status words. A blanket terminal guard
+split them correctly but its rule also rejected a terminal value
+following an otherwise compatible typed and literal prefix. Its
+measured canonical default GA/FGA were 0.85100/0.16327. The final observed-evidence
+rule both splits the status witness (IDs 1 and 2, literal statuses)
+and passes the independent structured positive control and all
+existing controls. Both experimental binaries/results retained;
+only the final behavior committed. No corpus label was used to select
+individual lexical terms or modify the generator. This is a conservative
+heuristic, not a semantic guarantee that all equally shaped static
+messages can be distinguished.
+
+### Actual bounded scores
+
+All three `mined/{bare,pino,prefix}` profiles were run separately
+with a fresh production miner, masking on, exactly 4,000 inputs
+each and no truth in the miner. On each order the scores agreed
+across profiles. The alternative arrival order uses shuffle seed
+3109 with the same generated values; it is one additional order,
+not the five-shuffle comparison or a throughput measurement.
+
+| Order | Implementation | GA (≥ .85) | FGA (≥ .60) | PA | FTA | Groups / exact | Exact templates |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | Prior candidate, current pin | .86050 | .194444 | .85950 | .185185 | 188 / 21 | 20 |
+| Default | Final candidate | .88450 | .209524 | .87275 | .200000 | 182 / 22 | 21 |
+| 3109 | Prior candidate, current pin | .86050 | .198113 | .86425 | .188679 | 184 / 21 | 20 |
+| 3109 | Final candidate | .90850 | .227488 | .89675 | .218009 | 183 / 24 | 23 |
+
+The target gate exited 1 on all runs. Repeat of the final default
+run is byte-identical for scores and all three prediction files.
+Final default: 3,538 correctly grouped and 3,491 correctly parsed
+lines/profile; reordered: 3,634 and 3,587 respectively.
+
+The merged #40 source archive at
+`a58fd8cd30318edcd73df8a514fc3721a6f81c73` generated all eight
+variants, manifest and truth byte-identical to the integrated
+candidate (seed 1729, 28 templates, 30/30 CallSites, 5,029 hole
+values, all 101 collisions retained). Canonical truth SHA-256
+`c8a3a06baba91ad46bdaab0c19a7407299a75dd67be6b33df5f1db401fbfee08`
+and other file hashes match the previous receipt. The shipped
+generator, scorer, fixtures, tokenizer and canonical tests are
+identical Git blobs. Only the new native regression file changes.
+
+An independent native replay of each emitted canonical input file
+produced the same 4,000 ordered prediction objects as the gate,
+including exact ID membership (no missing/duplicate/extra cases).
+The unchanged external scorer returned identical complete metric
+records. The inputs expose only ID/body, and the adapter uses the ID
+only for record correspondence. The score path consumes actual
+final emitted cluster revisions and exact raw byte spans. No errors
+or skipped native regressions.
+
+### Remaining root fragmentation (post-hoc truth audit)
+
+The default final opaque template's 145 anchorless lines occupy
+119 pure clusters (104 in the previous candidate). Fewer unrelated
+short static words are swallowed as a variable suffix. Despite
+that, other produced groups fell from 84 to 63; the two-variable
+embedded and terminal-label shapes now group correctly in default
+order. Two untyped leading-word shapes still split (20 and 18
+pure groups); one other state shape splits into two, and a paid/
+refunded pair remains merged. The latter figures are post-hoc
+diagnosis, not algorithm inputs.
+
+Conditional ceiling if the 119 opaque clusters remain and all
+27 other ground-truth templates become exact:
+`FGA = 54 / (119 + 27 + 28) = 0.31034`. With 27 exact groups,
+.60 requires at most 62 produced groups; the 119 pure opaque
+clusters alone exceed that. This is not an intrinsic upper bound
+for all miners. It demonstrates why solely improving the anchored
+routes cannot qualify the fixed target.
+
+An anchorless value-only template and multiple unrelated static
+messages can yield the very same scrubbed text stream with the
+same formatter/schema. A consumer that sees only that stream
+cannot establish which generating partition is correct. Treating
+all arbitrary words or prose as a single rest-hole cluster would
+merge the latter case and violate the negative controls. The
+miner conservatively retains such evidence-poor clusters for the
+existing §6 singleton/deferred review policy; no new durable
+workflow is introduced. Further progress needs additional
+sound observed evidence or a separately reviewed approach to
+the inherently ambiguous cases, not weakening the metric.
+
+### Compiled and law qualification
+
+- 29/29 Mesh regressions, including every preceding test, pass;
+  52/52 canonical/native replay Python tests pass, no skips.
+- Exact-pin formatting passes; native build succeeds.
+- New active laws `extra_slot_evidence`,
+  `headless_anchor_floor`, `terminal_slot_evidence` each report
+  `verified` with `native_checked` assurance. The existing
+  `whitespace_width/3` requirement digest is unchanged and its
+  actual verdict remains V0003 (unsupported explicit return);
+  active law gate exits 1. No proof claim for collection alignment.
+- Pending-law gate self-tests: 24/24 on Linux. The unchanged strict
+  gate was rerun on the committed implementation: **9/11**
+  executable files qualified with actual V0003 (including miner
+  `sample.law` and `token-identity.law`); `patterns.law`
+  fails inventory E0069 unknown Fit; `timestamps.law` fails
+  E0069 unknown Input. No V0002 was relabeled, no active law moved.
+  The known M17 stage at 26acb0a0 is not the recorded D19 pin and
+  was not tested or claimed as resolving these failures.
+- Current main's redaction, global law workflow and pending gate
+  are byte-identical. Local ownership check passes with simulated
+  `shared`; protected path review and hosted checks remain.
+
+The first sealed pending-gate rerun encountered a concurrent shared Git
+configuration read failure. The receipt retains that failure; the
+successful diagnostic rerun used a disposable Git directory containing
+the exact commit object (verified by its SHA), with root and object
+database access read-only. The unmodified committed-source gate
+materialized the exact blobs itself, checked the same pin and returned
+the explicit binding failures above.
+
+### Reproduce/raw artifacts
+
+Use the exact implementation commit and read-only artifact above
+with the existing image. The commands from the preceding receipt
+are unchanged; additionally run
+`python3 -B -m evals.grouping.native_gate --binary /receipt/sealed-drain --shuffle-seed 3109 --check-targets --out /receipt/sealed-shuffle`
+on each source-built replay executable, then independent
+`native_drain` and `score` on the emitted #40 inputs.
+
+Local receipts: `/tmp/bind-pr52-lexical.FcGeqD`.
+The default and reordered baseline/final prediction files,
+independent scores, initial structural and blanket-guard variants,
+the positive/negative witness, exact compiler reports, and the
+separately generated canonical corpus are all retained there.
+Principal SHA-256 receipts:
+
+| File | SHA-256 |
+| --- | --- |
+| sealed-run.log | 7692ad894977e92684f86e80b9abfb8206f763c88154e3b0309c355892590d50 |
+| sealed-scores/scores.jsonl | 57a4bf0ff3d123d7c38fb4204cb37e5d6670f2cd96039c80c3584b2676133ef1 |
+| sealed-shuffle/scores.jsonl | d84823aca6e31bd667632ed69a62959d5191be04f320e2612b7957ec0710e06f |
+| sealed-work-identity.log | df36ab369b8f50c43ffa0ba57c2142aa68157fadd339224ef70e68453a241561 |
+| sealed-law-verdict.json | b633096286770a3c3afd8056ed0ff1bcaa1c4914e931c1091d63c24cdc0de847 |
+| sealed-pending-retry.jsonl | 6c6be55b64248f6bbd2dbe4f971c47937d6d13120051afd5906bbebf8d16bab4 |
+
+No remote publication or merge. No target, corpus, canonical scorer,
+or T2.3.1 checkbox changed. The candidate is partial improvement
+only; further sound FGA work, current law qualification, independent
+review, and required hosted checks remain outstanding.
+
+
+## Causal premise audit and hosted comparison (2026-12-02)
+
+**FAIL. Retain Drain.** The authenticated T2.6.4 comparison confirms that
+the current native Drain misses FGA on the full and held-out generated
+corpora. Brain does not meet the switch rule. The independent evidence
+reconciliation passed, not the grouping quality gate. The unchanged
+T2.3.1 targets are GA ≥ 0.85 and FGA ≥ 0.60.
+
+This is an evidence-only continuation to local #52
+`4ee47f9f17cef5a497c37d6d24f86e6aade5bcdc`. The implementation and
+earlier receipts remain unchanged.
+
+### Source and evidence identity
+
+The offline premise diagnostic in `/tmp/bind-pr52-premise.UEDMNM`
+reads the original merged #40 source
+`a58fd8cd30318edcd73df8a514fc3721a6f81c73`, the ten canonical corpus
+checksum entries and seven retained local bare native prediction sets
+in `/tmp/bind-pr52-lexical.FcGeqD`. It recomputes the local scores
+with the unchanged #40 scorer. It also verifies the authenticated
+#56 archive and raw receipt hashes and regenerates the separately
+generated held-out corpus in memory.
+
+The hosted candidate
+`a905f55de60ebcb6f83233c554cef52cf20aa1c4` has identical Drain
+implementation, tests, active and pending law bodies, native Drain
+adapter, and native gate to the #52 source above. The #40 callsites,
+generator, value generator, tokenization, reference Drain and metric
+source are identical Git blobs. The premise diagnostic verifies the
+full corpus regeneration byte-for-byte. Its seed is 1729; the full
+corpus contains 4,000 records per profile and 28 templates. The
+held-out corpus has 4,000 independently generated records and 22
+templates, drawn from the fixed repo-disjoint list
+`synthetic-swift-demo`, `synthetic-synthetic`. Training uses
+`synthetic-node-demo`. Held-out is not a subset of full. All three
+full formatter profiles normalize to the same 4,000 scoped message
+inputs. Canonical bare input SHA-256:
+`6a9c032e9fd5c0730ed3b0e908e5dfc227b6ead8a71c25b5f06b88dbaa1e8769`.
+Canonical truth SHA-256:
+`c8a3a06baba91ad46bdaab0c19a7407299a75dd67be6b33df5f1db401fbfee08`.
+
+The offline diagnostic uses labels only for post-hoc error accounting,
+collision counts, and explicitly named conditional oracles. It does
+not fit or tune a miner, inject truth as a feature, relabel native
+predictions, or change the scorer. Reference class-mask statistics use
+the unchanged #40 Python reference tokenizer, not a new native lexer
+run. Local projected prediction files do not contain complete raw
+native token streams.
+
+### Authenticated native comparison
+
+[Hosted run 46890332190, attempt 1](https://github.com/snowdamiz/bind/actions/runs/46890332190)
+dispatch SHA `2ef7406383d0b79c084d102df2bd4d690d570cfc`,
+candidate SHA above, compiler pin
+`749fab8e1137305258015af2b7b7a27632bf06e3).
+The independent reconciliation in
+`/tmp/bind-pr56-hosted-native.1rclkg/reconciliation.txt` reports
+PASS for source, toolchain and binary identity, the 67 named Python
+regressions with compiled specimens, training-only parameter selection, 72 native
+replay records and arithmetic, shuffle summaries, and the actual
+switch predicates. Both build commands, the regression command, and
+the comparison command completed with exit 0. The comparison command
+completed the diagnostic; neither miner qualified. The hosted receipt
+contains aggregate scores, not raw line predictions, so the
+reconciliation did not independently rescore hosted line assignments.
+The local premise audit did rescore the retained local prediction
+files.
+
+The frozen training-only Brain parameters are weight 25 and branches
+5. The masked comparison ran five paired shuffles (0 through 4) for
+each split and each of the bare, pino and prefix profiles. The profile
+scores agree. The run also retained the held-out mask-off control.
+
+| Masked split | Drain GA median (min–max) | Drain FGA median (min–max) | Brain GA, FGA | Drain produced groups |
+| --- | ---: | ---: | ---: | ---: |
+| Full | .90850 (.88450–.90850) | .227488 (.209524–.227488) | 0, 0 | 182–183 |
+| Held-out | .86875 (.59900–.86875) | .119601 (.112957–.119601) | 0, 0 | 279–280 |
+
+The earlier sealed default measurement on pin 284e8485 remains GA
+.88450 and FGA .209524 (182 groups, 22 exact). Shuffle 3109 remains
+GA .90850 and FGA .227488 (183 groups, 24 exact). Neither the local
+diagnostic nor the newer hosted median replaces the failed gate.
+
+Brain's window-local grouping has a separate limitation on this
+specific replay. At the configured 25 ms between arrivals, 4,000
+records occupy two half-open 60-second windows of 2,400 and 1,600
+records. Every one of the 28 full and 22 held-out templates crosses
+both windows on every shuffle. Without cross-window stitching, no
+whole-corpus group can be exact. This accounts for the observed zero
+Brain GA and FGA; it is conditional on the tested window contract,
+not a general impossibility result for Brain.
+
+Brain's groups-per-ground-truth-template cost proxy is higher in
+every masked pair: full excess 3.535714–4.607143 and held-out excess
+2.909091–4.090909. These are template-cluster incidence ratios, not
+actual admitted Jobs counts. Brain has negative median FGA gain in
+every masked split and profile, and misses the standalone targets.
+The unchanged §17 switch rule fails on quality and cost, regardless
+of throughput. The synthetic 40-lines-per-second arrival clock is
+not measured production unmatched-rate evidence. Captured
+`no_callsite` input, the measured unmatched rate, and production
+capacity and integration qualification are still missing.
+
+### Four failure families in the retained #52 predictions
+
+The diagnostic uses the unchanged scorer and the sealed default and
+shuffle-3109 assignments. The following table separates pure excess
+fragments from an impure group.
+
+| Family (gold used only for diagnosis) | Rows | Default / shuffle-3109 result | Pure excess fragments |
+| --- | ---: | --- | ---: |
+| Unrestricted opaque rest value | 145 | 119 pure clusters in each order; 102 singletons, 17 groups of 2–4, none reaches 5 | 118 |
+| Untyped leading word with two-word suffix (stopped and started) | 127 + 40 | 20 and 18 pure clusters in both orders; all width 3 | 19 + 17 |
+| Boolean-like untyped terminal slot | 54 | Two pure clusters, three shared literal words | 1 |
+| Paid and refunded operations | 53 + 43 | One impure group in default, separate exact groups in shuffle 3109 | 0 |
+
+The opaque family has 123 distinct exact bodies of widths 1–5 and no
+gold static tokens. It accounts for **118 of 155 pure excess
+fragments**, despite being only 145 of 4,000 records. The
+default has one merged pair, hence 28 + 155 − 1 = 182 output
+groups and 462 incorrectly grouped records. Shuffle 3109 has
+183 output groups and 366 incorrectly grouped records.
+
+The cold paid/refunded join occurs on the first paid observation
+at arrival position 90 (one-based). Its assigned cluster had only
+the refunded observation at position 3. Both the untyped word
+and the distinguishing literal differ. The protection for a
+literal between two established values does not apply at this
+cold join. This is a specific structural weakness, not authority
+to declare every such differing word static. The held-out corpus
+has 270 opaque records and 245 distinct opaque bodies of widths
+1–5; the hosted aggregates do not establish how many held-out
+opaque clusters were actually produced.
+
+### Conditional bounds and observable evidence
+
+FGA equals `2*Nc/(Ng+Np)`, where `Nc` is the number of exactly
+correct groups, `Ng` the ground-truth group count and `Np` the
+produced group count.
+
+**Conditional label oracle, not a miner or a universal ceiling.**
+Preserve all 119 pure opaque clusters as distinct groups and correct
+all other 27 templates using labels. The unchanged scorer gives
+27 exact groups, 146 output groups, GA .96375, and
+FGA = 54/(28+27+119) = **.310345**. For this restricted case,
+with the opaque template still inexact and every other template
+exact, reaching .60 requires at most 35 opaque fragments. At
+least 84 of the 119 must disappear. Fixing the other three
+families while preserving the opaque fragments cannot pass.
+
+The realized corpus does **not** prove an unconditional FGA
+ceiling below .60. The diagnostic forms each equality key from
+observed input, then checks collision counts against gold:
+
+| Equality key | Full distinct / cross-template keys | Held-out distinct / cross-template keys |
+| --- | ---: | ---: |
+| Exact rendered bare body | 3,143 / 0 | 3,168 / 0 |
+| Reference class-masked token sequence retaining literals | 1,824 / 0 | 2,315 / 0 |
+| Only literal-versus-mask positions | 32 / 13 | 22 / 12 |
+
+For the first two keys, the conditional label-assisted equality
+oracle permits FGA 1.0 in both realized corpora. That says
+the equality keys do not force a cross-template collision in
+these samples. It does not supply the missing mapping between
+distinct keys, prove causal learnability, or establish sound
+production grouping. Repeated exact bodies include both static
+and dynamic messages. The position-only key loses information:
+the mixed keys touch 19 full and 15 held-out templates. The
+conditional oracle that must keep these mixed keys together
+achieves at most FGA .473684 and .466667, respectively.
+That result applies only to that key restriction, not all
+lexical methods.
+
+The prior premise was that observable lexical roles, anchors and
+length or position supply enough evidence for irrevocable online
+assignment. The retained role and exact-cohort diagnostics found
+zero causally eligible role sequences among 922 plain bare records.
+Their hard negatives also merge independently emitting families
+with identical role order or interleaved repeated static messages.
+
+The new premise audit identifies observable signals those rules
+do not capture:
+
+- All 119 default opaque cluster births use words observed earlier
+  somewhere in the stream. In 107 births all words previously
+  occurred in a context with some reference class-masked token.
+  None has an earlier identical body or reference-mask key. In
+  shuffle 3109 those familiarity counts are 115 and 107.
+- The stopped and started shapes have different stable two-word
+  suffixes. For 19 and 17 successive births, respectively, a prior
+  observation of the same gold template shares the suffix.
+- The two terminal Boolean-like variants share three literal words.
+
+The counts of same-template predecessors are post-hoc diagnostic
+counts. The earlier body, token and suffix occurrences themselves
+are visible at assignment time. Vocabulary familiarity in a
+structured message does not establish a value's role in a new
+context, and suffix or terminal variation alone does not
+distinguish a variable position from separate static messages.
+The premise audit includes identical scoped observed histories
+with different valid source partitions, including opaque values,
+shared-role families, static repetitions and class-like fixed
+statuses. These are counterexamples to universal causal
+correctness. They do not establish a universal population or
+finite-corpus FGA bound. No source-independent distinction
+sufficient to solve the dominant opaque family has been demonstrated.
+
+### Identity, law and integration holds
+
+The #54 durable candidate
+`7b33a40cac0dc936a42fb59d823cd8b0a01ed9b4` persists an
+immutable observation receipt for `(project_id, rec_seq)` with
+the scoped service and stable cluster signature. New signatures
+use `drain-v1:<first rec_seq>`. See
+`lib/registry/cluster/registry_cluster.mpl:251–273` and
+`db/migrations/postgres/20261126223552_shape_cluster_jobs.up.sql:23–45`
+at that commit. The transaction writes the receipt before
+checking admission. Replays return its signature. The job
+request key binds the stable project, service and signature,
+not the mutable pattern or samples. The marker and
+`Jobs.enqueue_in` share the project-serialized transaction.
+The existing sample cap is 20, each at most 512 UTF-8 bytes;
+admission remains five records or at least two and 60 seconds,
+subject to rolling project caps of 60 per hour and 500 per day.
+
+The gap between a first observation and job admission is not a
+right to change already assigned cluster identities. Singleton
+daily review, provisional retention, and unadmitted markers
+do not authorize merging receipts, cancelling an admitted job,
+or changing worker identity. The label oracles above are not
+valid durable reassignments. #54 remains unqualified; no
+cluster contract, Jobs admission, schema, authorization or policy
+changes are made here.
+
+The earlier active `whitespace_width/3` V0003 (unsupported
+explicit return) and unresolved pending `patterns.law` and
+`timestamps.law` E0069 bindings remain blockers. The retained
+284e8485 receipts are the actual last local verdicts for these
+targets. The hosted 749fab8e build and grouping diagnostic is
+not a fresh complete #52 law qualification. Mesh749's binding
+authority does not prove these requirements, and its scalar
+solver still refuses explicit return. Preserve the active and
+pending laws. No V0002 or binding failure is reclassified as
+V0003. Existing #56 law qualification, captured no-callsite
+evidence, measured unmatched rate, downstream durable
+admission, independent review and production/hosted acceptance
+remain outstanding.
+
+**Disposition:** keep the original scorer, corpus, GA and FGA
+floors, task status and current conservative Drain. Brain is
+not switched. Do not start another speculative lexical, role,
+cohort or wildcard implementation on these receipts. Further
+algorithm work requires a new, sound source of authorized
+observable evidence and review of its contract. No acceptance
+or policy decision is made here.
+
+### Retained raw evidence
+
+Local premise receipt: `/tmp/bind-pr52-premise.UEDMNM`.
+Its diagnostic binds the implementation checkout at
+`4ee47f9f17cef5a497c37d6d24f86e6aade5bcdc`, not this
+documentation-only continuation. If rerunning, use that exact
+source and the retained artifacts. The diagnostic itself is a
+small offline Python script and does not run either miner.
+
+| File | SHA-256 |
+| --- | --- |
+| `diagnostic.py` | `d012e0a261f3d1f8fa30984ee5655ca231b8fa8cc35e719a6227d22ba878db0f` |
+| `report.json` | `1112e5cca6213adaf43acb27deac2904957c4fb0d6b485705d92e0d69eb98088` |
+| `README.md` | `08799c8ac820f72550f4c26225bdc97daa6959ef693da9239a5b268423b5df2c` |
+
+Authenticated #56 receipt:
+`/tmp/bind-pr56-hosted-native.1rclkg`, artifact ID 15611355966.
+
+| File | SHA-256 |
+| --- | --- |
+| `receipts.zip` | `b75e805414847c3a12583036714f13516eee30693408c458c5c07dc167e92d6a` |
+| `raw/scores.json` | `df160ce5e03a017710ddcb071335d20b6dfbef8dc6650bd7f059c14caaafce00` |
+| `verify-reconciliation.py` | `6b689a650da31aee077c885e423d2dd9655540eb091aa4745ec0bfe47bd98543` |
+| `reconciliation.txt` | `b5ddd9869811f147cf6f1cbc7ce7ff9360e870603b8cff2405769957534e276f` |
+
+The local `SHA256SUMS` and hosted `raw-files.sha256` manifests were
+checked against the retained files before writing this continuation.
+No new native run, compiler build, download, worktree, inference
+experiment, publication or merge was performed for this receipt.

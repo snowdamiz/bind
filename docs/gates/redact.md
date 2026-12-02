@@ -1,7 +1,9 @@
 # T1.2.3 — shared Mesh detector catalog recovery
 
-**Status: recovered; focused static checks passed; native qualification
-pending.** 2026-12-01.
+**Status (2026-12-02): local pinned native catalog, classifier, active-law
+preservation, and pending-law qualification gates passed.** The fresh
+hosted checks and independent review of the updated PR are still required.
+The pending structural theorem is not proved. See the latest receipt below.
 
 Source: archived integrated Bind commit
 `6459afa605a0cd822415079fd8a4e872e797e668`, restricted to its eight
@@ -10,7 +12,7 @@ Source: archived integrated Bind commit
 [T1.2.3](../plan/21-task-breakdown.md) and
 [D20](../plan/17-testing-evaluation.md#mesh-laws-check-every-pure-decision-and-tests-still-run).
 
-## Recovered artifact
+## Recovered artifact (2026-12-01 source recovery)
 
 | File | Recovery |
 | --- | --- |
@@ -54,7 +56,7 @@ values and synthetic controls, not real credentials or personal data.
   root is outside normal verification. No actual new checker rejection
   has been observed, and no active law has been moved.
 
-## Local checks run
+## Historical local checks (2026-12-01)
 
 Only focused static checks were performed against this recovered
 package (Git object reads and Python 3 standard library):
@@ -69,7 +71,7 @@ package (Git object reads and Python 3 standard library):
 | D20 inventory | PASS: 92 production functions; 20 active scalar laws, 4 concrete pending result laws, 68 other named obligations, M17 #41 referenced. |
 | Focused file hygiene | PASS: final newlines and no trailing whitespace in package files. |
 
-## Hosted gate still required
+## Historical hosted gate requirement (2026-12-01)
 
 The supplied checkout records Mesh gitlink
 `61f423a8a32eff8ab929df84c10411b17e5ff088`; the submodule directory
@@ -100,3 +102,70 @@ handling, adapter fail-closed behavior, model request guarding, linear
 runtime performance, or Mesh/TypeScript/Swift conformance. Those require
 their native/integration/cross-runtime evidence. The historical restore
 and source-level comparisons are not substitutes for that evidence.
+
+
+## 2026-12-02 — pinned native law qualification
+
+[Bind #18](https://github.com/snowdamiz/bind/pull/18), tested code commit
+`92b95de71d09fb1c563428a010250a1431f8d67d`; exact trusted base
+`aab712f180573ddeb6b3069c210e7307252b2c0d`. Both trees record Mesh
+`f8050490b4c5729505fa6028deaa2dd2607fb789`. Ubuntu 24.04 linux/amd64
+container on the local macOS host, limited to two CPUs, using a retained
+hosted toolchain artifact mounted read-only. All six manifest checksums
+matched; actual compiler reported `meshc 0.1.13 (git
+f8050490b4c5729505fa6028deaa2dd2607fb789)`; compiler SHA-256
+`cf1e4cacad5da0c0472c215d871e5a52e10862d303d9e95ee2946bcea938839d`.
+
+The failed [hosted laws job 143165986238](https://github.com/snowdamiz/bind/actions/runs/46794688565/job/143165986238)
+reported E0069 for the isolated expected result-law type `Input`.
+Inspection of the recorded Mesh source confirmed the legacy binder checks
+the expected body without the project type environment. The nominal
+named theorem now binds the actual `long_digits` and `byte` declarations,
+states the full first-nondigit/preceding-digit/minimum-nine contract through
+a maximal-run predicate, and has a real target-specific unsupported
+Bytes-model diagnostic. The independent `byte` raw-index obligation and
+the authored theorem proof remain open in M17 #41. The public ABI,
+production sources, manifest, and existing active laws are unchanged
+relative to the previous candidate.
+
+| Check on tested code commit | Actual result |
+| --- | --- |
+| `meshc test lib/redact/tests/catalog.test.mpl` | PASS — 13 tests, including all detector vectors, 200 generated synthetic positive values masked and 200 clean controls unchanged. |
+| `meshc test lib/redact/tests/classifiers.test.mpl` | PASS — 6 tests, including the new scan regression over 39 synthetic strings, 351 bounded views and 2,041 in-view/end offsets; compares against fixture bytes and independently computed run ends. |
+| `meshc fmt --check lib/redact` | PASS. |
+| Trusted base script `mesh-laws.py inventory`, then `check --baseline` | PASS — 20 redaction classifiers verified, both existing base laws preserved with no changes. |
+| Trusted base script `mesh-laws.py check --baseline --proof-directory` | PASS — all 22 active laws accepted by both native checkers; all 22 emitted artifacts replayed with a matched project and independent verdict. |
+| `test-mesh-laws.py` and `test-pending-laws.py` | PASS — 19 and 24 self-tests, respectively. |
+| `check-pending-laws.py --root . --meshc /mesh/bin/meshc` | PASS — 3 executable files, four bound targets, each target-specific V0003 qualified as unsupported; no errors or active-law migration. |
+| Track ownership and diff check | PASS — structuring only; no shared paths or governance changes. |
+
+Pending-law targets remain **unverified**, not proved:
+
+| Actual target | Checker reason |
+| --- | --- |
+| `Redact.valid_prefixes/2` | Automatic result laws require Int/Bool; List<String> parameter. |
+| `<logic>.long_digits_maximal_run/7` | `helper byte: missing checked source owner for kernel model type Bytes` (actual imported byte accessor). |
+| `Redact.token/1` | Automatic result laws require Int/Bool; String signature. |
+| `Redact.Context.key_detector/1` | Automatic result laws require Int/Bool; String signature. |
+
+The scan theorem inventory and verification report agree on requirement digest
+`476c0e942995702d80fa8952f1a4babbd96f506c56709036ce50c2cacec1dea6`.
+This is a binding and unsupported-model receipt, not a theorem proof or
+validation of all downstream logic checking. The full independent byte-view
+contract and proof still need model support and actual qualification.
+
+Raw local receipts retained in `/tmp/bind-pr18-qual/`:
+
+| File | SHA-256 |
+| --- | --- |
+| `qualification.log` | `7f3522cce17a2bd0a78a5b066b2ff8a20a3c771508c5cea70c66b02c1c52a5e4` |
+| `pending-gate.jsonl` | `b40ed5b1f879cca3c579125429e4019d5ec7036f534df2617a3d34bcb1f4e82e` |
+| `active-gate.log` | `b925a592e544beddd06c007320207faf68e539595c258d137aa81eae866eba4a` |
+| `base-inventory.log` | `2446ed01671cebaa30b5bff13f23b330b66d50e431110edd3e96bea2a72ccb80` |
+| `dual-proof.log` | `6c8b7b6e744d2fbefaa29330a5925518b708c9c35ebe1b685870903717d70b56` |
+
+The task's native catalog check is satisfied locally on this source.
+No task checkbox is advanced here: fresh hosted checks and independent
+review are outstanding. Per-project policy loading, keyed pseudonyms,
+gateway/LLM fail-closed adapter integration and cross-runtime qualification
+remain separate work. The D19 candidate is not changed.

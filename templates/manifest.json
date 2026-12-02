@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slot_syntax": "{{slot_name}}",
+  "templates": [
+    {
+      "id": "email/magic_link",
+      "channel": "email",
+      "template": "email/magic_link.txt",
+      "fixture": "fixtures/email/magic_link.json",
+      "snapshot": "snapshots/email/magic_link.txt",
+      "slots": [
+        "recipient_email",
+        "magic_link_url",
+        "expires_in_minutes",
+        "support_email"
+      ]
+    },
+    {
+      "id": "email/member_invitation",
+      "channel": "email",
+      "template": "email/member_invitation.txt",
+      "fixture": "fixtures/email/member_invitation.json",
+      "snapshot": "snapshots/email/member_invitation.txt",
+      "slots": [
+        "organization_name",
+        "inviter_name",
+        "role",
+        "invite_url",
+        "recipient_email",
+        "expires_in_days",
+        "support_email"
+      ]
+    }
+  ]
+}

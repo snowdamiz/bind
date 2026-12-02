@@ -1,0 +1,24 @@
+---
+clickhouse_version_pin: "26.3.*"
+clickhouse_apt_repo_url: "https://packages.clickhouse.com/deb"
+clickhouse_apt_key_url: "https://packages.clickhouse.com/rpm/lts/repodata/repomd.xml.key"
+clickhouse_apt_keyring_path: "/usr/share/keyrings/clickhouse-keyring.gpg"
+clickhouse_cluster_name: "bind_staging_01"
+clickhouse_shard_id: "01"
+clickhouse_replica_name: "{{ inventory_hostname }}"
+clickhouse_data_dir: "{{ disk_encryption_mount_point | default('/srv/bind') }}/clickhouse"
+clickhouse_database_name: "bind"
+
+clickhouse_keeper_embedded: true
+clickhouse_keeper_server_id: 1
+clickhouse_keeper_nodes:
+  - id: 1
+    host: "{{ vrack_ip }}"
+    port: "{{ bind_clickhouse_keeper_tls_port }}"
+    raft_port: "{{ bind_clickhouse_keeper_raft_port }}"
+
+clickhouse_cold_volume_enabled: false
+
+clickhouse_apply_role_bootstrap: false
+clickhouse_role_credentials_dir: "/etc/bind/clickhouse-roles"
+clickhouse_bootstrap_client_config: /etc/bind/clickhouse-roles/bootstrap-client.xml

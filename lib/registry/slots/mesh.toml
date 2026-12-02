@@ -1,0 +1,7 @@
+[package]
+name = "bind-registry-slots"
+version = "0.1.0"
+description = "Pure per-event field storage allocation"
+
+[verify]
+law_roots = ["laws"]
