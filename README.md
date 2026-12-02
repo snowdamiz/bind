@@ -1,7 +1,7 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="web/public/brand/logo-inverse.svg">
-    <img src="web/public/brand/logo.svg" alt="Logturn" width="270" height="56">
+    <img src="web/public/brand/logo.svg" alt="Logturn" width="270">
   </picture>
 </h1>
 

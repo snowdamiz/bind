@@ -3,7 +3,7 @@
 The Logturn logo pairs the split ribbon icon with the title-case wordmark.
 The mark shows a log line turning into fields. The canonical SVGs in
 [`web/public/brand/`](../web/public/brand/) have transparent backgrounds and
-use outlined lettering.
+use lettering outlined from the approved ImageGen wordmark study.
 
 ## Which asset to use
 

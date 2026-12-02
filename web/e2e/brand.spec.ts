@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { signInWithGitHub } from "./helpers.ts";
 
 // The logo and favicon are the approved SVGs in public/brand (docs/brand.md).
-const LOGO_RATIO = 540 / 112;
+const LOGO_RATIO = 541 / 112;
 
 async function expectLogo(page: Page, asset: string) {
   const logo = page.getByRole("img", { name: "Logturn", exact: true });
