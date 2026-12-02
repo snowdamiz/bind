@@ -1,5 +1,104 @@
 # T2.1.6 parser differential qualification
 
+## December 2, 2026 — Landed main and exact numeric JSON string casts
+
+**Decision: hold for upstream and independent qualification.** The six new
+SQL-only failures in the unpublished Bind-OSS exact-number candidate are
+fixed locally; the 600-second differential lane is clean. This is not a
+published PR, a #45 policy decision, or complete T2.1.6 qualification.
+
+- Tested Bind source: `5e8eefa460b485a110f32a6ef7a3311fc7e3481f`, on
+  `t3/pr47-sql-json-string-candidate`. Landed main
+  `7afa32d286d41b74163bf958d8f0d82883bd74e3` was integrated, including #65.
+- Mesh is the unchanged landed gitlink
+  `768c8edf54514d732982a986853ab7a8d55eeb86`. The SQL fixture was freshly
+  compiled at opt-level 0 with the verified Linux amd64 toolchain
+  (`6644108cdb6d2ad6b273cb289a118069243d87b6af09d9154e5f79056ddae5b4`,
+  SQL executable SHA-256). The unchanged parser source and dependency trees
+  permit reuse of the retained exact-pin parser executable
+  (`28a7992241d7650045db2ee6a0e4a3b7ead0d60946b44dbe7ec2206b41e368ef`).
+- Bind-OSS corpus and packed TypeScript runtime:
+  `a52e50cb03e8aa085095b9dec7c52f3ad41186d7`. All 777 corpus vectors are
+  byte-identical to that commit; all 66 installed package files match
+  the verified packed tarball. All 41 retained disagreement cases are
+  unchanged. The independent constructed-value oracle from `f6809828`,
+  strict diagnostic codes and exact numeric comparison are unchanged.
+- ClickHouse 26.3.72.6, digest
+  `sha256:19e2bfe7b6509662a1e92d53d6e5bd818525dab1211cb9717f1fd822134d96b7`.
+  Only cached images, a loopback-bound disposable fixture, read-only SELECTs,
+  capped tmpfs, one SQL worker and a no-network runner were used. The
+  initial 1.5 GiB container's golden run stopped with memory-limit error;
+  one bounded 2.5 GiB retry completed. No toolchain rebuild or live storage.
+
+### Narrow conversion correction
+
+`bps_to_json` retains the exact numeric text under the JSON tag. An explicit
+string cast now extracts only a complete JSON numeric scalar (allowing
+surrounding JSON whitespace) and returns its original token, without
+binary64 or integer conversion. Objects, arrays, JSON strings, booleans and
+null still fail the cast. Implicit string finalization and the existing
+hash coercion path are unchanged. Neither #45's numeric domain, scale or
+timestamp policy nor any schema or gitlink was changed.
+
+### Local results
+
+| Check | Outcome |
+| --- | --- |
+| New private object/args controls, old SQL | 10/22 passed; all 12 numeric cases fail with `cast_failed` |
+| New private controls, corrected SQL and retained Mesh | 22/22 each, including signed zero, exponent spelling, nonnumeric refusals, implicit failure |
+| All private SQL fixtures | 175/175 (173 evaluated, 2 documented refusals) |
+| Strict public goldens | **777/777**, 749 evaluated, 28 documented refusals |
+| Retained actual disagreements | **41/41**, all SQL evaluated |
+| Historical seeds v1 / v2 / v3 | 200/200, 100/100, 200/200 |
+| Seeded controls | 4/4 caught and replayed, clean 777-vector baseline |
+| Current seed, 600-second PR lane | **2,750/2,750**, 2,400 evaluated, 350 documented refusals, 600.558 s |
+| Harness / SQL fixture option tests | 24/24 and 3/3 |
+| Ownership checker and tests | pass with required `shared` label; 33/33 tests |
+| Trusted active law inventory and preservation against landed main | 26/26, no requirement changes |
+| Law and pending-law gate unit tests | 19/19 and 24/24, canonical temporary directory |
+| Pending law gate | **FAIL**: 7 qualified unsupported; three parser inventories fail (E0069, E0004, E0069) |
+| Exact-pin compiled matcher / parser | 18/18 / **FAIL**: SIGSEGV after 23 named passes |
+
+All strict differential lanes have zero disagreements and zero diagnostic-code
+differences. In the 600-second run 1,341 constructed cases checked 3,441
+expected fields; the unchanged oracle counted 54 literal-collision, 33
+structured JSON number, and 4 timestamp-domain exclusions. Those fields
+remain subject to pairwise comparison; no new exclusions were added.
+
+The #77 loop-scope fix source still exists at local Mesh commit `5b4db57b6`;
+the prior fixed compiler executable was not available at that worktree's
+target paths. No expensive duplicate build or test-only pin was introduced.
+The exact-pin native crash and #78 checked-context failures remain gates,
+not accepted unsupported results.
+
+Remaining: land/qualify the Bind-OSS candidate and pin the published
+artifact, qualify and land #77/#78 and their D19 bump, full GC stress and
+3,600-second nightly, fresh independent Sol review and all required hosted
+checks. The public workflow references have not been switched to an
+unpublished commit, and no cross-runtime domain decision has been made.
+
+Raw evidence is in `.build/pr47-sql-json-string-receipts/` in the local
+qualification worktree. The receipts identify the tested source and
+exact artifacts; the documentation commit only records these results.
+
+| Raw report | SHA-256 |
+| --- | --- |
+| `goldens/report.json` | `518d379271d4954facff6402af80e84bcc321ad1412d6fac32671a99aba00a81` |
+| `retained41/report.json` | `cd5d554b049d7695bdf3ca549e05f6d271b1f275c78e3a9132aad21489921066` |
+| `bind-t216-v1/report.json` | `608a7371fed41db16124a87e8b7319485ac3139fd698b515993829cf16057b02` |
+| `bind-t216-v2/report.json` | `0b4b1e32b6f47536a2369e4da6fe63d338be6b8b6699b48e93a2ca4375c7b56b` |
+| `bind-t216-v3/report.json` | `83c5b092e0333101a0a818dccf675d7d9904b3c9c6feec576feb0031d620e8d5` |
+| `self-check/report.json` | `e381c5fe9fa403164e44ab5b4e5ba7da49688039cf130fbc80f353eece8ad9a4` |
+| `current-600s/report.json` | `9ab933e256ac99a98675e974a56cb38971ba2d8aff91b5221f17e5bb5ab8ba99` |
+| `private-fixtures-red.log` | `141eebeedcb7c5e2e8d898840e672233b86f17ff31572cb5883ab6ec712b5085` |
+| `private-fixtures-green.log` | `61978d89e5699eafab05dbf68614a95a9e607572b586c5b2495eaccf3088b4d0` |
+| `private-fixtures-all.log` | `29090eab285ae5e2de0df71deeededbfa92163744b2d0fee80651cf20b47d09d` |
+| `private-mesh-fixtures.log` | `04322f1454028f023f3107f26fd1efc4d4ea0ab62adcec388f6baa233bbad55e` |
+| `active-laws.log` | `1d5e2230d6ac63997966cc4b0474b2531d1c009512969f272d1e35392f852760` |
+| `pending-laws.jsonl` | `4287187c0f57b41fe877b814808a005280a005d4da92deefdd55870e4dd72fa2` |
+| `matcher-pin.log` | `ccc8cedfb3ba1d488691f3012b5d41b4a929dd4cd17f85cf5c129232f477bc01` |
+| `parser-pin.log` | `14a432d389702ad8c140de23ef8963976e7fb8e5af7e76bc87c52b51a4b921f0` |
+
 ## December 2, 2026 — Candidate pin `768c8edf` and constructed-value oracle
 
 **Decision: hold.** Local evidence on an unpublished branch. The candidate
