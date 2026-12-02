@@ -13,7 +13,8 @@ This is a contract and synthetic verification deliverable, not a staging
 deployment. The current recovered health-only binaries do not yet consume
 these files. Consumer names below are from the integrated historical release
 `6459afa` (including the GitHub App client secret improvement `9829396`), the
-plan §§14–15, and the direct Mesh TLS topology in #48 (`0c9a011`). Restoring
+plan §§14–15, and the [direct Mesh staging topology](../tofu/README.md)
+landed through #48 (`0c9a011`). Restoring
 and qualifying consumers, direct Mesh TLS, DB role grants, and provider access
 is independent work. Do not start public traffic based on this check.
 
@@ -47,7 +48,7 @@ those separately with the Mesh listener and real (disposable synthetic) TLS.
 
 ## Destination and unit inventory
 
-The staging host profile names match #48's OpenTofu `servers` keys, not arbitrary
+The staging host profile names match the OpenTofu `servers` keys on `main`, not arbitrary
 SSH hostnames. The operator pairs each profile with its pinned SSH host
 identity in the approved public inventory. There is no `--all`, arbitrary
 unit selection, or target-side SOPS decryption. Prepare and receive must both
@@ -278,5 +279,7 @@ After that, verify actual rendered units with `systemd-analyze verify`,
 `systemctl cat/show` and actual unit users, sandbox absence of trusted/runtime
 keys, direct Mesh TLS with the correct origin cert, DB and R2 role restrictions,
 and no secret in service environment or logs. Capture redacted evidence in
-the parent gate report. Neither the disposable host gate nor founder
-credential setup was run in this implementation pass.
+the [qualification report](../../docs/gates/staging-credentials.md).
+The current integration reran the focused synthetic checks only. The earlier
+Docker result is historical evidence, not a fresh systemd qualification.
+Founder credential setup and host acceptance remain open.

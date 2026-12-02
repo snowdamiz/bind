@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Assemble and qualify a toolchain image from the #5 workflow artifact.
+set -euo pipefail
+
+if [[ $# != 1 || ! -d $1 ]]; then
+  echo 'Usage: infra/build/build-image ARTIFACT_DIRECTORY' >&2
+  exit 1
+fi
+artifact_dir=$(cd -- "$1" && pwd)
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+cd -- "$root"
+
+entry=$(git ls-tree HEAD -- vendor/mesh)
+if [[ $entry != '160000 commit '* ]]; then
+  echo 'Bind must record vendor/mesh as a Git submodule.' >&2
+  exit 1
+fi
+pin=$(git rev-parse --verify HEAD:vendor/mesh)
+[[ $pin =~ ^[0-9a-f]{40}$ ]]
+if [[ ! -e vendor/mesh/.git ]]; then
+  echo 'Initialize the Mesh submodule at the recorded gitlink first.' >&2
+  exit 1
+fi
+test "$(git -C vendor/mesh rev-parse --verify HEAD)" = "$pin"
+status=$(git -C vendor/mesh status --porcelain --untracked-files=all)
+test -z "$status"
+test -f "$artifact_dir/mesh-toolchain-$pin-linux-x86_64-build-image.tar.gz"
+
+# BuildKit's named local context supplies only the downloaded artifact.
+docker build --platform linux/amd64 --file infra/build/Dockerfile \
+  --build-context "mesh-artifact=$artifact_dir" \
+  --build-arg "MESH_REVISION=$pin" \
+  --label "org.opencontainers.image.source=https://github.com/snowdamiz/bind" \
+  --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+  --tag bind-build .
+test "$(docker image inspect --format '{{ index .Config.Labels "io.bind.mesh.revision" }}' bind-build)" = "$pin"
+
+# Check the actual final image in fresh, isolated containers, with no source
+# checkout, mounts, network access or host libraries.
+version=$(docker run --rm --network none --platform linux/amd64 bind-build meshc --version)
+printf '%s\n' "$version"
+[[ $version == *" (git $pin)" ]]
+docker run --rm --network none --platform linux/amd64 bind-build verify-build-image "$pin"
