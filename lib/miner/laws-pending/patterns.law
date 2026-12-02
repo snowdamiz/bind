@@ -9,6 +9,8 @@ from MinerMatch import apply_fit
 from MinerMatch import fit
 from MinerMatch import private slots
 from MinerMatch import private fits_span
+from MinerMatch import private fits_existing_span
+from MinerMatch import private fits_anchored_slot
 from Miner import first_route
 from Miner import private prefer
 from Miner import private routes_for
@@ -113,33 +115,55 @@ law tokenize_with_masking(body :: String, mask :: Bool) -> Option<List<Token>> d
   end
 end
 
-# A fixed-width exact/compatible match takes precedence. Otherwise a valid
-# span is preferred to slot generalization; no fit is manufactured.
+# A compatible retained span takes precedence, then a fixed-width
+# exact/compatible match. Otherwise an ordinary span precedes an
+# independently anchored extra slot, then fixed slot generalization.
+# No new fit is manufactured across a different head route.
 law fit(template :: List<Token>, incoming :: List<Token>, same_first :: Bool) -> Option<Fit> do
   let a = List.length(template)
   let b = List.length(incoming)
+  let retained = fits_existing_span(template, incoming, a, b)
   let fixed = if same_first && a == b do
     slots(template, incoming, 0, a, 0, 0)
   else
     None
   end
-  case fixed do
-    Some(candidate) ->
-      case candidate.change do
-        Keep -> fixed
-        _ ->
-          case fits_span(template, incoming, a, b) do
-            Some(span) -> Some(span)
-            None -> fixed
+  let ordinary = fits_span(template, incoming, a, b)
+  let anchored = if same_first do
+    fits_anchored_slot(template, incoming, a, b)
+  else
+    None
+  end
+  case retained do
+    Some(_) -> retained
+    None ->
+      case fixed do
+        Some(candidate) ->
+          case candidate.change do
+            Keep -> fixed
+            _ ->
+              case ordinary do
+                Some(_) -> ordinary
+                None ->
+                  case anchored do
+                    Some(_) -> anchored
+                    None -> fixed
+                  end
+              end
+          end
+        None ->
+          case ordinary do
+            Some(_) -> ordinary
+            None -> anchored
           end
       end
-    None -> fits_span(template, incoming, a, b)
   end
 end
 
 # For a Fit returned by fit on these inputs: Keep leaves the template
 # unchanged; Slots generalizes disagreements only; a span replaces the
-# contiguous middle and retains the terminal anchor.
+# contiguous middle, left-aligns its prefix and right-aligns its suffix.
+# Exact fixed slots and prior wildcards stay unchanged.
 law apply_fit(template :: List<Token>, incoming :: List<Token>, chosen :: Fit) -> List<Token> do
   case chosen.change do
     Keep -> template
@@ -164,8 +188,14 @@ law apply_fit(template :: List<Token>, incoming :: List<Token>, chosen :: Fit) -
         end
       end
       let middle = List.get(template, head)
-      let suffix = for i in (List.length(template) - tail)..List.length(template) do
-        List.get(template, i)
+      let suffix = for i in 0..tail do
+        let old = List.get(template, List.length(template) - tail + i)
+        let new = List.get(incoming, List.length(incoming) - tail + i)
+        if old.kind == TokenKind.Wildcard || same_token(old, new) do
+          old
+        else
+          Token { kind: TokenKind.Wildcard, text: "", space_before: old.space_before }
+        end
       end
       prefix ++ [Token { kind: TokenKind.Span, text: "", space_before: middle.space_before }] ++ suffix
   end

@@ -1,0 +1,23 @@
+from MinerMatch import extra_slot_evidence
+from MinerMatch import headless_anchor_floor
+
+# No extra fixed slot is introduced without a leading literal anchor.
+# Terminal delimiter labels require another literal word; without a label
+# delimiter the right anchor must contain at least two words.
+law extra_slot_evidence(prefix_words :: Int, suffix_words :: Int, terminal_label :: Bool) -> Bool do
+  if prefix_words <= 0 || suffix_words <= 0 do
+    false
+  else
+    terminal_label || suffix_words > 1
+  end
+end
+
+# Two trailing words suffice only when the previous value was established
+# and the incoming leading token has an actual recognized lexical class.
+law headless_anchor_floor(established_value :: Bool, incoming_class :: Bool) -> Int do
+  if !established_value || !incoming_class do
+    3
+  else
+    2
+  end
+end

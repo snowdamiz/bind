@@ -8,7 +8,7 @@ from Miner import (
   route_count,
   sample_prefix
 )
-from MinerMatch import same_token
+from MinerMatch import extra_slot_evidence, headless_anchor_floor, same_token
 from MinerTokens import (
   Token,
   TokenKind,
@@ -145,6 +145,72 @@ test("an explicit terminal colon supports a short two-word diagnostic label") do
   assert_eq(first.id, third.id)
   assert_eq(render(third.tokens), "executor diagnostics: <*>")
   assert(assignment.id != first.id)
+end
+
+test("two independently anchored values can vary without losing a terminal label") do
+  let (miner, first) = observe(new_miner(), "", "shipment west delayed: unable to load", 1)
+  let (miner, second) = observe(miner, "", "shipment north delayed: carrier offline", 2)
+  let (miner, third) = observe(miner, "", "shipment central delayed: retry", 3)
+  let (miner, other_label) = observe(miner, "", "shipment east canceled: carrier offline", 4)
+  let (miner, assignment) = observe(miner, "", "shipment east delayed: retry region=eu", 5)
+  let (_, scoped) = observe(miner, "other", "shipment east delayed: retry", 6)
+  assert_eq(first.id, second.id)
+  assert_eq(first.id, third.id)
+  assert_eq(render(third.tokens), "shipment <*> delayed: <*>")
+  assert(first.id != other_label.id)
+  assert(first.id != assignment.id)
+  assert(first.id != scoped.id)
+end
+
+test("a right-aligned literal pair anchors a span before a varying final slot") do
+  let (miner, first) = observe(new_miner(), "", "forward message payload using relay east", 1)
+  let (miner, second) = observe(miner, "", "forward noisy line with details using relay west", 2)
+  let (miner, third) = observe(miner, "", "forward brief using relay north", 3)
+  let (miner, unrelated) = observe(miner, "", "forward brief through relay north", 4)
+  let (_, repeated) = observe(miner, "", "forward value using relay south", 5)
+  assert_eq(first.id, second.id)
+  assert_eq(first.id, third.id)
+  assert_eq(first.id, repeated.id)
+  assert_eq(render(repeated.tokens), "forward <*> using relay <*>")
+  assert(first.id != unrelated.id)
+end
+
+test("plain static endings and literals separating typed fields stay distinct") do
+  let (miner, ready) = observe(new_miner(), "", "gateway node ready", 1)
+  let (miner, stopped) = observe(miner, "", "gateway node stopped", 2)
+  let (miner, again) = observe(miner, "", "gateway node ready", 3)
+  let (miner, accepted) = observe(miner, "", "batch 23 accepted 17", 4)
+  let (miner, rejected) = observe(miner, "", "batch 42 rejected 15", 5)
+  let (miner, confirmed) = observe(miner, "", "batch 19 accepted 31", 6)
+  let (miner, opaque) = observe(miner, "", "connection terminated unexpectedly", 7)
+  let (_, unrelated) = observe(miner, "", "disk exhausted completely", 8)
+  assert(ready.id != stopped.id)
+  assert_eq(again.id, ready.id)
+  assert(accepted.id != rejected.id)
+  assert_eq(confirmed.id, accepted.id)
+  assert(opaque.id != unrelated.id)
+end
+
+test("extra fixed wildcard needs independent observed literal evidence") do
+  assert(!extra_slot_evidence(0, 2, false))
+  assert(!extra_slot_evidence(1, 1, false))
+  assert(extra_slot_evidence(1, 2, false))
+  assert(!extra_slot_evidence(2, 0, true))
+  assert(extra_slot_evidence(1, 1, true))
+end
+
+test("class-masked leading values share a short stable suffix but plain text does not") do
+  let (miner, first) = observe(new_miner(), "", "391 queue drained", 1)
+  let (miner, second) = observe(miner, "", "request_47129 queue drained", 2)
+  let (miner, third) = observe(miner, "", "826 queue drained", 3)
+  let (_, literal) = observe(miner, "", "manual queue drained", 4)
+  assert_eq(first.id, second.id)
+  assert_eq(first.id, third.id)
+  assert_eq(render(third.tokens), "<*> queue drained")
+  assert(first.id != literal.id)
+  assert_eq(headless_anchor_floor(true, true), 2)
+  assert_eq(headless_anchor_floor(true, false), 3)
+  assert_eq(headless_anchor_floor(false, true), 3)
 end
 
 test("equal similarity chooses the oldest id and merges only disagreements") do

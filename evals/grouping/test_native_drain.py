@@ -205,6 +205,29 @@ class NativeReplayTests(unittest.TestCase):
         [result] = self.run_records([{"id": 1, "body": "literal 42 marker"}], mask=False)
         self.assertEqual(result["tokens"], ["literal", "42", "marker"])
 
+    def test_actual_right_aligned_span_and_final_wildcard_preserve_raw_offsets(self):
+        bodies = ["forward résumé text using relay east",
+                  "forward noisy line with details using relay west",
+                  "forward brief using relay north",
+                  "forward résumé using relay shadow using relay east"]
+        expected = [["forward", None, None, "using", "relay", None],
+                    ["forward", None, None, None, None, "using", "relay", None],
+                    ["forward", None, "using", "relay", None],
+                    ["forward", None, None, None, None, "using", "relay", None]]
+        for order in ([0, 1, 2, 3], [2, 1, 0, 3]):
+            records = [{"id": i, "body": bodies[i]} for i in order]
+            records.append({"id": 4, "body": "forward brief through relay north"})
+            result = self.run_records(records)
+            self.assertEqual(len({row["group"] for row in result[:-1]}), 1)
+            self.assertNotEqual(result[-1]["group"], result[0]["group"])
+            self.assertEqual([row["tokens"] for row in result[:-1]], [expected[i] for i in order])
+        records = [{"id": i, "body": json.dumps({"msg": body}, separators=(",", ":"))}
+                   for i, body in enumerate(bodies)]
+        result = self.run_records(records, "pino")
+        self.assertEqual(len({row["group"] for row in result}), 1)
+        for row, tokens in zip(result, expected):
+            self.assertEqual(row["tokens"], ['{"msg":"forward', *tokens[1:]])
+
     def test_actual_bracketed_apache_dates_mask_and_group_across_profiles(self):
         stamps = ["[26/Nov/2026:14:38:27 +0000]", "[07/Feb/2025:01:02:03 -0500]"]
         bodies = [f"é\u00a0at={stamp},done" for stamp in stamps]
