@@ -1,5 +1,4 @@
-from PathGlobs import valid_repo_path, matches_glob
-from ServicePaths import ServiceScope, path_in_scope
+from PathGlobs import valid_repo_path
 from ServicePaths import private compare_text
 
 # Independent path model: inspect segments instead of scanning for an
@@ -19,21 +18,6 @@ law valid_repo_path(path :: String) -> Bool do
   !drive && !String.contains(path, "\\") && !String.contains(path, "\0")
     && List.length(segments) <= 64
     && List.all(segments, fn segment -> segment != "" && segment != "." && segment != ".." end)
-end
-
-# A mapped path belongs to the union of the include sets minus the union
-# of the exclude sets. The no-mapping fallback still requires a valid path.
-law path_in_scope(scope :: ServiceScope, path :: String) -> Bool do
-  if !valid_repo_path(path) do
-    return false
-  end
-  case scope do
-    ServiceScope.WholeRepository -> true
-    ServiceScope.MappedScope(include, exclude) ->
-      let includes = List.filter(include, fn glob -> matches_glob(glob, path) end)
-      let excludes = List.filter(exclude, fn glob -> matches_glob(glob, path) end)
-      List.length(includes) > 0 && List.length(excludes) == 0
-  end
 end
 
 # Service and dependency names sort by the exact String order, never a

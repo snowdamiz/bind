@@ -1,12 +1,22 @@
 # Service mapping decision obligations (D20)
 
-[decisions.law](decisions.law) states the path-validation reference, scope
-set difference, and exact-name comparison laws against the actual functions.
-They are in the active verification root; no verifier classification was
-available during recovery. In particular String, Regex and collection
-reasoning may require M17. Do not claim a checked proof, move a law outside
-this root, or treat a failed run as unsupported without the compiler's
-actual diagnostic.
+The recovered result laws target the actual functions, not substitutes.
+On Mesh `768c8edf54514d732982a986853ab7a8d55eeb86`, the
+[decisions.law](../laws-pending/decisions.law) result laws and the
+[scope.law](../laws-pending/scope.law) theorem bind but receive
+target-specific `V0003` diagnostics. The active root contains no executable
+law yet. No previously verified requirement has been removed.
+
+The scope theorem retains the whole original requirement for every
+`ServiceScope` and path, including invalid paths, the whole-repository
+fallback, and include union minus exclude union. Its reference checks each
+list recursively instead of using the implementation's `List.any`.
+The pinned compiler cannot admit the imported String-bearing types into
+its proof model. The theorem is a pending requirement, not a checked proof.
+
+See [pending law qualifications](../laws-pending/README.md) for the
+specific diagnostics and the [gate receipt](../../../../docs/gates/service-paths.md)
+for compiled behavior.
 
 The following source-level arguments cover the remaining pure decisions,
 including the ones composed with native Regex/JSON operations. They assume

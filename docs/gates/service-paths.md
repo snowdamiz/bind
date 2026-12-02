@@ -1,11 +1,74 @@
 # Service-to-path detection (T3.4.4)
 
-**December 1, 2026 — source recovery and focused static checks PASS.
-Compiled fixture and law verification PENDING.**
+**December 2, 2026. Compiled task fixture PASS on the exact D19 pin.
+All three new law obligations qualify as unsupported. Hosted checks and
+independent review remain pending.**
 
 [Section 4: monorepos](../plan/04-code-analysis.md#monorepos-map-each-service-to-path-globs)
 · [Implementation](../../lib/indexing/service_paths/)
 · [Acceptance criterion](../plan/21-task-breakdown.md#e34-indexer-section-4)
+
+## December 2 qualification
+
+- Integration parent: `bind/clickhouse-backup-gate` at
+  `7f1cdef8c3ea86a32e62e11a51a037a2726182dc`.
+- Original PR #62 head: `e69a0311612e6df355836f3f6c1285dd8e101753`.
+  The candidate merges the specified parent without rewriting the original history.
+- Mesh gitlink and compiler: `768c8edf54514d732982a986853ab7a8d55eeb86`,
+  `meshc 0.1.13`. All six published artifact checksums matched.
+  The Linux x86-64 compiler and runtimes were mounted read-only from
+  `/tmp/bind-pin-768c8edf.t7HxLL/` in a local amd64 Docker container.
+  The package ran in a disposable copy with networking disabled. No
+  source build, repository access, or live service was needed.
+- The three recovered implementation files and both test files are
+  byte-identical to the original PR head.
+
+`meshc test lib/indexing/service_paths` passed all 10 tests across two files.
+The compiled fixture asserts all five expected service proposals listed
+below, their ordered direct dependency paths, their exact observed-name
+flags, and their mapped scope behavior. The second fixture checks
+permutations, cycles, union and exclusion behavior, Unicode and path
+bounds, glob boundaries, Swift package targets, and Xcode projects.
+[Raw test output](service-paths/20261202/compiled-tests.txt).
+
+### Law binding and qualification
+
+The original law used comma-separated target imports, which the pinned
+parser rejects with `P0201`. Splitting the imports exposed the missing
+nominal context. A corrected contextual result law for the actual
+`ServicePaths.path_in_scope` returned `V0101`: the legacy contextual
+binder requires Int, Bool, or tuple fields, and `MappedScope` contains two
+`List<PathGlob>` fields. That is a binding failure, not proof-model
+unsupported.
+
+The `logic` law format inventories the full scope requirement as one
+named theorem. It imports the actual Mesh functions and types
+and compares the actual predicate with a recursive include-union minus
+exclude-union reference. The two existing scalar-shaped law bodies are
+unchanged. The pending gate checked each file in its own disposable copy.
+
+| Actual requirement | Inventory | Verify | Pending gate |
+| --- | ---: | ---: | --- |
+| `PathGlobs.valid_repo_path/1` | 0 | 1, V0003 | qualified-unsupported |
+| `ServicePaths.compare_text/2` | 0 | 1, V0003 | qualified-unsupported |
+| `path_in_scope_matches_reference/2` | 0 | 1, V0003 | qualified-unsupported |
+
+The first two require String parameters outside the automatic result-law
+model. The scope theorem reaches model admission, which reports a missing
+checked source owner for the String type at the actual PathGlob import.
+No proof is claimed for these three requirements. The full scope
+requirement remains executable in the pending root, without an open
+proof goal or a substitute implementation.
+[Law qualification receipts](service-paths/20261202/pending-laws.jsonl)
+and [decision obligations](../../lib/indexing/service_paths/laws/README.md).
+The focused active root inventory has no executable laws, and the
+existing law gate accepts that new-package state. No verified parent
+law is removed or changed.
+
+The task's named mapping check ran successfully. This does not mark the
+task integrated or authorize merge ahead of the D19 and earlier layers.
+Fresh independent review and hosted qualification of the final PR
+head remain required.
 
 ## Contract and fixture
 
@@ -36,8 +99,8 @@ expected result (in order):
 | `core` | `packages/core/**` | no |
 | `reporting` | `tools/nested/reporting/**` | yes |
 
-All five have empty exclusion lists by default. These are asserted
-expectations, not outputs measured on December 1. The fixture also checks
+All five have empty exclusion lists by default. These asserted expectations
+passed in the December 2 compiled run. The fixture also checks
 explicit root selection, exclusion patterns, case-sensitive service and
 dependency names, direct (not transitive, dev, or external) dependency
 paths, invalid inputs, Swift target facts and Xcode proposals.
@@ -60,7 +123,7 @@ records that the shared service-glob tests passed on Apple Silicon with Mesh
 corroboration of the recovered glob code only, not a fresh compiled test of
 the December 1 fixture or of the current verifier.
 
-## Executed focused checks
+## December 1 source recovery checks
 
 Compared the actual recovered implementation and its original Mesh test
 file to local Git blobs from `6459afa`, byte for byte. All matched:
@@ -84,12 +147,12 @@ PASS declared law targets present in recovered Mesh source (not a verifier run)
 PASS package text format
 ```
 
-The [laws](../../lib/indexing/service_paths/laws/decisions.law) target the
-actual path validator, scope predicate and exact-name comparator. The
+The original laws target the actual path validator, scope predicate and
+exact-name comparator. The
 [proof notes](../../lib/indexing/service_paths/laws/README.md) cover the
-remaining composed pure decisions. The laws remain in the active root
-until the pinned checker returns its actual classification; no unsupported
-verdict is inferred from a missing toolchain. If M17 limitations are
+remaining composed pure decisions. The laws remained in the active root
+until the pinned checker returned its actual classification. A missing
+toolchain did not establish an unsupported verdict. If M17 limitations are
 reported for new laws, retain them and the compiled regressions, record the
 actual diagnostic and track the required upstream support.
 
@@ -107,17 +170,19 @@ customer repository, or credential access was attempted. The static checks
 establish source recovery and fixture-data validity, not T3.4.4's compiled
 mapping acceptance check.
 
-## Required qualification
+## Rerun qualification
 
 With the compiler and matching runtimes from Bind's recorded Mesh revision,
 run from the repository root:
 
 ```sh
 meshc test lib/indexing/service_paths
-meshc verify lib/indexing/service_paths --json
+python3 scripts/ci/mesh-laws.py --root . --meshc "$(command -v meshc)" check
+python3 scripts/ci/check-pending-laws.py --root . --meshc "$(command -v meshc)"
 ```
 
-Record the exact compiler revision, actual test results and law diagnostics
-before marking the task complete. The tests need only the compiler's local
+The repository hosted law gate also uses a trusted baseline and checks
+preservation. Record the compiler revision, actual test results, and law
+diagnostics before marking the task complete. The tests need only the compiler's local
 standard library and the in-memory fixtures; no customer checkout,
 dependency installation, or live service is required.

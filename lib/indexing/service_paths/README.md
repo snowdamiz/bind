@@ -56,12 +56,12 @@ the service-path alignment tie-break.
 The recovered fixture tests both npm and pnpm workspaces, shared dependency
 paths, exact observed IDs and Swift/Xcode facts. The additional decisions
 fixture tests order independence, source-local excludes, cyclic direct
-dependencies and path and glob boundaries. Verify the laws against the
-same pinned compiler:
-
-```sh
-meshc verify lib/indexing/service_paths --json
-```
+dependencies and path and glob boundaries. The configured active law root has no executable laws yet. The exact
+Mesh pin reports three target-specific unsupported obligations in
+[`laws-pending/`](laws-pending/README.md). The repository law and pending
+law gates classify those obligations without changing the compiler or
+the implementation. See the gate receipt for the exact commands and
+results.
 
 [Decision laws and proofs](laws/README.md) ·
 [Recovery and qualification gate](../../../docs/gates/service-paths.md)
