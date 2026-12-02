@@ -339,3 +339,86 @@ fixtures and the 933 public vectors, real strict three-runtime golden
 and seeded controls, historical seeds, and the 3600-second strict
 hosted differential run remain required. The #45 numeric-domain
 policy and existing gate requirements remain unchanged.
+
+## Split conformance timeout fallback (2026-12-02, source-only)
+
+The retained raw conformance logs for the exact old-pin R5 run
+46892284580 and published R6 candidate `bdf318449eea03aa543cd7d5338da01ebb48b17a`
+both show normal success: 10 suites / 933 Mesh golden vectors, and
+ClickHouse `evaluated=1425 refused=30 failed=0` (933 public plus 522
+private fixtures). On R6, the log identifies the synthetic checkout
+`119f2de` merging that head into `9c1e6173`, the exact public commit
+`72ecfb1734357b3b77696bfd4b8a8f43304a185d`, and the same-run
+`mesh-toolchain-ebd49fece6a0d000604eb2c4c7e4b1b20c587469-linux-x86_64-laws-candidate.tar.gz`
+artifact (ID 15614626725, expected SHA-256
+`c1cd61144629d1d6e63493fad0cccf66a361e7094f90f2f4033fa0cead63dd30`).
+The landed #22 commit `8194b459e1d006babcfe783425bb66a00edb1fca`
+has tree `69d8dbd4242a038f5a20fb4a3b01cf7569855aa7`, identical to
+the staged first parent.
+
+The old/new logs record respectively 1511.109 / 1553.175 seconds
+from first runner log to normal completion, followed by
+900.647 / 858.724 seconds until cancellation. Each GC phase passed
+suites 01–03 (259 vectors), then was canceled during suite 04 at the
+reported original 40-minute job timeout; no full GC verdict exists.
+The coordinator reports R6's other 13 checks successful, including
+the actual strict 3600-second differential. This receipt does not
+claim a mismatch, a full GC pass, or a new hosted result.
+
+The fallback keeps the original candidate/trusted/laws jobs and
+strict differential exactly unchanged. Two sibling jobs each have
+the original 40-minute bound and run unconditionally after the same
+successful candidate toolchain, with the exact same candidate/public
+checkout, public pin selector and artifact download. Their common
+shell entry point preserves the original suite/runtime byte checks,
+tar identity, checksum manifest, pin check and runtime libraries.
+Normal retains the pinned ClickHouse service, all normal Mesh and
+SQL fixture tests. GC stress retains the full Mesh corpus, focused
+parser tests, consumer build and execution with `MESH_GC_STRESS=1`;
+no ClickHouse service is necessary for that original `--mesh-only`
+lane. The original required `conformance` check is now a fail-closed
+join which requires success from both siblings (not merely an
+unfailed normal lane). There is no skip, reduced case scope,
+retry, changed duration, timeout increase, or continue-on-error.
+Whether the entire stress lane fits 40 minutes independently must be
+established by its actual hosted run.
+
+Offline source equivalence and five static/command-boundary tests
+passed, including the full 25-combination join status table, five
+candidate dependency results, failure propagation at every original
+command, and checksum/pin mismatch rejection. The tests execute the
+real shell wrapper against recording stand-ins and a tiny synthetic
+archive; no Mesh compiler or ClickHouse execution is implied.
+The 720-case duration truth table also passes. The parser source,
+laws, expected outputs, raw transport, 933 public vectors, all 522
+private fixtures, and the full strict differential workflow are
+unchanged. Prior exact raw/expected/fixture evidence remains applicable
+to those unchanged bytes, not to hosted runtime execution of the split.
+
+Local receipts in the isolated checkout:
+- `.build/r7-source-equivalence.txt` (includes both actual raw log
+  SHA-256 values, timings and exact prior command sequences).
+- `.build/r7-split-static-tests.txt`, `.build/r7-duration-tests.txt`.
+
+### D19 / #39 handoff
+
+Keep existing direct required context `conformance` and existing
+reusable leaf `qualify / conformance` as the mandatory join. Classify
+both new literal direct leaf contexts `conformance-normal` and
+`conformance-gc-stress` and their exact reusable identities
+`qualify / conformance-normal` and `qualify / conformance-gc-stress`
+in the #39 coverage inventory/receipt validation; require both real
+leaf successes, not a wildcard, omitted leaf, or aggregate-only
+receipt. The existing caller remains `qualify` with the exact
+head/base inputs. Its dynamic external public checkout ref must be
+admitted only for the exact reviewed pin selector after the exact
+candidate checkout and the subsequent source-identity gate; the
+old fixed-hex external-ref rule must not be generalized to arbitrary
+outputs. This also applies to the unchanged parser differential
+workflow's already-reviewed dynamic selector. Confirm the protected
+required-check configuration outside the candidate after independent
+review. No #39 source or forge state was changed here.
+
+This local fallback requires fresh protected-path and full-source
+review and current hosted qualification. Do not treat the R6
+3600-second pass as a run of the new workflow.
