@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Exercise the bump's gitlink-only invariant against actual Git objects."""
 import importlib.util
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
+import textwrap
+import sys
 import unittest
 
 spec = importlib.util.spec_from_file_location("bump", Path(__file__).with_name("mesh-pin-bump.py"))
@@ -46,6 +51,225 @@ class BumpTests(unittest.TestCase):
             bump.candidate(self.base, bump.pin(self.base))
         with self.assertRaisesRegex(ValueError, "Expected full"):
             bump.candidate(self.base, "main")
+
+    def test_inventory_reuses_manual_candidate_and_rejects_multiple(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, self.environ):
+            head = bump.candidate(self.base, self.fake)
+        ordinary = {"number": 9, "headRefName": "bind/mesh-hourly-bump",
+                    "headRefOid": self.base, "files": [{"path": "scripts/ci/mesh-pin-bump.py"}]}
+        manual = {"number": 10, "headRefName": "bind/manual-pin",
+                  "headRefOid": head, "files": [{"path": "vendor/mesh"}]}
+        automation = dict(manual, number=11, headRefName="automation/mesh-pin/old")
+        self.assertIsNone(bump.active_bump([ordinary]))
+        self.assertEqual(bump.active_bump([ordinary, manual]), (10, head))
+        self.assertEqual(bump.active_bump([ordinary, automation]), (11, head))
+        with self.assertRaisesRegex(ValueError, "Multiple active"):
+            bump.active_bump([manual, automation])
+        # A stale or malformed automatic branch remains an active candidate.
+        automation["files"] = [{"path": "README.md"}, {"path": "vendor/mesh"}]
+        self.assertEqual(bump.active_bump([automation]), (11, head))
+        with self.assertRaisesRegex(ValueError, "complete"):
+            bump.active_bump([ordinary] * 100)
+
+    def test_stale_candidate_never_qualifies_against_new_base_or_source(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, self.environ):
+            old = bump.candidate(self.base, self.fake)
+        env = dict(os.environ, **self.environ)
+        tree = bump.git("rev-parse", f"{self.base}^{{tree}}")
+        advanced = bump.git("commit-tree", tree, "-p", self.base, "-m", "main advanced", env=env)
+        with self.assertRaisesRegex(ValueError, "single direct child"):
+            bump.validates(advanced, old, self.fake)
+        with self.assertRaisesRegex(ValueError, "requested new Mesh pin"):
+            bump.validates(self.base, old, "c" * 40)
+
+    def test_inventory_command_is_fail_closed(self):
+        command = [sys.executable, str(Path(__file__).with_name("mesh-pin-bump.py")), "active"]
+        good = {"number": 12, "headRefName": "automation/mesh-pin/current",
+                "headRefOid": self.base, "files": [{"path": "vendor/mesh"}]}
+        result = subprocess.run(command, input=json.dumps([good]), text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), f"12 {self.base}")
+        for inventory in ("not json", json.dumps([good, dict(good, number=13)]),
+                          json.dumps([dict(good, files=None)])):
+            result = subprocess.run(command, input=inventory, text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+
+
+class WorkflowTests(unittest.TestCase):
+    """Execute the actual shell steps against disposable Git remotes, never GitHub."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="bind-pin-workflow-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.repo = self.root / "repo"
+        self.remote = self.root / "remote.git"
+        self.upstream = self.root / "upstream"
+        self.output = self.root / "output"
+        self.inventory = self.root / "inventory.json"
+        self.inventory.write_text("[]")
+        self.log = self.root / "gh.log"
+        self.log.touch()
+        self.env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1",
+                        GIT_CONFIG_GLOBAL=str(self.root / "empty.gitconfig"),
+                        GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                        GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid",
+                        GITHUB_OUTPUT=str(self.output), INVENTORY=str(self.inventory),
+                        GH_LOG=str(self.log), GITHUB_REPOSITORY="fixture/bind",
+                        PATH=str(self.root) + os.pathsep + os.environ["PATH"])
+        # No real GitHub access, even if a step accidentally contacts its URL.
+        self.env["GIT_ALLOW_PROTOCOL"] = "file"
+        self.git(self.root, "init", "--quiet", "--bare", "--initial-branch=main", str(self.remote))
+        self.git(self.root, "init", "--quiet", "--initial-branch=main", str(self.upstream))
+        self.git(self.upstream, "commit", "--quiet", "--allow-empty", "-m", "old Mesh")
+        self.old = self.git(self.upstream, "rev-parse", "HEAD")
+        self.git(self.upstream, "commit", "--quiet", "--allow-empty", "-m", "new Mesh")
+        self.new = self.git(self.upstream, "rev-parse", "HEAD")
+        self.git(self.root, "clone", "--quiet", str(self.remote), str(self.repo))
+        self.git(self.repo, "config", f"url.{self.upstream}.insteadOf",
+                 "https://github.com/snowdamiz/mesh-lang.git")
+        self.git(self.repo, "update-index", "--add", "--cacheinfo", f"160000,{self.old},vendor/mesh")
+        scripts = self.repo / "scripts/ci"
+        scripts.mkdir(parents=True)
+        shutil.copyfile(Path(__file__).with_name("mesh-pin-bump.py"), scripts / "mesh-pin-bump.py")
+        self.git(self.repo, "add", "scripts")
+        self.git(self.repo, "commit", "--quiet", "-m", "tested base")
+        self.base = self.git(self.repo, "rev-parse", "HEAD")
+        self.git(self.repo, "push", "--quiet", "origin", "main")
+        self.workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/mesh-pin-bump.yml").read_text()
+        gh = self.root / "gh"
+        gh.write_text(r"""#!/usr/bin/env python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+with open(os.environ["GH_LOG"], "a") as log:
+    log.write(" ".join(args) + "\n")
+inventory = json.loads(pathlib.Path(os.environ["INVENTORY"]).read_text())
+if args[:2] == ["pr", "list"] and "--limit" in args:
+    print(json.dumps(inventory))
+elif args[:2] == ["pr", "list"] and "--state" in args:
+    if "--jq" in args:
+        print(inventory[0]["number"])
+    else:
+        print(json.dumps([dict(pr, state="OPEN") for pr in inventory]))
+elif args[:2] == ["pr", "create"]:
+    import subprocess
+    branch = args[args.index("--head") + 1]
+    head = subprocess.check_output(["git", "ls-remote", "origin", "refs/heads/" + branch], text=True).split()[0]
+    pathlib.Path(os.environ["INVENTORY"]).write_text(json.dumps([{
+        "number": 11, "headRefName": branch, "headRefOid": head, "files": [{"path": "vendor/mesh"}]}]))
+elif args[:2] == ["pr", "view"]:
+    print("OPEN:" + inventory[0]["headRefOid"] + ":main")
+elif args[:1] == ["api"]:
+    print(os.environ.get("PROTECTED", "false"))
+elif args[:2] == ["issue", "list"]:
+    print("[]")
+elif args[:2] == ["issue", "create"]:
+    pathlib.Path(os.environ["GH_LOG"] + ".issue").write_text(sys.stdin.read())
+else:
+    sys.exit("Unexpected forge mutation/query: " + " ".join(args))
+""")
+        gh.chmod(0o755)
+
+    def git(self, directory, *args):
+        return subprocess.check_output(["git", "-C", str(directory), *args],
+                                       env=self.env, text=True).strip()
+
+    def candidate(self, pin):
+        head = subprocess.check_output(
+            [sys.executable, "scripts/ci/mesh-pin-bump.py", "candidate", self.base, pin],
+            cwd=self.repo, env=self.env, text=True).strip()
+        self.git(self.repo, "push", "--quiet", "origin", f"{head}:refs/pull/10/head")
+        self.inventory.write_text(json.dumps([{
+            "number": 10, "headRefName": "coordinator/pin", "headRefOid": head,
+            "files": [{"path": "vendor/mesh"}]}]))
+        return head
+
+    def run_step(self, name, **extra_env):
+        # Extract the literal run block; if the workflow changes shape, the
+        # harness must fail rather than silently exercise a copy of the logic.
+        _, step = self.workflow.split(f"      - name: {name}\n", 1)
+        _, block = step.split("        run: |\n", 1)
+        lines = []
+        for line in block.splitlines():
+            if line and not line.startswith("          "):
+                break
+            lines.append(line)
+        self.assertTrue(lines)
+        return subprocess.run(["bash", "-c", textwrap.dedent("\n".join(lines))],
+                              cwd=self.repo, env=dict(self.env, **extra_env),
+                              text=True, capture_output=True)
+
+    def test_prepare_reuses_exact_manual_candidate_then_integrates_only_fixture_main(self):
+        head = self.candidate(self.new)
+        prepare = self.run_step("Open or reuse the exact bump PR")
+        self.assertEqual(prepare.returncode, 0, prepare.stderr)
+        self.assertIn("needed=true", self.output.read_text())
+        self.assertIn("pr=10", self.output.read_text())
+        self.assertIn(f"head={head}", self.output.read_text())
+        vars = dict(BASE=self.base, HEAD_SHA=head, UPSTREAM=self.new, PR="10")
+        blocked = self.run_step("Fast-forward only the tested main revision", PROTECTED="true", **vars)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
+        allowed = self.run_step("Fast-forward only the tested main revision", **vars)
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), head)
+        self.assertNotIn("pr create", self.log.read_text())
+
+    def test_prepare_constructs_exact_single_pin_when_inventory_empty(self):
+        prepare = self.run_step("Open or reuse the exact bump PR")
+        self.assertEqual(prepare.returncode, 0, prepare.stderr)
+        outputs = dict(line.split("=", 1) for line in self.output.read_text().splitlines())
+        self.assertEqual(outputs["needed"], "true")
+        self.assertEqual(outputs["pr"], "11")
+        self.assertEqual(outputs["base"], self.base)
+        self.assertEqual(outputs["upstream"], self.new)
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
+        self.assertEqual(self.git(self.repo, "rev-list", "--parents", "-n", "1", outputs["head"]),
+                         f'{outputs["head"]} {self.base}')
+        self.assertEqual(self.git(self.repo, "diff-tree", "-r", "--no-commit-id", "--name-status",
+                                  self.base, outputs["head"]), "M\tvendor/mesh")
+        self.assertEqual(self.log.read_text().count("pr create"), 1)
+
+    def test_integrate_leaves_candidate_open_when_main_advances(self):
+        head = self.candidate(self.new)
+        self.git(self.repo, "commit", "--quiet", "--allow-empty", "-m", "new main")
+        advanced = self.git(self.repo, "rev-parse", "HEAD")
+        self.git(self.repo, "push", "--quiet", "origin", "main")
+        result = self.run_step("Fast-forward only the tested main revision",
+                               BASE=self.base, HEAD_SHA=head, UPSTREAM=self.new, PR="10")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Main moved", result.stdout)
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), advanced)
+
+    def test_track_failure_retains_candidate_and_records_actual_lane_failure(self):
+        head = self.candidate(self.new)
+        result = self.run_step("Record a Mesh track issue without merging the failing PR",
+                               BASE=self.base, UPSTREAM=self.new, PR="10",
+                               LAW_RESULT="success", DIFF_RESULT="failure", HEALTH_RESULT="success",
+                               JOBS_RESULT="success", REPLAY_RESULT="success", ORDINARY_RESULT="success",
+                               IMAGE_RESULT="success", GITHUB_SERVER_URL="https://example.invalid",
+                               GITHUB_RUN_ID="123")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        issue = Path(str(self.log) + ".issue").read_text()
+        self.assertIn(f"mesh-bump-pr:10 base:{self.base}", issue)
+        self.assertIn("Differential: failure", issue)
+        self.assertIn("https://example.invalid/fixture/bind/actions/runs/123", issue)
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
+        self.assertEqual(self.git(self.remote, "rev-parse", "refs/pull/10/head"), head)
+
+    def test_prepare_preserves_stale_candidate_instead_of_opening_second(self):
+        head = self.candidate(self.new)
+        self.git(self.upstream, "commit", "--quiet", "--allow-empty", "-m", "newer Mesh")
+        prepare = self.run_step("Open or reuse the exact bump PR")
+        self.assertEqual(prepare.returncode, 0, prepare.stderr)
+        self.assertIn("needed=false", self.output.read_text())
+        self.assertIn("No additional bump opened", prepare.stdout)
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
+        self.assertEqual(self.git(self.remote, "rev-parse", "refs/pull/10/head"), head)
+        self.assertNotIn("pr create", self.log.read_text())
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Construct/validate a single-gitlink Mesh bump without touching the checkout."""
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -55,6 +56,29 @@ def candidate(base, upstream):
     return head
 
 
+def active_bump(pulls):
+    """Find the one outstanding D19 candidate, including manually opened pins."""
+    # The caller requests up to 100 open PRs. A full page is not proof of
+    # completeness. Fail closed rather than opening a potentially second bump.
+    if not isinstance(pulls, list) or len(pulls) >= 100:
+        raise ValueError("Cannot establish the complete active bump inventory")
+    active = []
+    for pull in pulls:
+        files = pull["files"]
+        if not isinstance(files, list):
+            raise ValueError("Missing PR file inventory")
+        if pull["headRefName"].startswith("automation/mesh-pin/") or (
+            [file["path"] for file in files] == [GITLINK]
+        ):
+            number = pull["number"]
+            if type(number) is not int or number <= 0:
+                raise ValueError("Invalid bump PR number")
+            active.append((number, exact_sha(pull["headRefOid"])))
+    if len(active) > 1:
+        raise ValueError("Multiple active Mesh bump PRs; reconcile before proceeding")
+    return active[0] if active else None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -65,13 +89,18 @@ def main():
     verify.add_argument("base")
     verify.add_argument("head")
     verify.add_argument("upstream")
+    sub.add_parser("active")
     args = parser.parse_args()
     try:
         if args.action == "candidate":
             print(candidate(args.base, args.upstream))
-        else:
+        elif args.action == "validate":
             validates(args.base, args.head, args.upstream)
-    except (ValueError, subprocess.CalledProcessError) as exc:
+        else:
+            active = active_bump(json.load(sys.stdin))
+            if active:
+                print(*active)
+    except (ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
         print(f"Mesh bump: {exc}", file=sys.stderr)
         return 1
     return 0
