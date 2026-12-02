@@ -1,9 +1,10 @@
-from RecordJson import JsonValue
+from RecordJson import JsonValue, parse_json_value
 from ParserRuntime.Scan import ParserCapture
 from ParserRuntime.Transform import (
   FieldType,
   FieldValue,
   FieldResult,
+  ParserContext,
   Transform,
   default_context,
   parse_field
@@ -57,5 +58,77 @@ test("JSON serialization cannot expose escaped inner markers in duplicate object
   case parse_json_text("{\"v\":\"\\u003cemail:~aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>\",\"v\":\"public\"}", StringType, [Cast(StringType)]) do
     Redacted(token) -> assert_eq(token, "<redacted>")
     _ -> panic("expected inner marker redaction")
+  end
+end
+
+fn expect_timestamp(result :: FieldResult, wanted :: Int) do
+  case result do
+    Parsed(TimestampValue(actual)) -> assert_eq(actual, wanted)
+    _ -> panic("expected parsed timestamp")
+  end
+end
+
+fn wrapped_json_scalar_hashes() -> Unit!String do
+  let context = ParserContext {
+    syslog_year: 1970,
+    hash_keys: Some((Bytes.from_utf8("bind-fixture-edge"), Bytes.from_utf8("bind-fixture-server")))
+  }
+  for (raw, digest) in [
+      ("1", "f7ea7c967ce2e861"),
+      ("1.00", "f7ea7c967ce2e861"),
+      ("1.0000000000000001", "f7ea7c967ce2e861"),
+      ("-0.0", "1684ea10a1f2a869"),
+      ("4.2e1", "a5d24a0e993073e0"),
+      ("1e-6", "80f5b11b42440f87"),
+      ("1e-7", "ffd85d29743b03a5"),
+      ("1e20", "a5b30c91b7b78a45"),
+      ("1e21", "e6e2022375f6c7ca"),
+      ("-1.25e20", "76bfcdf9c1e6108e"),
+      ("9007199254740993", "4ab4997c19e3ef18"),
+      ("true", "3378794552861859"),
+      ("false", "9b7b800ee854c22a")
+    ] do
+    let value = parse_json_value(raw)?
+    for capture in [CapturedValue(value), CapturedText(raw), CapturedValue(JsonString(raw))] do
+      let token = "<user:" <> digest <> ">"
+      expect_string(parse_field(capture, StringType, [Cast(JsonType), Hash("user")], context), token)
+      expect_string(parse_field(capture, StringType,
+        [Cast(JsonType), Cast(JsonType), Hash("user"), Hash("other")], context), token)
+      case parse_field(capture, IntType, [Cast(JsonType), Hash("user")], context) do
+        Redacted(actual) -> assert_eq(actual, token)
+        _ -> panic("expected non-string hash redaction")
+      end
+    end
+  end
+  for raw in ["1e9999", "null", "\"1\"", "\"true\"", "[1]", "{\"n\":1}"] do
+    expect_failure(parse_field(CapturedText(raw), StringType, [Cast(JsonType), Hash("user")], context),
+      "type_mismatch")
+  end
+  expect_failure(parse_json_text("true", StringType, [Hash("user")]), "type_mismatch")
+  Ok(())
+end
+
+test("JSON hash accepts only finite numeric and boolean scalar values and preserves tag identity") do
+  verify(wrapped_json_scalar_hashes())
+end
+
+test("implicit JSON timestamps preserve exact integral milliseconds and integer errors") do
+  for (raw, wanted) in [("1", 1), ("-1.00", -1), ("4.2e1", 42), ("-0.0", 0)] do
+    expect_timestamp(parse_json_text(raw, TimestampType, []), wanted)
+    expect_timestamp(parse_json_text(raw, TimestampType, [Cast(JsonType)]), wanted)
+    expect_timestamp(parse_json_text(raw, TimestampType, [Cast(IntType)]), wanted)
+  end
+  expect_timestamp(parse_field(CapturedValue(JsonNumber("1")), TimestampType,
+    [Cast(JsonType)], default_context()), 1)
+  for raw in ["1.25", "1.0000000000000001", "true", "false", "null", "\"1\"",
+      "\"2026-12-02T00:00:00Z\"", "[1]", "{\"n\":1}"] do
+    expect_failure(parse_json_text(raw, TimestampType, []), "type_mismatch")
+  end
+  expect_failure(parse_json_text("9223372036854775808", TimestampType, []), "int_overflow")
+  expect_failure(parse_json_text("9223372036854775808", TimestampType, [ParseTime("unix_ms")]), "invalid_time")
+  expect_failure(parse_json_text("1.0000000000000001", TimestampType, [ParseTime("unix_ms")]), "invalid_time")
+  case parse_field(CapturedValue(JsonNull), TimestampType, [Cast(JsonType)], default_context()) do
+    Missing -> ()
+    _ -> panic("direct structured null must stay missing")
   end
 end

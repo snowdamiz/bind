@@ -383,7 +383,7 @@ fn convert(kind :: String,
     "bool" -> Ok("bps_convert_bool(#{value},#{explicit})")
     "json" -> Ok("bps_to_json(#{value},#{explicit})")
     "enum" -> Ok("bps_to_enum(#{value})")
-    "timestamp" -> Ok("bps_to_time(#{value},parser_year,#{text_match})")
+    "timestamp" -> Ok("bps_to_time(bps_json_number_value(#{value}),parser_year,#{text_match})")
     _ -> Err("unknown field type")
   end
 end
@@ -546,7 +546,7 @@ fn compile_transform(op :: JsonValue,
       Ok("arrayMap(hash_input -> multiIf(hash_input.1 = 'hashed',hash_input,"
         <> "parser_has_hash_keys AND hash_input.1 = 'string',"
         <> "bps_value('hashed',concat('<',#{label},':',left(#{digest},16),'>')),"
-        <> "bps_error('type_mismatch')), [bps_to_string(#{value},true)])[1]")
+        <> "bps_error('type_mismatch')), [bps_hash_input(#{value})])[1]")
     "mask" -> compile_mask(op, value, path)
     "drop" -> Ok("bps_value('dropped','')")
     _ -> Err("unknown transform")

@@ -692,6 +692,190 @@ def fixture_vectors():
                 "implicit": error("type_mismatch"), "explicit": ok("int", "1"),
             }})
 
+    # Restart R2: the JSON lane's permitted consumers are not general
+    # coercions. Construct the expected value/token independently of SQL
+    # or Mesh dispatch. A structured string containing JSON is intentionally
+    # distinct from a structured value that was already parsed.
+    consumer_rows = (
+        # label, JSON token, exact int (or diagnostic), canonical hash text
+        ("one", "1", "1", "1"),
+        ("zero", "-0.0", "0", "0"),
+        ("exponent", "4.2e1", "42", "42"),
+        ("fraction", "1.25", "type_mismatch", "1.25"),
+        ("fraction_rounds_to_one", "1.0000000000000001", "type_mismatch", "1"),
+        ("true", "true", "type_mismatch", "true"),
+        ("false", "false", "type_mismatch", "false"),
+        ("string_number", '"1"', "type_mismatch", None),
+        ("string_calendar", '"2026-12-02T00:00:00Z"', "type_mismatch", None),
+        ("string_ip", '"192.0.2.1"', "type_mismatch", None),
+        ("array", "[1]", "type_mismatch", None),
+        ("object", '{"n":1}', "type_mismatch", None),
+        ("null", "null", "type_mismatch", None),
+    )
+    calendar_formats = ("auto", "iso8601", "rfc3339", "rfc2822", "syslog", "apache")
+    enum_map = {"op": "enum_map", "map": {"1": "one"}, "default": "fallback"}
+    ip_mask = {"op": "mask", "mode": "ip_prefix"}
+    mismatch = error("type_mismatch")
+
+    for matcher, match, binding, payload in (
+        ("object", object_match, {"path": "x"},
+         lambda raw: {"kind": "object", "body_json": '{"x":' + raw + '}'}),
+        ("args", args_match, source,
+         lambda raw: {"kind": "args", "strings": ["", ""], "args_json": '[' + raw + ']'}),
+        ("text", text_match("rest"), hole,
+         lambda raw: {"kind": "text", "line": raw}),
+    ):
+        for label, raw, integer, canonical in consumer_rows:
+            value = json.loads(raw, parse_float=Decimal)
+            is_numeric = type(value) in (int, Decimal)
+            # For structured S/Z, feed typed text containing a quoted JSON
+            # string / null. A direct structured null never reaches cast.
+            data = payload(encode(raw) if matcher != "text" and (isinstance(value, str) or value is None)
+                           else raw)
+            wanted_int = mismatch if integer == "type_mismatch" else ok("int", integer)
+            wanted_stamp = mismatch if integer == "type_mismatch" else ok("timestamp", int(integer))
+            wanted_float = ok("float", struct.pack(">d", float(raw)).hex()) if is_numeric else mismatch
+            wanted_bool = ok("bool", integer == "1") if is_numeric and integer in ("0", "1") else mismatch
+            prefix = (cast_json,)
+            stem = f"json_consumer_{matcher}_{label}"
+            yield vector(stem + "_final", match, [
+                field("string", "string", binding, *prefix),
+                field("enum", "enum", binding, *prefix),
+                field("int", "int", binding, *prefix),
+                field("float", "float", binding, *prefix),
+                field("bool", "bool", binding, *prefix),
+                field("timestamp", "timestamp", binding, *prefix),
+                field("json", "json", binding, *prefix),
+                field("repeat_timestamp", "timestamp", binding, *prefix, cast_json),
+            ], data, {"matched": True, "fields": {
+                "string": mismatch, "enum": mismatch, "int": wanted_int, "float": wanted_float,
+                "bool": wanted_bool, "timestamp": wanted_stamp, "json": ok("json", value),
+                "repeat_timestamp": wanted_stamp,
+            }})
+            wanted_hash = mismatch if canonical is None else hash_text(canonical)
+            wanted_mask = mismatch if canonical is None else {
+                "status": "redacted", "token": wanted_hash["value"],
+            }
+            yield vector(stem + "_hash", match, [
+                field("hash", "string", binding, *prefix, hash_user),
+                field("repeat_json", "string", binding, *prefix, cast_json, hash_user),
+                field("repeat_hash", "string", binding, *prefix, hash_user, hash_again),
+                field("nonstring", "int", binding, *prefix, hash_user),
+                field("after_string", "string", binding, *prefix, cast_string, hash_user),
+                field("after_explicit_int", "timestamp", binding, *prefix, cast_int),
+            ], data, {"matched": True, "fields": {
+                "hash": wanted_hash, "repeat_json": wanted_hash, "repeat_hash": wanted_hash,
+                "nonstring": wanted_mask, "after_string": hash_text(raw),
+                "after_explicit_int": error("cast_failed") if integer == "type_mismatch" else wanted_stamp,
+            }}, context={"hmac_keys": keys})
+
+            yield vector(stem + "_nonnumeric", match, [
+                field("lower", "string", binding, *prefix, lower),
+                field("enum", "enum", binding, *prefix, enum_map),
+                field("ip", "string", binding, *prefix, ip_mask),
+                field("mask", "string", binding, *prefix, mask),
+                field("drop", "json", binding, *prefix, drop),
+                field("cast_string", "string", binding, *prefix, cast_string),
+            ], data, {"matched": True, "fields": {
+                "lower": mismatch, "enum": mismatch, "ip": error("invalid_ip"),
+                "mask": redacted, "drop": dropped, "cast_string": ok("string", raw),
+            }})
+
+        # Explicit calendar formats reject quoted JSON timestamps even
+        # though the corresponding ordinary typed text is valid.
+        calendar = '"2026-12-02T00:00:00Z"'
+        yield vector(f"json_consumer_{matcher}_calendar_formats", match, [
+            field(fmt, "timestamp", binding, cast_json, parse_time(fmt)) for fmt in calendar_formats
+        ], payload(encode(calendar) if matcher != "text" else calendar), {"matched": True, "fields": {
+            fmt: error("invalid_time") for fmt in calendar_formats
+        }})
+        yield vector(f"json_consumer_{matcher}_hash_missing_keys", match, [
+            field("hash", "string", binding, cast_json, hash_user),
+        ], payload("true"), {"matched": True, "fields": {"hash": mismatch}})
+
+        # Explicitly parsed typed text must go through the same consumer
+        # dispatch, including JSON whitespace around a boolean scalar.
+        padded_bool = " \ttrue\r\n"
+        yield vector(f"json_consumer_{matcher}_parsed_bool_whitespace", match, [
+            field("hash", "string", binding, cast_json, hash_user),
+            field("repeat", "string", binding, cast_json, cast_json, hash_user),
+            field("text", "string", binding, cast_json, cast_string),
+            field("bool", "bool", binding, cast_json, cast_bool),
+        ], payload(encode(padded_bool) if matcher != "text" else padded_bool), {"matched": True, "fields": {
+            "hash": hash_text("true"), "repeat": hash_text("true"), "text": ok("string", "true"),
+            "bool": error("cast_failed"),
+        }}, context={"hmac_keys": keys})
+
+        yield vector(f"json_consumer_{matcher}_numeric_reentry", match, [
+            field("int_json_hash", "string", binding, cast_json, cast_int, cast_json, hash_user),
+            field("float_string", "string", binding, cast_json, cast_float, cast_string),
+            field("float_hash", "string", binding, cast_json, cast_float, hash_user),
+            field("bool_json_hash", "string", binding, cast_json, cast_bool, cast_json, hash_user),
+            field("time", "timestamp", binding, cast_json, cast_int),
+        ], payload("1.00"), {"matched": True, "fields": {
+            "int_json_hash": hash_text("1"), "float_string": ok("string", "1"),
+            "float_hash": hash_text("1"), "bool_json_hash": hash_text("true"),
+            "time": ok("timestamp", 1),
+        }}, context={"hmac_keys": keys})
+
+        # Preserve the reviewed Mesh canonical hash convention without
+        # changing exact JSON text casts or accepted timestamp range.
+        for label, raw, canonical in (
+            ("decimal_one", "1.00", "1"),
+            ("small_fixed", "1e-6", "0.000001"),
+            ("small_scientific", "1e-7", "1e-7"),
+            ("large_fixed", "1e20", "100000000000000000000"),
+            ("large_scientific", "1e21", "1e+21"),
+            ("negative_fixed", "-1.25e20", "-125000000000000000000"),
+            ("wide_rounding", "9007199254740993", "9007199254740992"),
+            ("nonfinite", "1e9999", None),
+        ):
+            wanted = mismatch if canonical is None else hash_text(canonical)
+            yield vector(f"json_consumer_{matcher}_hash_numeric_{label}", match, [
+                field("json_scalar", "string", binding, cast_json, hash_user),
+                field("raw", "string", binding, hash_user),
+                field("explicit_text", "string", binding, cast_json, cast_string),
+            ], payload(raw), {"matched": True, "fields": {
+                "json_scalar": wanted,
+                "raw": hash_text(raw) if matcher == "text" else wanted,
+                "explicit_text": ok("string", raw),
+            }}, context={"hmac_keys": keys})
+
+        # Implicit numeric timestamp errors keep their integer diagnostics;
+        # explicit parse_time errors are still invalid_time.
+        for label, raw, diagnostic in (
+            ("fraction", "1.0000000000000001", "type_mismatch"),
+            ("overflow", "9223372036854775808", "int_overflow"),
+        ):
+            yield vector(f"json_consumer_{matcher}_timestamp_error_{label}", match, [
+                field("wrapped", "timestamp", binding, cast_json),
+                field("explicit", "timestamp", binding, cast_json, parse_time("unix_ms")),
+            ], payload(raw), {"matched": True, "fields": {
+                "wrapped": error(diagnostic), "explicit": error("invalid_time"),
+            }})
+
+        if matcher != "text":
+            yield vector(f"json_consumer_{matcher}_typed_controls", match, [
+                field("raw", "string", binding),
+                field("hash", "string", binding, hash_user),
+                field("number_without_cast", "int", binding),
+                field("number_with_cast", "int", binding, cast_int),
+                field("mapped", "enum", binding, enum_map),
+                field("lower", "string", binding, lower),
+            ], payload(encode("1")), {"matched": True, "fields": {
+                "raw": ok("string", "1"), "hash": hash_text("1"),
+                "number_without_cast": mismatch, "number_with_cast": ok("int", "1"),
+                "mapped": ok("enum", "one"), "lower": ok("string", "1"),
+            }}, context={"hmac_keys": keys})
+            yield vector(f"json_consumer_{matcher}_structured_null_is_missing", match, [
+                field("hash", "string", binding, cast_json, hash_user),
+                field("timestamp", "timestamp", binding, cast_json),
+                field("mask", "string", binding, cast_json, mask),
+                field("drop", "json", binding, cast_json, drop),
+            ], payload("null"), {"matched": True, "fields": {
+                name: {"status": "missing"} for name in ("hash", "timestamp", "mask", "drop")
+            }}, context={"hmac_keys": keys})
+
     # A leading cast on an int hole takes the special scale path. It must
     # consume the JSON scalar without reinterpreting it as an unchecked
     # textual integer, while preserving the prior raw-hole range behavior.
