@@ -9,6 +9,7 @@ const policy = {
   target: TARGET,
   cssTarget: TARGET,
   cssMinify: "lightningcss",
+  assetsInlineLimit: 0,
 } as const satisfies UserConfig["build"];
 
 const publicDir = fileURLToPath(new URL("./public", import.meta.url));

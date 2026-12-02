@@ -1,4 +1,6 @@
 @layer base, components, utilities;
+@import "@fontsource-variable/instrument-sans/standard.css";
+@import "@fontsource-variable/jetbrains-mono/wght.css";
 @import "./tokens.css";
 @import "./base.css" layer(base);
 @import "./utilities.css" layer(utilities);

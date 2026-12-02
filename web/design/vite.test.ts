@@ -17,9 +17,9 @@ test("every environment builds CSS like the app, even one a framework pins to es
     "build",
   );
   const policies = Object.fromEntries(
-    Object.entries(config.environments).map(([name, { build }]) => [name, { target: build.target, cssTarget: build.cssTarget, cssMinify: build.cssMinify }]),
+    Object.entries(config.environments).map(([name, { build }]) => [name, { target: build.target, cssTarget: build.cssTarget, cssMinify: build.cssMinify, assetsInlineLimit: build.assetsInlineLimit }]),
   );
-  const app = { target: "es2023", cssTarget: "es2023", cssMinify: "lightningcss" };
+  const app = { target: "es2023", cssTarget: "es2023", cssMinify: "lightningcss", assetsInlineLimit: 0 };
   expect(policies).toEqual({ client: app, prerender: app, ssr: app });
 });
 
