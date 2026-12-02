@@ -44,7 +44,9 @@ cmp "$tmp/record.json" "$tmp/readback.json"
 # authenticated listing so a transport error cannot masquerade as absence.
 mc rm "$object"
 object=
-remaining=$(mc find "$prefix/" --name "$uuid.json")
+# The prefix ceases to exist when its last object is removed. List the
+# existing private bucket instead so an absent prefix is not an error.
+remaining=$(mc find "bind/$S3_SEGMENTS_BUCKET" --name "$uuid.json")
 test -z "$remaining"
 
 printf '%s\n' 'MinIO returned the exact stored fixture record; removed the smoke object.'
