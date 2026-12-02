@@ -1,0 +1,1069 @@
+"""Small, executable storage protocol. Time is in integer minutes."""
+from collections import Counter, defaultdict
+from copy import deepcopy
+from functools import wraps
+from dataclasses import dataclass, field
+from itertools import chain
+from typing import NamedTuple
+
+import decisions as d
+
+DAY = 24 * 60
+WEEK = 7 * DAY
+TOKEN_AGE = 8 * DAY
+INDEX_BITS = 24
+
+
+class Record(NamedTuple):
+    ts: int
+    actor: str = "alice"
+    size: int = 200
+    edge: bool = False
+    fault: str = ""
+    template: int = 1
+    provenance_known: bool = True
+
+
+class Batch(NamedTuple):
+    project: int
+    id: str
+    records: tuple[Record, ...]
+
+
+class Row(NamedTuple):
+    seq: int
+    project: int
+    batch: str
+    index: int
+    record: Record
+    version: int
+    generation: int = 0
+
+    @property
+    def logical_id(self):
+        return self.project, self.batch, self.index
+
+
+class Part(NamedTuple):
+    table: str
+    chunk: int
+    partition: int
+
+
+@dataclass
+class Segment:
+    stream: str
+    number: int
+    flush: int
+    batches: tuple[Batch, ...]
+    corrupt: bool = False
+    closed: bool = False
+    ordinal: int = 0
+    done: int | None = None
+    claimed: bool = False
+
+    @property
+    def key(self):
+        return self.stream, self.number
+
+
+@dataclass
+class Stream:
+    shard: int
+    loaded: int
+    closing: bool = False
+    ended: bool = False
+    number: int = 0
+    pending: Segment | None = None
+
+
+@dataclass
+class Unit:
+    shard: int
+    segments: tuple[Segment, ...]
+    snapshot: int
+    retention: int
+    policies: dict[int, int] = field(default_factory=dict)
+    phase: str = "read"
+    plan: dict[Part, tuple[Row, ...]] = field(default_factory=dict)
+    marks: set[tuple[str, int]] = field(default_factory=set)
+    crashes: int = 0
+    done: bool = False
+    billed: bool = False
+
+    @property
+    def id(self):
+        return self.segments[0].ordinal
+
+
+class Write(NamedTuple):
+    epoch: int
+    unit: int
+    part: Part
+    incarnation: int
+    rows: tuple[Row, ...]
+
+
+class Delete(NamedTuple):
+    project: int
+    actor: str | None
+
+    def matches(self, row):
+        return row.project == self.project and (
+            self.actor is None or row.record.actor == self.actor
+        )
+
+
+@dataclass
+class Generation:
+    project: int
+    version: int
+    start: int
+    frontier: int
+    chunks: dict[int, tuple[Row, ...]]
+    marks: set[int] = field(default_factory=set)
+    marked_rows: dict[int, tuple[Row, ...]] = field(default_factory=dict)
+    pending: bool = True
+    policy: int = 1
+
+
+class Backup(NamedTuple):
+    cuts: dict[int, int]
+    parts: dict[tuple[int, Part], tuple[Row, ...]]
+
+
+class MetadataImage(NamedTuple):
+    position: int
+    state: dict
+
+
+def metadata_operation(fn):
+    """Fence authoritative operations at the metadata boundary, not at each caller."""
+    @wraps(fn)
+    def guarded(self, *args, **kwargs):
+        if not d.metadata_operation_allowed(self.metadata_frozen):
+            if (self.defect != f"unqualified-{fn.__name__}"
+                    and not (self.defect == "unqualified-submit" and fn.__name__ == "inspect")):
+                return False
+        outermost = self._metadata_depth == 0
+        self._metadata_depth += 1
+        try:
+            result = fn(self, *args, **kwargs)
+        finally:
+            self._metadata_depth -= 1
+        # A checked no-op can still commit a transaction; only an explicit
+        # abort below leaves the commit position unchanged. Discovery and
+        # admission probes are cache/read operations, not durable authority.
+        if outermost and fn.__name__ not in ("ack", "inspect", "discover") and kwargs.get("commit", True):
+            self.metadata_position += 1
+        return result
+    return guarded
+
+
+class Model:
+    def __init__(self, *, chunk_size=2, defect=""):
+        self.now = 100 * DAY
+        self.chunk_size = chunk_size
+        self.defect = defect
+        self.streams = {}
+        self.objects = {}
+        self.retired_slots = set()
+        self.discovery = {}
+        self.project_shards = {}
+        self.units = {}
+        self.active = {}
+        self.epochs = {}
+        self.next_ordinal = 1
+        self.snapshot = 1
+        self.loader_snapshot = {}
+        self.last_pin = {}
+        self.retention = 30
+        self.watermarks = {}
+        self.frontiers = {}
+        self.owners = {}
+        self.seen = {}
+        self.quarantine = set()
+        self.ledger = {}
+        self.journal = set()
+        self.writes = set()
+        self.parts = {}
+        self.tokens = {}
+        self.generations = {}
+        self.generated = {}
+        self.rollups = {}
+        self.dirty = set()
+        self.revision = 0
+        self.incarnation = 0
+        self.restore = None
+        self.installed = False
+        self.restored_generations = False
+        self.log_ttl_cut = 0
+        self.policies = {}
+        self.restrictions = set()
+        self.cached_results = {}
+        self.metadata_position = 0
+        self._metadata_depth = 0
+        self.metadata_frozen = False
+        self.recovery = None
+
+    # These are the atomically committed Postgres fields. Neither physical
+    # store, retained result cache nor external in-flight effect is rolled back.
+    METADATA = ("streams", "discovery", "project_shards", "units", "active",
+                "epochs", "next_ordinal", "snapshot", "loader_snapshot", "last_pin",
+                "retention", "watermarks", "frontiers", "owners", "quarantine",
+                "ledger", "journal", "writes", "generations", "dirty", "revision",
+                "log_ttl_cut", "policies", "restrictions", "incarnation", "restore",
+                "installed", "restored_generations", "restore_journal")
+
+    def checkpoint_metadata(self):
+        state = {key: getattr(self, key) for key in self.METADATA if hasattr(self, key)}
+        state["slot_metadata"] = {key: (obj.claimed, obj.ordinal, obj.done)
+                                  for key, obj in self.objects.items()}
+        return MetadataImage(self.metadata_position, deepcopy(state))
+
+    def _install_metadata(self, image):
+        # Preserve aliasing between units/active and reattach the durable
+        # segment annotations to surviving R2 payloads. An orphan slot is
+        # still present, but has no authority to invent its lost ordinal.
+        state = deepcopy(image.state)
+        slots = state.pop("slot_metadata")
+        for key in self.METADATA:
+            if key in state:
+                setattr(self, key, state[key])
+            elif hasattr(self, key):
+                delattr(self, key)
+        for key, obj in self.objects.items():
+            obj.claimed, obj.ordinal, obj.done = slots.get(key, (False, 0, None))
+        for unit in self.units.values():
+            unit.segments = tuple(self.objects.get(obj.key, obj) for obj in unit.segments)
+        for discovered in self.discovery.values():
+            for key in discovered:
+                if key in self.objects:
+                    discovered[key] = self.objects[key]
+        self.metadata_position = image.position
+        self.seen.clear()
+
+    @staticmethod
+    def payload(segment):
+        return segment.flush, segment.batches, segment.corrupt, segment.closed
+
+    def external_state(self):
+        # Physical payloads, occupied retired slots, target rows and retained
+        # results are outside PostgreSQL. Their presence alone is not a certificate.
+        return {"slots": {key: self.payload(obj) for key, obj in self.objects.items()},
+                "retired": set(self.retired_slots), "parts": self.parts.copy(),
+                "generations": self.generated.copy(), "rollups": self.rollups.copy(),
+                "cached_results": self.cached_results.copy()}
+
+    def rollback_metadata(self, image, *, boundary_known, suffix_complete, effects_verified):
+        assert not self.metadata_frozen
+        # The trusted position and suffix are abstract *qualification inputs*,
+        # not values derived from the promoted primary. Missing evidence stays
+        # missing. Retaining pending effects is an environmental fact.
+        current = self.checkpoint_metadata()
+        self.recovery = {
+            "position": current.position if boundary_known else None,
+            "suffix": current if suffix_complete else None,
+            # Exact external reconciliation evidence is an independent fault
+            # input, not synthesized from the promoted database or row counts.
+            "effects": self.external_state() if effects_verified else None,
+            "puts": {name: stream.pending for name, stream in self.streams.items()
+                     if stream.pending is not None},
+            "writes": set(self.writes), "put_outcomes": [], "write_outcomes": [],
+        }
+        self._install_metadata(image)
+        self.metadata_frozen = True
+
+    def recover_metadata(self):
+        assert self.metadata_frozen
+        recovery = self.recovery
+        expected = recovery["position"]
+        suffix = recovery["suffix"]
+        drained = not recovery["puts"] and not recovery["writes"]
+        effects = recovery["effects"]
+        reconciled = effects is not None and self.external_state() == effects
+        # Each negative control removes just one qualification predicate.
+        boundary_known = expected is not None or self.defect == "infer-metadata-boundary"
+        complete = suffix is not None or self.defect == "trust-rolled-back-image"
+        drained = drained or self.defect == "ignore-recovery-drain"
+        reconciled = reconciled or self.defect == "ignore-external-reconciliation"
+        if not d.metadata_recovery_allowed(
+                boundary_known, self.metadata_position,
+                self.metadata_position if expected is None else expected,
+                complete, drained, reconciled):
+            return False
+        if suffix is not None:
+            self._install_metadata(suffix)
+        # Terminal outcomes reconcile with the original authority, not with
+        # a replay guessed from the surviving physical parts.
+        for name, segment, landed in recovery["put_outcomes"]:
+            stream = self.streams[name]
+            stream.pending = None
+            if segment.closed or not landed:
+                stream.closing = True
+        for write, landed in recovery["write_outcomes"]:
+            self.writes.remove(write)
+            if landed:
+                self.touch(write.part.table, write.rows)
+        for shard in self.epochs:
+            self.epochs[shard] += 1
+            unit = self.active.get(shard)
+            if unit and unit.phase != "write":
+                unit.phase = "read"
+        self.metadata_frozen = False
+        self.recovery = None
+        self.metadata_position += 1
+        return True
+
+    def _privacy_allowed(self, project, pin=1, provenance_known=False):
+        # No qualified historical remedy or verified compliant output exists
+        # in this model. Conservatively restrict the whole affected project.
+        return d.privacy_allowed(project in self.restrictions, pin,
+                                 self.policies.get(project, 1), provenance_known, False)
+
+    def _unit_privacy_allowed(self, unit):
+        return not self.restrictions or all(self._privacy_allowed(project, policy)
+                                            for project, policy in unit.policies.items())
+
+    @metadata_operation
+    def restrict_privacy(self, project):
+        self.policies[project] = self.policies.get(project, 1) + 1
+        self.restrictions.add(project)
+        if self.defect == "privacy-no-invalidation":
+            return True
+        # Restriction and invalidation are one metadata transition. Include
+        # prior aggregate keys, pending outputs and all existing base rows.
+        self.revision += 1
+        self.dirty.update(key for key in self.rollups if key[1] == project)
+        self.touch_matching(Delete(project, None))
+        return True
+
+    def cache_result(self, project):
+        if self.metadata_frozen or self.restore or not self._privacy_allowed(project):
+            return False
+        self.cached_results[project] = tuple(row for row in self.visible("events")
+                                             if row.project == project)
+        return True
+
+    def read_cached_result(self, project):
+        if (self.metadata_frozen and self.defect != "metadata-cache-leak") or self.restore:
+            return None
+        if self.defect != "privacy-cache-leak" and not self._privacy_allowed(project):
+            return None
+        rows = self.cached_results.get(project)
+        if rows is not None and any(self.deleted(row) for row in rows):
+            return None
+        return rows
+
+    def read_watermark(self, shard):
+        if self.metadata_frozen or self.restore:
+            return None
+        return self.watermarks.get(shard)
+
+    def read_ledger(self):
+        if (self.metadata_frozen and self.defect != "metadata-consumer-leak") or self.restore:
+            return None
+        return deepcopy(self.ledger)
+
+    def read_cached_rollup(self, bucket):
+        if self.metadata_frozen or self.restore or not self._privacy_allowed(bucket[1]):
+            return None
+        if bucket in self.dirty or not self.mature(bucket):
+            return None
+        return self.rollups.get(bucket)
+
+    def advance(self, minutes):
+        self.now += minutes
+        self.tokens = {key: at for key, at in self.tokens.items() if self.now - at < TOKEN_AGE}
+        self.seen = {key: at for key, at in self.seen.items() if self.now - at < WEEK}
+        if self.defect == "expire-batch-owner":
+            self.owners = {key: owner for key, owner in self.owners.items() if key in self.seen}
+
+    @metadata_operation
+    def change_retention(self, days):
+        self.retention = days
+
+    def remove_part_row(self, unit_id, part):
+        key = unit_id, part
+        self.parts[key] = self.parts[key][:-1]
+
+    def token_eviction(self):
+        self.tokens.clear()
+
+    @metadata_operation
+    def register(self, name, shard=0):
+        assert name not in self.streams
+        self.epochs.setdefault(shard, 1)
+        self.watermarks.setdefault(shard, 0)
+        self.streams[name] = Stream(shard, max(self.now, self.watermarks[shard]))
+
+    @metadata_operation
+    def begin_put(self, name, batches=(), *, corrupt=False, closed=False):
+        if any(not self._privacy_allowed(batch.project) for batch in batches):
+            return False
+        stream = self.streams[name]
+        assert stream.pending is None and not stream.closing
+        for batch in batches:
+            self.project_shards.setdefault(batch.project, stream.shard)
+        stream.number += 1
+        stream.pending = Segment(name, stream.number, self.now, batches, corrupt, closed)
+        return stream.pending.key
+
+    def settle_put(self, name, landed=True):
+        if self.metadata_frozen:
+            segment = self.recovery["puts"].pop(name)
+            if landed:
+                self.objects[segment.key] = segment
+                if self.recovery["effects"] is not None:
+                    self.recovery["effects"]["slots"][segment.key] = self.payload(segment)
+            self.recovery["put_outcomes"].append((name, segment, landed))
+            return segment.key
+        self.metadata_position += 1
+        stream = self.streams[name]
+        segment = stream.pending
+        assert segment is not None
+        if landed:
+            self.objects[segment.key] = segment
+        stream.pending = None
+        if segment.closed or not landed:
+            stream.closing = True
+        return segment.key
+
+    @metadata_operation
+    def ack(self, key):
+        if any(not self._privacy_allowed(batch.project) for batch in self.objects[key].batches):
+            return False
+        return () if self.defect == "omit-ack-input" else self.objects[key].batches
+
+    @metadata_operation
+    def close_stream(self, name):
+        stream = self.streams[name]
+        stream.closing = True
+        if self.defect != "idle-means-ended":
+            if not d.stream_can_end(stream.pending is not None, any(
+                segment.done is None
+                for segment in self.objects.values() if segment.stream == name
+            )):
+                return False
+        stream.ended = True
+        self.publish_watermark(stream.shard)
+        return True
+
+    @metadata_operation
+    def discover(self, shard=0, newest_stream_first=False):
+        # A listing is a snapshot. It cannot include a PUT that has not landed.
+        found = self.discovery.setdefault(shard, {})
+        names = sorted(self.streams, reverse=newest_stream_first)
+        for name in names:
+            stream = self.streams[name]
+            if stream.shard != shard or stream.ended:
+                continue
+            for key, segment in self.objects.items():
+                if segment.stream == name and not segment.claimed:
+                    found[key] = segment
+
+    @metadata_operation
+    def claim(self, shard=0, limit=2, epoch=None):
+        if epoch is not None and epoch != self.epochs[shard]:
+            return None
+        if shard in self.active or (self.restore and not self.installed):
+            return None
+        found = self.discovery.get(shard, {})
+        segments = tuple(list(found.values())[:limit])
+        if not segments:
+            return None
+        for segment in segments:
+            del found[segment.key]
+            segment.claimed = True
+            segment.ordinal = self.next_ordinal
+            self.next_ordinal += 1
+        snapshot = self.loader_snapshot.get(shard, self.snapshot)
+        self.last_pin[shard] = snapshot
+        unit = Unit(shard, segments, snapshot,
+                    self.retention - 1 if self.defect == "wrong-retention-pin" else self.retention)
+        unit.policies = {batch.project: self.policies.get(batch.project, 1)
+                         for obj in segments for batch in obj.batches}
+        self.units[unit.id] = self.active[shard] = unit
+        for version in range(1, snapshot + 1):
+            self.frontiers.setdefault((shard, version), unit.id << INDEX_BITS)
+        return unit
+
+    @metadata_operation
+    def refresh_snapshot(self, shard, version):
+        previous = self.loader_snapshot.get(shard, 1)
+        if self.defect != "downgrade-snapshot-pin":
+            previous = max(previous, self.last_pin.get(shard, 1))
+        if not d.snapshot_refresh_allowed(previous, version, self.snapshot):
+            return False
+        self.loader_snapshot[shard] = version
+        return True
+
+    @metadata_operation
+    def publish(self, versions=1):
+        self.snapshot += versions
+        return self.snapshot
+
+    @metadata_operation
+    def lose_lease(self, shard=0, *, crash=False):
+        self.epochs[shard] += 1
+        unit = self.active.get(shard)
+        if unit and unit.phase != "write":
+            unit.phase = "read"
+        if unit and crash:
+            unit.crashes += 1
+        return self.epochs[shard]
+
+    @metadata_operation
+    def read(self, shard, epoch):
+        unit = self.active[shard]
+        if epoch != self.epochs[shard]:
+            return False
+        assert unit.phase == "read"
+        assert all(segment.key in self.objects for segment in unit.segments)
+        unit.phase = "select"
+        return True
+
+    @metadata_operation
+    def select(self, shard, epoch):
+        unit = self.active[shard]
+        if epoch != self.epochs[shard]:
+            return False
+        assert unit.phase == "select"
+        for segment in unit.segments:
+            if segment.corrupt:
+                continue
+            for position, batch in enumerate(segment.batches):
+                key = batch.project, batch.id
+                self.owners.setdefault(key, (segment.ordinal, position))
+                self.seen[key] = self.now
+        unit.phase = "parse"
+        return True
+
+    def deleted(self, row):
+        return any(entry.matches(row) for entry in self.journal)
+
+    @metadata_operation
+    def prepare(self, shard, epoch):
+        unit = self.active[shard]
+        if epoch != self.epochs[shard]:
+            return False
+        if self.defect != "privacy-prepare" and not self._unit_privacy_allowed(unit):
+            return False
+        assert unit.phase == "parse"
+        plan = defaultdict(list)
+        snapshot = self.snapshot if self.defect == "repin-on-replay" else unit.snapshot
+        position_in_unit = 0
+        for segment in unit.segments:
+            if segment.corrupt:
+                self.quarantine.add(segment.key)
+                continue
+            index_in_segment = 0
+            for position, batch in enumerate(segment.batches):
+                owner = self.owners[batch.project, batch.id] == (segment.ordinal, position)
+                for index, record in enumerate(batch.records):
+                    seq = (segment.ordinal << INDEX_BITS) | index_in_segment
+                    chunk = position_in_unit // self.chunk_size
+                    index_in_segment += 1
+                    position_in_unit += 1
+                    if not owner:
+                        continue
+                    row = Row(seq, batch.project, batch.id, index, record, 1 if record.edge else snapshot)
+                    if record.fault == "crash" and unit.crashes < 3:
+                        self.lose_lease(shard, crash=True)
+                        return False
+                    if record.fault:
+                        self.quarantine.add(seq)
+                        continue
+                    if not segment.flush - min(unit.retention, 90) * DAY <= record.ts <= segment.flush + DAY:
+                        continue
+                    if self.deleted(row):
+                        continue
+                    day = record.ts // DAY
+                    plan[Part("logs", chunk, day)].append(row)
+                    plan[Part("events", chunk, (day + 3) // 7)].append(row)
+        ordered = sorted(plan, key=lambda part: (part.chunk, part.table != "logs", part.partition))
+        unit.plan = {part: tuple(plan[part]) for part in ordered}
+        unit.phase = "write"
+        return True
+
+    def wanted(self, unit, part):
+        # Restore targets a fresh write incarnation. The manifest and original
+        # charge persist. A journal match can be omitted from a rebuilt part.
+        rows = unit.plan[part]
+        if self.restore:
+            return tuple(
+                row for row in rows if not any(entry.matches(row) for entry in self.restore_journal)
+            )
+        return rows
+
+    def groups(self, unit):
+        return {(part.table, part.chunk) for part in unit.plan}
+
+    def fenced(self, unit, epoch):
+        predecessor_writes = self.defect != "no-predecessor-drain" and any(
+            self.units[write.unit].shard == unit.shard and write.epoch != epoch
+            for write in self.writes
+        )
+        return d.writer_fenced(epoch, self.epochs[unit.shard],
+                               bool(self.restore) and not self.installed, predecessor_writes)
+
+    @metadata_operation
+    def inspect(self, unit_id, part, epoch):
+        unit = self.units[unit_id]
+        if self.fenced(unit, epoch) or unit.done:
+            return None
+        bypass = self.defect == "privacy-unsafe-replay" or (
+            self.defect == "privacy-unsafe-replay-admission" and self._metadata_depth > 1)
+        if not bypass and not self._unit_privacy_allowed(unit):
+            return None
+        rows = self.parts.get((unit.id, part), ())
+        wanted = self.wanted(unit, part)
+        if rows == wanted or (rows and self.defect == "any-row-is-part"):
+            return None
+        assert not rows or all(row in wanted for row in rows)
+        present = set(rows)
+        return Write(epoch, unit.id, part, self.incarnation, tuple(row for row in wanted if row not in present))
+
+    @metadata_operation
+    def submit(self, write):
+        unit = self.units[write.unit]
+        if (self.defect not in ("privacy-stale-admission", "privacy-unsafe-replay", "privacy-unsafe-replay-admission")
+                and not self._unit_privacy_allowed(unit)):
+            return False
+        if self.defect != "no-admission-fence" and (
+            self.fenced(unit, write.epoch) or unit.done or write.incarnation != self.incarnation
+        ):
+            return False
+        if (self.defect != "no-admission-fence"
+                and not (self.defect == "privacy-stale-admission" and not self._unit_privacy_allowed(unit))
+                and self.inspect(unit.id, write.part, write.epoch) != write):
+            return False
+        if write in self.writes:
+            return False
+        # Admission and dirty intent share a linearization point. A rebuild
+        # must not clear these ranges while the external write is unresolved.
+        intent_rows = write.rows
+        if self.defect == "late-dirty-intent":
+            intent_rows = tuple(row for row in write.rows
+                                if not self.mature(self.bucket(write.part.table, row)))
+        self.touch(write.part.table, intent_rows)
+        self.writes.add(write)
+        return True
+
+    def settle_write(self, write, landed=True):
+        if self.metadata_frozen:
+            self.recovery["writes"].remove(write)
+            self.recovery["write_outcomes"].append((write, landed))
+        else:
+            self.writes.remove(write)
+            self.metadata_position += 1
+        token = write.incarnation, write.unit, write.part, tuple(row.seq for row in write.rows)
+        if landed and token not in self.tokens:
+            key = write.unit, write.part
+            current = self.parts.get(key, ())
+            self.parts[key] = tuple(sorted(current + write.rows))
+            if self.metadata_frozen and self.recovery["effects"] is not None:
+                expected = self.recovery["effects"]["parts"]
+                expected[key] = tuple(sorted(expected.get(key, ()) + write.rows))
+            self.tokens[token] = self.now
+            if not self.metadata_frozen:
+                self.touch(write.part.table, write.rows)
+        return landed
+
+    @metadata_operation
+    def mark(self, unit_id, group, epoch):
+        unit = self.units[unit_id]
+        if self.fenced(unit, epoch) or unit.done or not self._unit_privacy_allowed(unit):
+            return False
+        for part in unit.plan:
+            if (part.table, part.chunk) != group:
+                continue
+            rows = self.parts.get((unit.id, part), ())
+            wanted = self.wanted(unit, part)
+            if rows != wanted and not (rows and self.defect == "any-row-is-part"):
+                return False
+        unit.marks.add(group)
+        return True
+
+    @metadata_operation
+    def finish(self, unit_id, epoch, *, commit=True):
+        unit = self.units[unit_id]
+        if not self._unit_privacy_allowed(unit):
+            return False
+        if not d.finish_allowed(
+            self.fenced(unit, epoch), unit.done, unit.phase == "write",
+            any(write.unit == unit.id for write in self.writes),
+            unit.marks == self.groups(unit)
+        ):
+            return False
+        if not commit and self.defect != "partial-finish-on-abort":
+            return False
+        already_billed = unit.billed and self.defect != "rebill-on-restore"
+        if d.first_charge(already_billed, False):
+            charges = defaultdict(Counter)
+            for part, rows in unit.plan.items():
+                if part.table != "logs":
+                    continue
+                for row in rows:
+                    if d.first_charge(already_billed, self.deleted(row) and self.defect != "bill-skipped"):
+                        charges[row.seq >> INDEX_BITS, row.project][row.batch] += row.record.size
+            for key, amounts in charges.items():
+                if key in self.ledger:
+                    self.ledger[key].update(amounts)
+                else:
+                    self.ledger[key] = amounts
+            unit.billed = True
+        if not commit:
+            return False
+        for segment in unit.segments:
+            if segment.done is None:
+                segment.done = self.now
+            self.streams[segment.stream].loaded = max(
+                self.streams[segment.stream].loaded, segment.flush
+            )
+        unit.done = True
+        del self.active[unit.shard]
+        self.publish_watermark(unit.shard)
+        if self.restore:
+            self.activate_replay()
+        return True
+
+    @metadata_operation
+    def publish_watermark(self, shard):
+        bounds = [s.loaded for s in self.streams.values() if s.shard == shard and not s.ended]
+        self.watermarks[shard] = d.watermark_after(
+            self.watermarks[shard], min(bounds, default=0), bool(bounds), bool(self.restore)
+        )
+
+    @metadata_operation
+    def janitor(self):
+        if self.restore:
+            return
+        for key, segment in tuple(self.objects.items()):
+            if segment.done is not None and self.now - segment.done >= WEEK and key not in self.quarantine:
+                del self.objects[key]
+                self.retired_slots.add(key)
+
+    @metadata_operation
+    def delete(self, project, actor=None):
+        entry = Delete(project, actor)
+        self.journal.add(entry)
+        self.touch_matching(entry)
+
+    def touch_matching(self, entry):
+        for (unit_id, part), rows in self.parts.items():
+            self.touch(part.table, (row for row in rows if entry.matches(row)))
+        for rows in self.generated.values():
+            self.touch("events", (row for row in rows if entry.matches(row)))
+
+    @metadata_operation
+    def purge(self, project, actor=None):
+        entry = Delete(project, actor)
+        assert entry in self.journal
+        if self.active or self.writes or self.restore or any(g.pending for g in self.generations.values()):
+            return False
+        for store in (self.parts, self.generated):
+            for key, rows in store.items():
+                store[key] = tuple(row for row in rows if not entry.matches(row))
+        return True
+
+    @metadata_operation
+    def expire_logs(self, before):
+        if self.defect == "ignore-log-expiry":
+            return
+        previous = self.log_ttl_cut
+        self.log_ttl_cut = max(previous, before)
+        if self.defect == "reselect-expired-input":
+            for job in self.generations.values():
+                if job.pending:
+                    job.chunks = {day: tuple(row for row in rows if row.record.ts >= before)
+                                  for day, rows in job.chunks.items()}
+        for (unit_id, part), rows in self.parts.items():
+            if part.table == "logs":
+                # The TTL floor changes visibility even for an unfinished
+                # unit. Keep its physical manifest intact until it settles,
+                # but invalidate every logically expired visible bucket now.
+                expired = tuple(row for row in rows if previous <= row.record.ts < self.log_ttl_cut)
+                if self.units[unit_id].done or self.defect != "expire-only-finished":
+                    self.touch("logs", expired)
+                if self.units[unit_id].done:
+                    self.parts[unit_id, part] = tuple(
+                        row for row in rows if row.record.ts >= self.log_ttl_cut
+                    )
+
+    @metadata_operation
+    def begin_generation(self, project, shard, version, start):
+        frontier = self.frontiers.get((shard, version))
+        active = self.active.get(shard)
+        if not frontier or self.restore or not self._privacy_allowed(project):
+            return None
+        if active and active.id << INDEX_BITS < frontier:
+            return None
+        if any(g.project == project and (g.pending or g.version >= version)
+               for g in self.generations.values()):
+            return None
+        generation = len(self.generations) + 1
+        chunks = defaultdict(list)
+        for row in self.visible("logs"):
+            if d.generation_member(row.project == project, row.record.template == 1,
+                                   not d.known_hosted_origin(row.record.edge,
+                                       row.record.provenance_known or self.defect == "select-unknown-origin"),
+                                   row.record.ts, start, row.seq, frontier):
+                chunks[row.record.ts // DAY].append(
+                    row._replace(version=version, generation=generation)
+                )
+        self.generations[generation] = Generation(
+            project, version, start, frontier, {day: tuple(rows) for day, rows in chunks.items()},
+            policy=self.policies.get(project, 1)
+        )
+        return generation
+
+    @metadata_operation
+    def fill_generation(self, generation, day):
+        job = self.generations[generation]
+        assert job.pending and not self.restore
+        if self.defect != "privacy-unsafe-generation" and not self._privacy_allowed(job.project, job.policy):
+            return False
+        if day in job.marks:
+            return False
+        key = generation, day
+        previous = self.generated.get(key, ()) if self.defect == "append-backfill-retry" else ()
+        self.generated[key] = previous + tuple(row for row in job.chunks[day] if not self.deleted(row))
+        return True
+
+    @metadata_operation
+    def mark_generation(self, generation, day):
+        job = self.generations[generation]
+        assert job.pending and not self.restore
+        if not self._privacy_allowed(job.project, job.policy):
+            return False
+        exists = self.generated.get((generation, day), ())
+        if day not in job.chunks or (generation, day) not in self.generated:
+            return False
+        wanted = tuple(row for row in job.chunks[day] if not self.deleted(row))
+        if self.defect == "subset-generation-mark":
+            if not set(wanted) <= set(exists):
+                return False
+        elif Counter(exists) != Counter(wanted):
+            return False
+        job.marks.add(day)
+        # Preserve the journal-adjusted expectation at verification time.
+        # A later deletion hides a row immediately but physical purge is
+        # fenced while any generation is pending.
+        job.marked_rows[day] = wanted
+        return True
+
+    def replace_generation_rows(self, generation, day, rows):
+        # Explicit fault injection, analogous to remove_part_row: pending
+        # hidden storage may be damaged before mark or before publication,
+        # including in a partition outside the pinned plan. None removes
+        # the physical chunk; an empty tuple represents a settled empty fill.
+        job = self.generations[generation]
+        assert job.pending and not self.restore
+        if rows is None:
+            self.generated.pop((generation, day), None)
+        else:
+            self.generated[generation, day] = tuple(rows)
+
+    @metadata_operation
+    def cutover(self, generation):
+        job = self.generations[generation]
+        if self.defect != "privacy-old-cutover" and not self._privacy_allowed(job.project, job.policy):
+            return False
+        if not d.cutover_allowed(bool(self.restore), job.pending, job.marks == job.chunks.keys()):
+            return False
+        # Marks prove past per-day probes, not current target membership.
+        # Read every physical chunk, including unexpected days, without
+        # filtering by the live journal or the visibility projection.
+        if self.defect != "marks-only-generation-cutover":
+            actual = {day: Counter(rows) for (gen, day), rows in self.generated.items()
+                      if gen == generation}
+            expected = {day: Counter(rows) for day, rows in job.marked_rows.items()}
+            if self.defect == "set-generation-cutover":
+                actual = {day: set(rows) for day, rows in actual.items()}
+                expected = {day: set(rows) for day, rows in expected.items()}
+            if expected.keys() != job.chunks.keys() or actual != expected:
+                return False
+        if self.defect != "clean-cutover":
+            rewritten = {row.seq for row in chain.from_iterable(job.chunks.values())}
+            self.touch("events", (row for row in self.visible("events") if row.seq in rewritten))
+            self.touch("events", chain.from_iterable(job.chunks.values()))
+        job.pending = False
+        return True
+
+    def visible(self, table):
+        if self.metadata_frozen and self.defect != "metadata-visible":
+            return []
+        if not d.read_allowed(bool(self.restore) and self.defect != "open-restore", False):
+            return []
+        rows = [
+            row for (_, part), values in self.parts.items() if part.table == table for row in values
+            if table != "logs" or d.source_live(row.record.ts, self.log_ttl_cut)
+        ]
+        if table == "events" and self.generations:
+            replacement = {}
+            for gen, job in self.generations.items():
+                if job.pending:
+                    continue
+                for planned in job.chunks.values():
+                    for row in planned:
+                        replacement[row.seq] = gen
+                rows.extend(row for (stored_gen, _), values in self.generated.items()
+                            if stored_gen == gen for row in values)
+            rows = [row for row in rows if d.generation_visible(row.generation, replacement.get(row.seq, 0))]
+            if self.defect == "show-pending-generation":
+                rows.extend(row for (gen, _), values in self.generated.items()
+                            if self.generations[gen].pending for row in values)
+            if self.defect == "supersede-by-time":
+                rows = [
+                    row for row in rows
+                    if row.record.edge or not any(
+                        not job.pending and job.project == row.project and row.record.template == 1
+                        and row.version < job.version and row.record.ts >= job.start
+                        for job in self.generations.values()
+                    )
+                ]
+        if self.defect != "delete-only-physical":
+            rows = [row for row in rows if d.read_allowed(False, self.deleted(row))]
+        if self.restrictions and self.defect != "privacy-visible":
+            rows = [row for row in rows if self._privacy_allowed(
+                row.project, provenance_known=row.record.provenance_known)]
+        if table == "events" and self.defect == "change-event-payload":
+            rows = [row._replace(record=row.record._replace(size=row.record.size + 1)) for row in rows]
+        return rows
+
+    @staticmethod
+    def bucket(table, row):
+        # This fixture assigns a different event type to each parser version.
+        dimension = row.record.template if table == "logs" else (row.record.template, row.version)
+        return table, row.project, dimension, row.record.ts
+
+    def touch(self, table, rows):
+        for row in rows:
+            self.dirty.add(self.bucket(table, row))
+            self.revision += 1
+
+    def mature(self, key):
+        return key[-1] + (30 if self.defect == "late-rollup-maturity" else 3) < self.watermarks[self.project_shards[key[1]]]
+
+    def read_rollups(self):
+        if self.metadata_frozen or self.restore:
+            return None
+        ready = {key for key in self.dirty if self.mature(key)}
+        if not ready:
+            return None
+        result = dict.fromkeys(ready)
+        for table in ("logs", "events"):
+            for row in self.visible(table):
+                key = self.bucket(table, row)
+                if key not in result:
+                    continue
+                count, size, actors = result[key] or (0, 0, frozenset())
+                result[key] = (
+                    count + 1,
+                    size + (row.record.size if table == "logs" else 0),
+                    actors | {row.record.actor} if table == "events" else actors,
+                )
+        return self.revision, result
+
+    @metadata_operation
+    def install_rollups(self, packet):
+        version = packet[0] if packet else 0
+        writes_pending = bool(packet) and any(
+            self.bucket(write.part.table, row) in packet[1]
+            for write in self.writes for row in write.rows
+        )
+        if not d.rollup_install_allowed(
+            bool(self.restore), bool(packet),
+            self.revision if self.defect == "stale-rollup" else version, self.revision,
+            writes_pending and self.defect != "install-with-unsettled-write"
+        ):
+            return False
+        _, result = packet
+        for key, value in result.items():
+            if value is None:
+                self.rollups.pop(key, None)
+            else:
+                self.rollups[key] = value
+        self.dirty.difference_update(result)
+        return True
+
+    def backup(self):
+        cuts = {shard: self.active[shard].id if shard in self.active else self.next_ordinal
+                for shard in self.epochs}
+        return Backup(cuts, self.parts.copy())
+
+    @metadata_operation
+    def begin_restore(self, backup):
+        assert not self.restore
+        self.restore = backup
+        self.installed = self.restored_generations = False
+        self.revision += 1
+        for shard in self.epochs:
+            self.lose_lease(shard)
+
+    @metadata_operation
+    def install_restore(self):
+        if self.writes or self.installed:
+            return False
+        rewind = [unit for unit in self.units.values()
+                  if unit.id >= self.restore.cuts.get(unit.shard, 0)]
+        # This fixture requires the replay's original source evidence. It
+        # has no qualified alternative when a required source has retired.
+        if any(obj.key not in self.objects for unit in rewind for obj in unit.segments):
+            return False
+        self.incarnation += 1
+        self.restore_journal = frozenset(self.journal)
+
+        self.parts = {
+            key: tuple(row for row in rows if not self.deleted(row) and self._privacy_allowed(row.project))
+            for key, rows in self.restore.parts.items()
+            if key[0] < self.restore.cuts.get(self.units[key[0]].shard, 0)
+        }
+        self.generated = {}
+        for unit in rewind:
+            unit.done = False
+            if self.defect != "keep-restore-marks":
+                unit.marks.clear()
+        for job in self.generations.values():
+            if job.pending:
+                job.marks.clear()
+                job.marked_rows.clear()
+        self.active.clear()
+        self.installed = True
+        self.activate_replay()
+        return True
+
+    def activate_replay(self):
+        for unit in self.units.values():
+            if not unit.done:
+                self.active.setdefault(unit.shard, unit)
+
+    @metadata_operation
+    def restore_generations(self):
+        assert self.installed and not self.active
+        if self.defect != "privacy-restore-generation" and any(
+                not self._privacy_allowed(job.project, job.policy) for job in self.generations.values()):
+            return False
+        if self.defect != "forget-restore-generation":
+            for gen, job in self.generations.items():
+                if not job.pending:
+                    for day, rows in job.chunks.items():
+                        self.generated[gen, day] = tuple(row for row in rows if not self.deleted(row))
+        self.restored_generations = True
+
+    @metadata_operation
+    def reopen(self):
+        if not (self.installed and not self.active and self.restored_generations):
+            return False
+        self.restore = None
+        self.installed = False
+        self.revision += 1
+        self.dirty.update(self.rollups)
+        for (unit_id, part), rows in self.parts.items():
+            self.touch(part.table, rows)
+        for rows in self.generated.values():
+            self.touch("events", rows)
+        for shard in self.epochs:
+            self.publish_watermark(shard)
+        return True

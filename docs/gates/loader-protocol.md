@@ -1,0 +1,206 @@
+# Loader protocol simulator (T1.4.0)
+
+**Gate OPEN. The current-contract focused simulator and pinned Mesh checks pass. The fresh hosted million-schedule campaign, full qualification and real-loader/store gates remain open.**
+
+[Model and replay instructions](../../evals/loader-protocol/README.md) · [R3 exact focused output and JSON receipts](../../evals/loader-protocol/evidence/r3-focused.txt) · [R2 focused output (superseded)](../../evals/loader-protocol/evidence/r2-focused.txt) · [Earlier focused output (superseded)](../../evals/loader-protocol/evidence/recovery-focused.txt) · [Mesh package and law scope](../../evals/loader-protocol/mesh/README.md)
+
+## Current-contract model (2026-12-02)
+
+The evaluation extends PR #13 from exact head `f73f02c559d1e803ed3e7aadf8a871651d9830a0`. The canonical plan from #55 is unchanged. The prior million-schedule receipt covers different executable sources and cannot qualify this change.
+
+| Current focused check | Result |
+| --- | --- |
+| Named schedules | PASS 56, 2,361 invariant checkpoints |
+| Negative controls | PASS 55 at exact case, invariant, diagnostic and checkpoint (37 distinct passing paired baselines) |
+| Seeded sample, `[0, 2000)`, one worker | PASS 2,000 schedules, 128,223 checkpoints |
+| Sample outcomes | 1,468 drained, 286 metadata-blocked, 246 privacy-blocked |
+| Sample coverage | All 14 profiles and 100 required conditions |
+| Receipt checks | PASS 10 tests |
+| Vector artifact check | PASS 289 vectors |
+| Exact-pin Mesh package | PASS 16 compiled tests and 16 active laws |
+| Local preservation and proof checks | 12 previous requirements preserved; all 16 native second-checker verdicts and project-bound proof replays PASS |
+
+[Focused output and source identities](../../evals/loader-protocol/evidence/current-contract-focused.txt) · [Pinned compiler output and proof replays](../../evals/loader-protocol/evidence/current-contract-mesh.txt).
+
+The model now rolls back a whole committed Postgres image independently of surviving R2 slots and retirement markers, ClickHouse rows, caches and unresolved external attempts. A transaction abort does not lose a committed suffix. The independent oracle keeps the original action journal across both failures and verifies that the older image actually lost the expected state. It checks the original stream floors, selected batch positions, ordinals, prepared manifests, attempts, ledger, journal, and published membership when qualified evidence permits recovery.
+
+The recovery fixtures supply or withhold an independent commit boundary, the exact missing metadata and external-effect evidence. Reconciliation and terminal drain are required before any authority reopens. No real durability mechanism is selected by these inputs. Named cases include a registration that has never had a slot, a late PUT from a forgotten stream, a retired owner with no surviving payload or rows, admitted writes after promotion, a completed finish, lost deletion with no row reference, lost generation publication, stale rollup packets, and lost PII restrictions. The incomplete-image controls reject a consistent but older image, an unknown boundary, missing or mismatching external evidence, and recovery before terminal drain. Separate controls disable admission, finish, and reader or consumer fences.
+
+The PII model pins policy versions and records whether source origin is known. Until an approved historical treatment and scope are qualified, it withholds the whole affected project. The restriction and rollup invalidation commit together. Existing admitted writes can settle late but cannot become visible. Preparation, new admission, old correction fill and cutover, and restore replay of unverified bytes cannot proceed. Ordinary frozen membership, original pins and historical charges stay intact. Expired source logs, edge and unknown-origin records, current but unverified policy pins, retained results, and missing required replay sources have named cases. The unsafe-replay controls reject both an inspection ticket and an attempted write carrying the exact old manifest on the new target. No repair is assumed.
+
+Profiles 9 through 13 add random load-transaction rollback prefixes, named durability and privacy cases selected by seed, random visibility-transaction rollback prefixes, and interleaved PII restriction, source expiry, deletion, old admission and restore. Each hosted quarter-million seed shard must independently satisfy all coverage conditions and all profile requirements. The aggregator also requires blocked and drained outcome totals to match the observed conditions. A blocked schedule demonstrates safety, not settlement or no loss.
+
+Qualification remains open until the fresh hosted run passes on the corrected sources and the full pinned toolchain gates pass. T1.4.0 also requires real-loader nightly replay of the schedules and qualification of the actual metadata durability boundary, R2, ClickHouse, and recovery paths. No live stores were used in this change. The original three review transcripts are still unavailable for a verified one-to-one mapping to their defects. Do not mark the task done or claim actual failover durability.
+
+## Restack on main (2026-12-02)
+
+PR #13's previous head was `d8e203b8c50eaeed6455dd7a544b5d240aec363b`, based on the now-merged `bind/mesh-law-gate` branch. The integration commit `51e0480709b8b3e5ae122c1d68f67963ed4d1caf` merges exact main `aab712f180573ddeb6b3069c210e7307252b2c0d` (including protocol-contract PR #55). The entire `docs/plan/` tree is identical to main; the old §6 edits are not carried forward. No executable simulator, oracle, control, vector, law, aggregator, or workflow source changed. The exact recorded Mesh pin remains `f8050490b4c5729505fa6028deaa2dd2607fb789`.
+
+### Previous corrected-head campaign
+
+[Hosted run 46732978840](https://github.com/snowdamiz/bind/actions/runs/46732978840) reported success for all four quarter-million seed jobs and the named/control job. Their receipts identify the actual checkout `c8efd43ad6fbca958882d6c89a4293e1dd98083c`, the merge of the previous base `9f051c7f3f0c0e2a1e34d6203831ec7ba1d1a533` and head `d8e203b8c50eaeed6455dd7a544b5d240aec363b`. The aggregate job did not complete qualification due to the pre-public GitHub Actions billing failure.
+
+We downloaded the five unchanged [execution receipts](../../evals/loader-protocol/evidence/hosted-46732978840/) and fetched the exact checkout. Its executable evaluation and workflow tree matched the integrated tree before evidence-only changes. The unchanged aggregator, invoked against the recorded merge SHA, pin, and exact source hashes, produced the [aggregate JSON](../../evals/loader-protocol/evidence/hosted-46732978840/aggregate.json):
+
+| Result | Value |
+| --- | ---: |
+| Non-overlapping schedules | 1,000,000 |
+| Invariant checkpoints | 71,301,711 |
+| Random profiles covered | 9 |
+| Critical coverage conditions met in every shard | 21 |
+| Named schedules | 32 |
+| Negative controls | 30 |
+
+This is evidence for the same executable sources, **not** a hosted run of the retargeted PR. The CI aggregator must still require the new checkout's exact identity and all of its execution jobs. No local million-schedule rerun was necessary for this comparison.
+
+### Restack checks
+
+The [focused receipt](../../evals/loader-protocol/evidence/restack-focused.txt) records the integration checkout and actual executed Python source hashes.
+
+| Check | Result |
+| --- | --- |
+| Named schedules | PASS 32; 1,553 checkpoints |
+| Controls | PASS 30; 20 distinct passing paired baselines |
+| Receipt mutation tests | PASS 9 |
+| Generated vector consistency | PASS 211 vectors |
+| Exact-pin `meshc test .` (loader package) | PASS 12 compiled tests |
+| Exact-pin `meshc verify . --json` (loader package) | PASS all 12 active laws |
+| Exact-pin `meshc verify . --verdict --emit-proof /proofs --json` | PASS all 12, native second checker |
+| Exact-pin project-bound `meshc replay <artifact> --project . --verdict --json` | PASS 12 artifacts, matched project and independent verdict |
+
+The [Mesh receipt](../../evals/loader-protocol/evidence/restack-mesh.txt) records the compiler and runtime archive checksums, package tree, inventory, native verdicts, compiled tests, and proof replays. The compiler and runtime came from an existing exact-pin Linux x86-64 artifact mounted read-only. The package ran in a private Ubuntu 24.04 scratch container, without rebuilding the compiler. The restack adds a new law package and changes no existing base policy or trusted gate file. Full repository-wide hosted law preservation and conformance checks remain required; the focused commands do not replace them.
+
+### Contract gaps at that restack (historical)
+
+The restacked simulator assumed current Postgres metadata and a current deletion journal. It lacked committed metadata rollback, the trusted completeness boundary, and PII-policy restrictions on replay. The current-contract change above addresses these modeled cases. The previous campaign and 12 scalar laws remain evidence only for that older model.
+
+## Historical evidence (retained, not rerun at full scale)
+
+Source: `git show 6459afa:evals/loader-protocol/README.md`, full commit `6459afa605a0cd822415079fd8a4e872e797e668`. The five model files (`README.md`, `model.py`, `oracle.py`, `scenarios.py`, `verify.py`) were recovered from that exact commit before changes. It incorporates the oracle fix to pin backfill input membership before any subsequent log expiry. The README reports:
+
+- Python 3.14.8, **1,000,000 schedules**, seeds `[0, 1000000)`, **56,192,774 invariant checkpoints**, all passed. Its eight profiles omitted log expiry.
+- **26 named schedules** passed; **16 negative controls** detected at expected invariants.
+- `logs-expire-during-pending-backfill` failed I2 at cutover before the oracle correction (event `16777217`), and passed in 46 checkpoints with the correction.
+
+The original README receipt is also retained in the recovered model README, labeled historical, and in the [verbatim receipt with source blob identities](../../evals/loader-protocol/evidence/historical-6459afa.txt). Its SHA-256 remains `fada7d841b5fb964e56a5994df85ba0340c60c09b69f42d5d56a6f44dde9b7f3`, identical to the blob in PR #13's reviewed commit. Before strengthening, the recovered five-file version locally passed the 26 named and 16 control cases on Python 3.13.16. This historical receipt is separate from the later corrected-head hosted receipts above.
+
+## Source and previous focused evidence
+
+The earlier [recovery-focused receipt](../../evals/loader-protocol/evidence/recovery-focused.txt) is preserved unchanged: 27 named schedules, 23 controls (16 passing paired baselines), 2,000 seeds / 136,598 checkpoints, 172 generated vectors checked. This is not the R2 result. Its source checkout recorded the uninitialized submodule pin `61f423a8a32eff8ab929df84c10411b17e5ff088`; PR #13's published reviewed commit `46b4cc49e7cdb9ddb7d7a52c3f878c407475d35a` instead records `f8050490b4c5729505fa6028deaa2dd2607fb789`. Neither was compiled for that focused result. Its expiry-after-mark count (87) had a coverage defect: another chunk's mark could be credited.
+
+The R2-focused Python commands below ran on the **modified working source**, with checkout HEAD `cb8a5432503a5bc86d33648f74f2c75d41a70872` and uninitialized local gitlink `61f423a8a32eff8ab929df84c10411b17e5ff088`, not a checkout/compiled run of the published PR pin. Each machine-readable receipt hashes the executed Python sources (`decisions.py`, `model.py`, `oracle.py`, `scenarios.py`, `verify.py`) independently of HEAD. The actual published base and local gitlink are recorded in the output. The new source must still be qualified on the final recorded D19 compiler.
+
+## Independent R2 review findings and corrections (2026-12-01)
+
+The independent review of `46b4cc4` supplied two defects in the unmutated model, one incomplete generation guard and one coverage false positive. Executing the original four Python modules directly from `git show 46b4cc4` reproduced:
+
+- **I5:** register stream a, land/load an initial record, land a late record at `t=now-10`, prepare and write the first (logs) part without finishing the unit, drain rollups, then `expire_logs(t+1)`. At checkpoint 34: `I5 rollup differs from base ('logs', 1, 1, 143990)`. The visibility floor previously invalidated physical expiry only for finished units.
+- **I2:** after an implicit claim of snapshot 3, refreshing to 1 succeeded; the next unit pinned 1, producing `[3, 1]`.
+- **I2:** after duplicating the stored rows of a filled hidden chunk (fault injection), the original subset check accepted its completion mark at checkpoint 33, before cutover.
+- **Coverage:** seed 74, profile 8, credited expiry-after-mark even though day 100 was marked and the expired pinned records belonged to day 99.
+
+Changes align the model with current §6 without altering the protocol text. Every admitted base write now records its dirty intent atomically with admission; a fresh rollup packet cannot install while an affecting write is unresolved, and settlement invalidates a pre-settlement packet when the base changes. The TTL floor and dirty invalidations change together for all newly hidden rows, including visible rows of unfinished units. Physical part membership is preserved for unfinished recovery probes; logical TTL applies before completion and across restore. Equality is over the fixture's retained authoritative inputs, not a decision about longer-retention rollup semantics. A refresh must be at least the last fetched **and** last claimed snapshot on the shard and no greater than the published version. Prior unit pins remain immutable. Hidden generation retries are atomic in this model; a mark requires equality of the expected and stored row multisets for that day under the current journal, not just inclusion. Extra, missing, duplicated, misplaced or payload-different rows cannot earn a mark. A journal change between fill and mark requires repair if the stored chunk no longer meets the expectation.
+
+The oracle uses its own action-input/receipt journal for snapshot bounds, admitted-write bucket intents, pinned day membership/payloads, expiry and completion evidence. It requires intent before settlement, rejects a successful overlapping install even if aggregations coincidentally agree, checks TTL invalidations against the last independently validated visible rows, and checks exact hidden multisets on successful fills and marks before cutover. It derives expiry coverage from the affected pinned identities' own day chunks, resetting fill/mark evidence when a restore target is installed. A fresh-read install attempt is counted as fenced only if no action intervened before the rejected publication. Profiles 0, 5 and 8 now exercise the late-row/rollup race, invalid snapshot refreshes and corrupted hidden-chunk probes respectively.
+
+| R2 regression | Passing checkpoints |
+| --- | ---: |
+| `expiry-of-visible-unfinished-late-write` | 48 |
+| `snapshot-refresh-cannot-downgrade-an-implicit-pin` | 58 |
+| `generation-mark-requires-exact-membership-and-multiplicity` | 67 |
+| `expiry-coverage-must-match-affected-day-chunk` | 46 |
+
+| R2 negative control | Detected at checkpoint | Required diagnostic |
+| --- | ---: | --- |
+| `expire-only-finished` | 37 | I5 rollup differs from base |
+| `late-dirty-intent` | 30 | I5 admitted write lacks dirty intent |
+| `install-with-unsettled-write` | 32 | I5 rollup installed with unresolved write |
+| `downgrade-snapshot-pin` | 22 | I2 invalid snapshot refresh receipt |
+| `subset-generation-mark` | 42 | I2 generation mark lacks exact pinned membership |
+
+The existing append-on-retry and reselect-after-expiry controls now fail earlier at the independently verified hidden fill (I2, checkpoints 64 and 39 respectively), rather than at cutover. The original expiry regression still passes in 46 checkpoints. The two P1 findings from R2 are reproduced; the exact transcripts of the three historical review rounds still need to be recovered before claiming one-to-one reproduction of each original defect. Controls mutate the model, not live production code.
+
+## R2 focused evidence (retained)
+
+| Invocation | Measured result (Python 3.13.16) |
+| --- | --- |
+| `python3 -B evals/loader-protocol/verify.py --named` | PASS 31 named, 1,499 invariant checkpoints |
+| `python3 -B evals/loader-protocol/verify.py --controls` | PASS 28 negative controls, each matching invariant **and diagnostic**, 19 distinct passing unmutated baselines |
+| `python3 -B evals/loader-protocol/verify.py --schedules 2000 --start 0 --jobs 4` | PASS all 2,000 seeds, **144,662** invariant checkpoints, all critical coverage |
+| `--schedules 256` with `--jobs 1` and `--jobs 4` | Both exited 0; identical complete stdout including JSON receipt and counts (18,731 checkpoints) |
+| `--seed 74` | PASS profile 8, 145 checkpoints; before-fill coverage present, after-mark absent |
+| `--schedules 1` | Expected failure exit 1: coverage/profile gate rejects inadequate interval; fail receipt |
+| `python3 -B evals/loader-protocol/mesh_vectors.py --check` | PASS 211 generated regression vectors current with Python decision functions (artifact check only) |
+
+Sample profile counts (0–8): 233, 227, 214, 222, 209, 220, 207, 242, 226. A condition counts each schedule at most once; conditions intentionally overlap (including both before-fill and after-fill on different affected chunks). All 21 critical coverage conditions were independently observed:
+
+| Condition | Schedules |
+| --- | ---: |
+| Actual committed log expiry | 328 |
+| Source expired before generation opens | 226 |
+| Pinned source expires while pending | 226 |
+| Pinned expiry before affected chunk's first fill on current target | 124 |
+| Pinned expiry after affected chunk's fill | 102 |
+| Pinned expiry after affected chunk's mark | 50 |
+| Expired pinned input published, not deleted | 224 |
+| Nonempty generation | 661 |
+| Live finish while generation pending | 226 |
+| Pinned generation input deleted | 51 |
+| Chunk refilled | 438 |
+| Restore with pending generation | 123 |
+| Successive correction of the same identity | 119 |
+| Mature-bucket write admitted | 479 |
+| Fresh rollup packet fenced by unsettled write | 233 |
+| Visible unfinished log expires | 163 |
+| Visible unfinished log expires after an independently checked clean mature rollup | 163 |
+| Snapshot downgrade rejected | 220 |
+| Snapshot downgrade after implicit pin rejected | 220 |
+| Unpublished snapshot rejected | 220 |
+| Invalid hidden-generation membership rejected | 170 |
+
+Each campaign interval must include all nine profiles and every critical coverage condition, including every quarter-million CI shard. A failed coverage requirement produces a failure receipt and nonzero exit, regardless of invariant safety. The [R2 receipt](../../evals/loader-protocol/evidence/r2-focused.txt) contains every detection, boundary count and seed distribution and deterministic `RECEIPT ` JSON objects (schema version 1). A random campaign remains bounded by its profiles; real storage, cache paths, asynchronous generation write draining and several narrow races are not established by this simulation.
+
+## R3 review findings and corrections (2026-12-01)
+
+The independent review of PR #13 at `f4db51c` reported a generation-wide I2 counterexample: copying a valid hidden day-100 row into unexpected day 101 could not earn a mark for day 101, yet publication succeeded using only day 100's mark. The old visibility projection iterated only planned days, so the unexpected physical copy was also absent from the oracle's visible-row checks.
+
+The new named case recreates this arrangement. In addition to the per-day mark check, cutover now compares the entire physical target for that generation, including **all** stored day keys and exact payload multisets, with the expected rows verified at each mark. A mark records the exact pinned rows adjusted for the journal at mark time. A later journal deletion hides matching rows immediately but cannot physically purge pending generations; the legitimately retained marked row therefore remains part of the physical expectation until publication, and an extra copy of it still fails the check. Restore resets both pending marks and their physical evidence. Publication's simulated base read scans all stored chunks of published generations rather than enumerating only planned days. Independently, the oracle records the mark-time expectations from its own pinned input and journal history, then checks physical day and row multiplicity at a successful cutover **before** consulting the visible projection. It does not trust the model's mark data or filter out journal-hidden rows in this probe.
+
+| R3 regression/control | Result |
+| --- | --- |
+| `generation-cutover-requires-exact-physical-target` | PASS 54 checkpoints: rejects an unexpected chunk, duplicate/omitted/changed rows after mark, and an unexpected copy of a journal-hidden row; exact repaired target publishes; deletion and purge still work. |
+| `marks-only-generation-cutover` | DETECTED at checkpoint 36, I2 `generation cutover lacks exact physical target membership` |
+| `set-generation-cutover` | DETECTED at checkpoint 39, same I2 diagnostic (set equality loses multiplicity) |
+
+Receipt aggregation now rejects impossible accounting even when all four shards have nominal PASS receipts and their arithmetic totals agree. All numeric counts must be integers, not booleans or integral floats; each shard needs at least one checkpoint per schedule, profile counts must be positive and bounded and sum exactly to its interval size, and all coverage counts must be within `[0, schedules]` with positive critical coverage. Interruption counts, when supplied, are likewise bounded. Every named schedule must have a positive integer checkpoint count agreeing with the named total. Control detections must match the defined case, actual and expected invariant, expected diagnostic prefix, matching actual diagnostic, and exact detection checkpoint, with all paired baselines present. The control runner now also requires that checkpoint. Synthetic receipt mutation tests cover these rejection paths, including bool/float aliases and undercounts or invalid per-item values concealed by a correct total; their fixtures are not million-schedule evidence.
+
+### R3 focused evidence
+
+All commands below exited 0 on Python 3.13.16, executing the modified working sources, not a Git checkout/compiled run of the published revision. [Exact R3 output](../../evals/loader-protocol/evidence/r3-focused.txt) retains every detection, sample coverage count and source-hashed JSON receipt, plus the aggregator and test source hashes.
+
+| Invocation | Measured result |
+| --- | --- |
+| `python3 -B evals/loader-protocol/verify.py --named` | PASS 32 named schedules, 1,553 checkpoints |
+| `python3 -B evals/loader-protocol/verify.py --controls` | PASS 30 negative controls at exact required checkpoints, invariants and diagnostic prefixes; 20 distinct passing paired baselines |
+| `python3 -B -m unittest discover -s evals/loader-protocol -p test_aggregate_receipts.py -v` | PASS 9 tests with explicit metadata mutations |
+| `python3 -B evals/loader-protocol/verify.py --schedules 2000 --start 0 --jobs 4` | PASS 2,000 seeds, 144,662 checkpoints, all nine profiles and all 21 critical coverage conditions; counts match the R2 sample above |
+
+The two new controls and named case specifically cover the R3 finding. The existing write, expiry, deletion and restore regressions still pass. The random schedule profiles were not expanded in R3. No full campaign, Mesh build, compiler verification or proof replay was run in this round. Previous receipt files are unchanged.
+
+### CI qualification workflow
+
+The [loader-protocol workflow](../../.github/workflows/loader-protocol.yml) runs the named and controls lane (and generated-vector consistency check) and four independent 250,000-seed campaign jobs starting at 0, 250,000, 500,000 and 750,000. The aggregate job requires the named/control and campaign jobs to succeed, downloads their artifacts, runs the receipt mutation tests, and invokes [`aggregate_receipts.py`](../../evals/loader-protocol/aggregate_receipts.py). It requires matching Bind commit, Mesh gitlink, Python version and executed-source fingerprints, exact non-overlapping intervals, receipt completeness and accounting. Its `loader-qualification-summary` artifact sums schedules, checkpoints, profiles and coverage, retaining the per-shard ranges/checkpoints and named/control totals. Actions and boundary/fault observations stay in the individual receipts. The R3 focused output is deliberately **not** an input to that CI aggregation. Qualification still requires a real successful run of the full workflow on the final revision and separate Mesh theorem evidence.
+
+## Mesh D20 theorem obligations
+
+[Package](../../evals/loader-protocol/mesh/) has `[verify] law_roots = ["laws"]`, 12 active Int/Bool transition laws and 12 compiled-regression test definitions (211 vectors) against the same decision functions executed in the Python model. The R2 change adds the monotonic/available snapshot-refresh decision and law and extends the rollup install decision, law and vectors to reject unresolved affected writes. The laws also concern actual stream closure, fencing, finish, first charge, watermark publication, generation membership and cutover, generation selection, TTL and deletion/restore visibility. They do not prove the entire simulator or the six global invariants. R3 leaves the scalar decision functions unchanged and extends the [structural theorem specifications](../../evals/loader-protocol/mesh/laws-pending/README.md) so that publication requires exact generation-wide physical membership, including rows verified before a later deletion, not just marks. These specifications retain the stronger obligations over identity sets, manifests, ledgers, stream history and rollup aggregation under [M17 #41](https://github.com/snowdamiz/bind/issues/41). At this R3 stage, the active laws had not yet been run against the exact-pin compiler; see the restack results above.
+
+**Not run in R3:** `meshc test evals/loader-protocol/mesh`, `meshc verify . --json`, `--verdict --emit-proof`, and proof replay on the exact D19 toolchain. In R2, `command -v meshc` exited 1 and the Mesh submodule was uninitialized (status `-61f423a8a32eff8ab929df84c10411b17e5ff088 vendor/mesh`). The generic recursive Mesh test runner already discovers the package's tests; candidate/trusted workflow and toolchain evidence still need qualification. No workflow files were changed in the focused R3 work.
+
+## Remaining integration needs
+
+- Qualify the fresh full seed interval using the existing CI workflow and new aggregate receipt, not the historical campaigns or the focused sample. Historically, R2 attempted `t3 fork-exec -- python3 -B evals/loader-protocol/verify.py --schedules 1000000 --start 0 --jobs 4`; exit 75: “No copy of this machine could start: t3_fork_run requires an E2B or Modal chat with a forkable disk. Namespace and AWS ECS Fargate chats do not support forks.” **No full schedules executed by this invocation; no local fallback.** R3 did not attempt another full campaign.
+- Run the full candidate/trusted hosted toolchain, law preservation and conformance checks on the final revision. The focused package tests, active laws, and dual-checker proof replay passed during the restack. Record real checker reasons for any genuinely unsupported new law; route unresolved structural encoding and checker work through M17. Keep regressions.
+- Preserve the historical receipt and task gate status when consolidating the changes; do not check off T1.4.0 on the basis of this focused result. Obtain the original three review transcripts/reproducers and map them to named regressions and removed fixes if available.
+- Qualify closure and payload retirement on live R2, not only MinIO; qualify ClickHouse admission/drain, authoritative partition membership under lost responses/replica lag/token eviction, and pinned generations/ledger under actual restore. Prove or measure owner index retention and backup-chain source availability. Exercise actual read/cache deletion, TTL, dirty rollup invalidation and restore visibility with real storage, including the unresolved production rollup-retention contract in §6.
+- Replay the simulator's schedules against the real loader on the `make dev` stack nightly (1,000 at a time per §17), with retained regression cases and exact gate evidence. Real latency/throughput, watchdog, alerting, release-aware parsing and transport faults have separate integration gates.

@@ -1,0 +1,919 @@
+"""Independent action journal and expectations, not a second storage engine."""
+from collections import Counter, defaultdict
+from copy import deepcopy
+from dataclasses import dataclass
+
+
+# Contract constants deliberately independent of the transition implementation.
+MINUTES_PER_DAY = 1440
+ORDINAL_STRIDE = 16777216
+REPLAY_DAYS = 7
+ROLLUP_DELAY = 3
+
+
+class Violation(Exception):
+    def __init__(self, invariant, detail):
+        self.invariant = invariant
+        self.detail = detail
+        super().__init__(f"I{invariant} {detail}")
+
+
+def require(ok, invariant, detail):
+    if not ok:
+        raise Violation(invariant, detail)
+
+
+@dataclass(frozen=True)
+class InputSegment:
+    key: tuple
+    shard: int
+    flush: int
+    batches: tuple
+    corrupt: bool
+    closed: bool
+
+
+class Oracle:
+    def __init__(self, chunk_size=2):
+        self.chunk_size = chunk_size
+        self.now = 100 * MINUTES_PER_DAY
+        self.snapshot = 1
+        self.retention = 30
+        self.loader_snapshot = {}
+        self.last_pin = {}
+        self.next_ordinal = 1
+        self.stream_shards = {}
+        self.stream_numbers = Counter()
+        self.stream_loaded = {}
+        self.closed_streams = set()
+        self.pending_puts = {}
+        self.landed = {}
+        self.retired = set()
+        self.discovery = defaultdict(dict)
+        self.claimed = set()
+        self.unit_segments = {}
+        self.segment_done = {}
+        self.segment_done_ordinals = set()
+        self.project_shards = {}
+        self.first_copy = set()
+        self.accepted = set()
+        self.candidates = {}
+        self.finished = {}
+        self.corrupt_inputs = set()
+        self.bad_records = set()
+        self.ledger = {}
+        self.watermarks = {}
+        self.journal = set()
+        self.pending_corrections = {}
+        self.pinned_chunks = {}
+        self.expired_pins = defaultdict(set)
+        self.corrections = {}
+        self.frontiers = {}
+        self.log_ttl_cut = 0
+        self.restoring = False
+        self.observed = 0
+        self.coverage = set()
+        self.filled_chunks = set()
+        self.ever_filled_chunks = set()
+        # Per-target physical expectations derived from the independent
+        # pinned inputs and journal at each successful completion mark.
+        self.marked_chunks = {}
+        self.pending_writes = {}
+        self.previous_logs = ()
+        self.previous_clean_rollups = set()
+        self.expiry_keys = set()
+        self.generation_probe = None
+        self.cutover_probe = None
+        self.fresh_rollup_packet = None
+        # This journal never rolls back with the model's Postgres image.
+        self.metadata_effects = 0
+        self.last_commit = None
+        self.metadata_images = {}
+        self.metadata_fault = None
+        self.external_damaged = False
+        self.recovered_metadata = False
+        self.selected_owners = {}
+        self.admissions = set()
+        self.policies = {}
+        self.restrictions = set()
+        self.unit_policies = {}
+        self.generation_policies = {}
+        self.generation_projects = {}
+        self.privacy_probes = set()
+        self.cached_projects = set()
+        self.unit_manifests = {}
+        self.metadata_image_expected = None
+        self.external_before_fault = None
+        self.rollback_checkpoint = False
+        self.privacy_invalidation_keys = set()
+        self.rollup_packets = []
+        self.restricted_packets = set()
+        self.restore_cuts = {}
+
+    def before(self, model, action):
+        if action == "rollback_metadata":
+            # These are previously observed external effects, not a source
+            # of truth for which metadata ought to have committed.
+            self.external_before_fault = (model.parts.copy(), model.generated.copy(),
+                                          model.rollups.copy(), model.cached_results.copy(),
+                                          set(model.retired_slots))
+            self.rollback_checkpoint = True
+
+    def prepared_manifest(self, unit_id):
+        # Start from input journal and independent candidate selection,
+        # count every original position including skipped batches, and
+        # apply the journal that was current when preparation committed.
+        by_seq = {row[0]: row for row in self.candidates[unit_id]}
+        manifest = defaultdict(list)
+        position = 0
+        for ordinal, key in enumerate(self.unit_segments[unit_id], unit_id):
+            segment = self.landed[key]
+            if segment.corrupt:
+                continue
+            offset = 0
+            for batch in segment.batches:
+                for _ in batch.records:
+                    value = by_seq.get(ordinal * ORDINAL_STRIDE + offset)
+                    if value is not None and not self.hidden(value[1], value[4]):
+                        row = (*value, 0)
+                        day = value[4].ts // MINUTES_PER_DAY
+                        chunk = position // self.chunk_size
+                        manifest["logs", chunk, day].append(row)
+                        manifest["events", chunk, (day + 3) // 7].append(row)
+                    offset += 1
+                    position += 1
+        return {part: tuple(rows) for part, rows in manifest.items()}
+
+    # Observe permitted operations independently of the model's guard.
+    AUTHORITATIVE = frozenset("""
+        register begin_put ack close_stream discover claim refresh_snapshot
+        publish lose_lease read select prepare inspect submit mark finish
+        change_retention publish_watermark janitor delete purge expire_logs
+        begin_generation fill_generation mark_generation cutover begin_restore
+        install_restore restore_generations reopen install_rollups restrict_privacy
+        cache_result
+    """.split())
+    READ_ONLY = frozenset({"ack", "inspect", "cache_result", "discover"})
+
+    def _metadata_observe(self, action, args, kwargs, result):
+        if action == "checkpoint_metadata":
+            self.metadata_images[id(result)] = (
+                self.metadata_effects, set(self.stream_shards), dict(self.selected_owners),
+                set(self.admissions), set(self.finished), set(self.journal),
+                dict(self.corrections), set(self.restrictions),
+                {"streams": set(self.stream_shards),
+                 "floors": dict(self.stream_loaded), "units": dict(self.unit_segments),
+                 "manifests": dict(self.unit_manifests), "pins": dict(self.unit_policies),
+                 "owners": {owner: (ordinal, position)
+                            for owner, (_, ordinal, position) in self.selected_owners.items()},
+                 "ledger": deepcopy(self.ledger), "journal": set(self.journal),
+                 "watermarks": dict(self.watermarks), "writes": set(self.pending_writes),
+                 "next_ordinal": self.next_ordinal, "corrections": dict(self.corrections),
+                 "restrictions": set(self.restrictions), "frontiers": dict(self.frontiers)}
+            )
+        elif action == "rollback_metadata":
+            image = self.metadata_images[id(args[0])]
+            position, streams, owners, admissions, finished, deletes, corrections, restrictions, expected = image
+            self.metadata_image_expected = expected
+            missing = position != self.metadata_effects
+            if missing and self.last_commit:
+                self.coverage.add(f"metadata-rollback-after-{self.last_commit}")
+            self.metadata_fault = (kwargs["boundary_known"], kwargs["suffix_complete"],
+                                   missing, kwargs["effects_verified"])
+            self.external_damaged = False
+            if not missing and not kwargs["boundary_known"]:
+                self.coverage.add("metadata-unknown-boundary-consistent-image")
+            if any(not any(key[0] == name for key in self.landed)
+                   and name not in self.pending_puts for name in self.stream_shards.keys() - streams):
+                self.coverage.add("metadata-lost-registration-without-slot")
+            physical_rows = (row for store in self.external_before_fault[:2]
+                             for rows in store.values() for row in rows)
+            physical_owners = {(row.project, row.batch) for row in physical_rows}
+            if any(owner not in owners and owner not in physical_owners and slot in self.retired
+                   and all(self.hidden(batch.project, record)
+                           for batch in self.landed[slot].batches if (batch.project, batch.id) == owner
+                           for record in batch.records)
+                   for owner, (slot, _, _) in self.selected_owners.items()):
+                self.coverage.add("metadata-lost-owner-after-retirement")
+            if self.admissions - admissions:
+                self.coverage.add("metadata-lost-admission")
+            if self.finished.keys() - finished:
+                self.coverage.add("metadata-lost-finish")
+            if self.journal - deletes:
+                self.coverage.add("metadata-lost-deletion")
+                if any(not any((row[1] == p and (actor is None or row[4].actor == actor))
+                               for rows in self.finished.values() for row in rows)
+                       for p, actor in self.journal - deletes):
+                    self.coverage.add("metadata-lost-deletion-no-row-reference")
+            if self.corrections != corrections:
+                self.coverage.add("metadata-lost-publication")
+            if self.restrictions - restrictions:
+                self.coverage.add("metadata-lost-privacy-restriction")
+        elif action == "recover_metadata":
+            known, complete, missing, effects = self.metadata_fault
+            drained = not self.pending_puts and not self.pending_writes
+            reconciled = effects and not self.external_damaged
+            allowed = known and (complete or not missing) and drained and reconciled
+            require(result is allowed, 4, "metadata reopened without complete recovery qualification")
+            if result:
+                self.metadata_fault = None
+                self.recovered_metadata = True
+                self.metadata_effects += 1
+                self.coverage.add("metadata-exact-recovery")
+            else:
+                if not drained:
+                    self.coverage.add("metadata-recovery-fenced-inflight")
+                if not known or missing and not complete:
+                    self.coverage.add("metadata-recovery-missing-evidence")
+                if not reconciled:
+                    self.coverage.add("metadata-recovery-external-unverified")
+        elif self.metadata_fault:
+            if action == "remove_part_row":
+                self.external_damaged = True
+                self.coverage.add("metadata-recovery-external-mismatch")
+            if action in self.AUTHORITATIVE:
+                require(result is False, 4, f"metadata-unqualified operation {action}")
+                self.coverage.add(f"metadata-fenced-{action}")
+                if action == "install_rollups" and args[0] is not None:
+                    self.coverage.add("metadata-fenced-stale-rollup-packet")
+                return True
+            if action in ("read_rollups", "read_cached_result", "read_cached_rollup",
+                          "read_watermark", "read_ledger"):
+                invariant = {"read_ledger": 3, "read_watermark": 4}.get(action, 5)
+                require(result is None, invariant, f"metadata-unqualified consumer {action}")
+                self.coverage.add(f"metadata-fenced-{action}")
+                return True
+            if action in ("settle_put", "settle_write"):
+                self.coverage.add(f"metadata-late-{action}")
+        elif action in self.AUTHORITATIVE - self.READ_ONLY and kwargs.get("commit", True):
+            self.metadata_effects += 1
+            if result is not False and not (action in ("claim", "begin_generation") and result is None):
+                self.last_commit = action
+        elif action in ("settle_put", "settle_write"):
+            self.metadata_effects += 1
+            self.last_commit = action
+        return False
+
+    def restricted(self, project):
+        return project in self.restrictions
+
+    def _privacy_observe(self, action, args, result):
+        # No historical scope/remedy has been qualified. Project-wide blocking
+        # applies independently of row presence, parser version and pin.
+        project = None
+        restricted = False
+        if action in ("prepare",):
+            unit_id = next((u for u, keys in self.unit_segments.items()
+                            if self.landed[keys[0]].shard == args[0] and u not in self.finished), None)
+            restricted = any(p in self.restrictions for p in self.unit_policies.get(unit_id, {}))
+        elif action in ("inspect", "mark", "finish"):
+            restricted = any(p in self.restrictions for p in self.unit_policies.get(args[0], {}))
+        elif action == "submit":
+            restricted = any(p in self.restrictions for p in self.unit_policies.get(args[0].unit, {}))
+        elif action in ("fill_generation", "mark_generation", "cutover"):
+            project = self.generation_projects[args[0]]
+        elif action in ("begin_generation", "cache_result", "read_cached_result"):
+            project = args[0]
+        elif action == "read_cached_rollup":
+            project = args[0][1]
+        elif action == "begin_put":
+            restricted = any(batch.project in self.restrictions for batch in args[1])
+        elif action == "ack":
+            restricted = any(batch.project in self.restrictions for batch in self.landed[args[0]].batches)
+        elif action == "install_rollups" and id(args[0]) in self.restricted_packets:
+            require(result is False, 5, "superseded privacy rollup packet installed")
+            self.coverage.add("privacy-stale-rollup-packet-rejected")
+        elif action == "restore_generations":
+            restricted = any(p in self.restrictions for p in self.generation_projects.values())
+        if restricted or project in self.restrictions:
+            if action in ("inspect", "begin_generation", "read_cached_result", "read_cached_rollup"):
+                require(result is None, 6, f"privacy-unqualified {action}")
+            else:
+                require(result is False, 6, f"privacy-unqualified {action}")
+            self.privacy_probes.add(action)
+            if action == "prepare" and any(
+                    p in self.restrictions and pin == self.policies[p]
+                    for p, pin in self.unit_policies.get(unit_id, {}).items()):
+                self.coverage.add("privacy-current-pin-unverified")
+            self.coverage.add(f"privacy-fenced-{action}")
+            if action == "inspect" and self.restoring and any(
+                    p in self.restrictions and pin < self.policies[p]
+                    for p, pin in self.unit_policies[args[0]].items()):
+                self.coverage.add("privacy-superseded-restore-replay")
+            return True
+        return False
+
+    def hidden(self, project, record):
+        return (project, None) in self.journal or (project, record.actor) in self.journal
+
+    def publish_watermark(self, shard):
+        if self.restoring:
+            return
+        bounds = [loaded for stream, loaded in self.stream_loaded.items()
+                  if self.stream_shards[stream] == shard and stream not in self.closed_streams]
+        if bounds:
+            self.watermarks[shard] = max(self.watermarks[shard], min(bounds))
+
+    def observe(self, action, args, kwargs, result):
+        # Only action inputs and success receipts cross this boundary. A claim
+        # receipt is checked against independently assigned ordinals and pins;
+        # the oracle never uses a model-owned manifest, membership, clock,
+        # snapshot, owner index, or TTL floor to compute expected rows.
+        self.privacy_invalidation_keys.clear()
+        if self._metadata_observe(action, args, kwargs, result):
+            return
+        if self.restrictions and self._privacy_observe(action, args, result):
+            self.expiry_keys.clear()
+            self.generation_probe = None
+            self.cutover_probe = None
+            self.fresh_rollup_packet = None
+            return
+        self.expiry_keys.clear()
+        self.generation_probe = None
+        self.cutover_probe = None
+        fresh_rollup_packet = self.fresh_rollup_packet
+        self.fresh_rollup_packet = None
+        if action == "advance":
+            self.now += args[0]
+        elif action == "change_retention":
+            self.retention = args[0]
+        elif action == "publish":
+            self.snapshot += args[0] if args else kwargs.get("versions", 1)
+            require(result == self.snapshot, 2, "incorrect published snapshot")
+        elif action == "refresh_snapshot":
+            shard, version = args
+            previous = max(self.loader_snapshot.get(shard, 1), self.last_pin.get(shard, 1))
+            allowed = version >= previous and version <= self.snapshot
+            require(result is allowed, 2, "invalid snapshot refresh receipt")
+            if allowed:
+                self.loader_snapshot[shard] = version
+            elif version < previous:
+                self.coverage.add("snapshot-downgrade-rejected")
+                if version < self.last_pin.get(shard, 1) and shard not in self.loader_snapshot:
+                    self.coverage.add("snapshot-downgrade-after-implicit-pin-rejected")
+            else:
+                self.coverage.add("unpublished-snapshot-rejected")
+        elif action == "register":
+            name = args[0]
+            shard = args[1] if len(args) > 1 else kwargs.get("shard", 0)
+            self.stream_shards[name] = shard
+            self.watermarks.setdefault(shard, 0)
+            self.stream_loaded[name] = max(self.now, self.watermarks[shard])
+        elif action == "begin_put":
+            name = args[0]
+            batches = args[1] if len(args) > 1 else kwargs.get("batches", ())
+            self.stream_numbers[name] += 1
+            key = name, self.stream_numbers[name]
+            require(result == key, 1, "incorrect stream slot")
+            for batch in batches:
+                self.project_shards.setdefault(batch.project, self.stream_shards[name])
+            self.pending_puts[name] = InputSegment(
+                key, self.stream_shards[name], self.now, batches,
+                kwargs.get("corrupt", False), kwargs.get("closed", False)
+            )
+        elif action == "settle_put":
+            name = args[0]
+            landed = args[1] if len(args) > 1 else kwargs.get("landed", True)
+            segment = self.pending_puts.pop(name)
+            require(result == segment.key, 1, "settled wrong stream slot")
+            if landed:
+                self.landed[segment.key] = segment
+        elif action == "ack":
+            segment = self.landed.get(args[0])
+            require(segment is not None and result == segment.batches, 1,
+                    "acknowledgement differs from landed input")
+            self.accepted.update((batch.project, batch.id) for batch in segment.batches)
+        elif action == "close_stream" and result:
+            self.closed_streams.add(args[0])
+            self.publish_watermark(self.stream_shards[args[0]])
+        elif action == "janitor" and not self.restoring:
+            for key, done in self.segment_done.items():
+                if self.now - done >= REPLAY_DAYS * MINUTES_PER_DAY and key not in self.corrupt_inputs:
+                    self.retired.add(key)
+        elif action == "discover":
+            shard = args[0] if args else kwargs.get("shard", 0)
+            reverse = args[1] if len(args) > 1 else kwargs.get("newest_stream_first", False)
+            for name in sorted(self.stream_shards, reverse=reverse):
+                if self.stream_shards[name] != shard or name in self.closed_streams:
+                    continue
+                for key, segment in self.landed.items():
+                    if key[0] == name and key not in self.claimed and key not in self.retired:
+                        self.discovery[shard][key] = segment
+        elif action == "claim" and result:
+            shard = args[0] if args else kwargs.get("shard", 0)
+            limit = args[1] if len(args) > 1 else kwargs.get("limit", 2)
+            unit_id = self.next_ordinal
+            keys = tuple(self.discovery[shard])[:limit]
+            version = self.loader_snapshot.get(shard, self.snapshot)
+            require(bool(keys) and result.id == unit_id and result.shard == shard,
+                    1, "incorrect claim identity")
+            require(tuple(s.key for s in result.segments) == keys
+                    and tuple(s.ordinal for s in result.segments) == tuple(range(unit_id, unit_id + len(keys))),
+                    1, "incorrect claim membership or ordinal")
+            require(result.snapshot >= self.last_pin.get(shard, 1), 2, "snapshot pin moved backwards")
+            require(result.snapshot == version and result.retention == self.retention,
+                    1, "incorrect claim policy pin")
+            pins = {batch.project: self.policies.get(batch.project, 1)
+                    for key in keys for batch in self.landed[key].batches}
+            require(result.policies == pins, 1, "incorrect privacy policy pin")
+            self.unit_policies[unit_id] = pins
+            self.last_pin[shard] = version
+            self.unit_segments[unit_id] = keys
+            for v in range(1, version + 1):
+                self.frontiers.setdefault((shard, v), unit_id * ORDINAL_STRIDE)
+            expected = []
+            for ordinal, key in enumerate(keys, unit_id):
+                segment = self.discovery[shard].pop(key)
+                self.claimed.add(key)
+                if segment.corrupt:
+                    self.corrupt_inputs.add(key)
+                    continue
+                offset = 0
+                for batch in segment.batches:
+                    identity = batch.project, batch.id
+                    if identity not in self.first_copy:
+                        self.first_copy.add(identity)
+                        for index, record in enumerate(batch.records):
+                            age = segment.flush - record.ts
+                            seq = ordinal * ORDINAL_STRIDE + offset + index
+                            if record.fault:
+                                self.bad_records.add(seq)
+                            elif -MINUTES_PER_DAY <= age <= min(self.retention, 90) * MINUTES_PER_DAY:
+                                expected.append((seq, batch.project, batch.id, index,
+                                                 record, 1 if record.edge else version))
+                    offset += len(batch.records)
+            self.next_ordinal += len(keys)
+            self.candidates[unit_id] = expected
+        elif action == "select" and result:
+            shard = args[0]
+            for unit_id, keys in self.unit_segments.items():
+                if self.landed[keys[0]].shard != shard or unit_id in self.finished:
+                    continue
+                for key in keys:
+                    if not self.landed[key].corrupt:
+                        for position, batch in enumerate(self.landed[key].batches):
+                            ordinal = unit_id + keys.index(key)
+                            self.selected_owners.setdefault((batch.project, batch.id), (key, ordinal, position))
+        elif action == "prepare" and result:
+            shard = args[0]
+            unit_id = next(u for u, keys in self.unit_segments.items()
+                           if self.landed[keys[0]].shard == shard and u not in self.finished)
+            self.unit_manifests[unit_id] = self.prepared_manifest(unit_id)
+        elif action == "submit" and result:
+            write = args[0]
+            self.admissions.add(write)
+            # The submitted ticket is the action input, not a post-hoc
+            # model write set. Derive its affected buckets independently.
+            keys = {self.rollup_key(write.part.table, row) for row in write.rows}
+            self.pending_writes[write] = keys
+            if any(key[-1] + ROLLUP_DELAY < self.watermarks[self.project_shards[key[1]]]
+                   for key in keys):
+                self.coverage.add("mature-write-admitted")
+        elif action == "settle_write":
+            if any(row.project in self.restrictions for row in args[0].rows) and result:
+                self.coverage.add("privacy-late-write-hidden")
+            self.pending_writes.pop(args[0])
+        elif action == "read_rollups":
+            self.fresh_rollup_packet = result
+            if result:
+                self.rollup_packets.append(result)
+        elif action == "read_watermark":
+            require(result == (None if self.restoring else self.watermarks.get(args[0])),
+                    4, "watermark consumer differs from public bound")
+        elif action == "read_ledger":
+            require(result == (None if self.restoring else self.ledger),
+                    3, "billing consumer differs from authoritative ledger")
+        elif action == "install_rollups" and args[0]:
+            if any(keys.intersection(args[0][1]) for keys in self.pending_writes.values()):
+                require(not result, 5, "rollup installed with unresolved write")
+                # Count a freshly read packet (no intervening action), not
+                # an already stale packet that could fail on revision alone.
+                if args[0] is fresh_rollup_packet:
+                    self.coverage.add("rollup-install-fenced-unsettled-write")
+        elif action == "finish" and not kwargs.get("commit", True):
+            require(result is False, 3, "aborted finish returned success")
+            self.coverage.add("metadata-atomic-finish-abort")
+        elif action == "finish" and result:
+            unit_id = args[0]
+            if unit_id not in self.finished:
+                if self.pending_corrections:
+                    self.coverage.add("live-finish-while-generation-pending")
+                self.finished[unit_id] = self.candidates[unit_id]
+                for seq, project, batch, _, record, _ in self.finished[unit_id]:
+                    if not self.hidden(project, record):
+                        key = seq // ORDINAL_STRIDE, project
+                        self.ledger.setdefault(key, Counter())[batch] += record.size
+            for ordinal, key in enumerate(self.unit_segments[unit_id], unit_id):
+                segment = self.landed[key]
+                self.segment_done.setdefault(key, self.now)
+                self.segment_done_ordinals.add(ordinal)
+                self.stream_loaded[key[0]] = max(self.stream_loaded[key[0]], segment.flush)
+                self.publish_watermark(segment.shard)
+        elif action == "restrict_privacy":
+            require(result is True, 6, "privacy restriction not committed")
+            project = args[0]
+            self.restrictions.add(project)
+            self.restricted_packets.update(id(packet) for packet in self.rollup_packets
+                                           if any(key[1] == project for key in packet[1]))
+            self.privacy_invalidation_keys = {key for key in self.previous_clean_rollups if key[1] == project}
+            if self.privacy_invalidation_keys:
+                self.coverage.add("privacy-clean-rollup-invalidated")
+            self.policies[project] = self.policies.get(project, 1) + 1
+            # Independent affected set based on all historical candidates,
+            # not just source logs that still survive at restriction time.
+            for rows in self.finished.values():
+                for _, p, _, _, rec, _ in rows:
+                    if p == project and rec.edge:
+                        self.coverage.add("privacy-restricted-edge")
+                    if p == project and not rec.provenance_known:
+                        self.coverage.add("privacy-missing-provenance")
+                    if p == project and rec.ts < self.log_ttl_cut:
+                        self.coverage.add("privacy-expired-source")
+            if any(p == project for unit_id, pins in self.unit_policies.items()
+                   if unit_id not in self.finished for p in pins):
+                self.coverage.add("privacy-restricted-unfinished-unit")
+            if any(self.generation_projects[g] == project for g in self.pending_corrections):
+                self.coverage.add("privacy-restricted-pending-generation")
+        elif action == "cache_result" and result:
+            self.cached_projects.add(args[0])
+        elif action == "delete":
+            project, *actor = args
+            entry = (project, actor[0] if actor else kwargs.get("actor"))
+            self.journal.add(entry)
+            pinned = set().union(*(identities for _, identities in self.pending_corrections.values()))
+            if any(seq in pinned and row_project == project
+                   and (entry[1] is None or record.actor == entry[1])
+                   for rows in self.finished.values()
+                   for seq, row_project, _, _, record, _ in rows):
+                self.coverage.add("delete-pinned-generation-input")
+        elif action == "expire_logs":
+            previous = self.log_ttl_cut
+            self.log_ttl_cut = max(previous, args[0])
+            newly_expired = {
+                seq for rows in self.finished.values()
+                for seq, project, _, _, record, _ in rows
+                if previous <= record.ts < self.log_ttl_cut and not self.hidden(project, record)
+            }
+            if newly_expired:
+                self.coverage.add("committed-log-expiry")
+            # The previous checkpoint already validated these public rows
+            # against the input journal. TTL must invalidate their keys even
+            # if the row's unit has not finished and the physical part stays.
+            for row in self.previous_logs:
+                if previous <= row.record.ts < self.log_ttl_cut:
+                    key = self.rollup_key("logs", row)
+                    self.expiry_keys.add(key)
+                    if row.seq // ORDINAL_STRIDE not in self.segment_done_ordinals:
+                        self.coverage.add("unfinished-log-expiry")
+                        if (key in self.previous_clean_rollups
+                            and key[-1] + ROLLUP_DELAY < self.watermarks[self.project_shards[key[1]]]):
+                            self.coverage.add("unfinished-log-expiry-after-clean-rollup")
+            for generation, (_, identities) in self.pending_corrections.items():
+                if newly_expired & identities:
+                    self.expired_pins[generation].update(newly_expired & identities)
+                    self.coverage.add("pinned-input-expires-while-pending")
+                    for day, rows in self.pinned_chunks[generation].items():
+                        if not any(row[0] in newly_expired for row in rows):
+                            continue
+                        chunk = generation, day
+                        self.coverage.add("pinned-expiry-after-fill" if chunk in self.filled_chunks
+                                          else "pinned-expiry-before-first-fill")
+                        if chunk in self.marked_chunks:
+                            self.coverage.add("pinned-expiry-after-mark")
+        elif action == "begin_generation" and result is not None:
+            project, shard, version, start = args
+            require((shard, version) in self.frontiers, 2, "generation opened before frontier")
+            frontier = self.frontiers[shard, version]
+            require(not self.restoring and all(
+                unit_id in self.finished
+                for unit_id, keys in self.unit_segments.items()
+                if self.landed[keys[0]].shard == shard and unit_id * ORDINAL_STRIDE < frontier
+            ), 2, "generation opened before older units settled")
+            lower_bound = max(start, self.log_ttl_cut)
+            identities = {
+                seq
+                for rows in self.finished.values()
+                for seq, row_project, _, _, record, _ in rows
+                if (row_project == project and record.template == 1 and not record.edge
+                    and record.provenance_known and record.ts >= lower_bound and seq < frontier
+                    and not self.hidden(project, record))
+            }
+            if any(start <= record.ts < self.log_ttl_cut and seq < frontier
+                   and row_project == project and record.template == 1 and not record.edge
+                   and record.provenance_known and not self.hidden(project, record)
+                   for rows in self.finished.values()
+                   for seq, row_project, _, _, record, _ in rows):
+                self.coverage.add("expired-before-generation-open")
+            if any(row_project == project and not record.edge and not record.provenance_known
+                   and record.ts >= lower_bound and seq < frontier
+                   for rows in self.finished.values()
+                   for seq, row_project, _, _, record, _ in rows):
+                self.coverage.add("privacy-unknown-origin-excluded-at-open")
+            if identities:
+                self.coverage.add("nonempty-generation")
+            if identities & self.corrections.keys():
+                self.coverage.add("successive-correction-of-same-record")
+            self.generation_projects[result] = project
+            self.generation_policies[result] = self.policies.get(project, 1)
+            self.pending_corrections[result] = version, identities
+            chunks = defaultdict(list)
+            for rows in self.finished.values():
+                for seq, project, batch, index, record, _ in rows:
+                    if seq in identities:
+                        chunks[record.ts // MINUTES_PER_DAY].append(
+                            (seq, project, batch, index, record, version, result)
+                        )
+            self.pinned_chunks[result] = dict(chunks)
+        elif action in ("fill_generation", "mark_generation"):
+            chunk = tuple(args)
+            self.generation_probe = action, chunk, result, chunk in self.marked_chunks
+            if action == "fill_generation" and result:
+                if chunk in self.ever_filled_chunks:
+                    self.coverage.add("generation-chunk-refilled")
+                self.filled_chunks.add(chunk)
+                self.ever_filled_chunks.add(chunk)
+            elif action == "mark_generation" and result:
+                generation, day = chunk
+                self.marked_chunks[chunk] = tuple(
+                    row for row in self.pinned_chunks[generation].get(day, ())
+                    if not self.hidden(row[1], row[4])
+                )
+        elif action == "cutover" and result:
+            generation = args[0]
+            require(all((generation, day) in self.marked_chunks
+                        for day in self.pinned_chunks[generation]), 2,
+                    "generation cutover lacks verified chunk marks")
+            self.cutover_probe = generation, {
+                day: self.marked_chunks.pop((generation, day))
+                for day in self.pinned_chunks[generation]
+            }
+            version, identities = self.pending_corrections.pop(args[0])
+            del self.pinned_chunks[args[0]]
+            expired = self.expired_pins.pop(args[0], set())
+            if any(seq in expired and not self.hidden(project, record)
+                   for rows in self.finished.values()
+                   for seq, project, _, _, record, _ in rows):
+                self.coverage.add("expired-pinned-input-published")
+            for seq in identities:
+                self.corrections[seq] = version, args[0]
+        elif action == "begin_restore":
+            self.restore_cuts = args[0].cuts.copy()
+            if self.pending_corrections:
+                self.coverage.add("restore-with-pending-generation")
+            self.restoring = True
+        elif action == "install_restore":
+            missing = {key for uid, keys in self.unit_segments.items()
+                       if uid >= self.restore_cuts.get(self.landed[keys[0]].shard, 0)
+                       for key in keys if key in self.retired}
+            if missing:
+                require(not result, 1, "restore installed without required replay source")
+                self.coverage.add("restore-missing-source-blocked")
+                if any(batch.project in self.restrictions for key in missing
+                       for batch in self.landed[key].batches):
+                    self.coverage.add("privacy-missing-required-source")
+                    self.privacy_probes.add(action)
+            if result:
+                # Pending target marks/fills are discarded on install.
+                self.filled_chunks.clear()
+                self.marked_chunks.clear()
+        elif action == "reopen" and result:
+            self.restoring = False
+            for shard in self.watermarks:
+                self.publish_watermark(shard)
+
+    def check(self, m, *, settled=False, blocked=None):
+        self.observed += 1
+        if self.metadata_fault:
+            if self.rollback_checkpoint:
+                # Assert a genuine atomic image rollback, while external
+                # payloads/rows/results from the newer primary survive.
+                expected = self.metadata_image_expected
+                require(m.streams.keys() == expected["streams"]
+                        and {name: stream.loaded for name, stream in m.streams.items()} == expected["floors"]
+                        and {uid: tuple(obj.key for obj in unit.segments)
+                             for uid, unit in m.units.items()} == expected["units"]
+                        and all(m.units[uid].plan == plan for uid, plan in expected["manifests"].items())
+                        and all(m.units[uid].policies == pins for uid, pins in expected["pins"].items())
+                        and m.owners == expected["owners"]
+                        and m.ledger == expected["ledger"]
+                        and m.journal == expected["journal"]
+                        and m.watermarks == expected["watermarks"]
+                        and m.writes == expected["writes"]
+                        and m.next_ordinal == expected["next_ordinal"]
+                        and m.restrictions == expected["restrictions"]
+                        and m.frontiers == expected["frontiers"], 4,
+                        "fault did not install the independently expected older metadata image")
+                published = {}
+                for generation, job in m.generations.items():
+                    if not job.pending:
+                        published.update({row.seq: (job.version, generation)
+                                          for rows in job.chunks.values() for row in rows})
+                require(published == expected["corrections"], 2,
+                        "fault did not roll back generation publication")
+                require((m.parts, m.generated, m.rollups, m.cached_results, m.retired_slots)
+                        == self.external_before_fault, 1,
+                        "metadata rollback incorrectly rolled external effects back")
+                self.rollback_checkpoint = False
+            require(not settled, 1, "unqualified metadata counted as settled")
+            require(not m.visible("logs") and not m.visible("events"), 6,
+                    "metadata-unqualified target exposed rows")
+            require(m.read_rollups() is None, 5, "metadata-unqualified target exposed rollups")
+            for project in self.cached_projects:
+                require(m.read_cached_result(project) is None, 6, "metadata-unqualified cached result exposed")
+            require(m.objects.keys() == self.landed.keys() - self.retired
+                    and m.retired_slots == self.retired, 1,
+                    "metadata rollback changed surviving external objects or markers")
+            if blocked == "metadata":
+                self.coverage.add("metadata-fail-closed")
+            return
+        require(blocked != "metadata", 4, "expected unavailable metadata recovered")
+        if self.cutover_probe:
+            generation, expected = self.cutover_probe
+            # Inspect the whole physical target, independently of the
+            # model's plan, mark evidence, journal filter and visible rows.
+            # Compare day as well as payload, preserving multiplicity.
+            days = set()
+            physical = Counter()
+            for (gen, day), rows in m.generated.items():
+                if gen == generation:
+                    days.add(day)
+                    physical.update((day, tuple(row)) for row in rows)
+            require(days == expected.keys() and physical == Counter(
+                (day, row) for day, rows in expected.items() for row in rows
+            ), 2, "generation cutover lacks exact physical target membership")
+        logs = m.visible("logs")
+        events = m.visible("events")
+
+        for row in (*logs, *events):
+            require(not self.restricted(row.project), 6, "privacy-restricted row visible")
+            require(not self.hidden(row.project, row.record), 6, f"deleted row visible {row.logical_id}")
+        require(not self.restoring or not (logs or events), 6, "restore exposed a partial target")
+
+        log_ids = {row.logical_id for row in logs}
+        log_by_seq = {row.seq: row for row in logs}
+        require(len(logs) == len(log_ids) == len(log_by_seq), 1, "duplicate log record")
+        event_by_seq = {row.seq: row for row in events}
+        event_ids = {row.logical_id for row in events}
+        require(len(events) == len(event_by_seq) == len(event_ids), 2, "duplicate visible event")
+
+        if not self.restoring:
+            # Unfinished units may expose a subset of their base rows. Even
+            # those rows must match the source and published generation; no
+            # pending-generation row or expired log is permitted to leak.
+            candidates = {row[0]: row[1:] for rows in self.candidates.values() for row in rows}
+            for row in logs:
+                expected = candidates.get(row.seq)
+                require(expected == (row.project, row.batch, row.index, row.record, row.version)
+                        and row.record.ts >= self.log_ttl_cut and row.generation == 0,
+                        1, f"unexpected or changed visible log {row.seq}")
+            for row in events:
+                expected = candidates.get(row.seq)
+                require(expected is not None and expected[:4] == (
+                    row.project, row.batch, row.index, row.record),
+                    2, f"unexpected or changed visible event payload {row.seq}")
+                require((row.version, row.generation) == self.corrections.get(row.seq, (expected[4], 0)),
+                        2, f"incorrect visible event version or generation {row.seq}")
+
+            for rows in self.finished.values():
+                for seq, project, _, _, record, _ in rows:
+                    if self.hidden(project, record) or self.restricted(project):
+                        continue
+                    if record.ts >= self.log_ttl_cut:
+                        require(seq in log_by_seq, 1, f"missing committed log {seq}")
+                    require(seq in event_by_seq, 2, f"missing committed event {seq}")
+
+        if self.recovered_metadata or self.restrictions:
+            require(m.policies == self.policies and m.restrictions == self.restrictions,
+                    6, "privacy state differs from committed restrictions")
+            for uid, pins in self.unit_policies.items():
+                require(m.units[uid].policies == pins, 1, "privacy policy pin rewritten")
+            for uid, plan in self.unit_manifests.items():
+                require(m.units[uid].plan == plan, 1, "prepared manifest rewritten")
+            require(self.privacy_invalidation_keys <= m.dirty, 5,
+                    "privacy restriction did not invalidate clean rollup")
+            for gen, pins in self.generation_policies.items():
+                require(m.generations[gen].policy == pins, 2, "generation privacy pin rewritten")
+            for gen, chunks in self.pinned_chunks.items():
+                require({day: Counter(map(tuple, rows)) for day, rows in m.generations[gen].chunks.items()}
+                        == {day: Counter(rows) for day, rows in chunks.items()},
+                        2, "frozen generation membership rewritten")
+            for project in self.restrictions & self.cached_projects:
+                require(m.read_cached_result(project) is None, 6, "privacy-restricted cached result exposed")
+            for key in m.rollups:
+                if key[1] in self.restrictions:
+                    require(m.read_cached_rollup(key) is None, 5, "privacy-restricted cached rollup exposed")
+        if self.recovered_metadata:
+            require(m.streams.keys() == self.stream_shards.keys(), 4, "recovered registration missing")
+            require(all(m.streams[name].loaded == floor for name, floor in self.stream_loaded.items()),
+                    4, "recovered stream floor changed")
+            require(m.owners == {owner: (ordinal, position)
+                                 for owner, (_, ordinal, position) in self.selected_owners.items()},
+                    1, "recovered durable owner missing or changed")
+            require(m.journal == {tuple(entry) for entry in self.journal},
+                    6, "recovered deletion journal changed")
+            require(m.next_ordinal == self.next_ordinal, 1, "recovered ordinal changed")
+            require(m.writes == self.pending_writes.keys(), 1, "recovered attempt authority changed")
+        if blocked == "privacy":
+            require(bool(self.restrictions and self.privacy_probes)
+                    and (self.restoring or self.pending_corrections
+                         or self.candidates.keys() - self.finished.keys()), 6,
+                    "privacy block did not leave restricted work unavailable")
+            self.coverage.add("privacy-fail-closed")
+        require(m.frontiers == self.frontiers, 2, "incorrect snapshot frontier")
+        require(m.loader_snapshot == self.loader_snapshot, 2, "snapshot refresh changed rejected pin")
+        require(m.ledger == self.ledger, 3, "meter differs from first eligible finish")
+        require(m.objects.keys() == self.landed.keys() - self.retired
+                and m.retired_slots == self.retired, 1,
+                "landed payload retired early or retained past janitor disposition")
+        for segment in self.landed.values():
+            if segment.key not in self.segment_done:
+                require(segment.flush >= m.watermarks[segment.shard],
+                        4, f"watermark overshot object {segment.key}")
+        for segment in self.pending_puts.values():
+            require(segment.flush >= m.watermarks[segment.shard],
+                    4, f"watermark overshot in-flight PUT {segment.key}")
+        require(m.watermarks == self.watermarks, 4, "watermark differs from independent stream bounds")
+
+        if not self.restoring:
+            self.check_rollups(m, logs, events, settled)
+        for keys in self.pending_writes.values():
+            require(keys <= m.dirty, 5, "admitted write lacks dirty intent")
+        require(self.expiry_keys <= m.dirty, 5, "log expiry lacks dirty intent")
+        self.previous_logs = logs
+        self.previous_clean_rollups = m.rollups.keys() - m.dirty
+        if self.generation_probe:
+            self.check_generation_probe(m)
+        if settled:
+            require(not self.restoring and not m.restore and not m.active and not m.writes
+                    and not self.pending_writes, 1, "work did not settle")
+            require(self.landed.keys() == self.segment_done.keys(), 1, "unloaded input at drain")
+            require(all(s.done is not None for s in m.objects.values()), 1, "unloaded object at drain")
+            require(not self.pending_puts and all(s.pending is None for s in m.streams.values()),
+                    1, "unresolved gateway PUT")
+            require(self.candidates.keys() == self.finished.keys(), 1, "unfinished claimed input")
+            require(self.corrupt_inputs | self.bad_records <= m.quarantine, 1, "missing quarantine disposition")
+            for project, batch in self.accepted:
+                if (project, batch) not in self.first_copy:
+                    require(any(s.corrupt and any(b.project == project and b.id == batch for b in s.batches)
+                                for s in self.landed.values()), 1, "acknowledged batch has no disposition")
+            expected = {
+                (project, batch, idx)
+                for rows in self.finished.values()
+                for _, project, batch, idx, record, _ in rows
+                if record.ts >= self.log_ttl_cut and not self.hidden(project, record) and not self.restricted(project)
+            }
+            require(log_ids == expected, 1, "unexpected logs after drain")
+            expected_events = {
+                (project, batch, idx)
+                for rows in self.finished.values()
+                for _, project, batch, idx, record, _ in rows
+                if not self.hidden(project, record) and not self.restricted(project)
+            }
+            require(event_ids == expected_events, 2, "unexpected events after drain")
+            require(not self.pending_corrections and not any(g.pending for g in m.generations.values()),
+                    2, "unfinished generation")
+
+    @staticmethod
+    def rollup_key(table, row):
+        dimension = row.record.template if table == "logs" else (row.record.template, row.version)
+        return table, row.project, dimension, row.record.ts
+
+    def check_generation_probe(self, m):
+        action, chunk, result, previously_marked = self.generation_probe
+        generation, day = chunk
+        expected = Counter(row for row in self.pinned_chunks[generation].get(day, ())
+                           if not self.hidden(row[1], row[4]))
+        exact = (chunk in m.generated and day in self.pinned_chunks[generation]
+                 and Counter(map(tuple, m.generated[chunk])) == expected)
+        if action == "fill_generation" and result:
+            require(exact, 2, "hidden generation fill differs from pinned membership")
+        elif action == "mark_generation":
+            require(result is exact, 2, "generation mark lacks exact pinned membership")
+            require((day in m.generations[generation].marks) is (previously_marked or result),
+                    2, "generation mark disagrees with receipt")
+            if not exact and chunk in m.generated:
+                self.coverage.add("invalid-generation-membership-rejected")
+
+    def check_rollups(self, m, logs, events, settled):
+        if not m.rollups and not any(self.watermarks.values()):
+            return
+        counts = Counter()
+        sizes = Counter()
+        actors = defaultdict(set)
+        for row in logs:
+            key = ("logs", row.project, row.record.template, row.record.ts)
+            counts[key] += 1
+            sizes[key] += row.record.size
+        for row in events:
+            key = ("events", row.project, (row.record.template, row.version), row.record.ts)
+            counts[key] += 1
+            actors[key].add(row.record.actor)
+        for key in sorted(counts.keys() | m.rollups.keys() | m.dirty):
+            # Independent eligibility, not Model.mature or Model.bucket.
+            if key[-1] + ROLLUP_DELAY >= self.watermarks[self.project_shards[key[1]]]:
+                continue
+            if key in m.dirty:
+                require(not settled, 5, f"dirty mature bucket at drain {key}")
+                continue
+            expected = (counts[key], sizes[key], frozenset(actors[key])) if counts[key] else None
+            require(m.rollups.get(key) == expected, 5, f"rollup differs from base {key}")

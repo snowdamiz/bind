@@ -1,0 +1,182 @@
+from Transition import stream_can_end
+from Transition import writer_fenced
+from Transition import finish_allowed
+from Transition import first_charge
+from Transition import watermark_after
+from Transition import generation_member
+from Transition import cutover_allowed
+from Transition import generation_visible
+from Transition import source_live
+from Transition import read_allowed
+from Transition import snapshot_refresh_allowed
+from Transition import rollup_install_allowed
+from Transition import metadata_operation_allowed
+from Transition import metadata_recovery_allowed
+from Transition import privacy_allowed
+from Transition import known_hosted_origin
+
+# I4: stream closure is permitted only when no late PUT can land and
+# no landed input is unsettled.
+law stream_can_end(put_pending :: Bool, unloaded :: Bool) -> Bool do
+  if put_pending || unloaded do
+    false
+  else
+    true
+  end
+end
+
+# I1-I4: no stale epoch, undrained predecessor or uninstalled restore
+# target permits write/mark/finish.
+law writer_fenced(epoch :: Int, current_epoch :: Int, restore_uninstalled :: Bool, predecessor_writes :: Bool) -> Bool do
+  if epoch == current_epoch && !restore_uninstalled && !predecessor_writes do
+    false
+  else
+    true
+  end
+end
+
+# I1-I3: finish cannot advance the ledger before complete marks and
+# all pending writes have settled.
+law finish_allowed(fenced :: Bool, done :: Bool, writing :: Bool, writes_pending :: Bool, marks_complete :: Bool) -> Bool do
+  if fenced || done || !writing || writes_pending || !marks_complete do
+    false
+  else
+    true
+  end
+end
+
+# I3: replay of an already billed unit or a skipped/deleted record never
+# authorizes another ledger contribution.
+law first_charge(already_billed :: Bool, deleted :: Bool) -> Bool do
+  if already_billed || deleted do
+    false
+  else
+    true
+  end
+end
+
+# I4: preserve the previous watermark on restore, absent stream bound
+# or a lower bound. Otherwise publish the bound, never moving backwards.
+law watermark_after(previous :: Int, bound :: Int, has_bound :: Bool, restoring :: Bool) -> Int do
+  if has_bound && !restoring && bound > previous do
+    bound
+  else
+    previous
+  end
+end
+
+# I2: membership is chosen only among already visible source logs at open;
+# no edge, other project/template, pre-start or at/above-frontier row qualifies.
+law generation_member(project_matches :: Bool, template_matches :: Bool, edge :: Bool, ts :: Int, start :: Int, seq :: Int, frontier :: Int) -> Bool do
+  if !project_matches || !template_matches || edge || ts < start || seq >= frontier do
+    false
+  else
+    true
+  end
+end
+
+# I2: no publish before all pinned chunks are marked or during restore.
+law cutover_allowed(restoring :: Bool, pending :: Bool, marks_complete :: Bool) -> Bool do
+  if restoring || !pending || !marks_complete do
+    false
+  else
+    true
+  end
+end
+
+# I2: of different generations for a given identity only the selected
+# generation can be visible. Within-generation uniqueness is a separate obligation.
+law generation_visible(row_generation :: Int, replacement_generation :: Int) -> Bool do
+  if row_generation < replacement_generation || row_generation > replacement_generation do
+    false
+  else
+    true
+  end
+end
+
+# I1-I2: expired source logs are not visible or eligible at generation open.
+law source_live(ts :: Int, ttl_floor :: Int) -> Bool do
+  if ts < ttl_floor do
+    false
+  else
+    true
+  end
+end
+
+# I6: neither a journal match nor any row on a restoring target is readable.
+law read_allowed(restoring :: Bool, deleted :: Bool) -> Bool do
+  if restoring || deleted do
+    false
+  else
+    true
+  end
+end
+
+# I2: a refresh cannot go below the newest known or previously pinned
+# snapshot, nor can it pin a snapshot not yet published.
+law snapshot_refresh_allowed(previous :: Int, version :: Int, published :: Int) -> Bool do
+  if version < previous || version > published do
+    false
+  else
+    true
+  end
+end
+
+# I5: a stale snapshot cannot consume newer rollup invalidations; a restore
+# target, absent packet or unresolved write affecting the packet prevents install.
+law rollup_install_allowed(restoring :: Bool, packet_present :: Bool, revision :: Int, current_revision :: Int, writes_pending :: Bool) -> Bool do
+  if restoring || !packet_present || revision < current_revision || revision > current_revision || writes_pending do
+    false
+  else
+    true
+  end
+end
+
+# I1-I6: a rolled-back or unqualified metadata image cannot authorize
+# any authoritative operation, even if the surviving schema is consistent.
+law metadata_operation_allowed(frozen :: Bool) -> Bool do
+  if frozen do
+    false
+  else
+    true
+  end
+end
+
+# I1-I6: independent evidence of the boundary and all external effects,
+# including terminal drain, is mandatory. An older image requires the exact
+# missing suffix; a future image is not evidence of the required position.
+law metadata_recovery_allowed(boundary_known :: Bool, image_position :: Int, expected_position :: Int, suffix_complete :: Bool, external_drained :: Bool, effects_verified :: Bool) -> Bool do
+  if !boundary_known || !external_drained || !effects_verified || image_position > expected_position do
+    false
+  else
+    if image_position < expected_position && !suffix_complete do
+      false
+    else
+      true
+    end
+  end
+end
+
+# I1/I2/I5/I6: for restricted scope, neither a superseded or unknown pin,
+# missing provenance, nor an unverified output can authorize access/admission.
+# The historical remedy is unqualified; the simulator never asserts verified_output.
+law privacy_allowed(restricted :: Bool, pinned_policy :: Int, required_policy :: Int, provenance_known :: Bool, verified_output :: Bool) -> Bool do
+  if !restricted do
+    true
+  else
+    if pinned_policy != required_policy || !provenance_known || !verified_output do
+      false
+    else
+      true
+    end
+  end
+end
+
+# I2: a normal correction can select only known hosted origin.
+law known_hosted_origin(edge :: Bool, provenance_known :: Bool) -> Bool do
+  if edge || !provenance_known do
+    false
+  else
+    true
+  end
+end
