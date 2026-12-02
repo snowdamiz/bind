@@ -1,0 +1,28 @@
+{
+  "actual_run_authorization": null,
+  "central": {
+    "commit": "3b38179bf99d1d7d1cf96718e6ddf8e2c46d882a",
+    "files": {
+      ".audit/diagnostic-containment/containment.py": "cab49c5d4cf334b06243642685a5fe25dd9b7679894c537dc4a62528bac50259",
+      ".audit/diagnostic-containment/controls.py": "2584eba3f106d472ca621bf99cf7898eac040d115799a32cb1c7fd06bcb51158",
+      ".audit/diagnostic-containment/fixture.py": "4ac1e72c7de8bf0a6647095eec7fb151c55c742fb0d672e2f036a98ba851eae0",
+      ".audit/diagnostic-containment/preflight.py": "212f93103d390d2c5741cb2e509bc4ce70ce24f9b2286c0843cba9f80923b5f1",
+      ".audit/nested-relay/correction_hosted.py": "75f7047c9e3e44bf35da9dcf7c742a640e5e75d2c91333a2a9123b44ee323fda",
+      ".audit/nested-relay/fixture.rs": "238a301ff7622a05519537ef6d3e0bf51d91a2c6c451ff1fa5cf414b4f9bbc62",
+      ".audit/nested-relay/hosted.py": "4288157a01a43f6610787ed55a769335c146868d0374981e41eec4710717594d",
+      ".audit/nested-relay/outer_adapter.rs": "d77e9632d3010081c867d955b0af39c0ff20779cb86d88ab4d6939ac3320e883",
+      ".audit/nested-relay/outer_boundary.py": "23730cf0a11ae430ea5b891e69085d42ac71da5caf03e54978acac83f10c4139",
+      ".audit/nested-relay/relay.py": "2761b66fcaa35504f2f1c5dd84967b8a576084cf32281819de1bdce72c404b33",
+      ".audit/nested-relay/relay_controls.py": "5ee9420b9c174f011b2a1fd70200f594b947042366a62a033892b527e668d649"
+    },
+    "synthetic_run": "46963707176",
+    "tree": "4f76f9400745b32317b14ad939d222763354efc8"
+  },
+  "consumer": {
+    "bind": "d5751943559bd15f30ab1814173a915487ab7688",
+    "mesh": "7f01784b67fc1ea219af716d6d199bbb67f1b11d"
+  },
+  "consumer_activation": null,
+  "fixture_binary_binding": null,
+  "schema": 1
+}

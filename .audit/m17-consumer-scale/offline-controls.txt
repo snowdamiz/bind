@@ -1,0 +1,29 @@
+test_exact_central_source_and_fixed_seal_profile (__main__.Profile.test_exact_central_source_and_fixed_seal_profile) ... ok
+test_exact_inert_profile_sizes (__main__.Profile.test_exact_inert_profile_sizes) ... ok
+test_exact_profile_and_admission_boundaries (__main__.Profile.test_exact_profile_and_admission_boundaries) ... ok
+test_full_name_seal_export_and_failure_paths (__main__.Profile.test_full_name_seal_export_and_failure_paths) ... ok
+test_read_only_parsers_and_null_hold (__main__.Profile.test_read_only_parsers_and_null_hold) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 9.009s
+
+OK
+{"build_dense_allocated": false, "host_export_required_4k": 146224272, "host_required_bytes": 15664939008, "metadata_files_at_8192": 437, "potential_live_bytes": 13517455360, "raw_names": 1463, "scope": "offline-ordinary-file-fixture-only", "sealed_names": 1465, "synthetic_payload_bound": 26562560}
+test_exact_inventory_and_manifest_bindings (__main__.Contract.test_exact_inventory_and_manifest_bindings) ... ok
+test_exact_source_law_counts_and_package_paths (__main__.Contract.test_exact_source_law_counts_and_package_paths) ... ok
+test_hold_without_mount_or_producer (__main__.Contract.test_hold_without_mount_or_producer) ... ok
+test_ledger_and_proof_reservation (__main__.Contract.test_ledger_and_proof_reservation) ... ok
+test_relay_plan_exact_fixture_and_test_only_delta (__main__.Contract.test_relay_plan_exact_fixture_and_test_only_delta) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 2.817s
+
+OK
+test_central_authority_cannot_enable (__main__.Adapter.test_central_authority_cannot_enable) ... ok
+test_exact_shared_schema_and_project_projection (__main__.Adapter.test_exact_shared_schema_and_project_projection) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.288s
+
+OK
+{"identity_bytes": 7392, "identity_upper_fixture_bytes": 7403, "journal_fixture": {"allocated": 90112, "files": 22, "inodes": 24, "logical": 2874}, "journal_reserve": {"allocated": 151552, "inodes": 25, "logical": 70912}, "max_projected_id_metadata": 3252, "outer_reserve": {"allocated": 79115408, "inodes": 2932, "metadata_files": 437, "publication_logical": 29097984}, "raw_members": 1463, "receipt_reserve": {"allocated": 520192, "inodes": 39}, "scope": "synthetic-source-control-only"}

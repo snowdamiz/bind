@@ -340,25 +340,53 @@ def seal(raw, rows, staging, sealed, *, after_copy=None, before_publish=None):
                     for k, v in COMMANDS.items()), "incomplete-phase")
     inventory(raw, CAPS)
     verify_ledger(raw)
+    _seal_members(raw, CAPS, {"schema": 1, "qualification": "hypothetical-only",
+                              "status": "complete", "phases": rows},
+                 staging, sealed, after_copy=after_copy, before_publish=before_publish)
+
+
+def seal_inert_profile(raw, caps, result_status, staging, sealed, *, after_copy=None, before_publish=None):
+    """Separate synthetic caller; never a qualifying result."""
+    require(caps == CAPS and result_status.get("qualification") is False
+            and result_status.get("scope")=="inert-consumer-scale-only", "inert-only-seal")
+    inventory(raw, caps)
+    for name, cap in caps.items():
+        if name.endswith(".json") and not name.endswith(".mesh-proof.json"):
+            data = bounded_read(raw/name, META)
+            value = json.loads(data)
+            require(len(data)==META and value.get("qualification") is False
+                    and value.get("scope")=="inert-consumer-scale-only"
+                    and value.get("name")==name, "inert-only-metadata")
+    _seal_members(raw,caps,result_status,staging,sealed,after_copy=after_copy,before_publish=before_publish)
+
+
+def _seal_members(raw, caps, result_status, staging, sealed, *, after_copy=None, before_publish=None):
+    """Mechanical bounded publication; callers own their independent semantic gate.
+
+    This extracted mechanism does not authorize a compiler result. The
+    consumer's seal above still requires exact qualified rows/relay/ledger.
+    The separate harmless scale profile verifies inert fixtures instead.
+    """
+    require(caps == CAPS, "seal-closed-consumer-profile")
+    inventory(raw, caps)
     require(not os.path.lexists(staging) and not os.path.lexists(sealed), "publication-exists")
     staging.mkdir(mode=0o700)
     files = {}
     used = 0
-    for name, cap in sorted(CAPS.items()):
+    for name, cap in sorted(caps.items()):
         data = bounded_read(raw / name, min(cap, UPLOAD-MANIFEST-STATUS-FAILURE-used))
         used += len(data)
         atom(staging / name, data)
         files[name] = {"bytes": len(data), "sha256": digest(data)}
         if after_copy:
             after_copy()
-    status = encode({"schema": 1, "qualification": "hypothetical-only",
-                     "status": "complete", "phases": rows}, STATUS)
+    status = encode(result_status, STATUS)
     atom(staging / "status.json", status)
     files["status.json"] = {"bytes": len(status), "sha256": digest(status)}
     manifest = encode({"schema": 1, "files": files, "payload_bytes": used+len(status)}, MANIFEST)
     atom(staging / "manifest.json", manifest)
     require(used+len(status)+len(manifest)+FAILURE <= UPLOAD, "upload-limit")
-    inventory(staging, set(CAPS) | {"status.json", "manifest.json"})
+    inventory(staging, set(caps) | {"status.json", "manifest.json"})
     for name, item in files.items():
         require(digest(bounded_read(staging / name, item["bytes"])) == item["sha256"], "staged-hash")
     if before_publish:
