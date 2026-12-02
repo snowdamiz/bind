@@ -1,0 +1,16 @@
+.logo {
+  display: flex;
+}
+
+.logo img {
+  display: block;
+  width: auto;
+}
+
+.md img {
+  height: 1.5rem;
+}
+
+.lg img {
+  height: 2rem;
+}
