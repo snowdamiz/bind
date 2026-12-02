@@ -1,8 +1,10 @@
 # T1.3.6 — SDK durable acknowledgement cache recovery
 
-**Status (2026-12-02): source recovered on the local #67 candidate.
-Nine native regressions and all active laws pass. The pending-law gate
-fails on the actual queue context; durable gateway/loader integration
+**Status (2026-12-02): source-only continuation on the exact local #68
+candidate. The prior #67-pin native and active-law receipts are retained
+below as historical evidence; no #68-pin checks have run. The three
+cache-state obligations are isolated without changing their bodies.
+Full current-pin qualification, durable gateway/loader integration
 and independent review remain open.**
 
 Source: archived integrated Bind commit
@@ -118,15 +120,18 @@ implementation, recovery or billing have qualified.
   positive-receipt/advancing-timestamp guard, stale FIFO eviction guard
   and full-queue decision. All target the actual production functions.
 - [Two identity laws](../../lib/gatewaybatch/laws-pending/identity.law)
-  and [three cache-state obligations](../../lib/gatewaybatch/laws-pending/cache.law)
+  and three cache-state obligations:
+  [lookup](../../lib/gatewaybatch/laws-pending/recently_confirmed.law),
+  [settlement](../../lib/gatewaybatch/laws-pending/record_write_result.law),
+  and [confirmed-append delegation](../../lib/gatewaybatch/laws-pending/remember_confirmation.law)
   specify canonical identities, exact-key hits, settlement's map/FIFO
   post-state and the historical entry point's delegation to confirmed
   settlement. These require String, Map, Queue, and struct support
   beyond the documented automatic scalar fragment ([M17 #41](https://github.com/snowdamiz/bind/issues/41)).
-  No active law was moved aside. The two identity targets have qualified
-  V0003 receipts; the three cache-state targets are retained but blocked
-  at context binding, not qualified pending laws. See the exact-pin
-  receipts below.
+  No active law was moved aside. On the historical #67 pin, the two
+  identity targets had qualified V0003 receipts and the three
+  cache-state targets were blocked at context binding. The #68
+  split below awaits actual checker qualification.
 - [Nine Mesh regression definitions](../../lib/gatewaybatch/tests/sdk_retry_cache.test.mpl)
   call the actual cache module: miss before confirmation, failed/uncertain
   outcomes, confirmed hit, cross-project and cross-batch isolation,
@@ -294,3 +299,63 @@ Raw receipts: `/private/tmp/bind-pr58-26acb0-receipts.wezBST`.
 This is a local candidate only. Hold #58 until #67 qualification, the
 pending-law blocker is resolved, and fresh independent review and all
 applicable checks pass. Nothing was pushed, retargeted, or merged.
+
+## Source-only continuation on the #68 candidate (2026-12-02)
+
+- Preserved local head: `af65e0ea42442e08b91e3100417c9111e7e283e4`.
+- Exact #68 base: `c82a79e9dfe72861ca04f2e261ecc6eb6068fd53`,
+  whose parent is `d63901bc0070328081c74c26b94e9e576bcfbfb1`.
+- Local integration commit: `0083eb3b710c1ee0e1bad370cccce04be7366efd`.
+- Inherited Mesh gitlink: `749fab8e1137305258015af2b7b7a27632bf06e3`.
+
+The old cache implementation, manifest, active scalar laws, pending
+identity laws and nine native test definitions are byte-identical.
+The original three-law `cache.law` is preserved at the old head
+(SHA-256 `65c0000b38af15b25b949fb81c3dbfcbb2a5d14e82570cb09b796e08e3e2200a`).
+Its three declarations and bodies were split byte-for-byte, including
+the full nominal context of both `Confirmation` and `SdkRetryCache`.
+Each new file has exactly one law for its actual public production target:
+
+| File | Target and required import |
+| --- | --- |
+| `recently_confirmed.law` | Public `recently_confirmed`; no helper import. |
+| `record_write_result.law` | Public `record_write_result`; explicit `from SdkRetryCache import private valid_retry_key` for its real call. |
+| `remember_confirmation.law` | Public `remember_confirmation`; the real public `record_write_result` helper remains explicitly imported as public. |
+
+Source-only provenance (SHA-256 of each complete original law
+declaration, from the `law` line through its top-level `end` and newline;
+each new file has identical bytes for that declaration):
+
+| Law | Original and split declaration SHA-256 |
+| --- | --- |
+| `recently_confirmed` | `ee0024d76dc071eb15d63994d4a38c0dc7fe91144032e8cf8623e0e95830ac68` |
+| `record_write_result` | `b4df1d0d63c48d2acfc2c3316ffaf3f1a99e02f6eeb6bc5c685a1cd6eeda5b97` |
+| `remember_confirmation` | `7ed4ce94b7d9498dec36174b2e25bd68265dbadb95b0af9746430a29fa2c7862` |
+
+These are source hashes, not checker requirement digests. The old
+state-law file never yielded an inventory, and changes to import
+binding can affect the compiler's semantic digest. Only the exact
+new compiler can establish the resulting target inventories, digests,
+and verification or target-specific unsupported diagnostics.
+
+Mesh #79's single-law/private-helper admission motivates isolation
+of the lookup and settlement obligations. Its private-helper scope
+does not admit the actual public helper used by the delegation law.
+That law is retained, unchanged in body and public access, rather
+than rewritten, weakened, hidden or relabeled. Actual diagnostics
+for all three must be retained when the new artifact is available;
+no compiler result is inferred from the split.
+
+No #68 native test, law inventory, proof, build, container or gate
+was run in this source-only continuation. The recorded gitlink is
+inherited directly from #68; the local submodule checkout remains
+at the previous pin because the new object/artifact is not available
+in this checkout. Do not build or qualify against that checkout as
+though it were the recorded pin.
+
+Hold publication until the coordinator has qualified #68 and the
+actual current compiler and trusted full gate have run on #58.
+The public-helper requirement, any remaining diagnostic, fresh
+independent review, and actual durable-confirmation integration
+remain unresolved. No credentials, live gateway, push, PR retarget,
+new PR or hosted merge were used.

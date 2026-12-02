@@ -1,23 +1,9 @@
 context from SdkRetryCache import Confirmation
 context from SdkRetryCache import SdkRetryCache
-from SdkRetryCache import recently_confirmed
 from SdkRetryCache import record_write_result
-from SdkRetryCache import remember_confirmation
+from SdkRetryCache import private valid_retry_key
 
 # M17: these laws require String, Map, Queue and struct domains.
-
-# A lookup is a hit iff the exact scoped key is present with a valid
-# confirmation in the half-open interval; never refresh on lookup.
-law recently_confirmed(cache :: SdkRetryCache, key :: String, now :: Int) -> Bool do
-  List.any(Map.to_list(cache.entries), fn pair do
-    let (entry_key, stamp) = pair
-    if entry_key != key || stamp < 0 || now < stamp do
-      false
-    else
-      now - stamp < 600000000000
-    end
-  end)
-end
 
 # Specify the post-state on reachable cache states (positive bounded
 # capacity; FIFO length <= limit; map names the latest FIFO entry for each
@@ -52,10 +38,4 @@ law record_write_result(cache :: SdkRetryCache, key :: String, stored :: Bool, n
     order: Queue.push(order, Confirmation { key: key, confirmed_at: now }),
     limit: cache.limit
   }
-end
-
-# The backwards-compatible entry point is exclusively for the writer's
-# confirmed-append branch, and is the same state transition as stored=true.
-law remember_confirmation(cache :: SdkRetryCache, key :: String, now :: Int) -> SdkRetryCache do
-  record_write_result(cache, key, true, now)
 end
