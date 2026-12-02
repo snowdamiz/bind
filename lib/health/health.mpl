@@ -11,10 +11,11 @@ pub fn serve_health(service_name :: String, default_port :: Int) do
   end
   let body = json { status: "ok", name: service_name }
   let health = fn(_request :: Request) -> HTTP.response(200, body) end
+  let address = Env.get("HTTP_BIND_ADDRESS", "::")
   Process.install_shutdown_signals()
   HTTP.router()
     |> HTTP.on_get("/healthz", health)
-    |> HTTP.serve(port)
+    |> HTTP.serve_on(address, port)
   if !Process.shutdown_requested() do
     Process.exit(1)
   end
