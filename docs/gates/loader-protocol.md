@@ -141,6 +141,12 @@ artifact read-only, and performed no toolchain build.
 
 See [final focused output](../../evals/loader-protocol/evidence/r7-restack-focused.txt)
 and [final Mesh output](../../evals/loader-protocol/evidence/r7-restack-mesh.txt).
+The final track-ownership check passes against the post-#66 base
+(evaluation only, plus the neutral gate report). The R7 source and
+report delta passes `git diff --check`. The full PR diff retains the
+historical receipt's existing trailing blank line unchanged; the same
+warning is present at the R7 reviewed input head.
+
 The scalar `terminal_receipt_current` law checks exact ID and ticket
 agreement. The [structural obligations](../../evals/loader-protocol/mesh/laws-pending/README.md)
 still require a proof over action history and the allocator/recovery
