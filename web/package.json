@@ -1,0 +1,35 @@
+{
+  "name": "@bind/web",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "dev:fixture": "vite --mode fixture",
+    "build": "vite build",
+    "preview": "vite preview",
+    "preview:fixture": "vite preview --mode fixture",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:e2e": "vite build && playwright test",
+    "check": "npm run typecheck && npm run test && npm run test:e2e"
+  },
+  "dependencies": {
+    "@solidjs/router": "2.0.1",
+    "@solidjs/web": "2.0.4",
+    "solid-js": "2.0.4",
+    "valibot": "1.5.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.1",
+    "@solidjs/vite-plugin": "3.0.1",
+    "@types/node": "26.6.11",
+    "lucide-static": "1.81.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}

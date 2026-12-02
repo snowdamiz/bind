@@ -1,0 +1,92 @@
+{
+  "concurrency": 8,
+  "elapsed_s": 34.83,
+  "last_states": {
+    "completed": 200
+  },
+  "machine": "arm64",
+  "mesh_profile": "debug",
+  "mesh_revision": "61f423a8a32eff8ab929df84c10411b17e5ff088",
+  "meshc": "meshc 0.1.8",
+  "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+  "postgres": "postgres (PostgreSQL) 17.11 (Homebrew)",
+  "postgres_settings": {
+    "fsync": "on",
+    "synchronous_commit": "on"
+  },
+  "requested_jobs": 200,
+  "result": "PASS (partial workload)",
+  "seed": {
+    "available": 200,
+    "distinct_counter_ids": 200,
+    "jobs": 200,
+    "receipts": 200
+  },
+  "signals": [
+    {
+      "attempt": 1,
+      "attempt_pid": 44823,
+      "counter": 1,
+      "counter_id": 1,
+      "effect_key": "e6385ba9-9b6c-46f8-9951-eb2bd425bea1/1",
+      "job_id": "e6385ba9-9b6c-46f8-9951-eb2bd425bea1",
+      "lease_remaining_ms": 29892,
+      "pid": 44806,
+      "runner_exit": -9,
+      "runner_pid": 44806,
+      "signal": "SIGKILL",
+      "state": "executing",
+      "target": "runner"
+    },
+    {
+      "attempt": 1,
+      "attempt_pid": 44824,
+      "counter": 1,
+      "counter_id": 2,
+      "effect_key": "fc2a4f8f-c508-4960-8451-160da445420c/1",
+      "job_id": "fc2a4f8f-c508-4960-8451-160da445420c",
+      "lease_remaining_ms": 29622,
+      "pid": 44810,
+      "runner_exit": -9,
+      "runner_pid": 44810,
+      "signal": "SIGKILL",
+      "state": "executing",
+      "target": "runner"
+    },
+    {
+      "attempt": 1,
+      "attempt_pid": 44825,
+      "counter": 1,
+      "counter_id": 3,
+      "effect_key": "81fbc11b-bd72-4e39-bc7c-ac550c5b3cf0/1",
+      "job_id": "81fbc11b-bd72-4e39-bc7c-ac550c5b3cf0",
+      "lease_remaining_ms": 29450,
+      "pid": 44825,
+      "runner_pid": 44812,
+      "signal": "SIGKILL",
+      "state": "executing",
+      "target": "attempt"
+    }
+  ],
+  "timeout_s": 180,
+  "verify": {
+    "attempt_kills": 1,
+    "attempt_violations": 0,
+    "attempts": 206,
+    "counter_violations": 0,
+    "counters": 200,
+    "effect_violations": 0,
+    "effects": 200,
+    "handler_failures": 3,
+    "incomplete": 0,
+    "increments": 200,
+    "job_violations": 0,
+    "jobs": 200,
+    "leases": 0,
+    "owner_recoveries": 2,
+    "receipts": 200,
+    "states": {
+      "completed": 200
+    }
+  }
+}
