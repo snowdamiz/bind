@@ -1,0 +1,59 @@
+name: ClickHouse insert replay qualification
+
+on:
+  pull_request:
+    paths:
+      - 'evals/gates/clickhouse-insert/**'
+      - '.github/workflows/clickhouse-replay.yml'
+      - 'vendor/mesh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  toolchain:
+    uses: ./.github/workflows/mesh-toolchain.yml
+    with:
+      artifact_suffix: '-ch-replay'
+  replay:
+    needs: toolchain
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Require the source compiler job
+        env:
+          TOOLCHAIN_RESULT: ${{ needs.toolchain.result }}
+        run: test "$TOOLCHAIN_RESULT" = success
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: 'mesh-toolchain-*-linux-x86_64-ch-replay.tar.gz'
+          path: ${{ runner.temp }}/gate-toolchain
+          merge-multiple: true
+      - name: Extract the exact source-built artifact
+        run: |
+          set -euo pipefail
+          pin=$(git rev-parse HEAD:vendor/mesh)
+          toolchain="$RUNNER_TEMP/mesh-gate"
+          mkdir "$toolchain"
+          tar -xzf "$RUNNER_TEMP/gate-toolchain/mesh-toolchain-$pin-linux-x86_64-ch-replay.tar.gz" -C "$toolchain"
+          (cd "$toolchain"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$pin")
+          echo "MESH_TOOLCHAIN_DIR=$toolchain" >> "$GITHUB_ENV"
+          echo "MESH_REVISION=$pin" >> "$GITHUB_ENV"
+          echo "MESH_RT_LIB_PATH=$toolchain/lib/libmesh_rt.a" >> "$GITHUB_ENV"
+          echo "MESH_TEST_RT_LIB_PATH=$toolchain/lib/libmesh_test_rt.a" >> "$GITHUB_ENV"
+      - name: Run real same-token replay and fresh-token control
+        run: |
+          set -euo pipefail
+          mkdir -p .build
+          ./evals/gates/clickhouse-insert/run.sh 2>&1 | tee .build/clickhouse-insert-receipt.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: clickhouse-insert-receipt
+          path: .build/clickhouse-insert-receipt.log
+          if-no-files-found: error

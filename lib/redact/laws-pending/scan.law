@@ -1,0 +1,25 @@
+logic
+from Redact.Heuristics import long_digits
+from Redact.Lexer import byte
+
+# Independent ASCII range; the byte view's sentinel is not a digit.
+fn ascii_digit(c :: Int) -> Prop do
+  48 <= c && c <= 57
+end
+
+# For a valid Input view and nonnegative offset, stop is the first
+# non-digit boundary: every byte before it is a digit, and it is not.
+# A qualifying run starts at a digit boundary and has length >= 9.
+# This uses the actual byte-view accessor, whose independent byte/index
+# contract is separately recorded in README.md. No use of digit or run.
+# M17: the pinned named-model binder admits Input but cannot model Bytes.
+# The theorem is an unproved obligation; add a proof when this model exists.
+theorem long_digits_maximal_run(
+  source :: Input, at :: Int, stop :: Int,
+  nonnegative :: 0 <= at,
+  ordered :: at <= stop,
+  run_bytes :: forall i :: Int do (at <= i && i < stop) => ascii_digit(byte(source, i)) end,
+  boundary :: Not(ascii_digit(byte(source, stop)))
+) do
+  ((9 <= stop - at && Not(ascii_digit(byte(source, at - 1)))) => long_digits(source, at) == stop) && ((stop - at < 9 || ascii_digit(byte(source, at - 1))) => long_digits(source, at) == at)
+end
