@@ -6,6 +6,7 @@ lanes call the original gate using its exact checkout_ref; image verification
 is the only inline adaptation, since its source workflow also publishes.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -19,6 +20,24 @@ DEPLOY = "deploy-qualification.yml"
 OBJECTSTORE = "objectstore-qualification.yml"
 MATCHER = "matcher-throughput.yml"
 MATCHER_IMPLEMENTATIONS = ("simple", "production")
+MESH_LAWS = "mesh-laws.yml"
+PARSER_DIFFERENTIAL = "parser-differential.yml"
+CONFORMANCE_NORMAL = "conformance-normal"
+CONFORMANCE_STRESS = "conformance-gc-stress"
+PUBLIC_PIN_REF = "${{ steps.public-pin.outputs.revision }}"
+# Exact reviewed R7 source contract. Reconcile against the actual landed
+# parser parent before publication; do not silently substitute a new pin.
+R7_SOURCE_BLOBS = {
+    "evals/parser-diff/public-pin.json": "a8a1a6c7db2d303443edb9647a3c66ec9df09e56",
+    "evals/parser-diff/public_checkout.py": "c6c328b12409f64eaa242bcbd41e7ee3ec3fa57c",
+    "scripts/ci/qualify-parser-conformance": "d573d5a5fbb53c551642367c66939d6800bdc67c",
+    "scripts/ci/test-parser-conformance-jobs.py": "cd5060c59b26f3cee94647d7f8f4d73d9438a651",
+}
+PUBLIC_PIN_JOBS = {
+    (MESH_LAWS, CONFORMANCE_NORMAL): ".build/oss-golden",
+    (MESH_LAWS, CONFORMANCE_STRESS): ".build/oss-golden",
+    (PARSER_DIFFERENTIAL, "differential"): ".build/oss-runtime",
+}
 LOADER_STARTS = (0, 250_000, 500_000, 750_000)
 UPSTREAM_REF = "${{ needs.prepare.outputs.upstream }}"
 # workflow -> (hourly caller job, installed job IDs). No wildcard exemptions.
@@ -34,9 +53,9 @@ LANES = {
     LOADER: ("loader", ("named-and-controls", "campaign", "aggregate")),
     "local-stack.yml": ("local-stack", ("toolchain", "local-stack")),
     MATCHER: ("matcher", ("toolchain", "throughput")),
-    "mesh-laws.yml": ("qualify", ("candidate", "trusted", "laws", "conformance")),
+    MESH_LAWS: ("qualify", ("candidate", "trusted", "laws", CONFORMANCE_NORMAL, CONFORMANCE_STRESS, "conformance")),
     "mesh-toolchain.yml": ("toolchain", ("toolchain",)),
-    "parser-differential.yml": ("differential", ("toolchain", "differential")),
+    PARSER_DIFFERENTIAL: ("differential", ("toolchain", "differential")),
     OBJECTSTORE: ("objectstore", ("toolchain", "local-minio")),
     "postgres-tls.yml": ("postgres-tls", ("toolchain", "pool")),
     "registry-migrations.yml": ("registry-migrations", ("registry-migrations",)),
@@ -188,21 +207,55 @@ def read_only(permissions, context):
             f"Non-read-only qualification permission: {context}")
 
 
+def public_pin_selector():
+    return {"name": "Require the reviewed landed public differential pin", "id": "public-pin",
+            "run": 'set -euo pipefail\n'
+                   'revision=$(python3 -B evals/parser-diff/public_checkout.py --ci-ref)\n'
+                   'echo "revision=$revision" >> "$GITHUB_OUTPUT"\n'}
+
+
+def validate_r7_sources(root):
+    for relative, wanted in R7_SOURCE_BLOBS.items():
+        path = Path(root) / relative
+        require(path.is_file() and not path.is_symlink(), f"Reviewed R7 source not installed: {relative}")
+        data = path.read_bytes()
+        actual = hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest()
+        require(actual == wanted, f"Reviewed R7 public pin/conformance source identity drift: {relative}")
+
+
+def public_checkout_step(path):
+    return {"uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "with": {"repository": "snowdamiz/bind-oss", "ref": PUBLIC_PIN_REF,
+                     "path": path, "persist-credentials": False}}
+
+
 def validate_checkout(filename, job_id, job):
     candidate_checkout = False
+    public_checkouts = 0
     read_only(job.get("permissions"), f"{filename}/{job_id}")
-    for step in job.get("steps", []):
+    steps = job.get("steps", [])
+    for index, step in enumerate(steps):
         if not step.get("uses", "").startswith("actions/checkout@"):
             continue
         options = step.get("with", {})
         if options.get("repository"):
-            require(options["repository"] == "snowdamiz/bind-oss" and
-                    isinstance(options.get("ref"), str) and HEX.fullmatch(options["ref"]),
-                    f"Unclassified external checkout: {filename}/{job_id}")
+            pinned_path = PUBLIC_PIN_JOBS.get((filename, job_id))
+            if pinned_path:
+                require(candidate_checkout and index > 0 and steps[index - 1] == public_pin_selector() and
+                        step == public_checkout_step(pinned_path),
+                        f"Unbound reviewed public pin: {filename}/{job_id}")
+                public_checkouts += 1
+            else:
+                require(options["repository"] == "snowdamiz/bind-oss" and
+                        isinstance(options.get("ref"), str) and HEX.fullmatch(options["ref"]),
+                        f"Unclassified external checkout: {filename}/{job_id}")
         else:
             require(options.get("ref") == REF and "if" not in step and not step.get("continue-on-error"),
                     f"Unbound candidate checkout: {filename}/{job_id}")
             candidate_checkout = True
+    if (filename, job_id) in PUBLIC_PIN_JOBS:
+        require(public_checkouts == 1 and sum(step.get("id") == "public-pin" for step in steps) == 1,
+                f"Missing or duplicate reviewed public pin checkout: {filename}/{job_id}")
     if "uses" in job:
         expected = "${{ inputs.baseline_ref || github.event.pull_request.base.sha }}" if (
             filename == "mesh-laws.yml" and job_id == "trusted") else REF
@@ -270,6 +323,62 @@ def validate_loader(document, schema):
                 ("python3 -B -m unittest discover -s evals/loader-protocol -p test_aggregate_receipts.py -v",
                  'python3 -B evals/loader-protocol/aggregate_receipts.py "$RUNNER_TEMP/loader-receipts" "$RUNNER_TEMP/loader-qualification.json"')),
             "Loader aggregate receipt verification drifted")
+
+
+def validate_split_conformance(document):
+    jobs = document["jobs"]
+    require(jobs["candidate"] == {"uses": LOCAL_WORKFLOW + "mesh-toolchain.yml",
+                                  "with": {"checkout_ref": REF, "artifact_suffix": "-laws-candidate"}},
+            "Conformance must retain the candidate-bound compiler artifact")
+    require(jobs["trusted"] == {
+        "if": "github.event_name == 'pull_request' || inputs.baseline_ref != ''",
+        "uses": LOCAL_WORKFLOW + "mesh-toolchain.yml",
+        "with": {"checkout_ref": "${{ inputs.baseline_ref || github.event.pull_request.base.sha }}",
+                 "artifact_suffix": "-laws-base"}},
+        "Conformance must preserve the exact trusted baseline compiler")
+    shared_steps = [
+        {"name": "Require candidate compiler job",
+         "env": {"CANDIDATE_RESULT": "${{ needs.candidate.result }}"},
+         "run": 'test "$CANDIDATE_RESULT" = success'},
+        {"uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+         "with": {"ref": REF, "persist-credentials": False}},
+        public_pin_selector(),
+        public_checkout_step(".build/oss-golden"),
+        {"uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+         "with": {"pattern": "mesh-toolchain-*-linux-x86_64-laws-candidate.tar.gz",
+                  "path": "${{ runner.temp }}/mesh-artifact", "merge-multiple": True}},
+    ]
+    for job_id, mode, name in (
+        (CONFORMANCE_NORMAL, "normal", "Qualify normal Mesh and ClickHouse parser against the same public vectors"),
+        (CONFORMANCE_STRESS, "gc-stress", "Qualify complete Mesh parser and consumer under GC stress"),
+    ):
+        job = jobs[job_id]
+        expected = {"needs": ["candidate"], "if": "${{ always() }}",
+                    "runs-on": "ubuntu-24.04", "timeout-minutes": 40,
+                    "steps": shared_steps + [{"name": name, "run": f"bash scripts/ci/qualify-parser-conformance {mode}"}]}
+        if mode == "normal":
+            expected["services"] = {"clickhouse": {
+                "image": "clickhouse/clickhouse-server:26.3.72.6@sha256:19e2bfe7b6509662a1e92d53d6e5bd818525dab1211cb9717f1fd822134d96b7",
+                "env": {"CLICKHOUSE_SKIP_USER_SETUP": "1"}, "ports": ["8123:8123"],
+                "options": "--health-cmd \"clickhouse-client --query 'SELECT 1'\" "
+                           "--health-interval 10s --health-timeout 5s --health-retries 12",
+            }}
+        require(job == expected, f"Split conformance {mode} differs from the reviewed bounded R7 lane")
+    join = jobs["conformance"]
+    require(join == {
+        "needs": [CONFORMANCE_NORMAL, CONFORMANCE_STRESS], "if": "${{ always() }}",
+        "runs-on": "ubuntu-24.04", "timeout-minutes": 40,
+        "steps": [
+            {"name": "Require both complete conformance lanes",
+             "env": {"NORMAL_RESULT": "${{ needs.conformance-normal.result }}",
+                     "GC_STRESS_RESULT": "${{ needs.conformance-gc-stress.result }}"},
+             "run": 'test "$NORMAL_RESULT" = success && test "$GC_STRESS_RESULT" = success'},
+            {"uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+             "with": {"ref": REF, "persist-credentials": False}},
+            {"name": "Check the split conformance contract",
+             "run": "python3 -B scripts/ci/test-parser-conformance-jobs.py"},
+        ],
+    }, "Conformance aggregate must require both complete R7 lanes and its offline contract checks")
 
 
 def validate_synthetic_deploy(document):
@@ -454,7 +563,9 @@ def inventory(root):
             validate_local_objectstore(document)
         if filename == MATCHER:
             validate_matcher(document)
-        if filename == "mesh-laws.yml":
+        if filename == MESH_LAWS:
+            validate_split_conformance(document)
+            validate_r7_sources(root)
             require(document["jobs"]["laws"]["env"].get("BASE_SHA") ==
                     "${{ inputs.baseline_ref || github.event.pull_request.base.sha }}",
                     "Law preservation inventory no longer uses the trusted input")

@@ -141,8 +141,13 @@ class WorkflowTests(unittest.TestCase):
         scripts.mkdir(parents=True)
         shutil.copyfile(Path(__file__).with_name("mesh-pin-bump.py"), scripts / "mesh-pin-bump.py")
         shutil.copyfile(Path(__file__).with_name("mesh-bump-coverage.py"), scripts / "mesh-bump-coverage.py")
-        shutil.copytree(Path(__file__).resolve().parents[2] / ".github/workflows", self.repo / ".github/workflows")
-        self.git(self.repo, "add", "scripts", ".github")
+        source_root = Path(__file__).resolve().parents[2]
+        shutil.copytree(source_root / ".github/workflows", self.repo / ".github/workflows")
+        for relative in coverage.R7_SOURCE_BLOBS:
+            target = self.repo / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source_root / relative, target)
+        self.git(self.repo, "add", "scripts", ".github", "evals")
         self.git(self.repo, "commit", "--quiet", "-m", "tested base")
         self.base = self.git(self.repo, "rev-parse", "HEAD")
         self.git(self.repo, "push", "--quiet", "origin", "main")
@@ -406,6 +411,17 @@ else:
                                             env=dict(self.env, BIND_HEAD=candidate, MESH_REVISION=pin),
                                             capture_output=True, text=True)
                     self.assertEqual(result.returncode == 0, expected, result.stderr)
+
+    def test_report_rejects_missing_gc_stress_despite_green_join_and_caller(self):
+        head = self.candidate(self.new)
+        needs, run, jobs = self.report_fixture(head)
+        jobs["jobs"] = [entry for entry in jobs["jobs"] if entry["name"] != "qualify / conformance-gc-stress"]
+        jobs["total_count"] -= 1
+        result = self.qualify(head, needs=needs, run=run, jobs=jobs)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("qualify / conformance-gc-stress", result.stderr)
+        self.assertEqual(self.output.read_text(), "")
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
 
     def test_report_rejects_missing_matcher_production_despite_green_caller(self):
         head = self.candidate(self.new)

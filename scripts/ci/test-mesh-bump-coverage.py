@@ -20,6 +20,10 @@ class InventoryTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.workflows = self.root / ".github/workflows"
         shutil.copytree(ROOT / ".github/workflows", self.workflows)
+        for relative in coverage.R7_SOURCE_BLOBS:
+            target = self.root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / relative, target)
 
     def replace(self, file, old, new):
         path = self.workflows / file
@@ -37,6 +41,62 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("session / sessions", jobs)
         self.assertIn("differential / differential", jobs)
         self.assertFalse(any("publish-image" in name for name in jobs))
+
+    def test_r7_requires_both_conformance_children_and_aggregate(self):
+        callers, jobs = coverage.inventory(self.root)
+        self.assertIn("qualify", callers)
+        self.assertTrue({"qualify / conformance-normal", "qualify / conformance-gc-stress",
+                         "qualify / conformance"} <= set(jobs))
+        self.replace(coverage.MESH_LAWS, "  conformance-normal:", "  alternate-normal:")
+        with self.assertRaisesRegex(ValueError, "mesh-laws.yml jobs.*conformance-normal"):
+            coverage.inventory(self.root)
+
+    def test_r7_join_refuses_missing_child_or_weakened_result(self):
+        path = self.workflows / coverage.MESH_LAWS
+        original = path.read_text()
+        path.write_text(original.replace("needs: [conformance-normal, conformance-gc-stress]",
+                                         "needs: [conformance-normal]"))
+        with self.assertRaisesRegex(ValueError, "aggregate must require both complete"):
+            coverage.inventory(self.root)
+        path.write_text(original.replace('test "$NORMAL_RESULT" = success && test "$GC_STRESS_RESULT" = success',
+                                         'test "$NORMAL_RESULT" = success'))
+        with self.assertRaisesRegex(ValueError, "aggregate must require both complete"):
+            coverage.inventory(self.root)
+
+    def test_r7_refuses_changed_mode_or_timeout(self):
+        path = self.workflows / coverage.MESH_LAWS
+        original = path.read_text()
+        path.write_text(original.replace("bash scripts/ci/qualify-parser-conformance gc-stress",
+                                         "bash scripts/ci/qualify-parser-conformance normal"))
+        with self.assertRaisesRegex(ValueError, "gc-stress differs"):
+            coverage.inventory(self.root)
+        path.write_text(original.replace("timeout-minutes: 40", "timeout-minutes: 41", 1))
+        with self.assertRaisesRegex(ValueError, "normal differs"):
+            coverage.inventory(self.root)
+
+    def test_r7_public_checkout_requires_exact_reviewed_selector(self):
+        path = self.workflows / coverage.MESH_LAWS
+        original = path.read_text()
+        path.write_text(original.replace(coverage.PUBLIC_PIN_REF, "a" * 40, 1))
+        with self.assertRaisesRegex(ValueError, "Unbound reviewed public pin"):
+            coverage.inventory(self.root)
+        path.write_text(original)
+        self.replace(coverage.PARSER_DIFFERENTIAL, "public_checkout.py --ci-ref",
+                     "public_checkout.py --other-ref")
+        with self.assertRaisesRegex(ValueError, "Unbound reviewed public pin"):
+            coverage.inventory(self.root)
+
+    def test_r7_public_pin_and_wrapper_require_exact_reviewed_source(self):
+        pin = self.root / "evals/parser-diff/public-pin.json"
+        original = pin.read_text()
+        pin.write_text(original.replace('"publication_ready": true', '"publication_ready": false'))
+        with self.assertRaisesRegex(ValueError, "R7 public pin/conformance source identity drift"):
+            coverage.inventory(self.root)
+        pin.write_text(original)
+        wrapper = self.root / "scripts/ci/qualify-parser-conformance"
+        wrapper.write_text(wrapper.read_text().replace("MESH_GC_STRESS=1", "MESH_GC_STRESS=0"))
+        with self.assertRaisesRegex(ValueError, "R7 public pin/conformance source identity drift"):
+            coverage.inventory(self.root)
 
     def test_staged_matcher_requires_exact_nested_toolchain_and_both_matrix_jobs(self):
         callers, jobs = coverage.inventory(self.root)
@@ -298,6 +358,25 @@ class ReceiptTests(unittest.TestCase):
         jobs["jobs"].append(dict(missing, conclusion="skipped"))
         jobs["total_count"] += 1
         with self.assertRaisesRegex(ValueError, "did not complete successfully"):
+            self.verify(jobs=jobs)
+
+    def test_r7_receipt_requires_every_conformance_child_and_join(self):
+        for name in ("qualify / conformance-normal", "qualify / conformance-gc-stress",
+                     "qualify / conformance"):
+            with self.subTest(name=name):
+                jobs = copy.deepcopy(self.jobs)
+                jobs["jobs"] = [entry for entry in jobs["jobs"] if entry["name"] != name]
+                jobs["total_count"] -= 1
+                with self.assertRaisesRegex(ValueError, "Actions job inventory mismatch"):
+                    self.verify(jobs=jobs)
+                for outcome in ("skipped", "failure", "cancelled"):
+                    jobs = copy.deepcopy(self.jobs)
+                    next(entry for entry in jobs["jobs"] if entry["name"] == name)["conclusion"] = outcome
+                    with self.assertRaisesRegex(ValueError, "did not complete successfully"):
+                        self.verify(jobs=jobs)
+        jobs = copy.deepcopy(self.jobs)
+        next(entry for entry in jobs["jobs"] if entry["name"] == "qualify / conformance-gc-stress")["run_attempt"] = 1
+        with self.assertRaisesRegex(ValueError, "foreign Actions job"):
             self.verify(jobs=jobs)
 
     def test_matcher_requires_each_native_job_even_with_green_caller(self):

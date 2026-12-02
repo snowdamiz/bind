@@ -510,3 +510,122 @@ Compare the landed matcher workflow and runner blobs and adapt only any
 actual reviewed change; do not assume the prospective blob or current
 parser workflow is final. No new worktree, remote changes, source/build
 execution, submodule update, or hosted dispatch.
+
+## Prospective #47 R7 split-conformance receipt coverage — staged only
+
+The separate local branch `t3/mesh-bump-39-conformance-staged` starts at
+`4147e63cdf1945b28f0f71fe2d6c1d471e4473cc`. The prior matcher-staged
+branch and original `89f7aab8` automation repair remain unchanged. No
+prospective parent tree or parent-owned workflow, wrapper, public pin,
+parser source, law or expected output is merged or edited by this delta.
+
+Actual main observed `8194b459e1d006babcfe783425bb66a00edb1fca` includes
+landed #69 (`f85360b`, all 25 PR jobs plus 12 supplemental gates) and #22.
+Its actual Git tree `69d8dbd4242a038f5a20fb4a3b01cf7569855aa7` matches
+prospective #22 `9c1e61733c7a273b2d18caff6140981fd6912140` exactly; the
+reported final native production median is 70,685.820 lines/core/s.
+The actual landed pin is `ebd49fece6a0d000604eb2c4c7e4b1b20c587469`.
+These are historical landed receipts, not a qualification of #39.
+This independent stage intentionally leaves the earlier incorporated main
+and recorded/physical gitlinks unchanged until final #47/#22 reconciliation.
+
+### R7 exact source contract
+
+Source: `52cb27e41c57f470080d54d1de11ce514f1ffbae`, child of R6
+`bdf318449eea03aa543cd7d5338da01ebb48b17a`.
+
+| Reviewed prospective source | Git blob |
+| --- | --- |
+| `.github/workflows/mesh-laws.yml` | `46955ca2861414df14280ab6b861f3bc970c4a75` |
+| `.github/workflows/parser-differential.yml` | `53aada41805f99434b17426dad94098ed74ccd34` |
+| `evals/parser-diff/public-pin.json` | `a8a1a6c7db2d303443edb9647a3c66ec9df09e56` |
+| `evals/parser-diff/public_checkout.py` | `c6c328b12409f64eaa242bcbd41e7ee3ec3fa57c` |
+| `scripts/ci/qualify-parser-conformance` | `d573d5a5fbb53c551642367c66939d6800bdc67c` |
+| `scripts/ci/test-parser-conformance-jobs.py` | `cd5060c59b26f3cee94647d7f8f4d73d9438a651` |
+
+The exact reviewed public pin in that source is
+`72ecfb1734357b3b77696bfd4b8a8f43304a185d`, publication-ready, with
+bound vector/core/runtime tree and core blob identities. No pin
+substitution or alternate public source was made. R7 already exposes
+`workflow_call.checkout_ref` and `baseline_ref`; the existing #39
+caller binds both from the exact candidate/base. **No additional
+workflow adaptation or parent-owned source change is necessary.**
+
+R6 reported the full 3,600-second strict differential (6,200 cases, no
+disagreement), all 933 normal Mesh vectors and all 1,425 SQL evaluations
+including 522 private fixtures. Its combined conformance job was canceled
+during the GC phase at the original 40-minute bound. R7 retains the
+normal and complete GC commands in independent 40-minute jobs and retains
+the original required `conformance` identity as a fail-closed join.
+The exact R7 source and public pin are prospective; protected review and
+complete hosted GC/conformance remain pending. No R7 hosted PASS is inferred.
+
+The #39 coverage code now accepts the dynamic public-ref expression only
+for the exact three R7 public checkout sites, with the exact reviewed
+selector immediately preceding the public checkout and the exact candidate
+checkout preceding that. It verifies the reviewed R7 pin/helper/wrapper/
+contract-test bytes and rejects a missing or changed source for
+reconciliation. Both bounded child job definitions, candidate and trusted
+compiler bindings, and the aggregate join are checked against the exact
+R7 contract. No integration, preparation, protection, law-acceptance,
+public-pin selection or parser acceptance code is changed.
+
+### Disposable exact-source fixture and results
+
+The staged branch intentionally does not contain the unlanded R7 workflow
+or support files. Its ordinary inventory refuses qualification, reporting
+both missing conformance jobs until actual parent reconciliation.
+
+For offline proof only, a new **disposable Git fixture**, not a linked
+worktree, was created at `/tmp/bind39-r7-qualification.LjTGNK`.
+It contains the previously staged workflow inventory with only the
+six exact Git blobs above overlaid, plus the independent coverage and
+orchestration scripts/tests; its disposable Git link records the R7 pin.
+No actual parent trees were merged, no public checkout fetched, and no
+compiler, parser, SQL service or container was run.
+
+The fixture regeneration procedure is:
+
+```sh
+r7=52cb27e41c57f470080d54d1de11ce514f1ffbae
+fixture=$(mktemp -d /tmp/bind39-r7-qualification.XXXXXX)
+mkdir -p "$fixture/.github" "$fixture/scripts/ci"
+cp -R .github/workflows "$fixture/.github/workflows"
+for f in .github/workflows/mesh-laws.yml .github/workflows/parser-differential.yml \
+  evals/parser-diff/public-pin.json evals/parser-diff/public_checkout.py \
+  scripts/ci/qualify-parser-conformance scripts/ci/test-parser-conformance-jobs.py
+do
+  mkdir -p "$fixture/$(dirname "$f")"
+  git show "$r7:$f" > "$fixture/$f"
+done
+cp scripts/ci/{mesh-bump-coverage,mesh-pin-bump,test-mesh-bump-coverage,test-mesh-pin-bump}.py "$fixture/scripts/ci/"
+git -C "$fixture" init --quiet --initial-branch=main
+git -C "$fixture" add .github scripts evals
+git -C "$fixture" update-index --add --cacheinfo 160000,ebd49fece6a0d000604eb2c4c7e4b1b20c587469,vendor/mesh
+git -C "$fixture" -c user.name=Fixture -c user.email=fixture@example.invalid commit --quiet -m 'Disposable R7 source overlay'
+(cd "$fixture" && python3 -B scripts/ci/mesh-bump-coverage.py inventory &&
+ python3 -B scripts/ci/test-mesh-bump-coverage.py &&
+ python3 -B scripts/ci/test-mesh-pin-bump.py &&
+ python3 -B scripts/ci/test-parser-conformance-jobs.py)
+```
+
+Exact previous inventory comparison: all 28 caller dependencies and all
+48 required job identities remain; the **only additions** are
+`qualify / conformance-normal` and `qualify / conformance-gc-stress`.
+Prospective totals: 27 qualification lanes, 28 callers including
+prepare, 50 required actual job identities including test and prepare.
+The original `qualify / conformance` remains mandatory. Missing, failed,
+skipped, canceled, stale-attempt child or aggregate receipts fail closed.
+
+- 41/41 coverage/receipt controls PASS against exact R7 fixture.
+- 26/26 disposable orchestration controls PASS, including refusal on a
+  missing GC-stress child despite green caller and join.
+- 5/5 original R7 offline contract/command-boundary tests PASS against the
+  exact R7 fixture, using its recording stand-ins, not actual gate execution.
+- 33/33 ownership self-tests PASS.
+- Exact fixture YAML inventory, all 34 relevant Bash run blocks and R7
+  wrapper Bash syntax PASS. No tool/build/install/container was invoked.
+
+Fresh independent protected-path review and actual parent reconciliation
+remain mandatory once #47 lands. Retained staged branches are not pushed,
+retargeted, or accepted for live schedule execution.
