@@ -1,10 +1,128 @@
 # Loader protocol simulator (T1.4.0)
 
-**Gate OPEN. The current-contract focused simulator and pinned Mesh checks pass. The fresh hosted million-schedule campaign, full qualification and real-loader/store gates remain open.**
+**Gate OPEN. R4 focused simulator and exact-pin Mesh checks pass. A fresh independent review, hosted million-schedule campaign, full qualification, and real-loader/store gates remain open.**
 
 [Model and replay instructions](../../evals/loader-protocol/README.md) · [R3 exact focused output and JSON receipts](../../evals/loader-protocol/evidence/r3-focused.txt) · [R2 focused output (superseded)](../../evals/loader-protocol/evidence/r2-focused.txt) · [Earlier focused output (superseded)](../../evals/loader-protocol/evidence/recovery-focused.txt) · [Mesh package and law scope](../../evals/loader-protocol/mesh/README.md)
 
-## Current-contract model (2026-12-02)
+## R4 independent review failure and correction (2026-12-02)
+
+The independent Sol R4 review failed PR #13 at exact head
+`68a72680cbfb1102f00ea6fdfdba79b871aa0964` and base
+`bind/local-development` (`0de35e146705b25090838a899eb476c088f0f109`),
+despite its 56 named schedules, 55 controls, 16 laws, and 2,000-seed
+sample. It found two P1 defects:
+
+- The base completion check scanned only partitions listed in the manifest.
+  A journal-hidden row copied to an unexpected partition could earn a mark.
+  A marked row moved to a different partition could still finish. The
+  settled oracle compared visible identities, so both defects could pass drain.
+- Metadata rollback took the observed external target as its own
+  reconciliation evidence. An extra or misplaced row already present before
+  rollback could survive recovery and reopen, even when the suffix fixture
+  purported to supply complete metadata.
+
+R4 scans the full unit membership when inspecting, marking, and finishing.
+The multiset keys include the physical table, chunk, partition, unit, and
+full row (including project, identity, generation, and payload). A probe
+cannot admit repair for a misplaced or extra row. A mark requires the
+correct multiset and terminal writes for its group. Finish checks the
+whole unit again, even for previously marked groups. Journal visibility
+does not remove rows from physical expectations. Only a modeled cleanup,
+expiry, or qualified restore accounts for physical removal.
+
+The model retains expected physical effects separately from target rows.
+Admitted write outcomes, qualified removals, and pinned generation fills
+advance those expectations. Metadata rollback does not replace them with
+the observed target. A mismatch present at rollback freezes recovery even
+if a later unqualified edit happens to make the rows agree. The oracle
+derives its own manifest from source actions, original positions, and the
+journal at prepare. It derives expected physical effects from authorized
+terminal actions, cleanup, and frozen generation inputs. It checks exact
+base probes, both physical targets at drain and reopen, and the physical
+target before and after rollback. Restore verifies the retained backup
+prefix before applying journal filters. It then checks the rebuilt
+target before reopening. No qualified real durability mechanism is
+assumed by these synthetic evidence fixtures.
+
+The R4 review also left normal event expiry and hard-cap billing open.
+The model now has independent logical log and event expiry floors. Event
+expiry hides base and published replacement rows, invalidates affected
+cached results and rollups (including visible unfinished writes), and
+preserves unfinished physical membership until settlement. Rebuilds
+exclude expired rows using the restore floors and frozen generation
+inputs. The hard-cap fixture represents one organization and one fixed
+billing period across projects and shards. It clamps otherwise eligible
+first-finish bytes to the remaining cap, preserves charges through
+rollback and restore, and does not reject accepted over-cap input from
+storage. Production organization/period allocation, admission quota
+enforcement, and billing reconciliation remain separate obligations.
+No historical PII remedy or policy change is assumed.
+
+| Focused check | Result |
+| --- | --- |
+| Named schedules | PASS 65, 2,776 invariant checkpoints |
+| Negative controls | PASS 67 at exact invariant, diagnostic and checkpoint (46 passing paired baselines) |
+| Seeded sample, `[0, 2000)`, one worker | PASS 2,000, 125,932 checkpoints |
+| Sample outcomes | 1,472 drained, 305 metadata-blocked, 223 privacy-blocked |
+| Sample coverage | All 15 profiles and 109 required conditions (all previous 100 retained) |
+| Receipt checks | PASS 10 tests |
+| Vector consistency | PASS 314 vectors |
+| Mesh package, pin `768c8edf54514d732982a986853ab7a8d55eeb86` | PASS 17 compiled tests and 17 active laws |
+| Preservation and proof replay | All 16 prior requirements preserved; all 17 independent native verdicts and project-bound replays PASS |
+
+[Focused source-hashed receipts](../../evals/loader-protocol/evidence/r4-focused.txt) ·
+[Exact-pin compiler and proof receipts](../../evals/loader-protocol/evidence/r4-mesh.txt).
+These commands ran against the corrected working source over the reviewed
+head, not against a later hosted checkout.
+
+| R4 named schedule | Checkpoints and outcome |
+| --- | --- |
+| `base-mark-requires-exact-physical-membership` | 34, drained |
+| `base-finish-rechecks-marked-physical-membership` | 28, drained |
+| `metadata-preexisting-hidden-duplicate` | 30, metadata-blocked |
+| `metadata-preexisting-hidden-move` | 34, metadata-blocked |
+| `restore-rejects-corrupt-retained-prefix` | 34, drained after explicit fixture repair |
+| `restore-reopen-requires-exact-target` | 32, drained after explicit fixture repair |
+| `settled-physical-membership-includes-hidden-rows` | 26, drained |
+| `ordinary-event-expiry-and-restore` | 104, drained |
+| `organization-hard-cap-across-finish-and-replay` | 93, drained |
+
+| R4 single-defect control | Detection checkpoint | Invariant and diagnostic |
+| --- | ---: | --- |
+| `enumerated-base-mark` | 18 | I1 base mark lacks exact physical membership |
+| `set-base-mark` | 21 | I1 base mark lacks exact physical membership |
+| `inspect-enumerated-part-only` | 21 | I2 base repair admitted with misplaced or extra physical rows |
+| `marks-only-base-finish` | 22 | I2 base finish lacks exact physical membership |
+| `snapshot-corrupt-recovery` | 25 | I4 metadata reopened without complete recovery qualification |
+| `forget-preexisting-mismatch` | 29 | I4 metadata reopened without complete recovery qualification |
+| `trust-corrupt-backup` | 26 | I1 restore installed corrupt retained base prefix |
+| `unchecked-restore-reopen` | 27 | I2 base target lacks exact physical effects |
+| `retain-hidden-purged-copy` | 26 | I1 base target lacks exact physical effects |
+| `ignore-event-expiry` | 44 | I2 expired event visible |
+| `expire-only-finished-events` | 97 | I5 rollup differs from base |
+| `ignore-hard-cap` | 43 | I3 meter exceeds organization hard cap |
+
+The original `any-row-is-part` and `keep-restore-marks` controls still
+fail, now at mark checkpoint 16 and finish checkpoint 49 respectively,
+before visible settlement or reopen. All other prior control checkpoints
+and diagnostics remain unchanged. Profile 14 selects the R4 regressions;
+the original 14 profiles remain required, along with nine new independent
+coverage conditions. The existing hosted workflow must run all four
+250,000-seed shards against the corrected head/base integration checkout.
+The historical campaign does not qualify these sources. No duplicate
+compiler build, local million-schedule run, live store, or real-loader
+replay was attempted in R4.
+
+The cap decision has a new active scalar law and 25 compiled regression
+vectors. The multiset and transition-history obligations remain
+structural [M17 #41](https://github.com/snowdamiz/bind/issues/41) work, not
+claims of checker rejection or proof of the six global invariants.
+Keep the exact R4 counterexamples and controls during encoding.
+The canonical plan from #55 remains unchanged. T1.4.0 remains open pending
+the fresh review, hosted qualification, actual metadata boundary, writer
+fence, R2 and ClickHouse restore and nightly real-loader replay gates.
+
+## Earlier current-contract model (2026-12-02; superseded by R4)
 
 The evaluation extends PR #13 from exact head `f73f02c559d1e803ed3e7aadf8a871651d9830a0`. The canonical plan from #55 is unchanged. The prior million-schedule receipt covers different executable sources and cannot qualify this change.
 

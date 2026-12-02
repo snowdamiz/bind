@@ -62,6 +62,7 @@ class Oracle:
         self.corrupt_inputs = set()
         self.bad_records = set()
         self.ledger = {}
+        self.hard_cap = None
         self.watermarks = {}
         self.journal = set()
         self.pending_corrections = {}
@@ -70,7 +71,10 @@ class Oracle:
         self.corrections = {}
         self.frontiers = {}
         self.log_ttl_cut = 0
+        self.event_ttl_cut = 0
         self.restoring = False
+        self.restore_installed = False
+        self.restored_generation_evidence = False
         self.observed = 0
         self.coverage = set()
         self.filled_chunks = set()
@@ -80,6 +84,7 @@ class Oracle:
         self.marked_chunks = {}
         self.pending_writes = {}
         self.previous_logs = ()
+        self.previous_events = ()
         self.previous_clean_rollups = set()
         self.expiry_keys = set()
         self.generation_probe = None
@@ -109,9 +114,79 @@ class Oracle:
         self.rollup_packets = []
         self.restricted_packets = set()
         self.restore_cuts = {}
+        self.restore_journal = set()
+        self.restore_ttl = {}
+        self.base_effects = {}
+        self.generation_effects = {}
+        self.published_chunks = {}
+        self.backup_evidence = {}
+        self.replaying_units = set()
+        self.physical_probe = None
+        self.inspect_probe = None
+        self.bad_recovery_target = False
+
+    @staticmethod
+    def row_multiset(store):
+        return Counter((key, tuple(row)) for key, rows in store.items() for row in rows)
+
+    def target_matches(self, model):
+        return (self.row_multiset(model.parts) == self.row_multiset(self.base_effects)
+                and self.row_multiset(model.generated) == self.row_multiset(self.generation_effects))
+
+    def expected_group(self, unit_id, group=None):
+        return Counter(((unit_id, part), row)
+                       for part, rows in self.unit_manifests[unit_id].items()
+                       if group is None or part[:2] == group
+                       for row in rows
+                       if not (self.restoring and self.restore_installed and (self.matches_journal(row, self.restore_journal)
+                                                   or row[4].ts < self.restore_ttl[part[0]])))
+
+    @staticmethod
+    def matches_journal(row, journal):
+        return (row[1], None) in journal or (row[1], row[4].actor) in journal
+
+    def physical_base_group(self, model, unit_id, group):
+        ordinals = range(unit_id, unit_id + len(self.unit_segments[unit_id]))
+        expected = self.expected_group(unit_id, group)
+        expected_ids = {row[0] for _, row in expected}
+        actual = Counter((key, tuple(row))
+                         for key, rows in model.parts.items() for row in rows
+                         if (key[0] == unit_id or row[0] // ORDINAL_STRIDE in ordinals)
+                         and (group is None or key[1][:2] == group
+                              or (key[1][0] == group[0] and row[0] in expected_ids)))
+        return actual, expected
+
+    def check_base_probe(self, model, unit_id, group, success):
+        actual, expected = self.physical_base_group(model, unit_id, group)
+        if not success:
+            # Count extra/misplaced physical rows, not an ordinary pending
+            # missing write that independently prevents completion.
+            if actual - expected and (not self.restoring or self.restore_installed):
+                self.coverage.add("base-mark-physical-mismatch-rejected" if group is not None
+                                  else "base-finish-physical-mismatch-rejected")
+            return
+        require(not any(write.unit == unit_id and (group is None or write.part[:2] == group)
+                        for write in self.pending_writes),
+                1 if group is None or group[0] == "logs" else 2,
+                "base completion with unresolved writes")
+        if group is not None:
+            require(actual == expected, 1 if group[0] == "logs" else 2,
+                    "base mark lacks exact physical membership")
+        else:
+            for table, invariant in (("logs", 1), ("events", 2)):
+                require(Counter({k: v for k, v in actual.items() if k[0][1][0] == table})
+                        == Counter({k: v for k, v in expected.items() if k[0][1][0] == table}),
+                        invariant, "base finish lacks exact physical membership")
 
     def before(self, model, action):
+        self.physical_probe = None
+        self.inspect_probe = None
+        if action == "recover_metadata":
+            self.current_recovery_target_exact = self.target_matches(model)
         if action == "rollback_metadata":
+            self.bad_recovery_target = not self.target_matches(model)
+            if self.bad_recovery_target:
+                self.coverage.add("metadata-preexisting-physical-mismatch")
             # These are previously observed external effects, not a source
             # of truth for which metadata ought to have committed.
             self.external_before_fault = (model.parts.copy(), model.generated.copy(),
@@ -148,7 +223,7 @@ class Oracle:
     AUTHORITATIVE = frozenset("""
         register begin_put ack close_stream discover claim refresh_snapshot
         publish lose_lease read select prepare inspect submit mark finish
-        change_retention publish_watermark janitor delete purge expire_logs
+        set_hard_cap change_retention publish_watermark janitor delete purge expire_logs expire_events
         begin_generation fill_generation mark_generation cutover begin_restore
         install_restore restore_generations reopen install_rollups restrict_privacy
         cache_result
@@ -166,10 +241,11 @@ class Oracle:
                  "manifests": dict(self.unit_manifests), "pins": dict(self.unit_policies),
                  "owners": {owner: (ordinal, position)
                             for owner, (_, ordinal, position) in self.selected_owners.items()},
-                 "ledger": deepcopy(self.ledger), "journal": set(self.journal),
+                 "ledger": deepcopy(self.ledger), "hard_cap": self.hard_cap, "journal": set(self.journal),
                  "watermarks": dict(self.watermarks), "writes": set(self.pending_writes),
                  "next_ordinal": self.next_ordinal, "corrections": dict(self.corrections),
-                 "restrictions": set(self.restrictions), "frontiers": dict(self.frontiers)}
+                 "restrictions": set(self.restrictions), "frontiers": dict(self.frontiers),
+                 "log_ttl_cut": self.log_ttl_cut, "event_ttl_cut": self.event_ttl_cut}
             )
         elif action == "rollback_metadata":
             image = self.metadata_images[id(args[0])]
@@ -212,7 +288,7 @@ class Oracle:
         elif action == "recover_metadata":
             known, complete, missing, effects = self.metadata_fault
             drained = not self.pending_puts and not self.pending_writes
-            reconciled = effects and not self.external_damaged
+            reconciled = effects and not self.external_damaged and not self.bad_recovery_target and self.current_recovery_target_exact
             allowed = known and (complete or not missing) and drained and reconciled
             require(result is allowed, 4, "metadata reopened without complete recovery qualification")
             if result:
@@ -228,7 +304,7 @@ class Oracle:
                 if not reconciled:
                     self.coverage.add("metadata-recovery-external-unverified")
         elif self.metadata_fault:
-            if action == "remove_part_row":
+            if action in ("remove_part_row", "replace_part_rows", "replace_generation_rows"):
                 self.external_damaged = True
                 self.coverage.add("metadata-recovery-external-mismatch")
             if action in self.AUTHORITATIVE:
@@ -335,6 +411,8 @@ class Oracle:
         self.fresh_rollup_packet = None
         if action == "advance":
             self.now += args[0]
+        elif action == "set_hard_cap":
+            self.hard_cap = args[0]
         elif action == "change_retention":
             self.retention = args[0]
         elif action == "publish":
@@ -459,6 +537,8 @@ class Oracle:
             unit_id = next(u for u, keys in self.unit_segments.items()
                            if self.landed[keys[0]].shard == shard and u not in self.finished)
             self.unit_manifests[unit_id] = self.prepared_manifest(unit_id)
+        elif action == "inspect" and result is not None:
+            self.inspect_probe = args[0], args[1][:2]
         elif action == "submit" and result:
             write = args[0]
             self.admissions.add(write)
@@ -470,6 +550,15 @@ class Oracle:
                    for key in keys):
                 self.coverage.add("mature-write-admitted")
         elif action == "settle_write":
+            write = args[0]
+            if result:
+                key = write.unit, tuple(write.part)
+                # Derive the allowed row values from the source manifest,
+                # not an observed ClickHouse snapshot.
+                manifest = self.unit_manifests.get(write.unit, {}).get(tuple(write.part), ())
+                values = {tuple(row) for row in write.rows}
+                authorized = values.intersection(manifest)
+                self.base_effects[key] = tuple(sorted(set(self.base_effects.get(key, ())) | authorized))
             if any(row.project in self.restrictions for row in args[0].rows) and result:
                 self.coverage.add("privacy-late-write-hidden")
             self.pending_writes.pop(args[0])
@@ -480,6 +569,10 @@ class Oracle:
         elif action == "read_watermark":
             require(result == (None if self.restoring else self.watermarks.get(args[0])),
                     4, "watermark consumer differs from public bound")
+        elif action == "read_cached_result" and result is not None:
+            require(all(row.record.ts >= self.event_ttl_cut and
+                        not self.hidden(row.project, row.record) for row in result),
+                    2, "expired or deleted cached event visible")
         elif action == "read_ledger":
             require(result == (None if self.restoring else self.ledger),
                     3, "billing consumer differs from authoritative ledger")
@@ -493,8 +586,16 @@ class Oracle:
         elif action == "finish" and not kwargs.get("commit", True):
             require(result is False, 3, "aborted finish returned success")
             self.coverage.add("metadata-atomic-finish-abort")
+        elif action == "mark":
+            if args[0] in self.unit_manifests:
+                self.physical_probe = args[0], args[1], result
+        elif action == "finish" and not result:
+            if args[0] in self.unit_manifests and (not self.restoring or self.restore_installed):
+                self.physical_probe = args[0], None, False
         elif action == "finish" and result:
             unit_id = args[0]
+            self.physical_probe = unit_id, None, True
+            self.replaying_units.discard(unit_id)
             if unit_id not in self.finished:
                 if self.pending_corrections:
                     self.coverage.add("live-finish-while-generation-pending")
@@ -502,7 +603,14 @@ class Oracle:
                 for seq, project, batch, _, record, _ in self.finished[unit_id]:
                     if not self.hidden(project, record):
                         key = seq // ORDINAL_STRIDE, project
-                        self.ledger.setdefault(key, Counter())[batch] += record.size
+                        amount = record.size
+                        if self.hard_cap is not None:
+                            charged = sum(sum(counter.values()) for counter in self.ledger.values())
+                            amount = max(0, min(record.size, self.hard_cap - charged))
+                            if amount < record.size:
+                                self.coverage.add("hard-cap-clamped-eligible-finish")
+                        if amount:
+                            self.ledger.setdefault(key, Counter())[batch] += amount
             for ordinal, key in enumerate(self.unit_segments[unit_id], unit_id):
                 segment = self.landed[key]
                 self.segment_done.setdefault(key, self.now)
@@ -546,9 +654,18 @@ class Oracle:
                    for rows in self.finished.values()
                    for seq, row_project, _, _, record, _ in rows):
                 self.coverage.add("delete-pinned-generation-input")
+        elif action == "purge" and result:
+            project, *actor = args
+            journal = {(project, actor[0] if actor else kwargs.get("actor"))}
+            for store in (self.base_effects, self.generation_effects):
+                for key, rows in store.items():
+                    store[key] = tuple(row for row in rows if not self.matches_journal(row, journal))
         elif action == "expire_logs":
             previous = self.log_ttl_cut
             self.log_ttl_cut = max(previous, args[0])
+            for (uid, part), rows in self.base_effects.items():
+                if part[0] == "logs" and uid in self.finished and uid not in self.replaying_units:
+                    self.base_effects[uid, part] = tuple(row for row in rows if row[4].ts >= self.log_ttl_cut)
             newly_expired = {
                 seq for rows in self.finished.values()
                 for seq, project, _, _, record, _ in rows
@@ -580,6 +697,24 @@ class Oracle:
                                           else "pinned-expiry-before-first-fill")
                         if chunk in self.marked_chunks:
                             self.coverage.add("pinned-expiry-after-mark")
+        elif action == "expire_events":
+            previous = self.event_ttl_cut
+            self.event_ttl_cut = max(previous, args[0])
+            if any(previous <= row.record.ts < self.event_ttl_cut for row in self.previous_events):
+                self.coverage.add("ordinary-event-expiry")
+            for (uid, part), rows in self.base_effects.items():
+                if part[0] == "events" and uid in self.finished and uid not in self.replaying_units:
+                    self.base_effects[uid, part] = tuple(row for row in rows if row[4].ts >= self.event_ttl_cut)
+            for (gen, day), rows in self.generation_effects.items():
+                if gen in self.published_chunks:
+                    self.generation_effects[gen, day] = tuple(row for row in rows if row[4].ts >= self.event_ttl_cut)
+            for row in self.previous_events:
+                if previous <= row.record.ts < self.event_ttl_cut:
+                    self.expiry_keys.add(self.rollup_key("events", row))
+                    if row.seq // ORDINAL_STRIDE not in self.segment_done_ordinals:
+                        self.coverage.add("unfinished-event-expiry")
+                        if self.rollup_key("events", row) in self.previous_clean_rollups:
+                            self.coverage.add("unfinished-event-expiry-after-clean-rollup")
         elif action == "begin_generation" and result is not None:
             project, shard, version, start = args
             require((shard, version) in self.frontiers, 2, "generation opened before frontier")
@@ -630,13 +765,16 @@ class Oracle:
             if action == "fill_generation" and result:
                 if chunk in self.ever_filled_chunks:
                     self.coverage.add("generation-chunk-refilled")
+                self.generation_effects[chunk] = tuple(
+                    row for row in self.pinned_chunks[chunk[0]][chunk[1]]
+                    if not self.hidden(row[1], row[4]) and row[4].ts >= self.event_ttl_cut)
                 self.filled_chunks.add(chunk)
                 self.ever_filled_chunks.add(chunk)
             elif action == "mark_generation" and result:
                 generation, day = chunk
                 self.marked_chunks[chunk] = tuple(
                     row for row in self.pinned_chunks[generation].get(day, ())
-                    if not self.hidden(row[1], row[4])
+                    if not self.hidden(row[1], row[4]) and row[4].ts >= self.event_ttl_cut
                 )
         elif action == "cutover" and result:
             generation = args[0]
@@ -648,7 +786,7 @@ class Oracle:
                 for day in self.pinned_chunks[generation]
             }
             version, identities = self.pending_corrections.pop(args[0])
-            del self.pinned_chunks[args[0]]
+            self.published_chunks[generation] = self.pinned_chunks.pop(generation)
             expired = self.expired_pins.pop(args[0], set())
             if any(seq in expired and not self.hidden(project, record)
                    for rows in self.finished.values()
@@ -656,8 +794,19 @@ class Oracle:
                 self.coverage.add("expired-pinned-input-published")
             for seq in identities:
                 self.corrections[seq] = version, args[0]
+        elif action == "backup":
+            cuts = {shard: min((uid for uid, keys in self.unit_segments.items()
+                                if uid not in self.finished and self.landed[keys[0]].shard == shard),
+                               default=self.next_ordinal)
+                    for shard in self.watermarks}
+            require(result.cuts == cuts, 1, "backup cut differs from source history")
+            self.backup_evidence[id(result)] = (self.base_effects.copy(), cuts)
         elif action == "begin_restore":
-            self.restore_cuts = args[0].cuts.copy()
+            self.restore_installed = False
+            self.restored_generation_evidence = False
+            self.backup_parts, self.restore_cuts = self.backup_evidence[id(args[0])]
+            self.backup_observed = args[0].parts
+
             if self.pending_corrections:
                 self.coverage.add("restore-with-pending-generation")
             self.restoring = True
@@ -672,12 +821,42 @@ class Oracle:
                        for batch in self.landed[key].batches):
                     self.coverage.add("privacy-missing-required-source")
                     self.privacy_probes.add(action)
+            def prefix(store):
+                return {key: rows for key, rows in store.items()
+                        if key[0] not in self.unit_segments
+                        or key[0] < self.restore_cuts.get(self.landed[self.unit_segments[key[0]][0]].shard, 0)}
+            exact_backup = (self.row_multiset(prefix(self.backup_observed))
+                            == self.row_multiset(prefix(self.backup_parts)))
+            if not exact_backup:
+                require(not result, 1, "restore installed corrupt retained base prefix")
+                self.coverage.add("restore-corrupt-retained-prefix-rejected")
             if result:
+                self.restore_installed = True
+                self.restore_journal = set(self.journal)
+                self.restore_ttl = {"logs": self.log_ttl_cut, "events": self.event_ttl_cut}
+                self.base_effects = {key: tuple(row for row in rows
+                                               if not self.hidden(row[1], row[4]) and not self.restricted(row[1])
+                                               and row[4].ts >= self.restore_ttl[key[1][0]])
+                                     for key, rows in prefix(self.backup_parts).items()}
+                self.generation_effects = {}
+                self.replaying_units = {uid for uid, keys in self.unit_segments.items()
+                                        if uid >= self.restore_cuts.get(self.landed[keys[0]].shard, 0)}
                 # Pending target marks/fills are discarded on install.
                 self.filled_chunks.clear()
                 self.marked_chunks.clear()
+        elif action == "restore_generations" and result:
+            self.restored_generation_evidence = True
+            self.generation_effects = {
+                (gen, day): tuple(row for row in rows if not self.hidden(row[1], row[4])
+                                  and row[4].ts >= self.event_ttl_cut)
+                for gen, chunks in self.published_chunks.items() for day, rows in chunks.items()
+            }
+        elif action == "reopen" and not result:
+            self.physical_probe = "rejected-reopen"
         elif action == "reopen" and result:
+            self.physical_probe = "reopen"
             self.restoring = False
+            self.restore_installed = False
             for shard in self.watermarks:
                 self.publish_watermark(shard)
 
@@ -696,12 +875,15 @@ class Oracle:
                         and all(m.units[uid].policies == pins for uid, pins in expected["pins"].items())
                         and m.owners == expected["owners"]
                         and m.ledger == expected["ledger"]
+                        and m.hard_cap == expected["hard_cap"]
                         and m.journal == expected["journal"]
                         and m.watermarks == expected["watermarks"]
                         and m.writes == expected["writes"]
                         and m.next_ordinal == expected["next_ordinal"]
                         and m.restrictions == expected["restrictions"]
-                        and m.frontiers == expected["frontiers"], 4,
+                        and m.frontiers == expected["frontiers"]
+                        and m.log_ttl_cut == expected["log_ttl_cut"]
+                        and m.event_ttl_cut == expected["event_ttl_cut"], 4,
                         "fault did not install the independently expected older metadata image")
                 published = {}
                 for generation, job in m.generations.items():
@@ -767,6 +949,7 @@ class Oracle:
                         and row.record.ts >= self.log_ttl_cut and row.generation == 0,
                         1, f"unexpected or changed visible log {row.seq}")
             for row in events:
+                require(row.record.ts >= self.event_ttl_cut, 2, "expired event visible")
                 expected = candidates.get(row.seq)
                 require(expected is not None and expected[:4] == (
                     row.project, row.batch, row.index, row.record),
@@ -780,8 +963,31 @@ class Oracle:
                         continue
                     if record.ts >= self.log_ttl_cut:
                         require(seq in log_by_seq, 1, f"missing committed log {seq}")
-                    require(seq in event_by_seq, 2, f"missing committed event {seq}")
+                    if record.ts >= self.event_ttl_cut:
+                        require(seq in event_by_seq, 2, f"missing committed event {seq}")
 
+        if self.inspect_probe:
+            unit_id, group = self.inspect_probe
+            actual, expected = self.physical_base_group(m, unit_id, group)
+            require(not actual - expected, 1 if group[0] == "logs" else 2,
+                    "base repair admitted with misplaced or extra physical rows")
+        if self.physical_probe == "rejected-reopen":
+            if (self.restoring and self.restore_installed and self.restored_generation_evidence
+                    and not self.replaying_units and not self.target_matches(m)):
+                self.coverage.add("restore-physical-mismatch-rejected")
+        elif self.physical_probe == "reopen" or settled:
+            for table, invariant in (("logs", 1), ("events", 2)):
+                actual = {key: rows for key, rows in m.parts.items() if key[1][0] == table}
+                expected = {key: rows for key, rows in self.base_effects.items() if key[1][0] == table}
+                require(self.row_multiset(actual) == self.row_multiset(expected), invariant,
+                        "base target lacks exact physical effects")
+            require(all(key[1][0] in ("logs", "events") for key, rows in m.parts.items() if rows),
+                    1, "unexpected base table")
+
+            require(self.row_multiset(m.generated) == self.row_multiset(self.generation_effects), 2,
+                    "generation target lacks exact physical effects")
+        elif self.physical_probe is not None:
+            self.check_base_probe(m, *self.physical_probe)
         if self.recovered_metadata or self.restrictions:
             require(m.policies == self.policies and m.restrictions == self.restrictions,
                     6, "privacy state differs from committed restrictions")
@@ -803,6 +1009,8 @@ class Oracle:
                 if key[1] in self.restrictions:
                     require(m.read_cached_rollup(key) is None, 5, "privacy-restricted cached rollup exposed")
         if self.recovered_metadata:
+            require(m.log_ttl_cut == self.log_ttl_cut and m.event_ttl_cut == self.event_ttl_cut,
+                    2, "recovered expiry state changed")
             require(m.streams.keys() == self.stream_shards.keys(), 4, "recovered registration missing")
             require(all(m.streams[name].loaded == floor for name, floor in self.stream_loaded.items()),
                     4, "recovered stream floor changed")
@@ -821,7 +1029,10 @@ class Oracle:
             self.coverage.add("privacy-fail-closed")
         require(m.frontiers == self.frontiers, 2, "incorrect snapshot frontier")
         require(m.loader_snapshot == self.loader_snapshot, 2, "snapshot refresh changed rejected pin")
-        require(m.ledger == self.ledger, 3, "meter differs from first eligible finish")
+        if self.hard_cap is not None:
+            require(sum(sum(amounts.values()) for amounts in m.ledger.values()) <= self.hard_cap,
+                    3, "meter exceeds organization hard cap")
+        require(m.hard_cap == self.hard_cap and m.ledger == self.ledger, 3, "meter differs from first eligible finish")
         require(m.objects.keys() == self.landed.keys() - self.retired
                 and m.retired_slots == self.retired, 1,
                 "landed payload retired early or retained past janitor disposition")
@@ -840,6 +1051,7 @@ class Oracle:
             require(keys <= m.dirty, 5, "admitted write lacks dirty intent")
         require(self.expiry_keys <= m.dirty, 5, "log expiry lacks dirty intent")
         self.previous_logs = logs
+        self.previous_events = events
         self.previous_clean_rollups = m.rollups.keys() - m.dirty
         if self.generation_probe:
             self.check_generation_probe(m)
@@ -867,7 +1079,7 @@ class Oracle:
                 (project, batch, idx)
                 for rows in self.finished.values()
                 for _, project, batch, idx, record, _ in rows
-                if not self.hidden(project, record) and not self.restricted(project)
+                if record.ts >= self.event_ttl_cut and not self.hidden(project, record) and not self.restricted(project)
             }
             require(event_ids == expected_events, 2, "unexpected events after drain")
             require(not self.pending_corrections and not any(g.pending for g in m.generations.values()),
@@ -882,7 +1094,7 @@ class Oracle:
         action, chunk, result, previously_marked = self.generation_probe
         generation, day = chunk
         expected = Counter(row for row in self.pinned_chunks[generation].get(day, ())
-                           if not self.hidden(row[1], row[4]))
+                           if not self.hidden(row[1], row[4]) and row[4].ts >= self.event_ttl_cut)
         exact = (chunk in m.generated and day in self.pinned_chunks[generation]
                  and Counter(map(tuple, m.generated[chunk])) == expected)
         if action == "fill_generation" and result:

@@ -1277,7 +1277,226 @@ def privacy_interleaving(r):
     r.blocked = "privacy"
 
 
+
+def base_mark_exact(r):
+    r.call("register", "a")
+    r.put("a", r.batch("two", Record(r.m.now, "alice"), Record(r.m.now, "bob")))
+    unit = r.ready()
+    logs, events = tuple(unit.plan)
+    for part in (logs, events):
+        r.write(unit, part)
+    r.call("delete", 1, "alice")
+    for part in (logs, events):
+        group = part.table, part.chunk
+        good = unit.plan[part]
+        wrong = part._replace(partition=part.partition + 1)
+        # The journal makes the extra physical copy invisible. Neither a
+        # visible count nor iterating only manifest keys detects it.
+        r.call("replace_part_rows", unit.id, wrong, good[:1])
+        assert not r.call("mark", unit.id, group, r.m.epochs[0])
+        r.call("replace_part_rows", unit.id, wrong, None)
+        r.call("replace_part_rows", unit.id, part, good + good[:1])
+        assert not r.call("mark", unit.id, group, r.m.epochs[0])
+        r.call("replace_part_rows", unit.id, part, good)
+        assert r.call("mark", unit.id, group, r.m.epochs[0])
+    assert r.call("finish", unit.id, r.m.epochs[0])
+
+
+def base_finish_exact(r):
+    r.call("register", "a")
+    r.put("a", r.batch("two", Record(r.m.now, "alice"), Record(r.m.now, "bob")))
+    unit = r.ready()
+    for part in unit.plan:
+        r.write(unit, part)
+        assert r.call("mark", unit.id, (part.table, part.chunk), r.m.epochs[0])
+    r.call("delete", 1, "alice")
+    # Move a marked, journal-hidden event to an unexpected week. The
+    # visible event set is identical, as are physical totals.
+    part = next(p for p in unit.plan if p.table == "events")
+    good = unit.plan[part]
+    wrong = part._replace(partition=part.partition + 1)
+    r.call("replace_part_rows", unit.id, part, good[1:])
+    r.call("replace_part_rows", unit.id, wrong, good[:1])
+    assert r.call("inspect", unit.id, part, r.m.epochs[0]) is None
+    assert not r.call("finish", unit.id, r.m.epochs[0])
+    r.call("replace_part_rows", unit.id, wrong, None)
+    r.call("replace_part_rows", unit.id, part, good)
+    assert r.call("finish", unit.id, r.m.epochs[0])
+
+
+def metadata_preexisting_damage(r, *, move=False):
+    r.call("register", "a")
+    image = r.call("checkpoint_metadata")
+    r.put("a", r.batch("history", Record(r.m.now, "alice"), Record(r.m.now, "bob")))
+    r.load()
+    r.call("delete", 1, "alice")
+    unit = next(iter(r.m.units.values()))
+    part = next(p for p in unit.plan if p.table == ("events" if move else "logs"))
+    good = unit.plan[part]
+    uid = unit.id
+    if move:
+        r.call("replace_part_rows", uid, part, good[1:])
+    r.call("replace_part_rows", uid, part._replace(partition=part.partition + 1), good[:1])
+    # Even supplied complete suffix/effect qualification cannot certify a
+    # physically inconsistent target by taking a new snapshot of it.
+    fail_metadata(r, image, complete=True, effects=True)
+    assert not r.call("recover_metadata")
+    if move:
+        # An unqualified physical edit during the frozen interval cannot
+        # erase the previously observed reconciliation error.
+        r.call("replace_part_rows", uid, part._replace(partition=part.partition + 1), None)
+        r.call("replace_part_rows", uid, part, good)
+        assert not r.call("recover_metadata")
+    assert r.call("read_ledger") is None
+    assert r.call("read_watermark", 0) is None
+    r.blocked = "metadata"
+
+
+def metadata_preexisting_move(r):
+    metadata_preexisting_damage(r, move=True)
+
+
+def corrupt_backup_prefix(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history", Record(r.m.now, "alice"), Record(r.m.now, "bob")))
+    r.load()
+    r.call("delete", 1, "alice")
+    unit = next(iter(r.m.units.values()))
+    part = next(p for p in unit.plan if p.table == "logs")
+    good = unit.plan[part]
+    wrong = part._replace(partition=part.partition + 1)
+    r.call("replace_part_rows", unit.id, wrong, good[:1])
+    backup = r.call("backup")
+    r.call("replace_part_rows", unit.id, wrong, None)
+    r.call("begin_restore", backup)
+    assert not r.call("install_restore")
+    assert not r.call("reopen")
+    # Explicit repair of the synthetic backing image using the preserved
+    # original membership, not a second snapshot of the bad target.
+    r.call("replace_backup_part_rows", backup, unit.id, wrong, None)
+    assert r.call("install_restore")
+    assert r.call("restore_generations")
+    assert r.call("reopen")
+
+
+def corrupt_restore_target(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history", Record(r.m.now, "alice"), Record(r.m.now, "bob")))
+    r.load()
+    backup = r.call("backup")
+    unit = next(iter(r.m.units.values()))
+    part = next(p for p in unit.plan if p.table == "events")
+    good = unit.plan[part]
+    r.call("delete", 1, "alice")
+    r.call("begin_restore", backup)
+    assert r.call("install_restore")
+    assert r.call("restore_generations")
+    wrong = part._replace(partition=part.partition + 1)
+    r.call("replace_part_rows", unit.id, wrong, good[:1])
+    assert not r.call("reopen")
+    r.call("replace_part_rows", unit.id, wrong, None)
+    assert r.call("reopen")
+
+
+def settled_hidden_physical(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history", Record(r.m.now, "alice"), Record(r.m.now, "bob")))
+    r.load()
+    r.call("delete", 1, "alice")
+    unit = next(iter(r.m.units.values()))
+    part = next(p for p in unit.plan if p.table == "logs")
+    r.call("replace_part_rows", unit.id, part._replace(partition=part.partition + 1), unit.plan[part][:1])
+    assert r.call("purge", 1, "alice")
+
+
+def ordinary_events_expire(r):
+    r.call("register", "a")
+    now = r.m.now
+    r.put("a", r.batch("history", Record(now - DAY), Record(now)))
+    r.load()
+    backup = r.call("backup")
+    assert r.call("cache_result", 1)
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+    gen = r.call("begin_generation", 1, 0, version, 0)
+    days = sorted(r.m.generations[gen].chunks)
+    for day in days:
+        assert r.call("fill_generation", gen, day)
+        assert r.call("mark_generation", gen, day)
+    r.call("expire_logs", now)
+    r.call("expire_events", now)
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("cutover", gen)
+    # Cleanup of published expired events must not resurrect the prior
+    # generation, including after an older backup is restored.
+    r.call("expire_events", now)
+    r.restore_from(backup)
+    assert {row.record.ts for row in r.m.visible("events")} == {now}
+    assert all(row.record.ts >= now for rows in r.m.generated.values() for row in rows)
+    # A late historical event can be physically admitted before its
+    # unit settles, but the event TTL still hides it and dirties the bucket.
+    r.put("a", r.batch("late", Record(now - 1)))
+    unit = r.ready()
+    for part in unit.plan:
+        r.write(unit, part)
+        assert r.call("mark", unit.id, (part.table, part.chunk), r.m.epochs[0])
+    assert r.call("finish", unit.id, r.m.epochs[0])
+    r.call("expire_events", now)
+    assert {row.record.ts for row in r.m.visible("events")} == {now}
+
+    # Expiry must also invalidate an eligible, independently clean bucket
+    # containing a visible write of a unit that has not finished.
+    r.call("advance", 10)
+    r.put("a")
+    r.load()
+    r.put("a", r.batch("unfinished", Record(now + 1)))
+    unit = r.ready()
+    for part in unit.plan:
+        r.write(unit, part)
+    r.drain_rollups()
+    r.call("expire_events", now + 2)
+    assert not r.m.visible("events")
+    for part in unit.plan:
+        assert r.call("mark", unit.id, (part.table, part.chunk), r.m.epochs[0])
+    assert r.call("finish", unit.id, r.m.epochs[0])
+    r.call("expire_events", now + 2)
+
+
+def organization_hard_cap(r):
+    r.call("set_hard_cap", 450)
+    r.call("register", "a")
+    r.call("register", "b", 1)
+    r.put("a", r.batch("first", Record(r.m.now, size=300)))
+    r.load()
+    backup = r.call("backup")
+    image = r.call("checkpoint_metadata")
+    second = r.batch("second", Record(r.m.now, size=200), Record(r.m.now, size=200), project=2)
+    r.put("b", second)
+    r.load(1)
+    assert sum(sum(c.values()) for c in r.m.ledger.values()) == 450
+    fail_metadata(r, image, complete=True)
+    assert r.call("recover_metadata")
+    r.restore_from(backup)
+    original = r.call("read_ledger")
+    r.put("b", second)
+    r.load(1)
+    r.put("a", r.batch("over-the-cap"))
+    r.load()
+    assert r.call("read_ledger") == original
+    assert len(r.m.visible("logs")) == 4
+
+
 CASES = {
+    "base-mark-requires-exact-physical-membership": (base_mark_exact, 8),
+    "base-finish-rechecks-marked-physical-membership": (base_finish_exact, 8),
+    "metadata-preexisting-hidden-duplicate": (metadata_preexisting_damage, 8),
+    "metadata-preexisting-hidden-move": (metadata_preexisting_move, 8),
+    "restore-rejects-corrupt-retained-prefix": (corrupt_backup_prefix, 8),
+    "restore-reopen-requires-exact-target": (corrupt_restore_target, 8),
+    "settled-physical-membership-includes-hidden-rows": (settled_hidden_physical, 8),
+    "ordinary-event-expiry-and-restore": (ordinary_events_expire, 8),
+    "organization-hard-cap-across-finish-and-replay": (organization_hard_cap, 8),
     "metadata-registration": (metadata_registration, 8),
     "metadata-unknown-boundary": (metadata_unknown_boundary, 8),
     "metadata-external-unverified": (metadata_external_unverified, 8),
@@ -1339,6 +1558,8 @@ CASES = {
 
 # An unavailable checkpoint is a safety outcome, not a drained/no-loss run.
 BLOCKED_CASES = {
+    "metadata-preexisting-hidden-duplicate": "metadata",
+    "metadata-preexisting-hidden-move": "metadata",
     "metadata-registration": "metadata",
     "metadata-unknown-boundary": "metadata",
     "metadata-external-unverified": "metadata",
@@ -1364,6 +1585,18 @@ BLOCKED_CASES = {
 # The tuple is (case, invariant, diagnostic prefix, exact checkpoint).
 # All four identify the intended violation rather than an unrelated failure.
 CONTROLS = {
+    "inspect-enumerated-part-only": ("base-finish-rechecks-marked-physical-membership", 2, "base repair admitted with misplaced or extra physical rows", 21),
+    "set-base-mark": ("base-mark-requires-exact-physical-membership", 1, "base mark lacks exact physical membership", 21),
+    "enumerated-base-mark": ("base-mark-requires-exact-physical-membership", 1, "base mark lacks exact physical membership", 18),
+    "marks-only-base-finish": ("base-finish-rechecks-marked-physical-membership", 2, "base finish lacks exact physical membership", 22),
+    "forget-preexisting-mismatch": ("metadata-preexisting-hidden-move", 4, "metadata reopened without complete recovery qualification", 29),
+    "snapshot-corrupt-recovery": ("metadata-preexisting-hidden-duplicate", 4, "metadata reopened without complete recovery qualification", 25),
+    "trust-corrupt-backup": ("restore-rejects-corrupt-retained-prefix", 1, "restore installed corrupt retained base prefix", 26),
+    "unchecked-restore-reopen": ("restore-reopen-requires-exact-target", 2, "base target lacks exact physical effects", 27),
+    "retain-hidden-purged-copy": ("settled-physical-membership-includes-hidden-rows", 1, "base target lacks exact physical effects", 26),
+    "expire-only-finished-events": ("ordinary-event-expiry-and-restore", 5, "rollup differs from base", 97),
+    "ignore-event-expiry": ("ordinary-event-expiry-and-restore", 2, "expired event visible", 44),
+    "ignore-hard-cap": ("organization-hard-cap-across-finish-and-replay", 3, "meter exceeds organization hard cap", 43),
     "unqualified-install_rollups": ("metadata-rollup-revision", 4, "metadata-unqualified operation install_rollups", 37),
     "trust-rolled-back-image": ("metadata-registration", 4, "metadata reopened without complete recovery qualification", 9),
     "infer-metadata-boundary": ("metadata-unknown-boundary", 4, "metadata reopened without complete recovery qualification", 4),
@@ -1393,7 +1626,7 @@ CONTROLS = {
     "expire-batch-owner": ("retry-discovered-after-batch-owner-expiry", 1, "duplicate log record", 35),
     "no-admission-fence": ("paused-holder-resumes-after-token-expiry", 1, "duplicate log record", 25),
     "no-predecessor-drain": ("old-server-write-completes-during-takeover", 1, "duplicate log record", 17),
-    "any-row-is-part": ("partition-probe-must-check-membership", 1, "missing committed log", 22),
+    "any-row-is-part": ("partition-probe-must-check-membership", 1, "base mark lacks exact physical membership", 16),
     "repin-on-replay": ("crash-then-new-snapshot-and-skipped-version", 1, "unexpected or changed visible log", 16),
     "bill-skipped": ("delete-during-in-flight-insert", 3, "meter differs from first eligible finish", 22),
     "delete-only-physical": ("delete-during-in-flight-insert", 6, "deleted row visible", 14),
@@ -1402,7 +1635,7 @@ CONTROLS = {
     "clean-cutover": ("reparse-1000-and-drain-rollups", 5, "rollup differs from base", 39),
     "stale-rollup": ("dirty-rollup-cannot-lose-newer-invalidation", 5, "rollup differs from base", 34),
     "open-restore": ("restore-older-clickhouse-with-deletion-and-cutover", 6, "restore exposed a partial target", 47),
-    "keep-restore-marks": ("restore-older-clickhouse-with-deletion-and-cutover", 1, "missing committed log", 51),
+    "keep-restore-marks": ("restore-older-clickhouse-with-deletion-and-cutover", 1, "base finish lacks exact physical membership", 49),
     "rebill-on-restore": ("restore-older-clickhouse-with-deletion-and-cutover", 3, "meter differs from first eligible finish", 59),
     "forget-restore-generation": ("restore-older-clickhouse-with-deletion-and-cutover", 2, "missing committed event", 61),
     "omit-ack-input": ("r2-down-or-gateway-crash-before-ack", 1, "acknowledgement differs from landed input", 8),
@@ -1424,7 +1657,13 @@ CONTROLS = {
 
 def random_schedule(r):
     rng, m = r.rng, r.m
-    profile = rng.randrange(14)
+    profile = rng.randrange(15)
+    if profile == 14:
+        rng.choice((base_mark_exact, base_finish_exact, metadata_preexisting_damage,
+                    metadata_preexisting_move, corrupt_backup_prefix, corrupt_restore_target,
+                    settled_hidden_physical, ordinary_events_expire, organization_hard_cap))(r)
+        r.done()
+        return profile
     if profile >= 9:
         if profile == 9:
             metadata_load_interleaving(r)

@@ -130,6 +130,7 @@ class Generation:
 class Backup(NamedTuple):
     cuts: dict[int, int]
     parts: dict[tuple[int, Part], tuple[Row, ...]]
+    expected_parts: dict[tuple[int, Part], tuple[Row, ...]]
 
 
 class MetadataImage(NamedTuple):
@@ -184,9 +185,15 @@ class Model:
         self.seen = {}
         self.quarantine = set()
         self.ledger = {}
+        self.hard_cap = None
         self.journal = set()
         self.writes = set()
         self.parts = {}
+        # Independently retained effect evidence, not a copy of a probed
+        # target. Only admitted terminal writes and qualified removals/rebuilds
+        # change these expectations; synthetic damage never changes them.
+        self.expected_parts = {}
+        self.expected_generated = {}
         self.tokens = {}
         self.generations = {}
         self.generated = {}
@@ -198,6 +205,7 @@ class Model:
         self.installed = False
         self.restored_generations = False
         self.log_ttl_cut = 0
+        self.event_ttl_cut = 0
         self.policies = {}
         self.restrictions = set()
         self.cached_results = {}
@@ -211,9 +219,9 @@ class Model:
     METADATA = ("streams", "discovery", "project_shards", "units", "active",
                 "epochs", "next_ordinal", "snapshot", "loader_snapshot", "last_pin",
                 "retention", "watermarks", "frontiers", "owners", "quarantine",
-                "ledger", "journal", "writes", "generations", "dirty", "revision",
-                "log_ttl_cut", "policies", "restrictions", "incarnation", "restore",
-                "installed", "restored_generations", "restore_journal")
+                "ledger", "hard_cap", "journal", "writes", "generations", "dirty", "revision",
+                "log_ttl_cut", "event_ttl_cut", "policies", "restrictions", "incarnation", "restore",
+                "installed", "restored_generations", "restore_journal", "restore_ttl")
 
     def checkpoint_metadata(self):
         state = {key: getattr(self, key) for key in self.METADATA if hasattr(self, key)}
@@ -247,13 +255,24 @@ class Model:
     def payload(segment):
         return segment.flush, segment.batches, segment.corrupt, segment.closed
 
-    def external_state(self):
+    def external_state(self, *, expected_physical=False):
         # Physical payloads, occupied retired slots, target rows and retained
         # results are outside PostgreSQL. Their presence alone is not a certificate.
         return {"slots": {key: self.payload(obj) for key, obj in self.objects.items()},
-                "retired": set(self.retired_slots), "parts": self.parts.copy(),
-                "generations": self.generated.copy(), "rollups": self.rollups.copy(),
-                "cached_results": self.cached_results.copy()}
+                "retired": set(self.retired_slots),
+                "parts": (self.expected_parts if expected_physical else self.parts).copy(),
+                "generations": (self.expected_generated if expected_physical else self.generated).copy(),
+                "rollups": self.rollups.copy(), "cached_results": self.cached_results.copy()}
+
+    @staticmethod
+    def physical_membership(store):
+        # Empty backing containers hold no physical rows. Key *and* full row
+        # (project, identity, generation and payload) are part of membership.
+        return Counter((key, row) for key, rows in store.items() for row in rows)
+
+    def physical_target_exact(self):
+        return (self.physical_membership(self.parts) == self.physical_membership(self.expected_parts)
+                and self.physical_membership(self.generated) == self.physical_membership(self.expected_generated))
 
     def rollback_metadata(self, image, *, boundary_known, suffix_complete, effects_verified):
         assert not self.metadata_frozen
@@ -261,12 +280,16 @@ class Model:
         # not values derived from the promoted primary. Missing evidence stays
         # missing. Retaining pending effects is an environmental fact.
         current = self.checkpoint_metadata()
+        effects = (self.external_state(expected_physical=self.defect != "snapshot-corrupt-recovery")
+                   if effects_verified else None)
         self.recovery = {
             "position": current.position if boundary_known else None,
             "suffix": current if suffix_complete else None,
             # Exact external reconciliation evidence is an independent fault
             # input, not synthesized from the promoted database or row counts.
-            "effects": self.external_state() if effects_verified else None,
+            "effects": effects,
+            "preexisting_mismatch": (self.defect not in ("snapshot-corrupt-recovery", "forget-preexisting-mismatch")
+                                      and not self.physical_target_exact()),
             "puts": {name: stream.pending for name, stream in self.streams.items()
                      if stream.pending is not None},
             "writes": set(self.writes), "put_outcomes": [], "write_outcomes": [],
@@ -281,7 +304,11 @@ class Model:
         suffix = recovery["suffix"]
         drained = not recovery["puts"] and not recovery["writes"]
         effects = recovery["effects"]
-        reconciled = effects is not None and self.external_state() == effects
+        actual = self.external_state()
+        reconciled = effects is not None and not recovery["preexisting_mismatch"] and all(
+            self.physical_membership(actual[key]) == self.physical_membership(effects[key])
+            if key in ("parts", "generations") else actual[key] == effects[key]
+            for key in actual)
         # Each negative control removes just one qualification predicate.
         boundary_known = expected is not None or self.defect == "infer-metadata-boundary"
         complete = suffix is not None or self.defect == "trust-rolled-back-image"
@@ -351,7 +378,7 @@ class Model:
         if self.defect != "privacy-cache-leak" and not self._privacy_allowed(project):
             return None
         rows = self.cached_results.get(project)
-        if rows is not None and any(self.deleted(row) for row in rows):
+        if rows is not None and any(self.deleted(row) or row.record.ts < self.event_ttl_cut for row in rows):
             return None
         return rows
 
@@ -380,12 +407,27 @@ class Model:
             self.owners = {key: owner for key, owner in self.owners.items() if key in self.seen}
 
     @metadata_operation
+    def set_hard_cap(self, byte_limit):
+        # Bounded one-organization, one-billing-period fixture. Configure
+        # before accepting work; no billing-policy changes are modeled.
+        assert not self.objects and not self.ledger and byte_limit >= 0
+        self.hard_cap = byte_limit
+
+    @metadata_operation
     def change_retention(self, days):
         self.retention = days
 
     def remove_part_row(self, unit_id, part):
         key = unit_id, part
         self.parts[key] = self.parts[key][:-1]
+
+    def replace_part_rows(self, unit_id, part, rows):
+        # Fault injection only: no manifest, mark or effect evidence changes.
+        key = unit_id, part
+        if rows is None:
+            self.parts.pop(key, None)
+        else:
+            self.parts[key] = tuple(rows)
 
     def token_eviction(self):
         self.tokens.clear()
@@ -593,8 +635,31 @@ class Model:
         if self.restore:
             return tuple(
                 row for row in rows if not any(entry.matches(row) for entry in self.restore_journal)
+                and row.record.ts >= self.restore_ttl[part.table]
             )
         return rows
+
+    def base_membership(self, unit, group=None):
+        # Scan all rows belonging to the unit, including unexpected partition
+        # keys and rows in another unit's container bearing its ordinals.
+        ordinals = {segment.ordinal for segment in unit.segments}
+        expected = Counter(
+            ((unit.id, part), row) for part in unit.plan
+            if group is None or (part.table, part.chunk) == group
+            for row in self.wanted(unit, part)
+        )
+        expected_ids = {row.seq for _, row in expected}
+        actual = Counter(
+            (key, row) for key, rows in self.parts.items() for row in rows
+            if (key[0] == unit.id or row.seq >> INDEX_BITS in ordinals)
+            and (group is None or (key[1].table, key[1].chunk) == group
+                 or (key[1].table == group[0] and row.seq in expected_ids))
+        )
+        return actual, expected
+
+    def exact_base_membership(self, unit, group=None):
+        actual, expected = self.base_membership(unit, group)
+        return actual == expected
 
     def groups(self, unit):
         return {(part.table, part.chunk) for part in unit.plan}
@@ -610,17 +675,19 @@ class Model:
     @metadata_operation
     def inspect(self, unit_id, part, epoch):
         unit = self.units[unit_id]
-        if self.fenced(unit, epoch) or unit.done:
+        if self.fenced(unit, epoch) or unit.done or unit.phase != "write" or part not in unit.plan:
             return None
         bypass = self.defect == "privacy-unsafe-replay" or (
             self.defect == "privacy-unsafe-replay-admission" and self._metadata_depth > 1)
         if not bypass and not self._unit_privacy_allowed(unit):
             return None
+        actual, expected = self.base_membership(unit, (part.table, part.chunk))
+        if actual - expected and self.defect != "inspect-enumerated-part-only":
+            return None
         rows = self.parts.get((unit.id, part), ())
         wanted = self.wanted(unit, part)
         if rows == wanted or (rows and self.defect == "any-row-is-part"):
             return None
-        assert not rows or all(row in wanted for row in rows)
         present = set(rows)
         return Write(epoch, unit.id, part, self.incarnation, tuple(row for row in wanted if row not in present))
 
@@ -662,9 +729,15 @@ class Model:
             key = write.unit, write.part
             current = self.parts.get(key, ())
             self.parts[key] = tuple(sorted(current + write.rows))
+            # Repair may resend an identity missing from a partial part. The
+            # authoritative expected effect is one copy, never an extra one.
+            self.expected_parts[key] = tuple(sorted(set(self.expected_parts.get(key, ())) | set(write.rows)))
             if self.metadata_frozen and self.recovery["effects"] is not None:
                 expected = self.recovery["effects"]["parts"]
-                expected[key] = tuple(sorted(expected.get(key, ()) + write.rows))
+                if self.defect == "snapshot-corrupt-recovery":
+                    expected[key] = tuple(sorted(expected.get(key, ()) + write.rows))
+                else:
+                    expected[key] = self.expected_parts[key]
             self.tokens[token] = self.now
             if not self.metadata_frozen:
                 self.touch(write.part.table, write.rows)
@@ -675,12 +748,23 @@ class Model:
         unit = self.units[unit_id]
         if self.fenced(unit, epoch) or unit.done or not self._unit_privacy_allowed(unit):
             return False
-        for part in unit.plan:
-            if (part.table, part.chunk) != group:
-                continue
-            rows = self.parts.get((unit.id, part), ())
-            wanted = self.wanted(unit, part)
-            if rows != wanted and not (rows and self.defect == "any-row-is-part"):
+        if group not in self.groups(unit) or any(
+                w.unit == unit.id and (w.part.table, w.part.chunk) == group for w in self.writes):
+            return False
+        if self.defect in ("enumerated-base-mark", "any-row-is-part"):
+            for part in unit.plan:
+                if (part.table, part.chunk) != group:
+                    continue
+                rows = self.parts.get((unit.id, part), ())
+                wanted = self.wanted(unit, part)
+                if Counter(rows) != Counter(wanted) and not (rows and self.defect == "any-row-is-part"):
+                    return False
+        else:
+            actual, expected = self.base_membership(unit, group)
+            if self.defect == "set-base-mark":
+                if set(actual) != set(expected):
+                    return False
+            elif actual != expected:
                 return False
         unit.marks.add(group)
         return True
@@ -696,17 +780,27 @@ class Model:
             unit.marks == self.groups(unit)
         ):
             return False
+        if self.defect not in ("marks-only-base-finish", "any-row-is-part", "keep-restore-marks") and not self.exact_base_membership(unit):
+            return False
         if not commit and self.defect != "partial-finish-on-abort":
             return False
         already_billed = unit.billed and self.defect != "rebill-on-restore"
         if d.first_charge(already_billed, False):
             charges = defaultdict(Counter)
-            for part, rows in unit.plan.items():
-                if part.table != "logs":
-                    continue
-                for row in rows:
-                    if d.first_charge(already_billed, self.deleted(row) and self.defect != "bill-skipped"):
-                        charges[row.seq >> INDEX_BITS, row.project][row.batch] += row.record.size
+            remaining = None if self.hard_cap is None else self.hard_cap - sum(
+                sum(amounts.values()) for amounts in self.ledger.values())
+            # Order within a finish by original identity, not partition.
+            # The fixture checks the invoice ceiling, not a production
+            # allocation policy across competing organizations or periods.
+            rows = sorted(row for part, rows in unit.plan.items() if part.table == "logs" for row in rows)
+            for row in rows:
+                if d.first_charge(already_billed, self.deleted(row) and self.defect != "bill-skipped"):
+                    amount = row.record.size
+                    if remaining is not None and self.defect != "ignore-hard-cap":
+                        amount = d.capped_charge(amount, remaining)
+                        remaining -= amount
+                    if amount:
+                        charges[row.seq >> INDEX_BITS, row.project][row.batch] += amount
             for key, amounts in charges.items():
                 if key in self.ledger:
                     self.ledger[key].update(amounts)
@@ -762,8 +856,11 @@ class Model:
         assert entry in self.journal
         if self.active or self.writes or self.restore or any(g.pending for g in self.generations.values()):
             return False
-        for store in (self.parts, self.generated):
+        for store in (self.parts, self.generated, self.expected_parts, self.expected_generated):
             for key, rows in store.items():
+                if (self.defect == "retain-hidden-purged-copy" and store is self.parts
+                        and key not in self.expected_parts):
+                    continue
                 store[key] = tuple(row for row in rows if not entry.matches(row))
         return True
 
@@ -790,6 +887,42 @@ class Model:
                     self.parts[unit_id, part] = tuple(
                         row for row in rows if row.record.ts >= self.log_ttl_cut
                     )
+
+        for (unit_id, part), rows in self.expected_parts.items():
+            if part.table == "logs" and self.units[unit_id].done:
+                self.expected_parts[unit_id, part] = tuple(
+                    row for row in rows if row.record.ts >= self.log_ttl_cut)
+
+    @metadata_operation
+    def expire_events(self, before):
+        if self.defect == "ignore-event-expiry":
+            return
+        previous = self.event_ttl_cut
+        self.event_ttl_cut = max(previous, before)
+        # Logical expiry includes admitted unfinished base writes and
+        # published replacement rows. Preserve pending membership for probes.
+        for store in (self.parts, self.generated):
+            for key, rows in store.items():
+                if store is self.parts:
+                    uid, part = key
+                    if part.table != "events":
+                        continue
+                    settled = self.units[uid].done
+                else:
+                    settled = not self.generations[key[0]].pending
+                if settled or self.defect != "expire-only-finished-events":
+                    self.touch("events", (row for row in rows if previous <= row.record.ts < self.event_ttl_cut))
+                if settled:
+                    store[key] = tuple(row for row in rows if row.record.ts >= self.event_ttl_cut)
+        for store in (self.expected_parts, self.expected_generated):
+            for key, rows in store.items():
+                if store is self.expected_parts:
+                    uid, part = key
+                    settled = part.table == "events" and self.units[uid].done
+                else:
+                    settled = not self.generations[key[0]].pending
+                if settled:
+                    store[key] = tuple(row for row in rows if row.record.ts >= self.event_ttl_cut)
 
     @metadata_operation
     def begin_generation(self, project, shard, version, start):
@@ -828,7 +961,9 @@ class Model:
             return False
         key = generation, day
         previous = self.generated.get(key, ()) if self.defect == "append-backfill-retry" else ()
-        self.generated[key] = previous + tuple(row for row in job.chunks[day] if not self.deleted(row))
+        expected = tuple(row for row in job.chunks[day] if not self.deleted(row) and row.record.ts >= self.event_ttl_cut)
+        self.expected_generated[key] = expected
+        self.generated[key] = previous + expected
         return True
 
     @metadata_operation
@@ -840,7 +975,7 @@ class Model:
         exists = self.generated.get((generation, day), ())
         if day not in job.chunks or (generation, day) not in self.generated:
             return False
-        wanted = tuple(row for row in job.chunks[day] if not self.deleted(row))
+        wanted = tuple(row for row in job.chunks[day] if not self.deleted(row) and row.record.ts >= self.event_ttl_cut)
         if self.defect == "subset-generation-mark":
             if not set(wanted) <= set(exists):
                 return False
@@ -923,6 +1058,8 @@ class Model:
                         for job in self.generations.values()
                     )
                 ]
+        if table == "events":
+            rows = [row for row in rows if d.source_live(row.record.ts, self.event_ttl_cut)]
         if self.defect != "delete-only-physical":
             rows = [row for row in rows if d.read_allowed(False, self.deleted(row))]
         if self.restrictions and self.defect != "privacy-visible":
@@ -991,7 +1128,16 @@ class Model:
     def backup(self):
         cuts = {shard: self.active[shard].id if shard in self.active else self.next_ordinal
                 for shard in self.epochs}
-        return Backup(cuts, self.parts.copy())
+        return Backup(cuts, self.parts.copy(), self.expected_parts.copy())
+
+    def replace_backup_part_rows(self, backup, unit_id, part, rows):
+        # Synthetic corruption/repair of backup storage, not its trusted
+        # membership evidence. Exercises retained-prefix qualification.
+        key = unit_id, part
+        if rows is None:
+            backup.parts.pop(key, None)
+        else:
+            backup.parts[key] = tuple(rows)
 
     @metadata_operation
     def begin_restore(self, backup):
@@ -1012,15 +1158,37 @@ class Model:
         # has no qualified alternative when a required source has retired.
         if any(obj.key not in self.objects for unit in rewind for obj in unit.segments):
             return False
+        # Old backup membership must itself be certified by the original
+        # committed effects. Validate the retained prefix before filtering
+        # any journal-hidden rows or installing a replacement target.
+        if any(key[0] not in self.units for key in self.restore.parts):
+            return False
+        def prefix(store):
+            return {key: rows for key, rows in store.items()
+                    if key[0] < self.restore.cuts.get(self.units[key[0]].shard, 0)}
+        if self.defect != "trust-corrupt-backup" and (
+                self.physical_membership(prefix(self.restore.parts))
+                != self.physical_membership(prefix(self.restore.expected_parts))):
+            return False
         self.incarnation += 1
         self.restore_journal = frozenset(self.journal)
+        self.restore_ttl = {"logs": self.log_ttl_cut, "events": self.event_ttl_cut}
+
+        def retained(key, rows):
+            return tuple(row for row in rows if not self.deleted(row) and self._privacy_allowed(row.project)
+                         and row.record.ts >= self.restore_ttl[key[1].table])
 
         self.parts = {
-            key: tuple(row for row in rows if not self.deleted(row) and self._privacy_allowed(row.project))
+            key: retained(key, rows)
             for key, rows in self.restore.parts.items()
             if key[0] < self.restore.cuts.get(self.units[key[0]].shard, 0)
         }
+        self.expected_parts = {
+            key: retained(key, rows)
+            for key, rows in prefix(self.restore.expected_parts).items()
+        }
         self.generated = {}
+        self.expected_generated = {}
         for unit in rewind:
             unit.done = False
             if self.defect != "keep-restore-marks":
@@ -1045,16 +1213,21 @@ class Model:
         if self.defect != "privacy-restore-generation" and any(
                 not self._privacy_allowed(job.project, job.policy) for job in self.generations.values()):
             return False
-        if self.defect != "forget-restore-generation":
-            for gen, job in self.generations.items():
-                if not job.pending:
-                    for day, rows in job.chunks.items():
-                        self.generated[gen, day] = tuple(row for row in rows if not self.deleted(row))
+        for gen, job in self.generations.items():
+            if not job.pending:
+                for day, rows in job.chunks.items():
+                    expected = tuple(row for row in rows if not self.deleted(row) and row.record.ts >= self.event_ttl_cut)
+                    self.expected_generated[gen, day] = expected
+                    if self.defect != "forget-restore-generation":
+                        self.generated[gen, day] = expected
         self.restored_generations = True
+        return True
 
     @metadata_operation
     def reopen(self):
         if not (self.installed and not self.active and self.restored_generations):
+            return False
+        if self.defect not in ("forget-restore-generation", "trust-corrupt-backup", "unchecked-restore-reopen", "keep-restore-marks") and not self.physical_target_exact():
             return False
         self.restore = None
         self.installed = False

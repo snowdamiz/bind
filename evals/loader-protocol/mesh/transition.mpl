@@ -69,3 +69,14 @@ end
 pub fn known_hosted_origin(edge :: Bool, provenance_known :: Bool) -> Bool do
   !edge && provenance_known
 end
+
+
+pub fn capped_charge(eligible_bytes :: Int, remaining_bytes :: Int) -> Int do
+  if eligible_bytes <= 0 || remaining_bytes <= 0 do
+    0
+  else if eligible_bytes < remaining_bytes do
+    eligible_bytes
+  else
+    remaining_bytes
+  end
+end

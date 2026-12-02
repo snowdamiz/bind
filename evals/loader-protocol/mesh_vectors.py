@@ -39,6 +39,7 @@ def vectors():
     yield d.metadata_recovery_allowed, flatten(product(BOOL, REL, BOOL, BOOL, BOOL))
     yield d.privacy_allowed, flatten(product(BOOL, REL, BOOL, BOOL))
     yield d.known_hosted_origin, product(BOOL, repeat=2)
+    yield d.capped_charge, product((-1, 0, 1, 2, 300), repeat=2)
 
 
 def literal(value):

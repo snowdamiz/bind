@@ -15,6 +15,7 @@ from Transition import metadata_operation_allowed
 from Transition import metadata_recovery_allowed
 from Transition import privacy_allowed
 from Transition import known_hosted_origin
+from Transition import capped_charge
 
 test("stream_can_end agrees with simulator transition vectors") do
   assert_eq(stream_can_end(false, false), true)
@@ -351,4 +352,32 @@ test("known_hosted_origin agrees with simulator transition vectors") do
   assert_eq(known_hosted_origin(false, true), true)
   assert_eq(known_hosted_origin(true, false), false)
   assert_eq(known_hosted_origin(true, true), false)
+end
+
+test("capped_charge agrees with simulator transition vectors") do
+  assert_eq(capped_charge(-1, -1), 0)
+  assert_eq(capped_charge(-1, 0), 0)
+  assert_eq(capped_charge(-1, 1), 0)
+  assert_eq(capped_charge(-1, 2), 0)
+  assert_eq(capped_charge(-1, 300), 0)
+  assert_eq(capped_charge(0, -1), 0)
+  assert_eq(capped_charge(0, 0), 0)
+  assert_eq(capped_charge(0, 1), 0)
+  assert_eq(capped_charge(0, 2), 0)
+  assert_eq(capped_charge(0, 300), 0)
+  assert_eq(capped_charge(1, -1), 0)
+  assert_eq(capped_charge(1, 0), 0)
+  assert_eq(capped_charge(1, 1), 1)
+  assert_eq(capped_charge(1, 2), 1)
+  assert_eq(capped_charge(1, 300), 1)
+  assert_eq(capped_charge(2, -1), 0)
+  assert_eq(capped_charge(2, 0), 0)
+  assert_eq(capped_charge(2, 1), 1)
+  assert_eq(capped_charge(2, 2), 2)
+  assert_eq(capped_charge(2, 300), 2)
+  assert_eq(capped_charge(300, -1), 0)
+  assert_eq(capped_charge(300, 0), 0)
+  assert_eq(capped_charge(300, 1), 1)
+  assert_eq(capped_charge(300, 2), 2)
+  assert_eq(capped_charge(300, 300), 300)
 end

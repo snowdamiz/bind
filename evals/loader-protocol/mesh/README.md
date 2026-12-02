@@ -14,7 +14,7 @@ conditions), not values computed from those functions.
 | --- | --- | --- |
 | `stream_can_end`, `watermark_after` | close_stream, publish_watermark | I4 no early closure under stated pending facts; monotonic publication and restore floor |
 | `writer_fenced`, `finish_allowed` | fenced (inspect/submit/mark/finish), finish | I1–I4 no stale epoch, undrained predecessor or premature finish under stated facts |
-| `first_charge` | finish | I3 already billed or deleted never admits a charge |
+| `first_charge`, `capped_charge` | finish | I3 already billed or deleted never admits a charge; eligible bytes are clamped to the remaining hard cap |
 | `source_live`, `generation_member`, `cutover_allowed`, `generation_visible` | visible, begin_generation, cutover | I1/I2 TTL/start/frontier boundaries, edge/template/project exclusion, completeness gate, selection of one generation number per identity |
 | `snapshot_refresh_allowed` | refresh_snapshot | I2 new refresh cannot fall below the prior claimed or fetched pin, or exceed the published version |
 | `read_allowed` | visible | I6 journal match or restoring target forbids read |
@@ -30,12 +30,12 @@ simulator checks exact payload membership and multiplicity of each
 hidden chunk against pinned inputs at fill and mark, then checks the
 full physical generation (including unexpected day chunks) against
 mark-time expectations at cutover. The scalar cutover guard alone
-does not establish this collection invariant. Likewise the
+does not establish this collection invariant. Ordinary base completion and restore similarly require a multiset comparison including hidden rows and unexpected physical partitions. Likewise the
 scalar guards cannot prove that the snapshot floor includes the last
 implicit claim, dirty intent was committed before admission, or the
 unresolved-write fact actually describes all affected buckets. The
 [pending structural theorems](laws-pending/README.md) state those
-stronger obligations. The exact-pin compiler qualifies all 16 scalar laws. It does not establish the independent inputs to metadata recovery or actual output compliance.
+stronger obligations. The R4 exact-pin compiler qualifies all 17 scalar laws. It does not establish the independent inputs to metadata recovery or actual output compliance.
 
 Run from the repository root with the pinned toolchain:
 
@@ -47,9 +47,9 @@ meshc test evals/loader-protocol/mesh
 # Replay emitted proofs using the same pinned meshc and its --project option.
 ```
 
-The checked-in Mesh regression test covers 289 vectors: every combination
+The checked-in Mesh regression test covers 314 vectors: every combination
 of Boolean inputs and sampled integer relations (less, equal, greater) at
 the epoch, revision, TTL, start, snapshot and strict frontier boundaries. Regenerate
 only after intentional transition changes. Vector agreement alone is
 not proof; the independent oracle and full relational schedule checks
-remain necessary. The current-contract package passes all 16 compiled regression tests, 16 active laws, preservation of the 12 original requirements, and 16 project-bound dual-verdict proof replays at the recorded pin. See the [current Mesh receipt](../evidence/current-contract-mesh.txt). The [restack receipt](../evidence/restack-mesh.txt) records the preceding 12-law result. Full hosted qualification remains required.
+remain necessary. The R4 package passes all 17 compiled regression tests, 17 active laws, preservation of all 16 previous requirements, and 17 project-bound dual-verdict proof replays at the recorded pin. See the [R4 Mesh receipt](../evidence/r4-mesh.txt). The [prior Mesh receipt](../evidence/current-contract-mesh.txt) records the 16-law result. The [restack receipt](../evidence/restack-mesh.txt) records the preceding 12-law result. Full hosted qualification remains required.

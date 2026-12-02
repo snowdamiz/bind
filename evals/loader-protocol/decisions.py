@@ -70,3 +70,7 @@ def privacy_allowed(restricted, pinned_policy, required_policy, provenance_known
 
 def known_hosted_origin(edge, provenance_known):
     return not edge and provenance_known
+
+
+def capped_charge(eligible_bytes, remaining_bytes):
+    return max(0, min(eligible_bytes, remaining_bytes))

@@ -14,6 +14,7 @@ from Transition import metadata_operation_allowed
 from Transition import metadata_recovery_allowed
 from Transition import privacy_allowed
 from Transition import known_hosted_origin
+from Transition import capped_charge
 
 # I4: stream closure is permitted only when no late PUT can land and
 # no landed input is unsettled.
@@ -178,5 +179,19 @@ law known_hosted_origin(edge :: Bool, provenance_known :: Bool) -> Bool do
     false
   else
     true
+  end
+end
+
+
+# I3: charge nonnegative eligible bytes, at most the remaining cap.
+law capped_charge(eligible_bytes :: Int, remaining_bytes :: Int) -> Int do
+  if eligible_bytes > 0 && remaining_bytes > 0 do
+    if remaining_bytes <= eligible_bytes do
+      remaining_bytes
+    else
+      eligible_bytes
+    end
+  else
+    0
   end
 end
