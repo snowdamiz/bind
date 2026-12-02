@@ -116,17 +116,21 @@ def cluster_reservation(inventory, plan=None):
             if proc.poll() is not None:
                 raise ReservationLost("Cluster rollout reservation lost; inspect nodes before retry")
 
-        check()
         check.reservation = None if inventory.synthetic else reservation
-        yield check
-        check()
-        # Require a confirmed retirement receipt, not just an EOF signal.
-        proc.stdin.close()
         try:
-            if proc.wait(timeout=65) != 0:
-                raise ReservationLost("Cluster reservation retirement uncertain; reconcile")
-        except subprocess.TimeoutExpired as exc:
-            raise ReservationLost("Cluster reservation retirement timed out; reconcile") from exc
+            check()
+            yield check
+            check()
+        finally:
+            # Even on an exception inside the controller, retirement must be
+            # confirmed. A release refusal cannot be masked by a generic
+            # validation or transport error from the rollout body.
+            proc.stdin.close()
+            try:
+                if proc.wait(timeout=65) != 0:
+                    raise ReservationLost("Cluster reservation retirement uncertain; reconcile")
+            except subprocess.TimeoutExpired as exc:
+                raise ReservationLost("Cluster reservation retirement timed out; reconcile") from exc
     finally:
         # A lost/terminated stream may only request retirement. The durable
         # provider must keep unresolved admissions fenced.

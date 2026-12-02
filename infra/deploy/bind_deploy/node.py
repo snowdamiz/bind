@@ -622,6 +622,12 @@ def require_qualification(identity, spec, synthetic):
         raise ValueError("Native drain/rejoin/migration hook is not executable")
 
 
+def admission_correlation(admission):
+    reservation = admission.request["reservation"]
+    return {"cluster": reservation["cluster"], "reservation_id": reservation["reservation_id"],
+            "fence": reservation["fence"], "admission_id": admission.record["admission_id"]}
+
+
 def require_admission(synthetic, admission):
     if not synthetic and not isinstance(admission, Admission):
         raise AuthorityUnavailable("Live effect requires durable admission")
@@ -955,7 +961,6 @@ def drain(root, systemd, spec, services, eps, identity, synthetic, *, recovering
     for unit in services:
         # Also cancel failed/auto-restarting units, not just those currently active.
         if unit in running or recovering:
-            effect(admission, "stop-unit", unit=unit, identity=identity)
             systemd.stop(unit, timeout=150, admission=admission, identity=identity)
             status = systemd.show(unit)
             if status.main_pid or status.active_state != "inactive":
@@ -1102,6 +1107,8 @@ def switch(root, systemd, spec, synthetic, action, admission=None):
         committed = {"schema": 2, "generation": state["generation"] + 1,
                      "current": target, "previous": old,
                      "placement": {k: spec[k] for k in ("host", "role", "slot", "health_bases")}}
+        if admission is not None:
+            committed["last_admission"] = admission_correlation(admission)
         effect(admission, "commit-switch", state=committed)
         audit(root, action, "verified", current=target, previous=old, checks=checks)
         atomic_write_json(file, committed)
@@ -1132,6 +1139,8 @@ def switch(root, systemd, spec, synthetic, action, admission=None):
             checks = watch(root, systemd, spec, services, eps, old, baseline, synthetic,
                            seconds=0 if synthetic else 300, admission=admission)
             restored = {**state, "generation": state["generation"] + 1}
+            if admission is not None:
+                restored["last_admission"] = admission_correlation(admission)
             effect(admission, "commit-recovery", state=restored)
             audit(root, action, "rolled_back", reason=str(failure), current=old,
                   rejected=target, checks=checks)

@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch
 DEPLOY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DEPLOY))
 
-from bind_deploy import node
+from bind_deploy import node, transport
 from bind_deploy.authority import (
     Admission, AuthorityUnavailable, AuthorityUncertain, validate_migration_receipt,
     validate_reservation,
@@ -166,6 +166,22 @@ class AuthorityTests(unittest.TestCase):
         self.assertEqual(calls[1][1]["reservation"], RESERVATION)
         self.assertEqual(calls[1][1], calls[2][1])
 
+    def test_controller_exception_does_not_mask_uncertain_retirement(self):
+        inventory = SimpleNamespace(synthetic=False, lock_timeout=1, hosts=[SimpleNamespace(role="api")])
+        proc = Mock()
+        proc.stdin = io.BytesIO()
+        proc.stdout = io.BytesIO(json.dumps({"ok": True, "reservation": RESERVATION}).encode() + b"\n")
+        proc.poll.return_value = None
+        proc.wait.return_value = 3
+        with (patch.object(transport, "make_transport"),
+              patch.object(transport.subprocess, "Popen", return_value=proc),
+              patch.object(transport.select, "select", return_value=([True], [], []))):
+            with self.assertRaisesRegex(transport.ReservationLost, "retirement uncertain"):
+                with transport.cluster_reservation(inventory, RESERVATION["plan"]) as check:
+                    self.assertEqual(check.reservation, RESERVATION)
+                    raise ValueError("ordinary controller error")
+        self.assertTrue(proc.stdin.closed)
+
     def test_live_effect_boundaries_refuse_missing_admission(self):
         with patch.object(node.subprocess, "run") as external:
             systemd = node.SystemdClient("/unused-systemctl", live=True)
@@ -195,11 +211,14 @@ class AuthorityTests(unittest.TestCase):
         auth.committed_receipt = RECEIPT
         admission = auth.admit("gateway")
         state = {"schema": 2, **SNAPSHOT["gateway"]}
-        systemd = Mock()
+        systemd = node.SystemdClient("/unused-systemctl", live=True)
         services = node.units("gateway", "a")
-        systemd.running_units.return_value = set(services)
-        systemd.stop.side_effect = lambda *a, **kw: setattr(auth, "current", False)
-        systemd.show.return_value = SimpleNamespace(main_pid=0, active_state="inactive", exec_main_status=0)
+        systemd.running_units = Mock(return_value=set(services))
+        def stop(*args, **kwargs):
+            auth.current = False
+            return SimpleNamespace(returncode=0)
+        systemd._run = Mock(side_effect=stop)
+        systemd.show = Mock(return_value=SimpleNamespace(main_pid=0, active_state="inactive", exec_main_status=0))
         with tempfile.TemporaryDirectory(prefix="bind-deploy-contract-") as scratch:
             root = Path(scratch)
             eps = {next(iter(services)): {"ready_url": "unused"}}
@@ -210,7 +229,7 @@ class AuthorityTests(unittest.TestCase):
                 with self.assertRaises(AuthorityUncertain):
                     node.switch(root, systemd, spec("gateway"), False, "apply", admission)
                 activate.assert_not_called()
-                self.assertEqual(systemd.stop.call_count, 1)
+                self.assertEqual(systemd._run.call_count, 1)
                 pending = json.loads((root / "state" / "state.json").read_text())["pending"]
                 self.assertEqual(pending["admission"], admission.record)
                 self.assertEqual(pending["target"], CANDIDATE)

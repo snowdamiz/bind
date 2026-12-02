@@ -249,7 +249,8 @@ it establishes neither distributed durability nor host/edge fencing.
    including compensating rollback. Pending journals name their admission.
    Per-node exclusive `flock` serializes installs, switches, inspections
    and rollback; preflight generations are compared under the mutation
-   lock. Read-only status/verify remain available for diagnosis.
+   lock. Read-only status/verify remain available for local diagnosis;
+   they do not establish that the cluster admission settled.
 2. Before stopping anything, verify candidate and current/rollback-target
    hashes and current link/recorded state on every selected host. Enumerate
    all Mesh unit families via systemd, not just inventory entries. Refuse
@@ -284,9 +285,11 @@ it establishes neither distributed durability nor host/edge fencing.
    verification. Later hosts are untouched; a previously successful
    canary remains on its verified release if a later host fails. A
    cold-start failure has no healthy prior release and cannot report a
-   successful rollback. The fsynced state journal remains pending on
-   critical failure/interruption; the durable admission also remains
-   unresolved until independently reconciled. No subsequent automatic
+   successful rollback. The fsynced state journal stays pending if
+   interrupted before local commit. If settlement acknowledgement is lost
+   after local commit, the committed state retains the admission correlation.
+   In either case the durable admission remains unresolved until independently
+   reconciled; no local status output proves cluster settlement. No subsequent automatic
    mutation can guess at recovery. Inspect `status` and the JSONL audit,
    then escalate.
    Releases are retained, not pruned automatically.
