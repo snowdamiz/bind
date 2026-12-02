@@ -1,0 +1,87 @@
+name: Local development stack
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/local-stack.yml
+      - .github/workflows/mesh-toolchain.yml
+      - .gitmodules
+      - Makefile
+      - infra/local/**
+      - scripts/build-mesh
+      - scripts/build-services
+      - scripts/dev-services
+      - scripts/smoke-storage
+      - scripts/migrate
+      - db/migrations/**
+      - lib/health/**
+      - services/**
+      - vendor/mesh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  toolchain:
+    uses: ./.github/workflows/mesh-toolchain.yml
+    with:
+      artifact_suffix: '-local'
+
+  local-stack:
+    needs: toolchain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ENV: local
+      COMPOSE_PROJECT_NAME: bind-local-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      # Avoid preinstalled database daemons and exercise Compose port overrides.
+      BIND_POSTGRES_PORT: '15432'
+      BIND_CLICKHOUSE_HTTP_PORT: '18123'
+      BIND_CLICKHOUSE_NATIVE_PORT: '19002'
+      BIND_MINIO_API_PORT: '19000'
+      BIND_MINIO_CONSOLE_PORT: '19001'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: 'mesh-toolchain-*-linux-x86_64-local.tar.gz'
+          path: ${{ runner.temp }}/local-toolchain
+          merge-multiple: true
+      - name: Verify the pinned toolchain and fixture prerequisites
+        run: |
+          set -euo pipefail
+          pin=$(git rev-parse HEAD:vendor/mesh)
+          toolchain="$PWD/.build/toolchain"
+          mkdir -p "$toolchain"
+          tar -xzf "$RUNNER_TEMP/local-toolchain/mesh-toolchain-$pin-linux-x86_64-local.tar.gz" -C "$toolchain"
+          (cd "$toolchain"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$pin")
+          echo "MESHC=$toolchain/bin/meshc" >> "$GITHUB_ENV"
+          echo "MESH_RT_LIB_PATH=$toolchain/lib/libmesh_rt.a" >> "$GITHUB_ENV"
+          echo "MESH_TEST_RT_LIB_PATH=$toolchain/lib/libmesh_test_rt.a" >> "$GITHUB_ENV"
+          docker compose version
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql-client
+          fi
+      - name: Run actual local stack smoke and canonical migration check
+        run: |
+          set -o pipefail
+          python3 -B infra/local/verify.py 2>&1 | tee "$RUNNER_TEMP/bind-local-gate.log"
+      - name: Collect logs and remove the disposable local project
+        if: ${{ always() }}
+        run: |
+          if [ ! -f "$RUNNER_TEMP/bind-local-compose.log" ]; then
+            docker compose --project-directory "$PWD/infra/local" -f "$PWD/infra/local/compose.yml" logs --no-color --tail 200 > "$RUNNER_TEMP/bind-local-compose.log" 2>&1 || true
+          fi
+          docker compose --project-directory "$PWD/infra/local" -f "$PWD/infra/local/compose.yml" --profile init down --volumes --remove-orphans
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: local-stack-evidence
+          path: |
+            ${{ runner.temp }}/bind-local-dev.log
+            ${{ runner.temp }}/bind-local-compose.log
+            ${{ runner.temp }}/bind-local-gate.log

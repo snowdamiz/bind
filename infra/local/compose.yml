@@ -1,0 +1,123 @@
+# Bind local development dependencies (T0.2.1).
+# Runs ClickHouse 26.3.72.6, PostgreSQL 18.7, and Chainguard MinIO + private bucket init.
+# All published ports bind strictly to 127.0.0.1 and are configurable via BIND_* environment variables.
+# Native Mesh services (gateway 8081, api 8082, loader 8083, worker 8084) run on the host via parent scripts/dev-services.
+
+name: ${COMPOSE_PROJECT_NAME:-bind-local}
+
+services:
+  postgres:
+    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-bind}
+      POSTGRES_USER: ${POSTGRES_USER:-bind}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bind_local_dev}
+      BIND_MIGRATOR_PASSWORD: ${BIND_MIGRATOR_PASSWORD:-bind_local_migrator}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    ports:
+      - "127.0.0.1:${BIND_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./postgres/00-roles.sql:/docker-entrypoint-initdb.d/00-roles.sql:ro
+    healthcheck:
+      # The bootstrap server is socket-only. Require an authenticated TCP query
+      # against the final server rather than merely accepting connections.
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -w -qAt -c 'SELECT 1' | grep -qx 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    networks:
+      - bind-local
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.3.72.6@sha256:19e2bfe7b6509662a1e92d53d6e5bd818525dab1211cb9717f1fd822134d96b7
+    restart: unless-stopped
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-bind}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-bind}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-bind_local_dev}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "127.0.0.1:${BIND_CLICKHOUSE_HTTP_PORT:-8123}:8123"
+      - "127.0.0.1:${BIND_CLICKHOUSE_NATIVE_PORT:-9002}:9000"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./clickhouse/config.d/bind-local.xml:/etc/clickhouse-server/config.d/bind-local.xml:ro
+      - ./clickhouse/users.d/bind-local.xml:/etc/clickhouse-server/users.d/bind-local.xml:ro
+    healthcheck:
+      # Wait until entrypoint.sh has exec'd the main clickhouse-server (PID 1), avoiding
+      # the temporary init-server restart race on fresh volumes before migrations run.
+      test:
+        - "CMD-SHELL"
+        - "tr '\\0' ' ' </proc/1/cmdline | grep -Eq '^(/usr/bin/)?clickhouse(-server| server)( |$)' && wget -qO- http://127.0.0.1:8123/ping | grep -q Ok && clickhouse-client --host 127.0.0.1 --user \"$$CLICKHOUSE_USER\" --password \"$$CLICKHOUSE_PASSWORD\" --database \"$$CLICKHOUSE_DB\" --query \"SELECT count() FROM system.zookeeper WHERE path = '/'\" >/dev/null"
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
+    networks:
+      - bind-local
+
+  minio:
+    # Pinned official multi-arch Chainguard MinIO (latest-dev: includes /usr/bin/wget for direct healthcheck).
+    image: cgr.dev/chainguard/minio@sha256:35c1d3c16b7c042cf841993813a59533ac5b05638bb0dde72ebef5af8c8104b0
+    restart: unless-stopped
+    command:
+      - server
+      - /data
+      - --address
+      - ":9000"
+      - --console-address
+      - ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-bind_local_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-bind_local_minio_secret}
+      MINIO_REGION_NAME: ${S3_REGION:-us-east-1}
+    ports:
+      - "127.0.0.1:${BIND_MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${BIND_MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/minio/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    networks:
+      - bind-local
+
+  minio-init:
+    profiles: [init]
+    # Pinned official multi-arch Chainguard minio-client (latest-dev: includes /bin/sh + /usr/bin/mc).
+    image: cgr.dev/chainguard/minio-client@sha256:9d4172a650318e8eadbb8b5e00e8d2e8df6c261ead0ddb44d2d782d9309ae735
+    restart: "no"
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/init-buckets.sh"]
+    environment:
+      MINIO_INTERNAL_URL: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-bind_local_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-bind_local_minio_secret}
+      S3_SEGMENTS_BUCKET: ${S3_SEGMENTS_BUCKET:-segments}
+      S3_BACKUPS_BUCKET: ${S3_BACKUPS_BUCKET:-backups}
+      S3_EXPORTS_BUCKET: ${S3_EXPORTS_BUCKET:-exports}
+    volumes:
+      - ./minio/init-buckets.sh:/init-buckets.sh:ro
+    networks:
+      - bind-local
+
+volumes:
+  postgres-data:
+  clickhouse-data:
+  minio-data:
+
+networks:
+  bind-local:
+    driver: bridge

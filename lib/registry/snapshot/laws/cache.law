@@ -1,0 +1,26 @@
+from RegistrySnapshot import needs_refresh
+from RegistrySnapshot import usable_cache_key
+
+# A cold or ready project polls from a nonnegative watermark. Equal and older
+# observations never trigger a forward refresh; gaps need only one refresh.
+law needs_refresh(ready_version :: Int, observed_version :: Int) -> Bool do
+  if ready_version < 0 || observed_version <= ready_version do
+    false
+  else
+    true
+  end
+end
+
+# The cache hint is a positive publication identity belonging to the exact
+# requested project in the positive UInt32 project ID domain.
+law usable_cache_key(project_id :: Int, cached_project_id :: Int, cached_version :: Int) -> Bool do
+  if cached_version <= 0 || cached_project_id != project_id do
+    false
+  else
+    if project_id < 1 || project_id > 4294967295 do
+      false
+    else
+      true
+    end
+  end
+end

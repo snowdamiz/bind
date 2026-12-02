@@ -1,0 +1,90 @@
+{
+  "before_commit": {
+    "backends": 200,
+    "tls": 200,
+    "transactions": 14,
+    "visible_rows": 0,
+    "write_xids": 14
+  },
+  "before_commit_observation": {
+    "attempts": 20,
+    "first": {
+      "backends": 200,
+      "tls": 200,
+      "transactions": 157,
+      "visible_rows": 0,
+      "write_xids": 157
+    },
+    "last": {
+      "backends": 200,
+      "tls": 200,
+      "transactions": 14,
+      "visible_rows": 0,
+      "write_xids": 14
+    },
+    "timeout_s": 5.0
+  },
+  "duration_s": 48.17668543800028,
+  "error": "Command '(PosixPath('/usr/lib/postgresql/18/bin/psql'), '-XAtw', '--set', 'ON_ERROR_STOP=1', '--host', PosixPath('/tmp/bind-pg-gate-xtauzymu/socket'), '--port', '59115', '--username', 'bind_gate_admin', '--dbname', 'bind_gate')' timed out after 0.08455508100087172 seconds",
+  "gate_binary_sha256": "55ceb32a7ef1b56a028428aad63c028438114894022744a97e61800020eddddc",
+  "historical_source": "865650238bf84c3f2a3121736ce8f568a7a74314",
+  "machine": "x86_64",
+  "mesh_artifact": {
+    "build_toolchain": "Mesh LLVM version: 21.1.8\nrustc 1.99.0 (b940084d7 2026-09-28)\nbinary: rustc\ncommit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4\ncommit-date: 2026-09-28\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.0\nLLVM version: 23.1.1",
+    "manifest_sha256": "15c32761ba671d83d9225f766298bb4e096000812bc96c60bee8a1284df7ebaf",
+    "meshc_version": "meshc 0.1.13 (git f8050490b4c5729505fa6028deaa2dd2607fb789)",
+    "path": "/compiler",
+    "revision": "f8050490b4c5729505fa6028deaa2dd2607fb789",
+    "sha256sums": {
+      "bin/meshc": "cf1e4cacad5da0c0472c215d871e5a52e10862d303d9e95ee2946bcea938839d",
+      "build-toolchain.txt": "3cd9724bf5e50068ff2e5ee5eac602b3b478b96af1a3371b800acd8b107a486f",
+      "lib/libmesh_rt.a": "2e5a184e4851cb87637191f959b49ac8784242994abdbd2008abd3274a23aad4",
+      "lib/libmesh_test_rt.a": "6be96e3c472731e8bc6d25b1d177978d420281af53fd3f94bbeb4957503d6f1c",
+      "mesh-pin.txt": "2e0de5b01738be988e917edc9befe777886e9d8177f2b24f114bf45e8fdfdf44",
+      "meshc-version.txt": "17d1cb7191655f5045dbfd38a1db194276874d21ab2afc8b53afa048e2a9add7"
+    }
+  },
+  "mesh_revision": "f8050490b4c5729505fa6028deaa2dd2607fb789",
+  "platform": "Linux-7.0.14-linuxkit-x86_64-with-glibc2.39",
+  "postgres_bin": "/usr/lib/postgresql/18/bin",
+  "postgres_executable_version": "postgres (PostgreSQL) 18.7 (Ubuntu 18.7-1.pgdg24.04+5)",
+  "postgres_server_version": "18.7 (Ubuntu 18.7-1.pgdg24.04+5)",
+  "postgres_server_version_num": 180007,
+  "postgres_settings": {
+    "fsync": true,
+    "max_connections": 210,
+    "password_encryption": "scram-sha-256",
+    "scram_verifier": true,
+    "ssl": true,
+    "synchronous_commit": true
+  },
+  "requested_mesh_artifact": "/compiler",
+  "requested_postgres_bin": "/usr/lib/postgresql/18/bin",
+  "requested_transactions": 200,
+  "source_sha256": {
+    "main.mpl": "8527f31cbf36084c3635a73fd26698f8ff1630e2b012bfe02c3f45099aeb3234",
+    "run.py": "0d8deec5e4753768a72a0306e707bb64567c737ae53fc7a475c038679d61ad93"
+  },
+  "status": "FAIL",
+  "tls_controls": {
+    "plaintext": {
+      "exit_code": 1,
+      "matched_reason": "pg_hba.conf rejects connection"
+    },
+    "untrusted CA": {
+      "exit_code": 1,
+      "matched_reason": "UnknownIssuer"
+    },
+    "valid TLS": {
+      "exit_code": 0
+    },
+    "wrong SCRAM password": {
+      "exit_code": 1,
+      "matched_reason": "password authentication failed"
+    },
+    "wrong server name": {
+      "exit_code": 1,
+      "matched_reason": "certificate not valid for name \"localhost\""
+    }
+  }
+}
