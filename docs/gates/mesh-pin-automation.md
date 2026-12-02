@@ -404,3 +404,109 @@ v1.7.11 with shellcheck (rerun from the existing local module with network
 lookup disabled), and diff checks passed. The late-main and late-PR-head
 controls exercise disposable Git refs; they do not touch the real
 repository's remote refs.
+
+## Prospective matcher-throughput lane — staged only, not landed
+
+The independent local follow-up branch `t3/mesh-bump-39-matcher-staged`
+starts from the preserved automation repair
+`89f7aab8b38aa4c0a36ac979a52368107fb7c6bb`. The original local
+`t3/mesh-bump-39-qualification` branch remains at that repair. No
+prospective #22, #69 or #47 parent tree has been merged; the incorporated
+actual Bind main remains `a6cb60caeba8a5603b0090b4e31f6142b1166123` and
+recorded Mesh gitlink remains `749fab8e1137305258015af2b7b7a27632bf06e3`.
+The physical submodule remains untouched.
+
+### Exact prospective source and historical evidence
+
+The workflow is sourced from the actual Git object
+`9c1e61733c7a273b2d18caff6140981fd6912140:.github/workflows/matcher-throughput.yml`,
+blob `a9072d64b4d21c453710daa16238936f9ae51257`. The staged #22 tree
+records Mesh `ebd49fece6a0d000604eb2c4c7e4b1b20c587469`, but this
+automation-only follow-up neither takes that pin nor adds the #22 sources.
+The same original workflow blob is present in published #22 predecessor
+`cf7b6797d625f6f1f06f4518b510bae47c23970c`.
+
+Historical [native throughput run 46882109104](https://github.com/snowdamiz/bind/actions/runs/46882109104)
+on the published predecessor had all three exact job names successful:
+`toolchain / toolchain`, `throughput (simple)`, and
+`throughput (production)`. Both native implementation jobs ran successfully
+on the earlier landed Mesh pin, not on the prospective #22 candidate.
+The [production receipt](https://github.com/snowdamiz/bind/actions/runs/46882109104/artifacts/15603466753)
+archive SHA-256 was
+`19dd3c073198050644e526aea7810cb26e8e931e04ee7973b6c7fb2f73b8f08b`;
+five one-million-row rounds, 990,000 expected matches, intentional
+misses and zero errors per round, median 70,367.152 lines/core/s.
+The simple implementation is baseline-only. This is historical
+matcher-path qualification; neither throughput on the next pin nor
+assembled loading or the remaining pending-law contract is qualified here.
+
+The original prospective runner blob is
+`89ba37187233de0db16a888b86d1faaf6ec8b181` at
+`evals/gates/loader/run.py`, with `LINES = 1_000_000`, `ROUNDS = 5`,
+`TARGET = 50_000`. The adapted workflow blob is
+`ed9d5af08569387865d8a94c4105e3569d28a6c5`.
+An exact source diff shows only the workflow_call checkout_ref input, the
+nested toolchain's checkout_ref, and the candidate checkout ref additions.
+Every shell command is byte-identical to the prospective source. The
+artifact suffix, SHA256SUMS and pin checks, native optimized build,
+focused regressions, smoke and five full rounds, matrix, timeout and
+separate implementation receipt upload remain unchanged.
+
+### #69 is in flight, not PASS
+
+At the read-only observation, [#69](https://github.com/snowdamiz/bind/pull/69)
+was open at candidate `08f2ab85ebfa0f5751a10885151e4513c97da0f9`,
+based on actual main `a6cb60caeba8a5603b0090b4e31f6142b1166123`, with
+gitlink `ebd49fece6a0d000604eb2c4c7e4b1b20c587469`. The actual PR body
+recorded these exact-candidate supplemental dispatches **not yet passed**:
+
+| Workflow | Dispatched run |
+| --- | --- |
+| database-migrations | [46892215269](https://github.com/snowdamiz/bind/actions/runs/46892215269) |
+| index-schema | [46892224090](https://github.com/snowdamiz/bind/actions/runs/46892224090) |
+| registry-migrations | [46892229759](https://github.com/snowdamiz/bind/actions/runs/46892229759) |
+| tenant-identity | [46892235897](https://github.com/snowdamiz/bind/actions/runs/46892235897) |
+| staging-tofu | [46892240764](https://github.com/snowdamiz/bind/actions/runs/46892240764) |
+| web | [46892245434](https://github.com/snowdamiz/bind/actions/runs/46892245434) |
+| credential | [46892252284](https://github.com/snowdamiz/bind/actions/runs/46892252284) |
+| storage-spike | [46892260383](https://github.com/snowdamiz/bind/actions/runs/46892260383) |
+| backup | [46892266696](https://github.com/snowdamiz/bind/actions/runs/46892266696) |
+| loader-protocol | [46892271501](https://github.com/snowdamiz/bind/actions/runs/46892271501) |
+| staging-config | [46892276766](https://github.com/snowdamiz/bind/actions/runs/46892276766) |
+| deploy | [46892282050](https://github.com/snowdamiz/bind/actions/runs/46892282050) |
+
+No status polling, dispatch or qualification result was inferred.
+Matcher was not an installed #69 gate at this observation.
+
+### Prospective inventory and offline controls
+
+Comparison against the exact preserved `89f7aab8` inventory proves every
+prior 45 job identity and 27 caller dependency remains. The sole new
+caller is `matcher`; the only three added job identities are
+`matcher / toolchain / toolchain`, `matcher / throughput (simple)` and
+`matcher / throughput (production)`. Prospective totals: 27 qualification
+lanes, 28 caller dependencies (including preparation), 48 job identities
+(including test and prepare). The actual preserved pre-#22 branch remains
+26 lanes/45 job identities.
+
+The coverage checker admits only the exact two-member matcher matrix,
+rejects altered or missing artifact identity, build optimization, smoke
+and five-round command, job environment/secret inputs and unclassified
+matrix changes. Every required leaf must independently succeed in the
+same exact run/attempt; a green parent caller does not excuse an omitted,
+skipped or stale native job.
+
+Lightweight source-only checks: 25/25 disposable orchestration tests,
+35/35 coverage/receipt tests, 33/33 ownership self-tests. Parsed YAML
+inventory and all 14 hourly/matcher Bash run blocks. The sole pre-existing
+matcher ShellCheck SC2129 style warning is the unchanged consecutive
+environment-file redirects; no command was changed merely to suppress it.
+No actionlint installation or build was attempted.
+
+This is intentionally a prospective source-only patch, not publication
+or acceptance. Fresh independent protected-path review and exact actual
+parent reconciliation after #47 and #22 have landed are still required.
+Compare the landed matcher workflow and runner blobs and adapt only any
+actual reviewed change; do not assume the prospective blob or current
+parser workflow is final. No new worktree, remote changes, source/build
+execution, submodule update, or hosted dispatch.

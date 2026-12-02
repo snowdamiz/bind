@@ -407,6 +407,17 @@ else:
                                             capture_output=True, text=True)
                     self.assertEqual(result.returncode == 0, expected, result.stderr)
 
+    def test_report_rejects_missing_matcher_production_despite_green_caller(self):
+        head = self.candidate(self.new)
+        needs, run, jobs = self.report_fixture(head)
+        jobs["jobs"] = [entry for entry in jobs["jobs"] if entry["name"] != "matcher / throughput (production)"]
+        jobs["total_count"] -= 1
+        result = self.qualify(head, needs=needs, run=run, jobs=jobs)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("matcher / throughput (production)", result.stderr)
+        self.assertEqual(self.output.read_text(), "")
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
+
     def test_report_rejects_skipped_objectstore_toolchain_despite_green_caller(self):
         head = self.candidate(self.new)
         needs, run, jobs = self.report_fixture(head)

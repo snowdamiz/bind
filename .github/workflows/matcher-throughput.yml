@@ -1,0 +1,83 @@
+name: Native matcher throughput qualification
+
+on:
+  pull_request:
+    paths:
+      - 'evals/gates/loader/**'
+      - 'lib/matcher/**'
+      - 'lib/parser/**'
+      - 'lib/record/**'
+      - '.github/workflows/matcher-throughput.yml'
+      - 'vendor/mesh'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  toolchain:
+    uses: ./.github/workflows/mesh-toolchain.yml
+    with:
+      checkout_ref: ${{ inputs.checkout_ref || github.sha }}
+      artifact_suffix: '-matcher-perf'
+  throughput:
+    strategy:
+      fail-fast: false
+      matrix:
+        implementation: [simple, production]
+    needs: toolchain
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Require the source compiler job
+        env:
+          TOOLCHAIN_RESULT: ${{ needs.toolchain.result }}
+        run: test "$TOOLCHAIN_RESULT" = success
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: 'mesh-toolchain-*-linux-x86_64-matcher-perf.tar.gz'
+          path: ${{ runner.temp }}/gate-toolchain
+          merge-multiple: true
+      - name: Extract the exact source-built artifact
+        run: |
+          set -euo pipefail
+          pin=$(git rev-parse HEAD:vendor/mesh)
+          toolchain="$RUNNER_TEMP/mesh-gate"
+          mkdir "$toolchain"
+          tar -xzf "$RUNNER_TEMP/gate-toolchain/mesh-toolchain-$pin-linux-x86_64-matcher-perf.tar.gz" -C "$toolchain"
+          (cd "$toolchain"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$pin")
+          echo "MESH_TOOLCHAIN_DIR=$toolchain" >> "$GITHUB_ENV"
+          echo "MESH_REVISION=$pin" >> "$GITHUB_ENV"
+          echo "MESH_RT_LIB_PATH=$toolchain/lib/libmesh_rt.a" >> "$GITHUB_ENV"
+          echo "MESH_TEST_RT_LIB_PATH=$toolchain/lib/libmesh_test_rt.a" >> "$GITHUB_ENV"
+      - name: Focused runner regressions
+        run: python3 -B -m unittest discover -s evals/gates/loader -p 'test_*.py' -v
+      - name: Build optimized implementation and run one-million-line five rounds
+        env:
+          IMPLEMENTATION: ${{ matrix.implementation }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/matcher-receipts"
+          {
+            git rev-parse HEAD
+            git rev-parse HEAD:vendor/mesh
+            "$MESH_TOOLCHAIN_DIR/bin/meshc" build --opt-level 2 --output "$RUNNER_TEMP/matcher-binary" "evals/gates/loader/$IMPLEMENTATION"
+            python3 -B evals/gates/loader/run.py "$RUNNER_TEMP/matcher-binary" --implementation "$IMPLEMENTATION" --smoke
+            python3 -B evals/gates/loader/run.py "$RUNNER_TEMP/matcher-binary" --implementation "$IMPLEMENTATION" --rounds 5
+          } 2>&1 | tee "$RUNNER_TEMP/matcher-receipts/$IMPLEMENTATION.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: matcher-${{ matrix.implementation }}-receipt
+          path: ${{ runner.temp }}/matcher-receipts/
+          if-no-files-found: error

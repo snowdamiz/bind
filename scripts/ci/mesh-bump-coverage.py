@@ -17,6 +17,8 @@ IMAGE = "mesh-build-image.yml"
 LOADER = "loader-protocol.yml"
 DEPLOY = "deploy-qualification.yml"
 OBJECTSTORE = "objectstore-qualification.yml"
+MATCHER = "matcher-throughput.yml"
+MATCHER_IMPLEMENTATIONS = ("simple", "production")
 LOADER_STARTS = (0, 250_000, 500_000, 750_000)
 UPSTREAM_REF = "${{ needs.prepare.outputs.upstream }}"
 # workflow -> (hourly caller job, installed job IDs). No wildcard exemptions.
@@ -31,6 +33,7 @@ LANES = {
     "jobs-qualification.yml": ("durable-jobs", ("toolchain", "jobs-soak")),
     LOADER: ("loader", ("named-and-controls", "campaign", "aggregate")),
     "local-stack.yml": ("local-stack", ("toolchain", "local-stack")),
+    MATCHER: ("matcher", ("toolchain", "throughput")),
     "mesh-laws.yml": ("qualify", ("candidate", "trusted", "laws", "conformance")),
     "mesh-toolchain.yml": ("toolchain", ("toolchain",)),
     "parser-differential.yml": ("differential", ("toolchain", "differential")),
@@ -105,17 +108,17 @@ def load_workflows(root):
     return json.loads(result.stdout)
 
 
-def job_name(job_id, job, *, loader_matrix=False):
+def job_name(job_id, job, *, classified_matrix=False):
     name = job.get("name", job_id)
     require(isinstance(name, str) and name and "$" not in name and " / " not in name,
             f"Nonliteral job name: {job_id}")
-    require(("strategy" not in job or loader_matrix) and not job.get("continue-on-error", False),
+    require(("strategy" not in job or classified_matrix) and not job.get("continue-on-error", False),
             f"Unclassified matrix or nonblocking job: {job_id}")
     return name
 
 
 def loader_campaign_starts(job):
-    # This is the only classified matrix. GitHub renders each matrix leaf
+    # This is the only classified loader matrix. GitHub renders each leaf
     # as "campaign (start)" (verified from the landed #13 run). Do not infer
     # arbitrary matrix combinations or accept coerced numeric/boolean seeds.
     strategy = job.get("strategy", {})
@@ -131,14 +134,35 @@ def loader_campaign_starts(job):
     return LOADER_STARTS
 
 
+def matcher_implementations(job):
+    # The staged #22 workflow has exactly two native implementations.
+    # Do not generalize arbitrary matrices or permit fail-fast omission.
+    strategy = job.get("strategy", {})
+    require(isinstance(strategy, dict), "Matcher strategy must be a mapping")
+    matrix = strategy.get("matrix", {})
+    require(isinstance(matrix, dict), "Matcher matrix must be a mapping")
+    implementations = matrix.get("implementation")
+    require(set(strategy) == {"fail-fast", "matrix"} and strategy["fail-fast"] is False and
+            set(matrix) == {"implementation"} and isinstance(implementations, list) and
+            all(type(value) is str for value in implementations) and
+            tuple(implementations) == MATCHER_IMPLEMENTATIONS and
+            "uses" not in job and job.get("name", "throughput") == "throughput",
+            "Matcher throughput must retain exactly the simple and production matrix jobs")
+    return MATCHER_IMPLEMENTATIONS
+
+
 def expand(workflows, filename, prefix=(), visited=()):
     require(filename not in visited, f"Recursive workflow: {filename}")
     for job_id, job in workflows[filename]["jobs"].items():
-        matrix = filename == LOADER and job_id == "campaign"
-        parts = (*prefix, job_name(job_id, job, loader_matrix=matrix))
-        if matrix:
+        loader_matrix = filename == LOADER and job_id == "campaign"
+        matcher_matrix = filename == MATCHER and job_id == "throughput"
+        parts = (*prefix, job_name(job_id, job, classified_matrix=loader_matrix or matcher_matrix))
+        if loader_matrix:
             for start in loader_campaign_starts(job):
                 yield " / ".join((*parts[:-1], f"{parts[-1]} ({start})"))
+        elif matcher_matrix:
+            for implementation in matcher_implementations(job):
+                yield " / ".join((*parts[:-1], f"{parts[-1]} ({implementation})"))
         elif "uses" in job:
             target = job["uses"]
             require(target.startswith(LOCAL_WORKFLOW), f"Nonlocal job call: {target}")
@@ -336,6 +360,72 @@ def validate_local_objectstore(document):
             "Objectstore qualification drifted from its bounded local receipt contract")
 
 
+def validate_matcher(document):
+    # Exact staged #22 workflow contract. Only checkout_ref is adapted.
+    # A changed native campaign, artifact, matrix, or scope is unclassified.
+    triggers = document.get("on", document.get("true", {}))
+    require(triggers.get("workflow_call") ==
+            {"inputs": {"checkout_ref": {"type": "string", "default": ""}}},
+            "Matcher must not receive reusable secrets or other inputs")
+    jobs = document["jobs"]
+    require(set(document) in ({"name", "on", "permissions", "jobs"},
+                              {"name", "true", "permissions", "jobs"}) and
+            document.get("permissions") == {"contents": "read"} and
+            jobs["toolchain"] == {"uses": LOCAL_WORKFLOW + "mesh-toolchain.yml",
+                                  "with": {"checkout_ref": REF, "artifact_suffix": "-matcher-perf"}},
+            "Matcher must use only the exact read-only candidate toolchain")
+    job = jobs["throughput"]
+    matcher_implementations(job)
+    require(set(job) == {"strategy", "needs", "if", "runs-on", "timeout-minutes", "steps"} and
+            job["needs"] == "toolchain" and job["if"] == "${{ always() }}" and
+            job["runs-on"] == "ubuntu-24.04" and job["timeout-minutes"] == 45,
+            "Matcher qualification must retain the bounded native throughput job")
+    expected_steps = [
+        {"name": "Require the source compiler job",
+         "env": {"TOOLCHAIN_RESULT": "${{ needs.toolchain.result }}"},
+         "run": 'test "$TOOLCHAIN_RESULT" = success'},
+        {"uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+         "with": {"ref": REF, "persist-credentials": False}},
+        {"uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+         "with": {"pattern": "mesh-toolchain-*-linux-x86_64-matcher-perf.tar.gz",
+                  "path": "${{ runner.temp }}/gate-toolchain", "merge-multiple": True}},
+        {"name": "Extract the exact source-built artifact",
+         "run": 'set -euo pipefail\n'
+                'pin=$(git rev-parse HEAD:vendor/mesh)\n'
+                'toolchain="$RUNNER_TEMP/mesh-gate"\n'
+                'mkdir "$toolchain"\n'
+                'tar -xzf "$RUNNER_TEMP/gate-toolchain/mesh-toolchain-$pin-linux-x86_64-matcher-perf.tar.gz" '
+                '-C "$toolchain"\n'
+                '(cd "$toolchain"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$pin")\n'
+                'echo "MESH_TOOLCHAIN_DIR=$toolchain" >> "$GITHUB_ENV"\n'
+                'echo "MESH_REVISION=$pin" >> "$GITHUB_ENV"\n'
+                'echo "MESH_RT_LIB_PATH=$toolchain/lib/libmesh_rt.a" >> "$GITHUB_ENV"\n'
+                'echo "MESH_TEST_RT_LIB_PATH=$toolchain/lib/libmesh_test_rt.a" >> "$GITHUB_ENV"\n'},
+        {"name": "Focused runner regressions",
+         "run": "python3 -B -m unittest discover -s evals/gates/loader -p 'test_*.py' -v"},
+        {"name": "Build optimized implementation and run one-million-line five rounds",
+         "env": {"IMPLEMENTATION": "${{ matrix.implementation }}"},
+         "run": 'set -euo pipefail\n'
+                'mkdir -p "$RUNNER_TEMP/matcher-receipts"\n'
+                '{\n'
+                '  git rev-parse HEAD\n'
+                '  git rev-parse HEAD:vendor/mesh\n'
+                '  "$MESH_TOOLCHAIN_DIR/bin/meshc" build --opt-level 2 --output "$RUNNER_TEMP/matcher-binary" '
+                '"evals/gates/loader/$IMPLEMENTATION"\n'
+                '  python3 -B evals/gates/loader/run.py "$RUNNER_TEMP/matcher-binary" '
+                '--implementation "$IMPLEMENTATION" --smoke\n'
+                '  python3 -B evals/gates/loader/run.py "$RUNNER_TEMP/matcher-binary" '
+                '--implementation "$IMPLEMENTATION" --rounds 5\n'
+                '} 2>&1 | tee "$RUNNER_TEMP/matcher-receipts/$IMPLEMENTATION.txt"\n'},
+        {"uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+         "if": "always()", "with": {"name": "matcher-${{ matrix.implementation }}-receipt",
+                                    "path": "${{ runner.temp }}/matcher-receipts/",
+                                    "if-no-files-found": "error"}},
+    ]
+    require(job.get("steps") == expected_steps,
+            "Matcher qualification drifted from the exact native five-round and artifact contract")
+
+
 def inventory(root):
     workflows = load_workflows(root)
     read_only(workflows[AUTOMATION].get("permissions"), AUTOMATION)
@@ -362,6 +452,8 @@ def inventory(root):
             validate_synthetic_deploy(document)
         if filename == OBJECTSTORE:
             validate_local_objectstore(document)
+        if filename == MATCHER:
+            validate_matcher(document)
         if filename == "mesh-laws.yml":
             require(document["jobs"]["laws"]["env"].get("BASE_SHA") ==
                     "${{ inputs.baseline_ref || github.event.pull_request.base.sha }}",

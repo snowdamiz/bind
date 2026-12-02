@@ -38,6 +38,55 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("differential / differential", jobs)
         self.assertFalse(any("publish-image" in name for name in jobs))
 
+    def test_staged_matcher_requires_exact_nested_toolchain_and_both_matrix_jobs(self):
+        callers, jobs = coverage.inventory(self.root)
+        self.assertIn("matcher", callers)
+        self.assertEqual({name for name in jobs if name.startswith("matcher / ")}, {
+            "matcher / toolchain / toolchain", "matcher / throughput (simple)",
+            "matcher / throughput (production)"})
+        self.replace(coverage.MATCHER, coverage.REF, "${{ github.sha }}")
+        with self.assertRaisesRegex(ValueError, "Unbound nested compiler checkout"):
+            coverage.inventory(self.root)
+
+    def test_matcher_rejects_changed_or_incomplete_matrix(self):
+        path = self.workflows / coverage.MATCHER
+        original = path.read_text()
+        for changed in ("[simple]", "[production]", "[simple, simple]", "[simple, production, other]",
+                        "[production, simple]", "[false, production]"):
+            with self.subTest(changed=changed):
+                path.write_text(original.replace("[simple, production]", changed))
+                with self.assertRaisesRegex(ValueError, "exactly the simple and production matrix jobs"):
+                    coverage.inventory(self.root)
+        path.write_text(original.replace("fail-fast: false", "fail-fast: true"))
+        with self.assertRaisesRegex(ValueError, "exactly the simple and production matrix jobs"):
+            coverage.inventory(self.root)
+
+    def test_matcher_rejects_native_rounds_build_or_artifact_drift(self):
+        path = self.workflows / coverage.MATCHER
+        original = path.read_text()
+        for old, new in (("--rounds 5", "--rounds 1"), ("--opt-level 2", "--opt-level 0"),
+                         ('--implementation "$IMPLEMENTATION" --smoke', '--implementation "$IMPLEMENTATION"'),
+                         ('sha256sum -c SHA256SUMS', 'true'),
+                         ('test "$(cat mesh-pin.txt)" = "$pin"', 'true'),
+                         ('matcher-${{ matrix.implementation }}-receipt', 'matcher-receipt')):
+            with self.subTest(old=old):
+                path.write_text(original.replace(old, new))
+                with self.assertRaisesRegex(ValueError, "exact native five-round and artifact contract"):
+                    coverage.inventory(self.root)
+        path.write_text(original.replace("artifact_suffix: '-matcher-perf'", "artifact_suffix: '-other'"))
+        with self.assertRaisesRegex(ValueError, "exact read-only candidate toolchain"):
+            coverage.inventory(self.root)
+
+    def test_matcher_refuses_environment_or_secret_inputs(self):
+        path = self.workflows / coverage.MATCHER
+        original = path.read_text()
+        path.write_text(original.replace("    timeout-minutes: 45", "    timeout-minutes: 45\n    environment: other"))
+        with self.assertRaisesRegex(ValueError, "bounded native throughput job"):
+            coverage.inventory(self.root)
+        path.write_text(original.replace("    inputs:", "    secrets:\n      optional-key:\n        required: false\n    inputs:"))
+        with self.assertRaisesRegex(ValueError, "must not receive reusable secrets"):
+            coverage.inventory(self.root)
+
     def test_objectstore_requires_exact_nested_toolchain_and_local_job(self):
         callers, jobs = coverage.inventory(self.root)
         self.assertIn("objectstore", callers)
@@ -249,6 +298,24 @@ class ReceiptTests(unittest.TestCase):
         jobs["jobs"].append(dict(missing, conclusion="skipped"))
         jobs["total_count"] += 1
         with self.assertRaisesRegex(ValueError, "did not complete successfully"):
+            self.verify(jobs=jobs)
+
+    def test_matcher_requires_each_native_job_even_with_green_caller(self):
+        for name in ("matcher / toolchain / toolchain", "matcher / throughput (simple)",
+                     "matcher / throughput (production)"):
+            with self.subTest(name=name):
+                jobs = copy.deepcopy(self.jobs)
+                jobs["jobs"] = [entry for entry in jobs["jobs"] if entry["name"] != name]
+                jobs["total_count"] -= 1
+                with self.assertRaisesRegex(ValueError, "Actions job inventory mismatch"):
+                    self.verify(jobs=jobs)
+                jobs = copy.deepcopy(self.jobs)
+                next(entry for entry in jobs["jobs"] if entry["name"] == name)["conclusion"] = "skipped"
+                with self.assertRaisesRegex(ValueError, "did not complete successfully"):
+                    self.verify(jobs=jobs)
+        jobs = copy.deepcopy(self.jobs)
+        next(entry for entry in jobs["jobs"] if entry["name"] == "matcher / throughput (production)")["run_attempt"] = 1
+        with self.assertRaisesRegex(ValueError, "foreign Actions job"):
             self.verify(jobs=jobs)
 
     def test_objectstore_requires_both_actual_jobs_even_with_green_caller(self):
