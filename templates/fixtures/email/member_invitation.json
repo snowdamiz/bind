@@ -1,0 +1,9 @@
+{
+  "organization_name": "Acme Corp",
+  "inviter_name": "Alex Rivera",
+  "role": "member",
+  "invite_url": "https://app.bind.example/invitations/accept?token=example-invite-token-0001",
+  "recipient_email": "sam@acme.example",
+  "expires_in_days": "7",
+  "support_email": "support@bind.example"
+}
