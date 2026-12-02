@@ -1,4 +1,5 @@
 from MatchTokens import private separator_width
+context from ParserRuntime.Cursor import ScanInput
 
 # Provisional, unclassified. Intended domain, not a checked premise.
 # The retained helper is not changed by this patch. On a consistent

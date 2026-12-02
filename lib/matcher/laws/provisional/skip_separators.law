@@ -1,4 +1,5 @@
 from MatchTokens import private skip_separators
+context from ParserRuntime.Cursor import ScanInput
 
 # Provisional, unclassified. Intended domain, not a checked premise.
 # source is the exact ScanInput of a valid UTF-8 String, size <= 65536.

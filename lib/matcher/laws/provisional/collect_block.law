@@ -1,4 +1,6 @@
 from MatchTokens import private collect_block
+context from ParserRuntime.Cursor import ScanInput
+context from MatchTokens import Token
 
 # Provisional, unclassified. Intended domain, not a checked premise.
 # source is the exact ScanInput of a valid UTF-8 String, size <= 65536.

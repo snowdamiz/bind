@@ -106,3 +106,24 @@ regression file exercises the cap and valid full-size records and still
 needs ordinary hosted execution, as does the complete existing matcher
 suite. No qualification is inferred from the supplemental small-record
 release-compiler runs.
+
+## Exact D19 pin investigation (2026-12-02)
+
+The real nominal context imports are now explicit in each provisional law;
+the target, signature, expected expression and intended domain are unchanged.
+The original inventory on `26acb0a0` failed E0069 for unknown `ScanInput`.
+With `context from ParserRuntime.Cursor import ScanInput` it instead fails
+V0101: only the target's own same-package nominal declarations are
+supported. `ScanInput` is defined in the parser dependency, not in
+`MatchTokens`. Same-module concrete semantic admission does not establish
+this cross-package binding. Retain all seven laws in this root and route
+the real dependency binding and reachable-domain proof obligations through
+[Bind M17 #41](https://github.com/snowdamiz/bind/issues/41). Do not introduce
+a lookalike nominal carrier, remove the context, or treat V0101 as unsupported.
+
+The new `exact_literal_group` guard law binds and verifies in a disposable
+copy with only that obligation (native checked; digest
+`ad9c0665e60cf1101b4e69fa7eb4aab0e44cb49d4e742fcbfc1dced717023e77`).
+The separately admitted rank law received an actual V0003 model-boundary
+diagnostic and is retained in [laws-pending](../laws-pending/README.md).
+Neither isolated result qualifies the real matcher inventory.

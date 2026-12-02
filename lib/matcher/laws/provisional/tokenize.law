@@ -1,4 +1,7 @@
 from MatchTokens import tokenize
+context from ParserRuntime.Cursor import ScanInput
+context from MatchTokens import Token
+context from MatchTokens import TextBody
 
 # Provisional, unclassified. Intended domain, not a checked premise.
 # All valid Mesh Strings. The old byte cap applies before materializing

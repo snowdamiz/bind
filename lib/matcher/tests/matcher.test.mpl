@@ -1,6 +1,6 @@
 import Matcher
 from Matcher import Step, Trie
-from HoleClasses import HoleClass
+from HoleClasses import HoleClass, ranked_wildcards
 
 fn insert(trie :: Trie, template_id :: Int, shape :: List<Step>) -> Trie do
   case Matcher.add_template(trie, template_id, shape) do
@@ -467,4 +467,72 @@ test("joined Unicode literal boundaries and final rest keep raw byte spans") do
   expect_capture_offsets(trie, "前:é😺:後", 1, [(4, 10, "é😺")])
   expect_capture_offsets(trie, "tail\u{00a0}é,😺\u{2003}", 2, [(6, 16, "é,😺\u{2003}")])
   expect_capture_offsets(trie, "tail\u{3000}", 2, [(7, 7, "")])
+end
+
+test("whole-token sibling lookup preserves exact UTF-8 literals, misses and wildcard priority") do
+  let base = Matcher.empty_trie()
+    |> insert(9, [Step.Wildcard(HoleClass.Word), Step.Wildcard(HoleClass.Word)])
+    |> insert(10, [Step.Literal("cache "), Step.Wildcard(HoleClass.Integer)])
+    |> insert(11, [Step.Literal("café "), Step.Wildcard(HoleClass.Integer)])
+    |> insert(12, [Step.Literal("cafeteria "), Step.Wildcard(HoleClass.Integer)])
+    |> insert(13, [Step.Literal("caff "), Step.Wildcard(HoleClass.Integer)])
+  expect_hit(base, "café,=+7", 11, ["+7"])
+  expect_hit(base, "cache 8", 10, ["8"])
+  expect_hit(base, "cafeteria 9", 12, ["9"])
+  expect_hit(base, "caff 10", 13, ["10"])
+  expect_hit(base, "cafés 11", 9, ["cafés", "11"])
+  expect_miss(base, "café")
+  case Matcher.match_body(base, "café,=+7") do
+    Ok(Some(hit)) ->
+      let capture = List.head(hit.captures)
+      assert_eq(capture.start, 7)
+      assert_eq(capture.stop, 9)
+    _ -> panic("expected exact UTF-8 literal and integer capture")
+  end
+  let joined = insert(base, 14, [Step.Literal("ca"), Step.Wildcard(HoleClass.Integer)])
+  expect_hit(joined, "ca42", 14, ["42"])
+  expect_hit(joined, "café,=+7", 11, ["+7"])
+  expect_miss(base, "ca42")
+end
+
+test("ranked sparse wildcard edges preserve order across insertion and trie snapshots") do
+  let word = [Step.Literal("result "), Step.Wildcard(HoleClass.Word)]
+  let integer = [Step.Literal("result "), Step.Wildcard(HoleClass.Integer)]
+  let uuid = [Step.Literal("result "), Step.Wildcard(HoleClass.Uuid)]
+  let first = Matcher.empty_trie() |> insert(1, word)
+  let forward = first |> insert(30, integer) |> insert(40, uuid)
+  let reverse = Matcher.empty_trie() |> insert(40, uuid) |> insert(30, integer) |> insert(1, word)
+  for trie in [forward, reverse] do
+    expect_hit(trie, "result -7", 30, ["-7"])
+    expect_hit(trie, "result 01234567-89AB-cdef-0123-456789abcdef", 40,
+      ["01234567-89AB-cdef-0123-456789abcdef"])
+    expect_hit(trie, "result café", 1, ["café"])
+  end
+  expect_hit(first, "result -7", 1, ["-7"])
+  let replacement = insert(forward, 3, integer)
+  expect_hit(replacement, "result -7", 3, ["-7"])
+  expect_hit(forward, "result -7", 30, ["-7"])
+end
+
+test("ranked wildcard membership uses absolute ranks and ignores duplicate classes") do
+  assert_eq(List.length(ranked_wildcards([])), 0)
+  let ranked = ranked_wildcards([HoleClass.Word, HoleClass.Integer, HoleClass.Word, HoleClass.Uuid])
+  assert_eq(List.length(ranked), 3)
+  let (first, first_rank) = List.get(ranked, 0)
+  let (second, second_rank) = List.get(ranked, 1)
+  let (third, third_rank) = List.get(ranked, 2)
+  assert(first == HoleClass.Uuid)
+  assert(second == HoleClass.Integer)
+  assert(third == HoleClass.Word)
+  assert_eq([first_rank, second_rank, third_rank], [1, 6, 9])
+  let reversed = [HoleClass.Rest, HoleClass.Until, HoleClass.Word, HoleClass.Hex,
+    HoleClass.Decimal, HoleClass.Integer, HoleClass.JsonValue, HoleClass.Quoted, HoleClass.Time,
+    HoleClass.Ip, HoleClass.Uuid]
+  let all = ranked_wildcards(reversed)
+  assert_eq(List.length(all), 11)
+  for index in 0..11 do
+    let (class, rank) = List.get(all, index)
+    assert(class == List.get(reversed, 10 - index))
+    assert_eq(rank, index + 1)
+  end
 end
