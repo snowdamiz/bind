@@ -212,3 +212,18 @@ Raw receipts: `/tmp/bind-pr63-local-receipts.gpnUqm`.
 No real account, credentials or live service were accessed.
 The current PG18.7/session integration and fresh hosted qualification
 remain required; T1.5.3 stays open.
+
+
+### Landed D19 pin qualification
+
+After #66 landed, source `92eedc913ae229194be54b7cc31a1dff3dee6711`
+incorporated actual main `57a29987b7f7c0fbeffe8a441c89d424316bdf81`
+and records `284e8485a86bb2f172521bd54f7b6b5b37135090`.
+The checksum-verified exact-pin compiler again passed all nine native
+tests, all six active laws, all five focused driver tests, real
+migration/compiler preflight and native fixture build. The source
+delta from the older locally qualified task is unchanged apart from
+this report. Log `/tmp/bind-pr63-local-receipts.gpnUqm/linux-284e848.log` SHA-256
+`8db02cda0d14dee9d97a1c42a2008db94c8564f641e992d3c50201e31e7cada6`.
+The hosted PG18.7 lifecycle, real HTTP 403/429 and independent
+review remain required for this revision.
