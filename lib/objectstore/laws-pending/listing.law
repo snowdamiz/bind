@@ -123,10 +123,13 @@ law parse_list_page(xml :: String) -> ListPage!String do
   end)
   let initial :: Result<List<String>, String> = Ok([])
   let keys = List.reduce(entries, initial, fn accumulated, entry do
-    case (accumulated, entry) do
-      (Err(reason), _) -> Err(reason)
-      (_, Err(reason)) -> Err(reason)
-      (Ok(previous), Ok(key)) -> Ok(previous ++ [key])
+    case accumulated do
+      Err(reason) -> Err(reason)
+      Ok(previous) ->
+        case entry do
+          Err(reason) -> Err(reason)
+          Ok(key) -> Ok(previous ++ [key])
+        end
     end
   end)?
   case String.to_int(tag_value(text, "KeyCount")?) do

@@ -16,5 +16,13 @@ law ordinal(index :: Int) -> String do
 end
 
 law object_key(prefix :: String, index :: Int) -> String do
-  prefix <> ordinal(index) <> ".bin"
+  let number = "#{index}"
+  let length = String.length(number)
+  let expected_ordinal = if length >= 6 do
+    String.slice(number, length - 6, length)
+  else
+    let padding = String.slice("000000", 0, 6 - length)
+    padding <> number
+  end
+  prefix <> expected_ordinal <> ".bin"
 end
