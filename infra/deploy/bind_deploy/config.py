@@ -59,7 +59,8 @@ def load_inventory(path: Path) -> InventoryConfig:
         if synthetic:
             if (h.get("transport") != "local" or ssh is not None or
                     not root.is_absolute() or root.resolve() != root or
-                    not str(root).startswith("/tmp/bind-deploy-test-") or
+                    root.parent.parent != Path("/tmp").resolve() or
+                    not root.parent.name.startswith("bind-deploy-test-") or root.name != role or
                     not (root / "fake-systemctl").is_file()):
                 raise ValueError("Synthetic mode requires a disposable test root and fake systemctl")
         else:

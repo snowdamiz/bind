@@ -57,17 +57,23 @@ By default the CLI uses the repo root as source and emits JSON, including
 release identity, per-host results, and failure reason. The staging example
 is deliberately marked `fixture: true` and is **rejected before SSH**.
 Its private HTTP listener ports are illustrative only: the service owner
-must qualify the actual private addresses and ports. The explicit synthetic
-mode accepts only local roots under a disposable `/tmp/bind-deploy-test-*`
-directory, a fixture supervisor, loopback listeners, and synthetic bundles.
-There is no synthetic-to-live conversion.
+must qualify the actual private addresses and ports. The disposable fixture
+uses a separate entrypoint,
+`tests/bind-node-fixture`, with a canonical temporary root
+(`/tmp/bind-deploy-test-*/{gateway,api}`, resolved on the test host),
+a local fixture supervisor, loopback listeners, and synthetic bundles.
+Never install the fixture entrypoint or test directory on a host.
+The privileged `bind-node-apply` has no `--synthetic-test` or
+`--root-dir` option and always selects the fixed live root and systemd
+driver. There is no synthetic-to-live conversion.
 
 The intended control-plane usage, **after independent qualification**,
 is `build --skip-build` using exact artifacts from the trusted build,
 then `deploy --inventory <reviewed-inventory> --bundle-dir <bundle>`.
 The build image must be the digest-qualified image from
 [infra/build](../build/README.md), not a local image tag or arbitrary binary
-set. For real hosts the helper and its `bind_deploy/contract.py` package
+set. For real hosts the live helper and its `bind_deploy/`
+implementation package
 must already be provisioned in the root-owned `/opt/bind/bin/` tree;
 the controller does not overwrite executable root code over SSH.
 SSH uses the reviewed WireGuard addresses, noninteractive authentication
@@ -109,8 +115,11 @@ The interface for a future authorized qualification producer is:
   `loader_lease_drain` on gateway or `worker_jobs_drain` on API.
 - `host-gate`: pre-provisioned, executable, trusted native verifier. It
   receives JSON with the action, identity, previous identity (when relevant)
-  and host binding and must independently verify the action against real
-  runtime, then echo the *exact* request with `verified: true`. It is not
+  and host binding. Effectful actions also receive the durable admission;
+  the hook must independently verify its current fence and actual runtime,
+  then echo the *exact* request with `verified: true`. The preflight action
+  is strictly observational. Migration additionally returns the exact
+  committed receipt described below. It is not
   a generic user command or an echo/always-success stub.
 
 These root-owned documents form the administrative trust anchor, not a
@@ -129,7 +138,7 @@ The `host-gate` actions, all checked on every invocation, are:
 | Action | Required real verification |
 | --- | --- |
 | `preflight` | Review/source/image and runtime evidence, actual host/credentials/listeners, previous release compatibility |
-| `migrate-forward-compatible` | Once on API, verify and apply only forward migrations compatible with the previous release(s) |
+| `migrate-forward-compatible` | Once on API under durable admission, verify and apply only forward migrations compatible with the exact candidate and **both** active host releases; return the committed ledger receipt |
 | `drain-empty` | Before first activation, origin has no routed traffic and is safe to activate |
 | `drain` | Remove active origin from Cloudflare traffic, withdraw readiness and confirm completed edge drain; prepare background unit shutdown |
 | `drained` | After systemd has stopped all placed units, confirm no origin traffic, released loader lease and completed/handed-off durable worker attempts as applicable |
@@ -151,15 +160,96 @@ approval process are a **blocking handoff**, not implemented by the
 synthetic fixtures. No operational access, enabling at boot, host
 provisioning, credential management, or actual deployment was done here.
 
+## Durable cluster authority and migration receipts (required; unavailable here)
+
+The root-owned, independently provisioned `cluster.json` and executable
+`cluster-authority` under the same qualification root are mandatory at
+the **node** for install, migrate, apply and rollback. Missing/unusable
+authority is a refusal; there is no local-file or SSH-pipe fallback.
+`cluster.json` contains `cluster_id`, `cluster_incarnation` and
+`node_incarnations` (exactly gateway and API). The authority must
+authenticate the actual controller and node incarnation independently of
+caller-supplied JSON, including on a rebuilt/replaced host, and bind the
+trusted host placements. IDs in receipts are correlation handles, **not**
+proof of authentication or bearer credentials.
+
+The adapter is a wire contract, not a supplied distributed lock. It takes
+one JSON request on stdin and returns one JSON object. The adapter must
+provide all of the following against a durable, linearizable authority
+shared by the two hosts:
+
+| Request action | Required authority semantics |
+| --- | --- |
+| `acquire` | Atomically reserve the current cluster incarnation, with a unique reservation ID and monotonically increasing fence; bind the exact rollout plan (operation, both placements, ordered target roles, full release identity or previous-release assertion). Refuse overlap and any unresolved admission. Return the exact request, `verified: true`, and `reservation: {cluster, reservation_id, fence, plan}`. A busy reply binds the exact request and `code: LOCK_BUSY`. |
+| `renew` | Renew only the authenticated current holder using the authority's clock. The API holder requests renewal every five seconds while its controller stream is open. |
+| `admit` | Bind the exact reservation, trusted host, operation and scope, including manifest, generation, active snapshot and migration receipt where applicable. Atomically open **one** durable in-flight admission before any local effect; return exact request, `admission_id` and `verified: true`. Independently verify actual host/cluster state and enforce reserved plan order (install both, migrate once, then sequential apply; or the selected rollback order); never trust the coordinator's snapshot alone. |
+| `check` | Verify the current reservation **and** exact admitted operation and step, including each effect's target, identity, host state and/or receipt. Return the exact request and `verified: true`. |
+| `activation` | Verify the admitted switch, selected/old/target identities and current schema compatibility (also on rollback), at preparation and again at the real activation boundary. Return exact request, `verified: true`, `schema`, `active_snapshot`, and `compatible` described below. |
+| `settle` | Durably commit the exact independently reconciled terminal operation result. For migration, verify the database ledger commit and persist its full receipt before acknowledging. Do not clear unresolved work on an uncertain or interrupted action. |
+| `release` | Close the reservation to new effects; confirm retirement only with **no** unresolved admitted operations. A controller disconnect is not evidence that its node actions terminated. |
+
+Renew, check, settle and release return `{request, verified: true}` only
+after the named operation is confirmed. The admission pins the fence until
+terminal settlement, even if the controller, holder process, host or
+authority fails mid-systemd command, migration, or edge drain. Loss or
+expiry invalidates further steps; it does **not** free the fence for a
+successor. In particular, a check before an OS effect is not itself a
+distributed fencing algorithm. The provider must refuse reassignment,
+including cluster/host incarnation changes, until all admitted effects are
+proved terminal or inaccessible under the old incarnation and state is
+reconciled. A reboot, expiry, lost response or EOF must not be treated as
+completion. Native gate operations must also bind the admission and satisfy
+these fencing/settlement obligations. There is no force/takeover flag.
+Local `flock` and state generations only serialize and compare one host's
+observed state; they are not cluster authority.
+
+The API migration request includes the exact `cluster_snapshot` of both
+hosts (generation, current and previous full release identities and
+placement) and target release identity. The adapter verifies the snapshot
+against its authoritative state and actual observations. The native
+migration hook must apply the planned forward-only migration set and
+record the actual transaction/ledger result, including a no-op committed
+receipt when no schema change is needed. It returns `receipt` with:
+
+- `reservation`, `identity`, `snapshot` exactly as admitted;
+- `schema_commit`, `migration_set_sha256`, `ledger_receipt_sha256`;
+- `compatible: {candidate: identity, gateway: snapshot.gateway.current,
+  api: snapshot.api.current}` (null for a truly empty host).
+
+The node validates this receipt, checks the committed migration with the
+authority, and durably settles it before the controller can receive
+success. The controller transports the same receipt to **both** host
+apply requests; a direct apply with no or inconsistent receipt refuses
+before mutation. At activation the node requires an independent permit
+from the current authority binding the exact admission and actual current
+schema. `schema` contains the three commit fields above, equal to the
+migration receipt for apply. `active_snapshot` identifies both hosts'
+current committed states, including any already-settled preceding host
+switch. `compatible` binds candidate and both current identities. The
+node rejects unrelated state transitions or a different commit/compatibility
+set; reevaluate the selected old release before automatic restoration.
+Manual rollback has no new migration receipt: the authority must prove
+that its exact recorded previous target and all still-active release
+identities are compatible with the current committed schema. Rollback
+never runs a down migration.
+
+No durable authority adapter, authenticated host/incarnation registry,
+migration-ledger producer, or recovery/reconciliation procedure is supplied
+here. They are blocking dependencies for *any* live mutation. The
+in-memory contract double in tests is only a consumer-contract check;
+it establishes neither distributed durability nor host/edge fencing.
+
 ## Transaction and failure semantics
 
-1. Hold the coordinator lock for the whole rollout/rollback. All
-   controllers also acquire a separate cluster-wide reservation on the API
-   node using a live helper process and stdin pipe; release on EOF. Losing
-   that reservation is a critical uncertain result, not permission to
-   continue. Per-node exclusive `flock` serializes installs, switches,
-   inspections and rollback; preflight generations are compared again
-   under the mutation lock. A stale actor cannot reuse a past generation.
+1. Hold the local coordinator lock for the whole rollout/rollback.
+   API's helper acquires and renews the durable cluster reservation; the
+   stdin pipe requests retirement on EOF but never proves settlement.
+   Every mutating node request must obtain durable admission and confirm
+   current authority before effects; losing it stops further mutation,
+   including compensating rollback. Pending journals name their admission.
+   Per-node exclusive `flock` serializes installs, switches, inspections
+   and rollback; preflight generations are compared under the mutation
+   lock. Read-only status/verify remain available for diagnosis.
 2. Before stopping anything, verify candidate and current/rollback-target
    hashes and current link/recorded state on every selected host. Enumerate
    all Mesh unit families via systemd, not just inventory entries. Refuse
@@ -173,18 +263,32 @@ provisioning, credential management, or actual deployment was done here.
 4. Require consecutive good readiness/liveness observations and no
    restarts, then watch actual HTTP responses, metrics, stable systemd
    PIDs/restart counts and the exact active set. The live watch is at
-   least 300 seconds, checks 5xx above 5% and gateway accept P99 at or above
-   one second once ten samples exist, and refuses a live watch with
-   insufficient origin samples. HTTP redirects and ambient HTTP proxies
-   are not used. Synthetic tests shorten the window.
-5. On failure, automatically stop candidate units and re-verify and
+   least 300 seconds. Gateway checks each planned HTTP ingest route,
+   `/v1/batch` and `/otlp/v1/logs`, not generic totals or health/config
+   traffic. The native exporter must supply
+   `bind_http_requests_total{service="gateway",route="<route>",status="..."}`
+   and `bind_accept_latency_seconds_bucket{service="gateway",route="<route>",le="..."}`
+   with stable explicit counter series (including 200 and 500), cumulative
+   finite nonnegative integral counts, and one-second and +Inf boundaries.
+   Accept latency counts successful 200s from request to acceptance;
+   +Inf must match that route's 200 counter. Check 5xx above 5% and gateway
+   accept P99 at or above one second once ten scoped samples exist; refuse
+   insufficient, missing, reset, inconsistent or wrong-service series.
+   API uses its own `service="api"` versioned application route/status
+   series, not health or ingest. Native exporter evidence must establish
+   instrumentation and real workload collection; current health stubs
+   cannot qualify. HTTP redirects and ambient HTTP proxies are not used.
+   Synthetic tests shorten the window and retain their separate metrics.
+5. On failure with current durable admission, automatically stop candidate units and re-verify and
    restore the old whole-host link/set, including a new health/watch
    verification. Later hosts are untouched; a previously successful
    canary remains on its verified release if a later host fails. A
    cold-start failure has no healthy prior release and cannot report a
    successful rollback. The fsynced state journal remains pending on
-   critical failure/interruption; no subsequent automatic mutation can
-   guess at recovery. Inspect `status` and the JSONL audit, then escalate.
+   critical failure/interruption; the durable admission also remains
+   unresolved until independently reconciled. No subsequent automatic
+   mutation can guess at recovery. Inspect `status` and the JSONL audit,
+   then escalate.
    Releases are retained, not pruned automatically.
 
 | Exit | Meaning |

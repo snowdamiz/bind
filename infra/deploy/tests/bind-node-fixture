@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Disposable fixture; never install this entrypoint with the privileged node."""
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bind_deploy import node
+from bind_deploy.contract import number
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root-dir", required=True)
+    node.add_commands(parser, live=False)
+    args = parser.parse_args()
+    root = Path(args.root_dir)
+    tmp = Path("/tmp").resolve()
+    os.umask(0o022)
+    driver = root / "fake-systemctl"
+    if (root.parent.parent != tmp or not root.parent.name.startswith("bind-deploy-test-")
+            or root.resolve() != root or root.name not in ("gateway", "api")
+            or not driver.is_file() or driver.is_symlink()):
+        print(json.dumps({"ok": False, "error": "Refusing non-disposable synthetic root"}))
+        return node.EXIT_ERROR
+    for path in (root / "state", root / "releases", root / "state" / "coordinator"):
+        if path.is_symlink() or (path.exists() and not path.is_dir()):
+            print(json.dumps({"ok": False, "error": "Deployment directories must be regular directories"}))
+            return node.EXIT_ERROR
+    if args.command == "hold-rollout":
+        try:
+            number(args.lock_timeout, 0, 3600)
+            with node.node_deploy_lock(root / "state" / "coordinator", "rollout",
+                                       timeout_seconds=args.lock_timeout):
+                print(json.dumps({"ok": True, "reservation": "held"}), flush=True)
+                if sys.stdin.buffer.read(1):
+                    raise ValueError("Fixture reservation expects EOF only")
+            return node.EXIT_OK
+        except node.LockBusyError as exc:
+            print(json.dumps({"ok": False, "error": str(exc), "code": "LOCK_BUSY"}))
+            return node.EXIT_LOCK_BUSY
+    return node.execute(args, root, node.SystemdClient(str(driver)), synthetic=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

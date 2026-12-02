@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
-import importlib.machinery
-import importlib.util
 import io
 import json
 import os
@@ -86,7 +84,7 @@ class DisposableCluster:
     def direct(self, role, action, **fields):
         inv = load_inventory(self.inventory)
         h = next(h for h in inv.hosts if h.role == role)
-        return self.run([str(DEPLOY / "bind-node-apply"), "--synthetic-test", "--root-dir", h.root_dir, action],
+        return self.run([str(DEPLOY / "tests/bind-node-fixture"), "--root-dir", h.root_dir, action],
                         json.dumps(node_spec(inv, h, **fields)).encode())
 
     def state(self, role):
@@ -117,7 +115,7 @@ class DeployTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="bind-deploy-test-", dir="/tmp")
         self.addCleanup(self.tmp.cleanup)
-        self.base = Path(self.tmp.name)
+        self.base = Path(self.tmp.name).resolve()
 
     def cluster(self, migration=None):
         cluster = DisposableCluster(self.base, migration)
@@ -329,7 +327,7 @@ class DeployTests(unittest.TestCase):
         self.assertIn("Stale rollout", json.dumps(result))
         # Separate controller process / checkout must also acquire api's reservation.
         api = c.hosts["api"].root_dir
-        with subprocess.Popen([sys.executable, "-B", str(DEPLOY / "bind-node-apply"), "--synthetic-test",
+        with subprocess.Popen([sys.executable, "-B", str(DEPLOY / "tests/bind-node-fixture"),
                                "--root-dir", str(api), "hold-rollout", "--lock-timeout", "2"],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE) as held:
             try:
@@ -368,10 +366,12 @@ class DeployTests(unittest.TestCase):
             build_release(REPO, c.bin, c.out, "wrong-pin", synthetic=True,
                           skip_build=True, mesh_commit="0" * 40)
         # No root or real-systemctl fallback if synthetic flag is missing.
-        rc, result = c.run([str(DEPLOY / "bind-node-apply"), "--root-dir",
-                            str(c.hosts["gateway"].root_dir), "apply"], b"{}")
-        self.assertEqual(rc, 1, result)
-        self.assertIn("fixed root", json.dumps(result))
+        for arg in ("--root-dir", "--synthetic-test"):
+            args = [arg, str(c.hosts["gateway"].root_dir)] if arg == "--root-dir" else [arg]
+            proc = subprocess.run([sys.executable, "-B", str(DEPLOY / "bind-node-apply"), *args, "apply"],
+                                  input=b"{}", capture_output=True)
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn(b"error:", proc.stderr)
         c.raw["mode"] = "live"
         c.raw["environment"] = "staging"
         c.raw["fixture"] = True
@@ -385,11 +385,7 @@ class DeployTests(unittest.TestCase):
     def test_independent_live_qualification_contract_with_fixture_documents(self):
         # Exercise the verifier in-process with only temporary documents:
         # no access to /etc, real hooks, services, or credentials.
-        loader = importlib.machinery.SourceFileLoader("deploy_test_node", str(DEPLOY / "bind-node-apply"))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        node = importlib.util.module_from_spec(spec)
-        sys.modules[loader.name] = node
-        loader.exec_module(node)
+        from bind_deploy import node
         c = self.cluster()
         bundle = c.bundle("v1")
         identity = {**bundle.identity, "mode": "candidate", "git_dirty": False}
@@ -433,7 +429,7 @@ class DeployTests(unittest.TestCase):
             hook.chmod(0o700)
             with patch.object(node.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "{}", "")):
                 with self.assertRaisesRegex(RuntimeError, "did not verify"):
-                    node.native_gate(host, identity, "drain", False)
+                    node.native_gate(host, identity, "preflight", False)
             for key in ("image", "native_evidence"):
                 bad = dict(receipt)
                 bad.pop(key)

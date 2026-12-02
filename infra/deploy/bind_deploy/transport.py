@@ -9,7 +9,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-NODE_APPLY = Path(__file__).resolve().parent.parent / "bind-node-apply"
+from .authority import validate_cluster, validate_reservation
+
+NODE_FIXTURE = Path(__file__).resolve().parent.parent / "tests" / "bind-node-fixture"
 
 
 class HostTransport:
@@ -18,7 +20,7 @@ class HostTransport:
 
     def command(self, args):
         if self.host.synthetic:
-            return [sys.executable, "-B", str(NODE_APPLY), "--synthetic-test",
+            return [sys.executable, "-B", str(NODE_FIXTURE),
                     "--root-dir", self.host.root_dir, *args]
         # Never upload/overwrite the privileged helper from the controller.
         # SSH host authentication and placement are pre-provisioned.
@@ -42,11 +44,15 @@ class HostTransport:
             # Lost responses after a mutation may mean an interrupted rollout.
             return (3 if uncertain else 1), {"ok": False, "error": f"Node result unknown: {type(exc).__name__}"}
 
-    def upload(self, bundle, timeout):
+    def upload(self, bundle, timeout, reservation=None):
         with bundle.tarball_path.open("rb") as stream:
-            return self.run(["install", "--release-id", bundle.release_id,
-                             "--manifest-sha256", bundle.identity["manifest_sha256"],
-                             "--lock-timeout", str(timeout)], stream=stream, timeout=timeout + 600)
+            args = ["install", "--release-id", bundle.release_id,
+                    "--manifest-sha256", bundle.identity["manifest_sha256"],
+                    "--lock-timeout", str(timeout)]
+            if not self.host.synthetic:
+                args.extend(["--reservation", json.dumps(reservation)])
+            return self.run(args, stream=stream, timeout=timeout + 600,
+                            uncertain=not self.host.synthetic)
 
     def node(self, action, spec):
         # Includes native gates (up to 600s each), startup/drain and rollback watch.
@@ -68,16 +74,16 @@ class ReservationLost(RuntimeError):
 
 
 @contextlib.contextmanager
-def cluster_reservation(inventory):
-    """Serialize even separate controllers on the fixed api host.
-
-    The pipe is a lock lifetime, not a command channel. No credentials or
-    arbitrary remote commands are sent by the controller.
+def cluster_reservation(inventory, plan=None):
+    """Request durable authority on API; the pipe is only a lifetime signal.
+    The synthetic fixture still uses a disposable local lock.
     """
     host = next(h for h in inventory.hosts if h.role == "api")
     transport = make_transport(host)
-    proc = subprocess.Popen(transport.command(["hold-rollout", "--lock-timeout",
-                                               str(inventory.lock_timeout)]),
+    args = ["hold-rollout", "--lock-timeout", str(inventory.lock_timeout)]
+    if not inventory.synthetic:
+        args.extend(["--plan", json.dumps(plan)])
+    proc = subprocess.Popen(transport.command(args),
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
         if not select.select([proc.stdout], [], [], inventory.lock_timeout + 30)[0]:
@@ -87,22 +93,45 @@ def cluster_reservation(inventory):
             data = json.loads(raw)
         except ValueError as exc:
             raise ReservationLost("Invalid cluster reservation response") from exc
+        if not isinstance(data, dict):
+            raise ReservationLost("Malformed reservation receipt")
         if data.get("code") == "LOCK_BUSY":
             raise ReservationBusy("Cluster rollout reservation busy")
-        if data != {"ok": True, "reservation": "held"}:
+        if data.get("code") == "AUTHORITY_UNAVAILABLE":
+            raise ValueError("Durable cluster authority unavailable")
+        reservation = data.get("reservation")
+        if data.get("ok") is not True or data != {"ok": True, "reservation": reservation} or (
+                reservation != "held" if inventory.synthetic else not isinstance(reservation, dict)):
             raise ReservationLost("Cluster rollout reservation refused")
+        if not inventory.synthetic:
+            try:
+                cluster = validate_cluster(reservation["cluster"], "api")
+                validate_reservation(reservation, cluster)
+                if reservation["plan"] != plan:
+                    raise ValueError("Unexpected reservation plan")
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ReservationLost("Cluster reservation identity/plan uncertain") from exc
 
         def check():
             if proc.poll() is not None:
                 raise ReservationLost("Cluster rollout reservation lost; inspect nodes before retry")
 
         check()
+        check.reservation = None if inventory.synthetic else reservation
         yield check
         check()
-    finally:
-        # Close only the pipe to the helper we launched. A reserved helper
-        # exits without altering a unit, release or migration.
+        # Require a confirmed retirement receipt, not just an EOF signal.
         proc.stdin.close()
+        try:
+            if proc.wait(timeout=65) != 0:
+                raise ReservationLost("Cluster reservation retirement uncertain; reconcile")
+        except subprocess.TimeoutExpired as exc:
+            raise ReservationLost("Cluster reservation retirement timed out; reconcile") from exc
+    finally:
+        # A lost/terminated stream may only request retirement. The durable
+        # provider must keep unresolved admissions fenced.
+        if not proc.stdin.closed:
+            proc.stdin.close()
         try:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:

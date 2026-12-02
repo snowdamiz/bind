@@ -7,6 +7,7 @@ import os
 import subprocess
 import time
 
+from .authority import state_binding, validate_migration_receipt
 from .release import require_current_source, utc_now_iso
 from .transport import make_transport
 
@@ -54,7 +55,7 @@ def upload_release(inventory, bundle, repo_root, check):
     report = {"ok": False, "action": "upload", "release_id": bundle.release_id, "hosts": {}}
     for host in inventory.hosts:
         check()
-        rc, response = make_transport(host).upload(bundle, inventory.lock_timeout)
+        rc, response = make_transport(host).upload(bundle, inventory.lock_timeout, getattr(check, "reservation", None))
         if rc == 0 and response.get("identity") != bundle.identity:
             rc, response = 1, {"ok": False, "error": "Remote release identity differs from expected"}
         report["hosts"][host.name] = {"exit_code": rc, "result": response}
@@ -78,6 +79,8 @@ def prepare(inventory, hosts, action, check, **fields):
             report[host.name] = {"exit_code": 1, "result": {"ok": False, "error": "Preflight target mismatch"}}
             return 1, prepared, report
         spec["expected_generation"] = data["state"]["generation"]
+        if not inventory.synthetic:
+            spec["reservation"] = check.reservation
         prepared[host.name] = (transport, spec)
     return 0, prepared, report
 
@@ -117,9 +120,22 @@ def deploy_release(inventory, bundle, repo_root, check):
         else:
             report["migration"] = {"skipped": True}
     else:
+        snapshot = {role: state_binding(report["preflight"][role]["result"]["state"])
+                    for role in prepared}
+        for _, spec in prepared.values():
+            spec["cluster_snapshot"] = snapshot
         transport, spec = prepared["api"]
         rc, result = transport.node("migrate", spec)
         report["migration"] = {"exit_code": rc, "result": result}
+        if not rc:
+            try:
+                receipt = validate_migration_receipt(result.get("migration_receipt"), check.reservation,
+                                                     bundle.identity, snapshot)
+            except ValueError as exc:
+                report["migration"]["error"] = str(exc)
+                return EXIT_ROLLBACK_FAILED, report
+            for _, spec in prepared.values():
+                spec["migration_receipt"] = receipt
     if rc:
         return rc if rc in (1, 3, 75) else 1, report
     rc = rollout(inventory.hosts, prepared, "apply", report["hosts"], check)
@@ -131,6 +147,17 @@ def rollback_hosts(inventory, check, names=None, target=None):
     hosts = select_hosts(inventory, names, reverse=True)
     rc, prepared, preflight = prepare(inventory, hosts, "rollback", check, release_id=target)
     report = {"ok": False, "action": "rollback", "preflight": preflight, "hosts": {}}
+    if not rc and not inventory.synthetic:
+        snapshot = {role: state_binding(data["result"]["state"]) for role, data in preflight.items()}
+        for host in inventory.hosts:
+            if host.name not in snapshot:
+                check()
+                rc, result = make_transport(host).node("status", node_spec(inventory, host))
+                if rc or result["state"].get("pending"):
+                    return rc or EXIT_ERROR, {**report, "error": "Unselected host state not settled"}
+                snapshot[host.name] = state_binding(result["state"])
+        for _, spec in prepared.values():
+            spec["cluster_snapshot"] = snapshot
     if not rc:
         rc = rollout(hosts, prepared, "rollback", report["hosts"], check)
     report["ok"] = rc == 0
