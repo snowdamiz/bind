@@ -25,7 +25,7 @@ export function SignOutButton() {
 
   return (
     <div class={styles.wrap}>
-      <Button variant="ghost" size="sm" onClick={run} disabled={status() === "pending"}>
+      <Button variant="ghost" size="sm" class={styles.button} onClick={run} disabled={status() === "pending"}>
         <Icon svg={logOutIcon} />
         Sign out
       </Button>

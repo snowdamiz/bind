@@ -55,7 +55,14 @@ function Frame(props: { session: Session; project: Project | undefined; children
         <ProjectSwitcher session={props.session} current={props.project} />
         <Show when={props.project}>
           {(p) => (
-            <nav class={styles.nav} aria-label="Project">
+            // Chromium leaves a partly visible link where it is when the keyboard focuses it, so
+            // the phone's sideways row scrolls it clear of the edge itself. A press focuses the
+            // link on mousedown, and a scroll then moves it before mouseup, which drops the click.
+            <nav
+              class={styles.nav}
+              aria-label="Project"
+              onFocusIn={(event) => event.target.matches(":focus-visible") && event.target.scrollIntoView({ block: "nearest", inline: "nearest" })}
+            >
               <ul>
                 <For each={AREAS}>
                   {(area) => (

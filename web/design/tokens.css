@@ -7,6 +7,7 @@
   --color-surface-hover: light-dark(oklch(95.8% 0.006 85), oklch(23.2% 0.009 62));
   --color-surface-selected: light-dark(oklch(93.6% 0.007 85), oklch(26.4% 0.01 62));
   --color-panel: light-dark(oklch(99.8% 0.001 85), oklch(16.6% 0.007 62));
+  --color-panel-inset: light-dark(oklch(96.4% 0.006 85), oklch(19.6% 0.008 62));
   --color-border: light-dark(oklch(88.6% 0.006 85), oklch(30.5% 0.009 62));
   --color-border-strong: light-dark(oklch(78% 0.008 85), oklch(41% 0.011 62));
 
@@ -21,7 +22,7 @@
 
   --color-text: light-dark(oklch(22.5% 0.006 270), oklch(93.6% 0.009 85));
   --color-text-muted: light-dark(oklch(44.5% 0.009 70), oklch(75% 0.012 78));
-  --color-text-faint: light-dark(oklch(51.5% 0.009 70), oklch(67% 0.012 75));
+  --color-text-faint: light-dark(oklch(50.5% 0.009 70), oklch(67% 0.012 75));
 
   --color-primary: light-dark(oklch(22.5% 0.006 270), oklch(93.6% 0.009 85));
   --color-primary-hover: light-dark(oklch(27.9% 0.006 270), oklch(88.3% 0.009 85));
@@ -151,6 +152,7 @@
 
   --duration-fast: 150ms;
   --duration-normal: 200ms;
+  --duration-exit: 120ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-ui: cubic-bezier(0.23, 1, 0.32, 1);
 
@@ -168,5 +170,6 @@
   :root {
     --duration-fast: 0ms;
     --duration-normal: 0ms;
+    --duration-exit: 0ms;
   }
 }

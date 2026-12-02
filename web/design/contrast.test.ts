@@ -48,7 +48,7 @@ function ratio(fg: string, bg: string, scheme: 0 | 1): number {
 
 const TEXT_ON: Record<string, string[]> = {
   text: ["bg", "surface", "surface-sunken", "surface-hover", "surface-selected", "panel", "row-hover", "row-current", "control", "control-hover", "well", "well-focus", "danger-surface", "accent-surface"],
-  "text-muted": ["bg", "surface", "surface-sunken", "surface-hover", "surface-selected", "panel", "row-hover", "row-current", "control", "well"],
+  "text-muted": ["bg", "surface", "surface-sunken", "surface-hover", "surface-selected", "panel", "panel-inset", "row-hover", "row-current", "control", "well"],
   "text-faint": ["bg", "surface", "surface-sunken", "surface-hover", "surface-selected", "panel", "control", "well"],
   "accent-text": ["bg", "surface", "accent-surface"],
   "on-primary": ["primary", "primary-hover"],

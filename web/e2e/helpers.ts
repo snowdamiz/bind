@@ -28,23 +28,25 @@ export function switcher(page: Page) {
 
 type Walk = { seen: WeakSet<Element>; left: Set<Element> };
 
-// Tabs through the whole page, element by element, and returns every stop a keyboard user
-// cannot see: one with no outline, the design system's focus ring (design/utilities.css),
-// or one that another element covers at its centre, such as a sticky header over a skip
-// link. It also fails unless the walk reached every visible link, button and field.
+declare global {
+  interface Window {
+    walk: Walk;
+  }
+}
+
 export async function stopsWithoutFocusIndicator(page: Page, browserName: string): Promise<string[]> {
   const key = browserName === "webkit" ? "Alt+Tab" : "Tab";
   const controls = await page.evaluate(() => {
     const all = [...document.querySelectorAll("a[href], button:not(:disabled), input:not([type=hidden]):not(:disabled)")];
     const left = new Set(all.filter((el) => el.checkVisibility({ visibilityProperty: true })));
-    (window as unknown as { walk: Walk }).walk = { seen: new WeakSet(), left };
+    window.walk = { seen: new WeakSet(), left };
     return left.size;
   });
   const problems: string[] = [];
   for (let i = 0; i < controls + 5; i++) {
     await page.keyboard.press(key);
     const stop = await page.evaluate(() => {
-      const walk = (window as unknown as { walk: Walk }).walk;
+      const walk = window.walk;
       const el = document.activeElement;
       if (!el || el === document.body || walk.seen.has(el)) return null;
       walk.seen.add(el);
@@ -52,19 +54,63 @@ export async function stopsWithoutFocusIndicator(page: Page, browserName: string
       const style = getComputedStyle(el);
       const box = el.getClientRects()[0] ?? el.getBoundingClientRect();
       const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      const outlined = style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0;
+      const reach = outlined ? Math.max(0, parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)) : 0;
+      const rect = el.getBoundingClientRect();
+      const ring = { left: rect.left - reach, top: rect.top - reach, right: rect.right + reach, bottom: rect.bottom + reach };
+      const describe = (node: Element) => `${node.tagName.toLowerCase()}${node.className && typeof node.className === "string" ? `.${node.className.split(" ")[0]}` : ""}`;
+      const clippedBy: string[] = [];
+      const maskedBy: string[] = [];
+      for (let node: Element | null = el; node && node !== document.documentElement; node = node.parentElement) {
+        const s = getComputedStyle(node);
+        if ((s.maskImage || s.webkitMaskImage || "none") !== "none") maskedBy.push(describe(node));
+        if (node === el || node === document.body) continue;
+        const [x, y] = [s.overflowX !== "visible", s.overflowY !== "visible"];
+        if (!x && !y) continue;
+        const outer = node.getBoundingClientRect();
+        const left = outer.left + node.clientLeft;
+        const top = outer.top + node.clientTop;
+        const cut =
+          (x && (ring.left < left - 0.5 || ring.right > left + node.clientWidth + 0.5)) || (y && (ring.top < top - 0.5 || ring.bottom > top + node.clientHeight + 0.5));
+        if (cut) clippedBy.push(describe(node));
+      }
       return {
         name: `${el.tagName.toLowerCase()} "${(el.textContent ?? "").trim().slice(0, 40)}"`,
-        outlined: style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0,
+        outlined,
         coveredBy: hit && el.contains(hit) ? null : hit ? `${hit.tagName.toLowerCase()} "${(hit.getAttribute("alt") ?? hit.textContent ?? "").trim().slice(0, 40)}"` : "nothing",
+        clippedBy,
+        maskedBy,
       };
     });
     if (!stop) break;
     if (!stop.outlined) problems.push(`${stop.name} shows no outline`);
     if (stop.coveredBy) problems.push(`${stop.name} is covered by ${stop.coveredBy}`);
+    for (const by of stop.clippedBy) problems.push(`${stop.name} has its focus ring cut off by ${by}`);
+    for (const by of stop.maskedBy) problems.push(`${stop.name} sits under the mask on ${by}`);
   }
   const unreached = await page.evaluate(() =>
-    [...(window as unknown as { walk: Walk }).walk.left].map((el) => `${el.tagName.toLowerCase()} "${(el.textContent ?? "").trim().slice(0, 40)}"`),
+    [...window.walk.left].map((el) => `${el.tagName.toLowerCase()} "${(el.textContent ?? "").trim().slice(0, 40)}"`),
   );
   expect(unreached, "the tab order reaches every visible link, button and field").toEqual([]);
   return problems;
+}
+
+export function contrast(page: Page, fg: string, bg: string): Promise<number> {
+  return page.evaluate(
+    ([fg, bg]) => {
+      const context = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!;
+      const luminance = (color: string) => {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = "rgb(1 2 3)";
+        context.fillStyle = color;
+        if (context.fillStyle === "#010203") throw new Error(`the canvas cannot read ${color}`);
+        context.fillRect(0, 0, 1, 1);
+        const rgb = [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => v / 255);
+        return rgb.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * ([0.2126, 0.7152, 0.0722][i] ?? 0), 0);
+      };
+      const [a, b] = [luminance(fg), luminance(bg)];
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    },
+    [fg, bg] as const,
+  );
 }

@@ -2,6 +2,7 @@
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   min-height: 100dvh;
+  background: var(--color-surface-sunken);
 }
 
 .sidebar {
@@ -13,62 +14,114 @@
   height: 100dvh;
   padding: var(--space-4) var(--space-3);
   overflow-y: auto;
-  border-right: 1px solid var(--color-border);
-  background: var(--color-surface-sunken);
 }
 
 .brand {
-  padding: 0 var(--space-1);
+  display: flex;
+  align-items: center;
+  height: var(--control-height-md);
+  padding: 0 var(--space-2);
 }
 
 .nav ul {
   display: grid;
-  gap: var(--space-0-5);
+  gap: 1px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .navLink {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1-5) var(--space-2);
+  height: var(--control-height-md);
+  padding: 0 var(--space-2);
   border-radius: var(--radius-md);
   color: var(--color-text-muted);
-  font-weight: var(--weight-medium);
   text-decoration: none;
   transition:
-    background-color var(--duration-fast) var(--ease-out),
-    color var(--duration-fast) var(--ease-out);
+    background-color var(--duration-fast) var(--ease-ui),
+    color var(--duration-fast) var(--ease-ui),
+    scale var(--duration-fast) var(--ease-ui);
 }
 
-.navLink:hover {
-  background: var(--color-surface-hover);
-  color: var(--color-text);
+.navLink > span {
+  color: var(--color-text-faint);
+  transition: color var(--duration-fast) var(--ease-ui);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .navLink:hover {
+    background: var(--color-row-hover);
+    color: var(--color-text);
+  }
+
+  .navLink:hover > span {
+    color: var(--color-text-muted);
+  }
+}
+
+.navLink:active {
+  scale: 0.99;
 }
 
 .navLink[data-active] {
-  background: var(--color-surface-selected);
+  background: var(--color-row-current);
   color: var(--color-text);
 }
 
+.navLink[data-active]::before {
+  content: "";
+  position: absolute;
+  inset-block: var(--space-2);
+  inset-inline-start: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--color-text);
+}
+
 .navLink[data-active] > span {
-  color: var(--color-accent-text);
+  color: var(--color-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .navLink:active {
+    scale: none;
+  }
+}
+
+/* Left to the browser, Chromium sets the label on a Canvas backplate, which hides
+   HighlightText. */
+@media (forced-colors: active) {
+  .navLink[data-active] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    outline-color: CanvasText;
+  }
+
+  .navLink[data-active] > span {
+    color: HighlightText;
+  }
+
+  .navLink[data-active]::before {
+    background: HighlightText;
+  }
 }
 
 .account {
   display: grid;
   gap: var(--space-2);
   margin-top: auto;
-  padding: var(--space-3) var(--space-1) 0;
-  border-top: 1px solid var(--color-border);
+  padding: 0 var(--space-1);
 }
 
 .user {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-2-5);
   min-width: 0;
 }
 
@@ -78,16 +131,18 @@
   width: 1.75rem;
   height: 1.75rem;
   place-items: center;
-  border-radius: var(--radius-full);
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.04em;
 }
 
 .userText {
   display: grid;
   min-width: 0;
+  line-height: 1.35;
 }
 
 .userName,
@@ -97,10 +152,6 @@
   white-space: nowrap;
 }
 
-.userName {
-  font-weight: var(--weight-medium);
-}
-
 .userEmail {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
@@ -108,12 +159,16 @@
 
 .main {
   min-width: 0;
+  margin: var(--space-2) var(--space-2) var(--space-2) 0;
   padding: var(--space-8) var(--space-10);
+  border-radius: var(--radius-lg);
+  background: var(--color-panel);
+  box-shadow: var(--shadow-panel);
 }
 
 .main:focus {
   outline: none;
-  box-shadow: none;
+  box-shadow: var(--shadow-panel);
 }
 
 .notFound {
@@ -123,7 +178,10 @@
 }
 
 .notFound h1 {
-  font-size: var(--text-2xl);
+  font-size: var(--text-3xl);
+  font-stretch: var(--stretch-display);
+  line-height: 2.5rem;
+  letter-spacing: var(--tracking-display);
 }
 
 .notFound p {
@@ -135,34 +193,89 @@
   font-family: var(--font-mono);
 }
 
-@media (max-width: 48rem) {
+@media (width < 48rem) {
   .frame {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
   }
 
   .sidebar {
     position: static;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: var(--space-3) var(--space-2);
     height: auto;
-    border-right: 0;
-    border-bottom: 1px solid var(--color-border);
+    padding: var(--space-3) var(--space-5) var(--space-2);
+    overflow: visible;
+  }
+
+  .sidebar > * {
+    grid-column: 1 / -1;
+  }
+
+  .brand {
+    grid-column: 1;
+    height: var(--control-height-touch);
+    padding: 0;
+  }
+
+  .nav {
+    --focus-ring-room: var(--space-1);
+    margin: calc(-1 * var(--focus-ring-room)) calc(-1 * var(--space-5));
+    padding: var(--focus-ring-room) var(--space-5);
+    overflow-x: auto;
+    scroll-padding-inline: var(--space-6);
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, black calc(100% - var(--space-5)), transparent);
+  }
+
+  .nav:has(:focus-visible) {
+    mask-image: none;
   }
 
   .nav ul {
     display: flex;
-    overflow-x: auto;
+    width: max-content;
+    gap: var(--space-1);
   }
 
   .navLink {
+    height: var(--control-height-touch);
+    padding: 0 var(--space-3);
+    font-size: var(--text-touch);
     white-space: nowrap;
   }
 
   .account {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    margin-top: 0;
+    display: contents;
+  }
+
+  .user {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .userText {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .main {
-    padding: var(--space-6) var(--space-4);
+    margin: 0;
+    padding: var(--space-6) var(--space-5);
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .main:focus {
+    box-shadow: none;
+  }
+
+  .notFound p {
+    font-size: var(--text-touch);
   }
 }
