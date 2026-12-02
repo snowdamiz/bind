@@ -1,0 +1,26 @@
+---
+base_packages:
+  - ca-certificates
+  - curl
+  - gnupg
+  - jq
+  - nftables
+  - unattended-upgrades
+  - apt-listchanges
+  - logrotate
+  - openssl
+
+base_ssh_trusted_user_ca_path: /etc/ssh/bind_user_ca.pub
+base_ssh_trusted_user_ca_pubkey: ""
+base_admin_user: ubuntu
+base_admin_principals:
+  - founder
+base_ops_agent_user: ops-agent
+base_ops_agent_principals:
+  - ops-agent
+base_ops_agent_force_command: /usr/local/bin/bind-runbook
+
+base_journald_max_retention: "7day"
+base_journald_system_max_use: "2G"
+base_config_dir: "{{ bind_config_dir | default('/etc/bind') }}"
+base_releases_dir: "{{ bind_releases_dir | default('/opt/bind/releases') }}"

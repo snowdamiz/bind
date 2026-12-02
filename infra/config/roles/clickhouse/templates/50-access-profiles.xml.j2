@@ -1,0 +1,143 @@
+<?xml version="1.0"?>
+<!-- Managed by Ansible (Bind ClickHouse XML baseline settings profiles; sections 6, 7, 9, and 15).
+     NOTE:
+       - `throw_on_unmatched_row_policies` is a server-level <access_control_improvements> setting
+         configured in config.d/40-metrics.xml (NOT a user profile setting; putting it inside <profiles>
+         causes ClickHouse 26.3 to fail startup with Code 347 / 115 UNKNOWN_SETTING).
+       - Runtime application roles (`bind_chat_role`, `bind_chat_long_range_role`, `bind_dash_role`,
+         `bind_dash_long_range_role`, `bind_backfill_role`) bind to the SQL-versioned `*_profile`
+         settings profiles managed by `db/migrations/clickhouse/*.sql`.
+       - XML profile names below (`ops_agent`, `bind_migrator`, `bind_admin`, `bind_load`, etc.)
+         intentionally do not collide with the SQL-managed `*_profile` names. -->
+<clickhouse>
+    <profiles>
+        <!-- Chat short-range baseline: readonly stays 0 in profile so HTTP params set SQL_bind_project + readonly=1 (section 9) -->
+        <bind_chat>
+            <readonly>0</readonly>
+            <serialize_query_plan>0</serialize_query_plan>
+            <max_execution_time>10</max_execution_time>
+            <max_rows_to_read>1000000000</max_rows_to_read>
+            <max_result_rows>5000</max_result_rows>
+            <max_memory_usage>2147483648</max_memory_usage>
+            <timeout_overflow_mode>throw</timeout_overflow_mode>
+            <read_overflow_mode>throw</read_overflow_mode>
+            <result_overflow_mode>throw</result_overflow_mode>
+            <constraints>
+                <serialize_query_plan><const/></serialize_query_plan>
+                <max_execution_time><const/></max_execution_time>
+                <max_rows_to_read><const/></max_rows_to_read>
+                <max_result_rows><const/></max_result_rows>
+                <max_memory_usage><const/></max_memory_usage>
+                <timeout_overflow_mode><const/></timeout_overflow_mode>
+                <read_overflow_mode><const/></read_overflow_mode>
+                <result_overflow_mode><const/></result_overflow_mode>
+            </constraints>
+        </bind_chat>
+
+        <!-- Chat long-range baseline (>60-day cold volume queries, 15s cap per section 9) -->
+        <bind_chat_long>
+            <readonly>0</readonly>
+            <serialize_query_plan>0</serialize_query_plan>
+            <max_execution_time>15</max_execution_time>
+            <max_rows_to_read>1000000000</max_rows_to_read>
+            <max_result_rows>5000</max_result_rows>
+            <max_memory_usage>2147483648</max_memory_usage>
+            <timeout_overflow_mode>throw</timeout_overflow_mode>
+            <read_overflow_mode>throw</read_overflow_mode>
+            <result_overflow_mode>throw</result_overflow_mode>
+            <constraints>
+                <serialize_query_plan><const/></serialize_query_plan>
+                <max_execution_time><const/></max_execution_time>
+                <max_rows_to_read><const/></max_rows_to_read>
+                <max_result_rows><const/></max_result_rows>
+                <max_memory_usage><const/></max_memory_usage>
+                <timeout_overflow_mode><const/></timeout_overflow_mode>
+                <read_overflow_mode><const/></read_overflow_mode>
+                <result_overflow_mode><const/></result_overflow_mode>
+            </constraints>
+        </bind_chat_long>
+
+        <!-- Dashboard short-range baseline (5s hard stop, 500M rows read, 10k result rows per section 7) -->
+        <bind_dash>
+            <readonly>0</readonly>
+            <serialize_query_plan>0</serialize_query_plan>
+            <max_execution_time>5</max_execution_time>
+            <max_rows_to_read>500000000</max_rows_to_read>
+            <max_result_rows>10000</max_result_rows>
+            <max_memory_usage>2147483648</max_memory_usage>
+            <timeout_overflow_mode>throw</timeout_overflow_mode>
+            <read_overflow_mode>throw</read_overflow_mode>
+            <result_overflow_mode>throw</result_overflow_mode>
+            <constraints>
+                <serialize_query_plan><const/></serialize_query_plan>
+                <max_execution_time><const/></max_execution_time>
+                <max_rows_to_read><const/></max_rows_to_read>
+                <max_result_rows><const/></max_result_rows>
+                <max_memory_usage><const/></max_memory_usage>
+                <timeout_overflow_mode><const/></timeout_overflow_mode>
+                <read_overflow_mode><const/></read_overflow_mode>
+                <result_overflow_mode><const/></result_overflow_mode>
+            </constraints>
+        </bind_dash>
+
+        <!-- Dashboard long-range baseline (>60-day cold volume queries, 15s cap per sections 6, 7 & 9) -->
+        <bind_dash_long>
+            <readonly>0</readonly>
+            <serialize_query_plan>0</serialize_query_plan>
+            <max_execution_time>15</max_execution_time>
+            <max_rows_to_read>500000000</max_rows_to_read>
+            <max_result_rows>10000</max_result_rows>
+            <max_memory_usage>2147483648</max_memory_usage>
+            <timeout_overflow_mode>throw</timeout_overflow_mode>
+            <read_overflow_mode>throw</read_overflow_mode>
+            <result_overflow_mode>throw</result_overflow_mode>
+            <constraints>
+                <serialize_query_plan><const/></serialize_query_plan>
+                <max_execution_time><const/></max_execution_time>
+                <max_rows_to_read><const/></max_rows_to_read>
+                <max_result_rows><const/></max_result_rows>
+                <max_memory_usage><const/></max_memory_usage>
+                <timeout_overflow_mode><const/></timeout_overflow_mode>
+                <read_overflow_mode><const/></read_overflow_mode>
+                <result_overflow_mode><const/></result_overflow_mode>
+            </constraints>
+        </bind_dash_long>
+
+        <!-- Loader write profile (deduplicated block inserts, section 6) -->
+        <bind_load>
+            <insert_deduplicate>1</insert_deduplicate>
+            <max_partitions_per_insert_block>100</max_partitions_per_insert_block>
+        </bind_load>
+
+        <!-- Worker backfill & deletion baseline (throttled so live queries take precedence, section 6) -->
+        <bind_backfill>
+            <readonly>0</readonly>
+            <serialize_query_plan>0</serialize_query_plan>
+            <max_threads>2</max_threads>
+            <priority>5</priority>
+            <constraints>
+                <serialize_query_plan><const/></serialize_query_plan>
+            </constraints>
+        </bind_backfill>
+
+        <!-- Explicit privileged migration runner profile (no service process holds bind_migrator) -->
+        <bind_migrator>
+            <readonly>0</readonly>
+        </bind_migrator>
+
+        <!-- Database-scoped DR admin profile (no service process holds bind_admin) -->
+        <bind_admin>
+            <readonly>0</readonly>
+        </bind_admin>
+
+        <!-- Operations agent profile (read-only system tables only, section 15) -->
+        <ops_agent>
+            <readonly>1</readonly>
+            <max_execution_time>10</max_execution_time>
+            <constraints>
+                <readonly><const/></readonly>
+                <max_execution_time><const/></max_execution_time>
+            </constraints>
+        </ops_agent>
+    </profiles>
+</clickhouse>

@@ -1,0 +1,2 @@
+# Managed by Ansible (section 15: node_exporter listens strictly on private vRack)
+ARGS="--web.listen-address={{ vrack_ip }}:{{ monitoring_node_exporter_port }} --collector.systemd"

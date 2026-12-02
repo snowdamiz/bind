@@ -1,0 +1,87 @@
+-- Managed by Ansible (Bind PostgreSQL service roles, RLS boundaries, and timeouts; sections 14 and 15).
+-- Passwords are NEVER embedded here; T0.4.4 rotates per-role SCRAM-SHA-256 credentials separately.
+-- All runtime service roles have NOBYPASSRLS and do NOT own tables (bind_migrator owns schema objects).
+
+DO $$
+DECLARE
+    managed_roles CONSTANT text[] := ARRAY['bind_migrator', 'bind_api', 'bind_gateway', 'bind_loader',
+        'bind_load_dispatcher', 'bind_worker', 'bind_worker_sandbox', 'ops_agent'];
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bind_migrator') THEN
+        CREATE ROLE bind_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bind_api') THEN
+        CREATE ROLE bind_api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bind_gateway') THEN
+        CREATE ROLE bind_gateway LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bind_loader') THEN
+        CREATE ROLE bind_loader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+    END IF;
+    -- Match the canonical migration bootstrap role inventory (#49). No
+    -- dispatcher password, service, grants or live writer is provisioned here.
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bind_load_dispatcher') THEN
+        CREATE ROLE bind_load_dispatcher LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bind_worker') THEN
+        CREATE ROLE bind_worker LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bind_worker_sandbox') THEN
+        CREATE ROLE bind_worker_sandbox LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ops_agent') THEN
+        CREATE ROLE ops_agent LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+    END IF;
+
+    -- Refuse drift instead of silently altering an existing role. This
+    -- matches the seven canonical #49 identities, including default INHERIT.
+    IF EXISTS (
+        SELECT 1 FROM pg_catalog.pg_roles
+        WHERE rolname = ANY(managed_roles)
+            AND (NOT rolcanlogin OR NOT rolinherit OR rolsuper OR rolcreatedb
+                OR rolcreaterole OR rolreplication OR rolbypassrls)
+    ) THEN
+        RAISE EXCEPTION 'Bind role bootstrap refused: noncanonical role attributes';
+    END IF;
+
+    -- No membership in either direction for the canonical roles, including
+    -- paths to inherited or SET ROLE privileges. Only the existing explicit
+    -- operations-agent monitoring grant (without delegation) is allowed.
+    IF EXISTS (
+        SELECT 1 FROM pg_catalog.pg_auth_members AS membership
+        JOIN pg_catalog.pg_roles AS granted ON granted.oid = membership.roleid
+        JOIN pg_catalog.pg_roles AS grantee ON grantee.oid = membership.member
+        WHERE (granted.rolname = ANY(managed_roles) OR grantee.rolname = ANY(managed_roles))
+            AND NOT (grantee.rolname = 'ops_agent' AND granted.rolname = 'pg_monitor'
+                AND NOT membership.admin_option AND membership.inherit_option AND membership.set_option)
+    ) OR (
+        SELECT count(*) FROM pg_catalog.pg_auth_members AS membership
+        JOIN pg_catalog.pg_roles AS granted ON granted.oid = membership.roleid
+        JOIN pg_catalog.pg_roles AS grantee ON grantee.oid = membership.member
+        WHERE grantee.rolname = 'ops_agent' AND granted.rolname = 'pg_monitor'
+    ) > 1 THEN
+        RAISE EXCEPTION 'Bind role bootstrap refused: noncanonical role membership';
+    END IF;
+
+    -- All role changes above roll back together if verification fails.
+    -- Server-side statement timeouts per section 15.
+    ALTER ROLE bind_api SET statement_timeout = '5s';
+    ALTER ROLE bind_gateway SET statement_timeout = '5s';
+    ALTER ROLE bind_loader SET statement_timeout = '30s';
+    ALTER ROLE bind_worker SET statement_timeout = '30s';
+    ALTER ROLE bind_worker_sandbox SET statement_timeout = '30s';
+    ALTER ROLE ops_agent SET statement_timeout = '5s';
+
+    -- Preserve the only intended operations-agent membership, idempotently.
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_auth_members AS membership
+        WHERE membership.roleid = 'pg_monitor'::regrole AND membership.member = 'ops_agent'::regrole
+    ) THEN
+        GRANT pg_monitor TO ops_agent;
+    END IF;
+END
+$$;
+
+SELECT 'CREATE DATABASE {{ postgres_database_name }} OWNER bind_migrator ENCODING ''UTF8'''
+WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{{ postgres_database_name }}')\gexec

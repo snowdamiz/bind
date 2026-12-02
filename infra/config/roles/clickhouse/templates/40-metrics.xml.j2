@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<!-- Managed by Ansible (Bind ClickHouse Prometheus metrics, SQL_ custom settings, and access hardening; sections 6, 9, and 15) -->
+<clickhouse>
+    <!-- Required by section 9 Layer 3 row policies: SQL_bind_project -->
+    <custom_settings_prefixes>SQL_</custom_settings_prefixes>
+
+    <!-- Required by sections 6 & 9 Layer 3: fail closed on unmatched row policies, system DBs, and SET ROLE under readonly=1 -->
+    <access_control_improvements>
+        <throw_on_unmatched_row_policies>true</throw_on_unmatched_row_policies>
+        <select_from_system_db_requires_grant>true</select_from_system_db_requires_grant>
+        <select_from_information_schema_requires_grant>true</select_from_information_schema_requires_grant>
+        <readonly_restricts_set_role>true</readonly_restricts_set_role>
+    </access_control_improvements>
+
+    <!-- Deduplication window >= 8 days (section 6: longer than 7-day segment retention) -->
+    <merge_tree>
+        <replicated_deduplication_window_seconds>691200</replicated_deduplication_window_seconds>
+    </merge_tree>
+
+    <!-- Prometheus metrics scraped over private vRack only -->
+    <prometheus>
+        <endpoint>/metrics</endpoint>
+        <port>{{ bind_clickhouse_metrics_port }}</port>
+        <metrics>true</metrics>
+        <events>true</events>
+        <asynchronous_metrics>true</asynchronous_metrics>
+        <errors>true</errors>
+    </prometheus>
+</clickhouse>
