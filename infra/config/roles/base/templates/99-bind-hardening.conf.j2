@@ -12,8 +12,10 @@ net.ipv4.conf.all.send_redirects = 0
 net.ipv6.conf.all.accept_redirects = 0
 net.ipv6.conf.default.accept_redirects = 0
 
-# Keep kernel core dumps strictly inside the LUKS-encrypted volume (section 15)
-kernel.core_pattern = {{ base_coredump_dir }}/core.%e.%p.%t
+# Kernel pipe runs in initial namespaces as root. The handler validates
+# the dedicated service identity and mapper before storing bounded dumps.
+kernel.core_pipe_limit = 2
+kernel.core_pattern = |/usr/local/sbin/bind-collect-core %u %g %P %t %d
 fs.suid_dumpable = 0
 
 # Database memory behavior

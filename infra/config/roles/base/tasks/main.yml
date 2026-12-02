@@ -4,6 +4,7 @@
     that:
       - ansible_facts['distribution'] == 'Ubuntu'
       - ansible_facts['distribution_version'] == '24.04'
+      - base_config_dir == '/etc/bind'
     fail_msg: "Bind hosts require Ubuntu 24.04 (section 15)."
 
 - name: Require mounted encrypted data before enabling core dump path
@@ -32,7 +33,23 @@
     - { path: "/etc/ssh/auth_principals", mode: "0755" }
     - { path: "/etc/systemd/journald.conf.d", mode: "0755" }
 
-- name: Configure kernel hardening and core dump path on encrypted volume
+- name: Install the root-only bounded core pipe collector
+  ansible.builtin.copy:
+    src: bind-collect-core.py
+    dest: /usr/local/sbin/bind-collect-core
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the approved host profile and exact encrypted device for core collection
+  ansible.builtin.template:
+    src: bind-core-collector.json.j2
+    dest: /etc/bind/core-collector.json
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Configure kernel hardening and bounded encrypted core collection
   ansible.builtin.template:
     src: 99-bind-hardening.conf.j2
     dest: /etc/sysctl.d/99-bind-hardening.conf
