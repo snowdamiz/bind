@@ -10,7 +10,7 @@ test("switching projects round-trips through the URL, reload and history", async
   await expect(page).toHaveURL("/acme/payments/logs");
   await expect(page.getByRole("heading", { name: "Logs", level: 1 })).toBeVisible();
   await expect(switcher(page)).toContainText("Payments API");
-  await expect(page).toHaveTitle("Logs · Payments API · Logturn");
+  await expect(page).toHaveTitle("Logs · Payments API · dipper");
 
   await page.reload();
   await expect(switcher(page)).toContainText("Payments API");

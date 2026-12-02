@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Logturn">
-  <title>Logturn</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="dipper">
+  <title>dipper</title>
   <style>
     .mark { fill: #1C1D20; }
     @media (prefers-color-scheme: dark) { .mark { fill: #FFFFFF; } }

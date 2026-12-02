@@ -1,9 +1,9 @@
-# Logturn brand assets
+# dipper brand assets
 
-The Logturn logo pairs the split ribbon icon with the title-case wordmark.
+The logo pairs the split ribbon icon with the lowercase dipper wordmark.
 The mark shows a log line turning into fields. The canonical SVGs in
 [`web/public/brand/`](../web/public/brand/) have transparent backgrounds and
-use lettering outlined from the approved ImageGen wordmark study.
+store the lettering as vector outlines.
 
 ## Which asset to use
 
@@ -27,11 +27,11 @@ assets using `/brand/` URLs, not filesystem paths:
 
 ```html
 <link rel="icon" type="image/svg+xml" href="/brand/favicon.svg" />
-<img src="/brand/logo.svg" alt="Logturn" />
+<img src="/brand/logo.svg" alt="dipper" />
 ```
 
 Use the inverse asset on dark backgrounds. For a decorative icon next to visible
-Logturn text, set an empty `alt` attribute so the name is not read twice.
+dipper text, set an empty `alt` attribute so the name is not read twice.
 
 Keep these SVGs as the source of truth across the web app, docs, and marketing.
 Export raster sizes from them only for destinations that require raster images.
