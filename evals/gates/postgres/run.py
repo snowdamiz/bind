@@ -19,6 +19,9 @@ from urllib.parse import quote
 
 
 TRANSACTIONS = 200
+# The Mesh coordinator holds the ready barrier for at most 30 seconds.
+OPEN_OBSERVATION_TIMEOUT_S = 5.0
+OPEN_OBSERVATION_INTERVAL_S = 0.05
 MESH_REVISION = "f8050490b4c5729505fa6028deaa2dd2607fb789"
 POSTGRES_VERSION_NUM = 180007
 HISTORICAL_SOURCE = "865650238bf84c3f2a3121736ce8f568a7a74314"
@@ -131,11 +134,11 @@ def pg(pg_bin, *args, **kwargs):
     return checked(pg_bin / args[0], *args[1:], env=clean_env(), **kwargs)
 
 
-def psql(pg_bin, work, port, db, sql):
+def psql(pg_bin, work, port, db, sql, *, timeout=30):
     return pg(
         pg_bin, "psql", "-XAtw", "--set", "ON_ERROR_STOP=1",
         "--host", work / "socket", "--port", str(port), "--username", "bind_gate_admin",
-        "--dbname", db, input_text=sql,
+        "--dbname", db, input_text=sql, timeout=timeout,
     )
 
 
@@ -252,8 +255,9 @@ def verify_tls_controls(binary, work, port, password, receipts):
         print(f"PASS rejected {label}", flush=True)
 
 
-def observe_open(pg_bin, work, port):
-    raw = psql(pg_bin, work, port, "bind_gate", OBSERVATION_SQL)
+def observe_open(pg_bin, work, port, *, timeout=30):
+    # A new native session on every call gives a fresh activity snapshot.
+    raw = psql(pg_bin, work, port, "bind_gate", OBSERVATION_SQL, timeout=timeout)
     values = raw.split("|")
     if len(values) != len(OPEN_FIELDS) or not all(value.isdecimal() for value in values):
         raise RuntimeError(f"unexpected PostgreSQL observation: {raw!r}")
@@ -265,6 +269,49 @@ def verify_open(observed):
                     write_xids=TRANSACTIONS, visible_rows=0)
     if observed != expected:
         raise RuntimeError(f"expected PostgreSQL observation {expected}, got {observed}")
+
+
+def observation_time_left(child, deadline):
+    if child.poll() is not None:
+        raise RuntimeError(f"Mesh exited {child.returncode} while awaiting PostgreSQL observation")
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise RuntimeError("timed out waiting for a complete PostgreSQL observation")
+    return remaining
+
+
+def await_open(child, pg_bin, work, port, receipt, deadline):
+    # Activity and XIDs are sampled backend by backend. Do not combine
+    # observations, or assume the ready marker alone proves simultaneous writes.
+    evidence = receipt["before_commit_observation"] = dict(
+        attempts=0, first=None, last=None,
+        timeout_s=OPEN_OBSERVATION_TIMEOUT_S,
+    )
+    while True:
+        remaining = observation_time_left(child, deadline)
+        evidence["attempts"] += 1
+        observed = observe_open(pg_bin, work, port, timeout=remaining)
+        if evidence["first"] is None:
+            evidence["first"] = observed
+        evidence["last"] = receipt["before_commit"] = observed
+
+        try:
+            verify_open(observed)
+        except RuntimeError:
+            # Only retry an incomplete transaction/XID census. Any visible
+            # write, unexpected backend or TLS count, or excess is fatal.
+            if (observed["visible_rows"] != 0
+                    or observed["backends"] != TRANSACTIONS
+                    or observed["tls"] != TRANSACTIONS
+                    or observed["transactions"] > TRANSACTIONS
+                    or observed["write_xids"] > TRANSACTIONS):
+                raise
+        else:
+            observation_time_left(child, deadline)
+            return observed
+
+        remaining = observation_time_left(child, deadline)
+        time.sleep(min(OPEN_OBSERVATION_INTERVAL_S, remaining))
 
 
 def verify_receipts(output):
@@ -309,12 +356,18 @@ def run_transactions(binary, pg_bin, work, port, password, receipt):
     stdout, stderr = work / "mesh.stdout", work / "mesh.stderr"
     url = url_for("127.0.0.1", port, password, work / "gate-ca.crt")
     with stdout.open("w") as output, stderr.open("w") as errors:
+        # The fresh marker cannot predate child launch or the last absent check.
+        ready_not_before = time.monotonic()
         child = subprocess.Popen(
             [binary], env=mesh_env(url, markers=markers), stdout=output, stderr=errors,
         )
         try:
             deadline = time.monotonic() + 90
-            while not (markers / "ready").exists():
+            while True:
+                checked_at = time.monotonic()
+                if (markers / "ready").exists():
+                    break
+                ready_not_before = checked_at
                 if child.poll() is not None:
                     raise RuntimeError(f"Mesh exited {child.returncode} before observation\n{stdout.read_text()}{stderr.read_text()}")
                 if time.monotonic() >= deadline:
@@ -324,10 +377,12 @@ def run_transactions(binary, pg_bin, work, port, password, receipt):
                 raise RuntimeError("unexpected Mesh ready marker")
             # A separate native PostgreSQL connection—not a client counting its
             # own receipts—observes the held transactions before any release.
-            observed = observe_open(pg_bin, work, port)
-            receipt["before_commit"] = observed
-            verify_open(observed)
+            # Charge delayed marker detection, too: the host deadline must
+            # precede the coordinator's unchanged 30-second barrier deadline.
+            observation_deadline = ready_not_before + OPEN_OBSERVATION_TIMEOUT_S
+            observed = await_open(child, pg_bin, work, port, receipt, observation_deadline)
             print("OPEN " + " ".join(f"{key}={value}" for key, value in observed.items()), flush=True)
+            observation_time_left(child, observation_deadline)
             (markers / "release").touch()
             child.wait(timeout=90)
         finally:
