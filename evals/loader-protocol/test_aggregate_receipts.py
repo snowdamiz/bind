@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from aggregate_receipts import aggregate, STARTS, SHARD_SIZE
-from scenarios import CASES, CONTROLS
+from scenarios import BLOCKED_CASES, CASES, CONTROLS
 from verify import CRITICAL_COVERAGE, REQUIRED_PROFILES, SOURCE_FILES
 
 
@@ -26,11 +26,14 @@ class ReceiptChecks(unittest.TestCase):
                           for i in REQUIRED_PROFILES},
                 coverage={name: 1 for name in CRITICAL_COVERAGE},
                 critical_coverage=sorted(CRITICAL_COVERAGE), required_profiles=sorted(REQUIRED_PROFILES),
-                missing_coverage=[], missing_profiles=[])
+                missing_coverage=[], missing_profiles=[],
+                outcomes={"drained": SHARD_SIZE - 2, "metadata-blocked": 1, "privacy-blocked": 1})
             self.receipts[start] = record
             self.write(f"seed-{start}.txt", record)
         self.named = self.receipt("named", schedules=len(CASES), checkpoints=len(CASES),
-                                  cases=[{"case": name, "checkpoints": 1} for name in CASES])
+                                  cases=[{"case": name, "checkpoints": 1,
+                                          "outcome": f"{BLOCKED_CASES[name]}-blocked" if name in BLOCKED_CASES else "drained"}
+                                         for name in CASES])
         self.controls = self.receipt("controls", controls=len(CONTROLS),
             detections=[{"defect": name, "case": case, "invariant": invariant,
                          "expected_invariant": invariant, "detail": detail,
@@ -134,6 +137,19 @@ class ReceiptChecks(unittest.TestCase):
                     {"boundary": "claim", "fault": "crash", "schedules": value}]})
                 with self.assertRaises(ValueError):
                     self.read()
+
+    def test_blocked_schedules_cannot_be_reported_as_drained(self):
+        original = self.receipts[0]
+        self.write("seed-0.txt", {**original, "outcomes": {
+            "drained": SHARD_SIZE, "metadata-blocked": 0, "privacy-blocked": 0}})
+        with self.assertRaises(ValueError):
+            self.read()
+        self.write("seed-0.txt", original)
+        named = deepcopy(self.named)
+        next(case for case in named["cases"] if case["case"] in BLOCKED_CASES)["outcome"] = "drained"
+        self.write("named-controls.txt", named, self.controls)
+        with self.assertRaises(ValueError):
+            self.read()
 
     def test_named_counts_must_be_positive_integers(self):
         for value in (0, -1, True, 1.0):

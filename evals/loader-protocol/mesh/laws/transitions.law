@@ -10,6 +10,10 @@ from Transition import source_live
 from Transition import read_allowed
 from Transition import snapshot_refresh_allowed
 from Transition import rollup_install_allowed
+from Transition import metadata_operation_allowed
+from Transition import metadata_recovery_allowed
+from Transition import privacy_allowed
+from Transition import known_hosted_origin
 
 # I4: stream closure is permitted only when no late PUT can land and
 # no landed input is unsettled.
@@ -122,6 +126,55 @@ end
 # target, absent packet or unresolved write affecting the packet prevents install.
 law rollup_install_allowed(restoring :: Bool, packet_present :: Bool, revision :: Int, current_revision :: Int, writes_pending :: Bool) -> Bool do
   if restoring || !packet_present || revision < current_revision || revision > current_revision || writes_pending do
+    false
+  else
+    true
+  end
+end
+
+# I1-I6: a rolled-back or unqualified metadata image cannot authorize
+# any authoritative operation, even if the surviving schema is consistent.
+law metadata_operation_allowed(frozen :: Bool) -> Bool do
+  if frozen do
+    false
+  else
+    true
+  end
+end
+
+# I1-I6: independent evidence of the boundary and all external effects,
+# including terminal drain, is mandatory. An older image requires the exact
+# missing suffix; a future image is not evidence of the required position.
+law metadata_recovery_allowed(boundary_known :: Bool, image_position :: Int, expected_position :: Int, suffix_complete :: Bool, external_drained :: Bool, effects_verified :: Bool) -> Bool do
+  if !boundary_known || !external_drained || !effects_verified || image_position > expected_position do
+    false
+  else
+    if image_position < expected_position && !suffix_complete do
+      false
+    else
+      true
+    end
+  end
+end
+
+# I1/I2/I5/I6: for restricted scope, neither a superseded or unknown pin,
+# missing provenance, nor an unverified output can authorize access/admission.
+# The historical remedy is unqualified; the simulator never asserts verified_output.
+law privacy_allowed(restricted :: Bool, pinned_policy :: Int, required_policy :: Int, provenance_known :: Bool, verified_output :: Bool) -> Bool do
+  if !restricted do
+    true
+  else
+    if pinned_policy != required_policy || !provenance_known || !verified_output do
+      false
+    else
+      true
+    end
+  end
+end
+
+# I2: a normal correction can select only known hosted origin.
+law known_hosted_origin(edge :: Bool, provenance_known :: Bool) -> Bool do
+  if edge || !provenance_known do
     false
   else
     true

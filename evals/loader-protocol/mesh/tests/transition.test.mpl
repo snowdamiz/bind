@@ -11,6 +11,10 @@ from Transition import source_live
 from Transition import read_allowed
 from Transition import snapshot_refresh_allowed
 from Transition import rollup_install_allowed
+from Transition import metadata_operation_allowed
+from Transition import metadata_recovery_allowed
+from Transition import privacy_allowed
+from Transition import known_hosted_origin
 
 test("stream_can_end agrees with simulator transition vectors") do
   assert_eq(stream_can_end(false, false), true)
@@ -257,4 +261,94 @@ test("rollup_install_allowed agrees with simulator transition vectors") do
   assert_eq(rollup_install_allowed(true, true, 2, 2, true), false)
   assert_eq(rollup_install_allowed(true, true, 3, 2, false), false)
   assert_eq(rollup_install_allowed(true, true, 3, 2, true), false)
+end
+
+test("metadata_operation_allowed agrees with simulator transition vectors") do
+  assert_eq(metadata_operation_allowed(false), true)
+  assert_eq(metadata_operation_allowed(true), false)
+end
+
+test("metadata_recovery_allowed agrees with simulator transition vectors") do
+  assert_eq(metadata_recovery_allowed(false, 1, 2, false, false, false), false)
+  assert_eq(metadata_recovery_allowed(false, 1, 2, false, false, true), false)
+  assert_eq(metadata_recovery_allowed(false, 1, 2, false, true, false), false)
+  assert_eq(metadata_recovery_allowed(false, 1, 2, false, true, true), false)
+  assert_eq(metadata_recovery_allowed(false, 1, 2, true, false, false), false)
+  assert_eq(metadata_recovery_allowed(false, 1, 2, true, false, true), false)
+  assert_eq(metadata_recovery_allowed(false, 1, 2, true, true, false), false)
+  assert_eq(metadata_recovery_allowed(false, 1, 2, true, true, true), false)
+  assert_eq(metadata_recovery_allowed(false, 2, 2, false, false, false), false)
+  assert_eq(metadata_recovery_allowed(false, 2, 2, false, false, true), false)
+  assert_eq(metadata_recovery_allowed(false, 2, 2, false, true, false), false)
+  assert_eq(metadata_recovery_allowed(false, 2, 2, false, true, true), false)
+  assert_eq(metadata_recovery_allowed(false, 2, 2, true, false, false), false)
+  assert_eq(metadata_recovery_allowed(false, 2, 2, true, false, true), false)
+  assert_eq(metadata_recovery_allowed(false, 2, 2, true, true, false), false)
+  assert_eq(metadata_recovery_allowed(false, 2, 2, true, true, true), false)
+  assert_eq(metadata_recovery_allowed(false, 3, 2, false, false, false), false)
+  assert_eq(metadata_recovery_allowed(false, 3, 2, false, false, true), false)
+  assert_eq(metadata_recovery_allowed(false, 3, 2, false, true, false), false)
+  assert_eq(metadata_recovery_allowed(false, 3, 2, false, true, true), false)
+  assert_eq(metadata_recovery_allowed(false, 3, 2, true, false, false), false)
+  assert_eq(metadata_recovery_allowed(false, 3, 2, true, false, true), false)
+  assert_eq(metadata_recovery_allowed(false, 3, 2, true, true, false), false)
+  assert_eq(metadata_recovery_allowed(false, 3, 2, true, true, true), false)
+  assert_eq(metadata_recovery_allowed(true, 1, 2, false, false, false), false)
+  assert_eq(metadata_recovery_allowed(true, 1, 2, false, false, true), false)
+  assert_eq(metadata_recovery_allowed(true, 1, 2, false, true, false), false)
+  assert_eq(metadata_recovery_allowed(true, 1, 2, false, true, true), false)
+  assert_eq(metadata_recovery_allowed(true, 1, 2, true, false, false), false)
+  assert_eq(metadata_recovery_allowed(true, 1, 2, true, false, true), false)
+  assert_eq(metadata_recovery_allowed(true, 1, 2, true, true, false), false)
+  assert_eq(metadata_recovery_allowed(true, 1, 2, true, true, true), true)
+  assert_eq(metadata_recovery_allowed(true, 2, 2, false, false, false), false)
+  assert_eq(metadata_recovery_allowed(true, 2, 2, false, false, true), false)
+  assert_eq(metadata_recovery_allowed(true, 2, 2, false, true, false), false)
+  assert_eq(metadata_recovery_allowed(true, 2, 2, false, true, true), true)
+  assert_eq(metadata_recovery_allowed(true, 2, 2, true, false, false), false)
+  assert_eq(metadata_recovery_allowed(true, 2, 2, true, false, true), false)
+  assert_eq(metadata_recovery_allowed(true, 2, 2, true, true, false), false)
+  assert_eq(metadata_recovery_allowed(true, 2, 2, true, true, true), true)
+  assert_eq(metadata_recovery_allowed(true, 3, 2, false, false, false), false)
+  assert_eq(metadata_recovery_allowed(true, 3, 2, false, false, true), false)
+  assert_eq(metadata_recovery_allowed(true, 3, 2, false, true, false), false)
+  assert_eq(metadata_recovery_allowed(true, 3, 2, false, true, true), false)
+  assert_eq(metadata_recovery_allowed(true, 3, 2, true, false, false), false)
+  assert_eq(metadata_recovery_allowed(true, 3, 2, true, false, true), false)
+  assert_eq(metadata_recovery_allowed(true, 3, 2, true, true, false), false)
+  assert_eq(metadata_recovery_allowed(true, 3, 2, true, true, true), false)
+end
+
+test("privacy_allowed agrees with simulator transition vectors") do
+  assert_eq(privacy_allowed(false, 1, 2, false, false), true)
+  assert_eq(privacy_allowed(false, 1, 2, false, true), true)
+  assert_eq(privacy_allowed(false, 1, 2, true, false), true)
+  assert_eq(privacy_allowed(false, 1, 2, true, true), true)
+  assert_eq(privacy_allowed(false, 2, 2, false, false), true)
+  assert_eq(privacy_allowed(false, 2, 2, false, true), true)
+  assert_eq(privacy_allowed(false, 2, 2, true, false), true)
+  assert_eq(privacy_allowed(false, 2, 2, true, true), true)
+  assert_eq(privacy_allowed(false, 3, 2, false, false), true)
+  assert_eq(privacy_allowed(false, 3, 2, false, true), true)
+  assert_eq(privacy_allowed(false, 3, 2, true, false), true)
+  assert_eq(privacy_allowed(false, 3, 2, true, true), true)
+  assert_eq(privacy_allowed(true, 1, 2, false, false), false)
+  assert_eq(privacy_allowed(true, 1, 2, false, true), false)
+  assert_eq(privacy_allowed(true, 1, 2, true, false), false)
+  assert_eq(privacy_allowed(true, 1, 2, true, true), false)
+  assert_eq(privacy_allowed(true, 2, 2, false, false), false)
+  assert_eq(privacy_allowed(true, 2, 2, false, true), false)
+  assert_eq(privacy_allowed(true, 2, 2, true, false), false)
+  assert_eq(privacy_allowed(true, 2, 2, true, true), true)
+  assert_eq(privacy_allowed(true, 3, 2, false, false), false)
+  assert_eq(privacy_allowed(true, 3, 2, false, true), false)
+  assert_eq(privacy_allowed(true, 3, 2, true, false), false)
+  assert_eq(privacy_allowed(true, 3, 2, true, true), false)
+end
+
+test("known_hosted_origin agrees with simulator transition vectors") do
+  assert_eq(known_hosted_origin(false, false), false)
+  assert_eq(known_hosted_origin(false, true), true)
+  assert_eq(known_hosted_origin(true, false), false)
+  assert_eq(known_hosted_origin(true, true), false)
 end

@@ -1,8 +1,36 @@
 # Loader protocol simulator (T1.4.0)
 
-**Gate OPEN — corrected-head hosted campaign receipts PASS; restack focused and scalar Mesh checks PASS. Fresh hosted qualification of the restack, the strengthened §6 model contract, and real-loader/store qualification remain open.**
+**Gate OPEN. The current-contract focused simulator and pinned Mesh checks pass. The fresh hosted million-schedule campaign, full qualification and real-loader/store gates remain open.**
 
 [Model and replay instructions](../../evals/loader-protocol/README.md) · [R3 exact focused output and JSON receipts](../../evals/loader-protocol/evidence/r3-focused.txt) · [R2 focused output (superseded)](../../evals/loader-protocol/evidence/r2-focused.txt) · [Earlier focused output (superseded)](../../evals/loader-protocol/evidence/recovery-focused.txt) · [Mesh package and law scope](../../evals/loader-protocol/mesh/README.md)
+
+## Current-contract model (2026-12-02)
+
+The evaluation extends PR #13 from exact head `f73f02c559d1e803ed3e7aadf8a871651d9830a0`. The canonical plan from #55 is unchanged. The prior million-schedule receipt covers different executable sources and cannot qualify this change.
+
+| Current focused check | Result |
+| --- | --- |
+| Named schedules | PASS 56, 2,361 invariant checkpoints |
+| Negative controls | PASS 55 at exact case, invariant, diagnostic and checkpoint (37 distinct passing paired baselines) |
+| Seeded sample, `[0, 2000)`, one worker | PASS 2,000 schedules, 128,223 checkpoints |
+| Sample outcomes | 1,468 drained, 286 metadata-blocked, 246 privacy-blocked |
+| Sample coverage | All 14 profiles and 100 required conditions |
+| Receipt checks | PASS 10 tests |
+| Vector artifact check | PASS 289 vectors |
+| Exact-pin Mesh package | PASS 16 compiled tests and 16 active laws |
+| Local preservation and proof checks | 12 previous requirements preserved; all 16 native second-checker verdicts and project-bound proof replays PASS |
+
+[Focused output and source identities](../../evals/loader-protocol/evidence/current-contract-focused.txt) · [Pinned compiler output and proof replays](../../evals/loader-protocol/evidence/current-contract-mesh.txt).
+
+The model now rolls back a whole committed Postgres image independently of surviving R2 slots and retirement markers, ClickHouse rows, caches and unresolved external attempts. A transaction abort does not lose a committed suffix. The independent oracle keeps the original action journal across both failures and verifies that the older image actually lost the expected state. It checks the original stream floors, selected batch positions, ordinals, prepared manifests, attempts, ledger, journal, and published membership when qualified evidence permits recovery.
+
+The recovery fixtures supply or withhold an independent commit boundary, the exact missing metadata and external-effect evidence. Reconciliation and terminal drain are required before any authority reopens. No real durability mechanism is selected by these inputs. Named cases include a registration that has never had a slot, a late PUT from a forgotten stream, a retired owner with no surviving payload or rows, admitted writes after promotion, a completed finish, lost deletion with no row reference, lost generation publication, stale rollup packets, and lost PII restrictions. The incomplete-image controls reject a consistent but older image, an unknown boundary, missing or mismatching external evidence, and recovery before terminal drain. Separate controls disable admission, finish, and reader or consumer fences.
+
+The PII model pins policy versions and records whether source origin is known. Until an approved historical treatment and scope are qualified, it withholds the whole affected project. The restriction and rollup invalidation commit together. Existing admitted writes can settle late but cannot become visible. Preparation, new admission, old correction fill and cutover, and restore replay of unverified bytes cannot proceed. Ordinary frozen membership, original pins and historical charges stay intact. Expired source logs, edge and unknown-origin records, current but unverified policy pins, retained results, and missing required replay sources have named cases. The unsafe-replay controls reject both an inspection ticket and an attempted write carrying the exact old manifest on the new target. No repair is assumed.
+
+Profiles 9 through 13 add random load-transaction rollback prefixes, named durability and privacy cases selected by seed, random visibility-transaction rollback prefixes, and interleaved PII restriction, source expiry, deletion, old admission and restore. Each hosted quarter-million seed shard must independently satisfy all coverage conditions and all profile requirements. The aggregator also requires blocked and drained outcome totals to match the observed conditions. A blocked schedule demonstrates safety, not settlement or no loss.
+
+Qualification remains open until the fresh hosted run passes on the corrected sources and the full pinned toolchain gates pass. T1.4.0 also requires real-loader nightly replay of the schedules and qualification of the actual metadata durability boundary, R2, ClickHouse, and recovery paths. No live stores were used in this change. The original three review transcripts are still unavailable for a verified one-to-one mapping to their defects. Do not mark the task done or claim actual failover durability.
 
 ## Restack on main (2026-12-02)
 
@@ -42,9 +70,9 @@ The [focused receipt](../../evals/loader-protocol/evidence/restack-focused.txt) 
 
 The [Mesh receipt](../../evals/loader-protocol/evidence/restack-mesh.txt) records the compiler and runtime archive checksums, package tree, inventory, native verdicts, compiled tests, and proof replays. The compiler and runtime came from an existing exact-pin Linux x86-64 artifact mounted read-only. The package ran in a private Ubuntu 24.04 scratch container, without rebuilding the compiler. The restack adds a new law package and changes no existing base policy or trusted gate file. Full repository-wide hosted law preservation and conformance checks remain required; the focused commands do not replace them.
 
-### Current contract gaps
+### Contract gaps at that restack (historical)
 
-Main's protocol-contract changes add explicit requirements beyond this recovered simulator. The model's restore assumes current Postgres metadata and a current deletion journal; it does not model a valid but rolled-back Postgres image, missing committed registrations before any slot, loss of durable owners after retirement, loss of admission/finish or visibility metadata, and the trusted completeness boundary and fail-closed behavior needed in those cases. It also does not model PII-policy provenance and restrictions on replay of superseded pinned bytes, including the required negative controls. Those are outstanding T1.4.0 model and test obligations, not covered by the 1,000,000 preceding schedules or the 12 scalar laws. The broader §17 real-loader schedule replay, live-store failover and R2/ClickHouse qualification, and exact mapping to the original three review rounds remain open. Do not mark T1.4.0 complete or claim production durability qualification.
+The restacked simulator assumed current Postgres metadata and a current deletion journal. It lacked committed metadata rollback, the trusted completeness boundary, and PII-policy restrictions on replay. The current-contract change above addresses these modeled cases. The previous campaign and 12 scalar laws remain evidence only for that older model.
 
 ## Historical evidence (retained, not rerun at full scale)
 
@@ -171,7 +199,7 @@ The [loader-protocol workflow](../../.github/workflows/loader-protocol.yml) runs
 
 ## Remaining integration needs
 
-- Qualify the full expanded seed interval using the CI workflow and aggregate result above, not a historical campaign or the focused sample. R2 attempted `t3 fork-exec -- python3 -B evals/loader-protocol/verify.py --schedules 1000000 --start 0 --jobs 4`; exit 75: “No copy of this machine could start: t3_fork_run requires an E2B or Modal chat with a forkable disk. Namespace and AWS ECS Fargate chats do not support forks.” **No full schedules executed by this invocation; no local fallback.** R3 did not attempt another full campaign.
+- Qualify the fresh full seed interval using the existing CI workflow and new aggregate receipt, not the historical campaigns or the focused sample. Historically, R2 attempted `t3 fork-exec -- python3 -B evals/loader-protocol/verify.py --schedules 1000000 --start 0 --jobs 4`; exit 75: “No copy of this machine could start: t3_fork_run requires an E2B or Modal chat with a forkable disk. Namespace and AWS ECS Fargate chats do not support forks.” **No full schedules executed by this invocation; no local fallback.** R3 did not attempt another full campaign.
 - Run the full candidate/trusted hosted toolchain, law preservation and conformance checks on the final revision. The focused package tests, active laws, and dual-checker proof replay passed during the restack. Record real checker reasons for any genuinely unsupported new law; route unresolved structural encoding and checker work through M17. Keep regressions.
 - Preserve the historical receipt and task gate status when consolidating the changes; do not check off T1.4.0 on the basis of this focused result. Obtain the original three review transcripts/reproducers and map them to named regressions and removed fixes if available.
 - Qualify closure and payload retirement on live R2, not only MinIO; qualify ClickHouse admission/drain, authoritative partition membership under lost responses/replica lag/token eviction, and pinned generations/ledger under actual restore. Prove or measure owner index retention and backup-chain source availability. Exercise actual read/cache deletion, TTL, dirty rollup invalidation and restore visibility with real storage, including the unresolved production rollup-retention contract in §6.

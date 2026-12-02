@@ -7,8 +7,8 @@ from pathlib import Path
 import subprocess
 import sys
 
-from verify import CRITICAL_COVERAGE, REQUIRED_PROFILES, SOURCE_FILES
-from scenarios import CASES, CONTROLS
+from verify import CRITICAL_COVERAGE, REQUIRED_PROFILES, SOURCE_FILES, campaign_outcomes
+from scenarios import BLOCKED_CASES, CASES, CONTROLS
 
 STARTS = (0, 250_000, 500_000, 750_000)
 SHARD_SIZE = 250_000
@@ -40,6 +40,7 @@ def require_receipt(record, kind, source, python_version):
 def aggregate(directory, commit, mesh, source):
     coverage = Counter()
     profiles = Counter()
+    outcomes = Counter()
     total = checkpoints = 0
     python = None
     shards = []
@@ -72,6 +73,12 @@ def aggregate(directory, commit, mesh, source):
                 or not all(shard_coverage.get(k, 0) > 0 for k in CRITICAL_COVERAGE)
                 or not count(record.get("checkpoints"), SHARD_SIZE)):
             raise ValueError(f"critical coverage or accounting failed: {start}")
+        shard_outcomes = record.get("outcomes")
+        if (not isinstance(shard_outcomes, dict)
+                or shard_outcomes != campaign_outcomes(shard_coverage, SHARD_SIZE)
+                or not all(count(n, 1, SHARD_SIZE) for n in shard_outcomes.values())):
+            raise ValueError(f"blocked/drained outcome accounting failed: {start}")
+        outcomes.update(shard_outcomes)
         # Boundary/fault counts are also per-schedule, not per-action.
         interruptions = record.get("interruptions", [])
         if (not isinstance(interruptions, list)
@@ -107,6 +114,11 @@ def aggregate(directory, commit, mesh, source):
             or controls.get("baseline_schedules") != sorted({c[0] for c in CONTROLS.values()})
             or "PASS " not in (directory / "named-controls.txt").read_text()):
         raise ValueError("named or mutant coverage incomplete")
+    for case in cases:
+        blocked = BLOCKED_CASES.get(case["case"])
+        expected = f"{blocked}-blocked" if blocked else "drained"
+        if case.get("outcome") != expected:
+            raise ValueError(f"wrong named outcome: {case['case']}")
     for detection in detections:
         case, invariant, detail, checkpoint = CONTROLS[detection["defect"]]
         if (detection.get("case") != case
@@ -120,7 +132,7 @@ def aggregate(directory, commit, mesh, source):
     return {"schema_version": 1, "status": "pass", "bind_commit": commit, "mesh_commit": mesh,
             "python": python, "source_sha256": source, "schedules": total,
             "checkpoints": checkpoints, "shards": shards, "coverage": dict(coverage),
-            "profiles": dict(profiles), "named_schedules": named["schedules"],
+            "profiles": dict(profiles), "outcomes": dict(outcomes), "named_schedules": named["schedules"],
             "controls": controls["controls"]}
 
 

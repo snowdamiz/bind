@@ -1,25 +1,27 @@
 """Replayable interleavings against the model and its independent oracle."""
 import random
 
-from model import Batch, DAY, Model, Record, TOKEN_AGE, WEEK
+from model import Batch, DAY, Model, Record, TOKEN_AGE, WEEK, Write
 from oracle import Oracle
 
 
 class Run:
     def __init__(self, *, seed=None, defect="", chunk_size=2, trace=False):
         self.m = Model(chunk_size=chunk_size, defect=defect)
-        self.oracle = Oracle()
+        self.oracle = Oracle(chunk_size=chunk_size)
         self.rng = random.Random(seed) if seed is not None else None
         self.trace = [] if trace else None
         self.boundaries = set()
         self.interruptions = set()
         self.checkpoint = 0
+        self.blocked = None
 
     def call(self, action, *args, **kwargs):
         self.checkpoint += 1
         if self.trace is not None:
             self.trace.append((action, args, kwargs))
         self.boundaries.add(action)
+        self.oracle.before(self.m, action)
         result = getattr(self.m, action)(*args, **kwargs)
         self.oracle.observe(action, args, kwargs, result)
         self.oracle.check(self.m)
@@ -149,7 +151,7 @@ class Run:
     def done(self):
         self.drain_rollups()
         self.checkpoint += 1
-        self.oracle.check(self.m, settled=True)
+        self.oracle.check(self.m, settled=self.blocked is None, blocked=self.blocked)
 
 
 def outage(r):
@@ -772,7 +774,535 @@ def expiry_interleaving(r):
     r.mature()
 
 
+def fail_metadata(r, image, *, known=True, complete=False, effects=True):
+    r.call("rollback_metadata", image, boundary_known=known, suffix_complete=complete,
+           effects_verified=effects)
+
+
+def metadata_registration(r):
+    r.call("register", "a")
+    image = r.call("checkpoint_metadata")
+    # No object or in-flight append witnesses this registration.
+    r.call("register", "invisible-stream")
+    fail_metadata(r, image)
+    assert not r.call("register", "competitor")
+    assert not r.call("publish_watermark", 0)
+    assert not r.call("discover")
+    assert not r.call("claim")
+    assert not r.call("recover_metadata")
+    r.blocked = "metadata"
+
+
+def metadata_unknown_boundary(r):
+    r.call("register", "a")
+    image = r.call("checkpoint_metadata")
+    # A fully consistent image is still not independent proof of completeness.
+    fail_metadata(r, image, known=False)
+    assert not r.call("recover_metadata")
+    r.blocked = "metadata"
+
+
+def metadata_external_unverified(r, *, damage=False):
+    r.call("register", "a")
+    r.put("a", r.batch("current"))
+    r.load()
+    image = r.call("checkpoint_metadata")
+    fail_metadata(r, image, complete=True, effects=damage)
+    if damage:
+        unit, part = next(iter(r.m.parts))
+        r.call("remove_part_row", unit, part)
+    assert not r.call("recover_metadata")
+    r.blocked = "metadata"
+
+
+def metadata_external_mismatch(r):
+    metadata_external_unverified(r, damage=True)
+
+
+def metadata_late_put(r):
+    r.call("register", "a")
+    image = r.call("checkpoint_metadata")
+    r.call("register", "late")
+    key = r.call("begin_put", "late", (r.batch("late"),))
+    fail_metadata(r, image)
+    assert not r.call("recover_metadata")
+    r.call("settle_put", "late")
+    assert not r.call("ack", key)
+    assert not r.call("recover_metadata")
+    r.blocked = "metadata"
+
+
+def metadata_retired_owner(r, *, complete=False):
+    r.call("register", "a")
+    image = r.call("checkpoint_metadata")
+    original = r.put("a", r.batch("original"))
+    r.load()
+    r.call("advance", WEEK + 1)
+    r.call("expire_logs", r.m.now)
+    r.call("delete", 1)
+    assert r.call("purge", 1)
+    r.call("janitor")
+    assert original not in r.m.objects
+    assert not any(r.m.parts.values())
+    # The old owner has no payload or row. The later retry is a real
+    # surviving R2 object, but cannot be given a new ordinal/owner.
+    r.put("a", r.batch("original"))
+    fail_metadata(r, image, complete=complete)
+    assert not r.call("discover")
+    assert not r.call("claim")
+    if complete:
+        assert r.call("recover_metadata")
+        r.load()
+    else:
+        assert not r.call("recover_metadata")
+        r.blocked = "metadata"
+
+
+def metadata_recovered_retired_owner(r):
+    metadata_retired_owner(r, complete=True)
+
+
+def metadata_current_image(r):
+    r.call("register", "a")
+    r.put("a", r.batch("current"))
+    r.load()
+    image = r.call("checkpoint_metadata")
+    fail_metadata(r, image, known=True)
+    assert r.call("recover_metadata")
+
+
+def metadata_admitted(r, *, complete=False):
+    r.call("register", "a")
+    r.put("a", r.batch("admitted"))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    image = r.call("checkpoint_metadata")
+    write = r.write(unit, part, settle=False)
+    fail_metadata(r, image, complete=complete)
+    assert not r.call("submit", write)
+    assert not r.call("mark", unit.id, (part.table, part.chunk), 1)
+    assert not r.call("recover_metadata")
+    # The already admitted attempt can still land after promotion.
+    r.call("settle_write", write)
+    if complete:
+        assert r.call("recover_metadata")
+        r.load()
+    else:
+        assert not r.call("recover_metadata")
+        r.blocked = "metadata"
+
+
+def metadata_recovered_admission(r):
+    metadata_admitted(r, complete=True)
+
+
+def metadata_atomic_finish_abort(r):
+    r.call("register", "a")
+    r.put("a", r.batch("transaction"))
+    unit = r.ready()
+    for part in unit.plan:
+        r.write(unit, part)
+        assert r.call("mark", unit.id, (part.table, part.chunk), 1)
+    image = r.call("checkpoint_metadata")
+    assert not r.call("finish", unit.id, 1, commit=False)
+    # The abort has no effect and does not require reconstructing a missing
+    # suffix. A known-complete promotion can resume the same prepared unit.
+    fail_metadata(r, image)
+    assert r.call("recover_metadata")
+    r.load()
+
+
+def metadata_finish(r):
+    r.call("register", "a")
+    r.put("a", r.batch("finished"))
+    unit = r.ready()
+    for part in unit.plan:
+        r.write(unit, part)
+        assert r.call("mark", unit.id, (part.table, part.chunk), 1)
+    image = r.call("checkpoint_metadata")
+    assert r.call("finish", unit.id, 1)
+    fail_metadata(r, image)
+    assert not r.call("finish", unit.id, 1)
+    assert not r.call("janitor")
+    assert not r.call("recover_metadata")
+    assert r.call("read_ledger") is None
+    assert r.call("read_watermark", 0) is None
+    r.blocked = "metadata"
+
+
+def metadata_rollup_revision(r):
+    r.call("register", "a")
+    r.put("a", r.batch("history"))
+    r.load()
+    r.mature()
+    packet = r.call("read_rollups")
+    assert packet
+    image = r.call("checkpoint_metadata")
+    assert r.call("install_rollups", packet)
+    r.call("delete", 1)
+    fail_metadata(r, image)
+    # The stale packet matches the rolled-back revision. It is still
+    # unauthorized with a missing committed journal/revision suffix.
+    assert not r.call("install_rollups", packet)
+    assert not r.call("recover_metadata")
+    r.blocked = "metadata"
+
+
+def metadata_visibility(r, *, complete=False, restrict=True):
+    r.call("register", "a")
+    r.put("a", r.batch("history", Record(r.m.now, "alice"), Record(r.m.now, "bob")))
+    r.load()
+    r.call("advance", 10)
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+    backup = r.call("backup")
+    r.drain_rollups()
+    assert r.call("cache_result", 1)
+    image = r.call("checkpoint_metadata")
+    r.generation(version=version)
+    r.call("delete", 1, "alice")
+    r.call("delete", 2, "no-surviving-record")
+    if restrict:
+        r.call("restrict_privacy", 1)
+    r.call("begin_restore", backup)
+    fail_metadata(r, image, complete=complete)
+    assert r.call("read_cached_result", 1) is None
+    assert r.call("read_rollups") is None
+    assert not r.call("install_restore")
+    assert not r.call("reopen")
+    if complete:
+        assert r.call("recover_metadata")
+        assert r.call("install_restore")
+        if restrict:
+            assert not r.call("restore_generations")
+            assert not r.call("reopen")
+            r.blocked = "privacy"
+        else:
+            r.call("restore_generations")
+            assert r.call("reopen")
+            assert [row.record.actor for row in r.m.visible("events")] == ["bob"]
+    else:
+        assert not r.call("recover_metadata")
+        r.blocked = "metadata"
+
+
+def metadata_recovered_publication(r):
+    metadata_visibility(r, complete=True, restrict=False)
+
+
+def metadata_recovered_visibility(r):
+    metadata_visibility(r, complete=True)
+
+
+def privacy_history(r):
+    r.call("register", "a")
+    now = r.m.now
+    r.put("a", r.batch("history", Record(now - 2 * DAY, "expired"),
+        Record(now - DAY, "hosted"), Record(now, "hosted"),
+        Record(now, "edge", edge=True), Record(now, "unknown", provenance_known=False)),
+        r.batch("other-project", project=2))
+    r.load()
+    r.call("expire_logs", now - DAY)
+    r.call("advance", 5)
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+    r.drain_rollups()
+    assert r.call("cache_result", 1)
+    generation = r.call("begin_generation", 1, 0, version, 0)
+    assert generation is not None
+    return generation
+
+
+def privacy_pending(r):
+    generation = privacy_history(r)
+    day = min(r.m.generations[generation].chunks)
+    r.call("fill_generation", generation, day)
+    r.call("mark_generation", generation, day)
+    r.put("a", r.batch("old-policy"))
+    unit = r.ready()
+    logs, events = tuple(unit.plan)
+    write = r.write(unit, logs, settle=False)
+    stale = r.call("inspect", unit.id, events, r.m.epochs[0])
+    r.call("expire_logs", r.m.now - 1)
+    packet = r.call("read_rollups")
+    assert packet is not None
+    cached_key = next(key for key in r.m.rollups if key[1] == 1 and key not in r.m.dirty)
+    r.call("restrict_privacy", 1)
+    assert r.call("read_cached_rollup", cached_key) is None
+    assert not r.call("install_rollups", packet)
+    r.call("settle_write", write)
+    assert not r.call("submit", stale)
+    assert not r.call("mark", unit.id, (logs.table, logs.chunk), 1)
+    assert not r.call("finish", unit.id, 1)
+    for day in r.m.generations[generation].chunks:
+        assert not r.call("fill_generation", generation, day)
+        assert not r.call("mark_generation", generation, day)
+    assert not r.call("cutover", generation)
+    assert r.call("read_cached_result", 1) is None
+    assert not r.call("begin_put", "a", (r.batch("new-unsafe"),))
+    assert r.call("begin_generation", 1, 0, r.m.snapshot, 0) is None
+    assert r.m.visible("events") and all(row.project == 2 for row in r.m.visible("events"))
+    r.blocked = "privacy"
+
+
+def privacy_cutover(r):
+    generation = privacy_history(r)
+    for day in r.m.generations[generation].chunks:
+        r.call("fill_generation", generation, day)
+        r.call("mark_generation", generation, day)
+    r.call("restrict_privacy", 1)
+    assert not r.call("cutover", generation)
+    r.blocked = "privacy"
+
+
+def privacy_prepare(r):
+    r.call("register", "a")
+    r.put("a", r.batch("old-policy"))
+    r.call("discover")
+    r.call("claim")
+    r.call("read", 0, 1)
+    r.call("select", 0, 1)
+    r.call("restrict_privacy", 1)
+    assert not r.call("prepare", 0, 1)
+    r.blocked = "privacy"
+
+
+def privacy_current_pin(r):
+    r.call("register", "a")
+    r.put("a", r.batch("unverified"))
+    r.call("restrict_privacy", 1)
+    r.call("discover")
+    unit = r.call("claim")
+    assert unit.policies == {1: 2}
+    r.call("read", 0, 1)
+    r.call("select", 0, 1)
+    assert not r.call("prepare", 0, 1)
+    r.blocked = "privacy"
+
+
+def privacy_unknown_origin(r):
+    r.call("register", "a")
+    r.put("a", r.batch("unknown", Record(r.m.now, provenance_known=False)))
+    r.load()
+    r.call("expire_logs", r.m.now + 1)
+    assert r.call("cache_result", 1)
+    r.call("restrict_privacy", 1)
+    assert r.call("read_cached_result", 1) is None
+    # Both the old unknown-origin event and its externally retained result
+    # remain unqualified even with no surviving source log.
+    assert not r.m.visible("events")
+
+
+def privacy_restore_replay(r):
+    r.call("register", "a")
+    backup = r.call("backup")
+    r.put("a", r.batch("old-policy", Record(r.m.now, provenance_known=False)))
+    unit = r.ready()
+    r.load()
+    r.call("restrict_privacy", 1)
+    r.call("begin_restore", backup)
+    assert r.call("install_restore")
+    part = next(iter(r.m.units[unit.id].plan))
+    assert r.call("inspect", unit.id, part, r.m.epochs[0]) is None
+    # Even a replay request with current target/epoch and exact old
+    # prepared bytes cannot supersede the independent policy restriction.
+    replay = Write(r.m.epochs[0], unit.id, part, r.m.incarnation, unit.plan[part])
+    assert not r.call("submit", replay)
+    assert not r.call("finish", unit.id, r.m.epochs[0])
+    assert not r.call("reopen")
+    r.blocked = "privacy"
+
+
+def privacy_restore_retired_source(r):
+    r.call("register", "a")
+    backup = r.call("backup")
+    key = r.put("a", r.batch("retired", Record(r.m.now, provenance_known=False)))
+    r.load()
+    r.call("advance", WEEK + 1)
+    r.call("janitor")
+    assert key in r.m.retired_slots and key not in r.m.objects
+    r.call("expire_logs", r.m.now)
+    r.call("restrict_privacy", 1)
+    r.call("begin_restore", backup)
+    assert not r.call("install_restore")
+    assert not r.call("reopen")
+    r.blocked = "privacy"
+
+
+def privacy_restore_generation(r):
+    generation = privacy_history(r)
+    for day in r.m.generations[generation].chunks:
+        r.call("fill_generation", generation, day)
+        r.call("mark_generation", generation, day)
+    assert r.call("cutover", generation)
+    backup = r.call("backup")
+    r.call("restrict_privacy", 1)
+    r.call("begin_restore", backup)
+    assert r.call("install_restore")
+    assert not r.call("restore_generations")
+    assert not r.call("reopen")
+    r.blocked = "privacy"
+
+
+def metadata_load_interleaving(r):
+    # Lose any suffix across load transaction boundaries, not just at an
+    # atomic finish. Some schedules qualify exact reconstruction and drain;
+    # the rest intentionally keep the service unavailable.
+    rng, m = r.rng, r.m
+    image = r.call("checkpoint_metadata")
+    r.call("register", "a")
+    last = rng.randrange(14)
+    batch = r.batch("fuzz", Record(m.now, "alice"), Record(m.now - DAY, "bob"))
+    if last >= 1:
+        r.call("begin_put", "a", (batch,))
+    if last >= 2:
+        key = r.call("settle_put", "a")
+        r.call("ack", key)
+    if last >= 3:
+        r.call("discover")
+        r.call("claim")
+    if last >= 4:
+        # Choose a prefix of the normal load state machine. The last
+        # boundary can be prepare, admission, terminal write or mark.
+        for _ in range(last - 3):
+            if m.active:
+                r.load_action()
+    if last == 13:
+        r.load(fuzz=True)
+    complete = bool(rng.randrange(2))
+    fail_metadata(r, image, known=complete or bool(rng.randrange(2)), complete=complete)
+    if m.recovery["puts"] or m.recovery["writes"]:
+        assert not r.call("recover_metadata")
+    for name in tuple(m.recovery["puts"]):
+        r.call("settle_put", name, bool(rng.randrange(2)))
+    for write in sorted(m.recovery["writes"]):
+        r.call("settle_write", write, bool(rng.randrange(2)))
+    if complete:
+        assert r.call("recover_metadata")
+        r.load(fuzz=False)
+    else:
+        assert not r.call("recover_metadata")
+        r.blocked = "metadata"
+
+
+def metadata_visibility_interleaving(r):
+    rng = r.rng
+    r.call("register", "a")
+    r.put("a", r.batch("history"))
+    r.load()
+    r.call("advance", 10)
+    version = r.call("publish")
+    r.put("a")
+    r.load()
+    backup = r.call("backup")
+    image = r.call("checkpoint_metadata")
+    stop = rng.randrange(10)
+    gen = r.call("begin_generation", 1, 0, version, 0)
+    day = next(iter(r.m.generations[gen].chunks))
+    if stop >= 1:
+        r.call("fill_generation", gen, day)
+    if stop >= 2:
+        r.call("mark_generation", gen, day)
+    if stop >= 3:
+        assert r.call("cutover", gen)
+    if stop >= 4:
+        r.call("delete", 1, rng.choice(("alice", "no-reference")))
+    if stop >= 5:
+        r.call("expire_logs", r.m.now)
+    if stop >= 6:
+        r.drain_rollups()
+    if stop >= 7:
+        r.call("restrict_privacy", 1)
+    if stop >= 8:
+        r.call("begin_restore", backup)
+    if stop >= 9:
+        assert r.call("install_restore")
+    fail_metadata(r, image, known=bool(rng.randrange(2)))
+    assert not r.call("recover_metadata")
+    assert not r.call("reopen")
+    assert not r.call("janitor")
+    r.blocked = "metadata"
+
+
+def privacy_interleaving(r):
+    rng, m = r.rng, r.m
+    gen = privacy_history(r)
+    days = list(m.generations[gen].chunks)
+    rng.shuffle(days)
+    for day in days[:rng.randrange(len(days) + 1)]:
+        r.call("fill_generation", gen, day)
+        if rng.randrange(2):
+            r.call("mark_generation", gen, day)
+    if rng.randrange(2):
+        r.call("expire_logs", m.now - 1)
+    if rng.randrange(2):
+        r.call("delete", 1, rng.choice(("hosted", "unknown", "absent")))
+    backup = r.call("backup")
+    r.put("a", r.batch("admitted", Record(m.now, "random")))
+    r.call("discover")
+    unit = r.call("claim")
+    for _ in range(rng.randrange(8)):
+        if m.active:
+            r.load_action()
+    stale = None
+    if unit.phase == "write" and not unit.done:
+        stale = r.call("inspect", unit.id, next(iter(unit.plan)), m.epochs[0])
+    r.call("restrict_privacy", 1)
+    for pending in sorted(m.writes):
+        r.call("settle_write", pending, bool(rng.randrange(2)))
+    if stale:
+        assert not r.call("submit", stale)
+    if not unit.done:
+        if unit.phase == "read":
+            r.call("read", 0, m.epochs[0])
+        if unit.phase == "select":
+            r.call("select", 0, m.epochs[0])
+        if unit.phase == "parse":
+            assert not r.call("prepare", 0, m.epochs[0])
+        else:
+            assert not r.call("finish", unit.id, m.epochs[0])
+    for day in days:
+        assert not r.call("fill_generation", gen, day)
+        assert not r.call("mark_generation", gen, day)
+    assert not r.call("cutover", gen)
+    if rng.randrange(2):
+        r.call("begin_restore", backup)
+        assert r.call("install_restore")
+        if unit.plan:
+            assert r.call("inspect", unit.id, next(iter(unit.plan)), m.epochs[0]) is None
+        assert not r.call("reopen")
+    assert r.call("read_cached_result", 1) is None
+    r.blocked = "privacy"
+
+
 CASES = {
+    "metadata-registration": (metadata_registration, 8),
+    "metadata-unknown-boundary": (metadata_unknown_boundary, 8),
+    "metadata-external-unverified": (metadata_external_unverified, 8),
+    "metadata-external-mismatch": (metadata_external_mismatch, 8),
+    "metadata-late-put": (metadata_late_put, 8),
+    "metadata-retired-owner": (metadata_retired_owner, 8),
+    "metadata-recovered-retired-owner": (metadata_recovered_retired_owner, 8),
+    "metadata-current-image": (metadata_current_image, 8),
+    "metadata-admitted": (metadata_admitted, 8),
+    "metadata-recovered-admission": (metadata_recovered_admission, 8),
+    "metadata-finish": (metadata_finish, 8),
+    "metadata-atomic-finish-abort": (metadata_atomic_finish_abort, 8),
+    "metadata-visibility": (metadata_visibility, 8),
+    "metadata-rollup-revision": (metadata_rollup_revision, 8),
+    "metadata-recovered-publication": (metadata_recovered_publication, 8),
+    "metadata-recovered-visibility": (metadata_recovered_visibility, 8),
+    "privacy-pending": (privacy_pending, 8),
+    "privacy-cutover": (privacy_cutover, 8),
+    "privacy-prepare": (privacy_prepare, 8),
+    "privacy-unknown-origin": (privacy_unknown_origin, 8),
+    "privacy-current-pin": (privacy_current_pin, 8),
+    "privacy-restore-replay": (privacy_restore_replay, 8),
+    "privacy-restore-generation": (privacy_restore_generation, 8),
+    "privacy-restore-retired-source": (privacy_restore_retired_source, 8),
+
     "clickhouse-postgres-or-disk-unavailable": (outage, 8),
     "r2-down-or-gateway-crash-before-ack": (gateway_failures, 8),
     "timed-out-put-lost-response-and-retry": (timed_out_put, 8),
@@ -807,10 +1337,58 @@ CASES = {
     "independent-rollup-maturity-at-drain": (rollup_maturity, 8),
 }
 
+# An unavailable checkpoint is a safety outcome, not a drained/no-loss run.
+BLOCKED_CASES = {
+    "metadata-registration": "metadata",
+    "metadata-unknown-boundary": "metadata",
+    "metadata-external-unverified": "metadata",
+    "metadata-external-mismatch": "metadata",
+    "metadata-late-put": "metadata",
+    "metadata-retired-owner": "metadata",
+    "metadata-admitted": "metadata",
+    "metadata-finish": "metadata",
+    "metadata-visibility": "metadata",
+    "metadata-rollup-revision": "metadata",
+    "metadata-recovered-visibility": "privacy",
+    "privacy-pending": "privacy",
+    "privacy-cutover": "privacy",
+    "privacy-prepare": "privacy",
+    "privacy-current-pin": "privacy",
+    "privacy-restore-replay": "privacy",
+    "privacy-restore-generation": "privacy",
+    "privacy-restore-retired-source": "privacy",
+}
+
+
 # Each control runs an actual named schedule with exactly one safeguard disabled.
 # The tuple is (case, invariant, diagnostic prefix, exact checkpoint).
 # All four identify the intended violation rather than an unrelated failure.
 CONTROLS = {
+    "unqualified-install_rollups": ("metadata-rollup-revision", 4, "metadata-unqualified operation install_rollups", 37),
+    "trust-rolled-back-image": ("metadata-registration", 4, "metadata reopened without complete recovery qualification", 9),
+    "infer-metadata-boundary": ("metadata-unknown-boundary", 4, "metadata reopened without complete recovery qualification", 4),
+    "ignore-external-reconciliation": ("metadata-external-mismatch", 4, "metadata reopened without complete recovery qualification", 24),
+    "unqualified-register": ("metadata-registration", 4, "metadata-unqualified operation register", 5),
+    "unqualified-ack": ("metadata-late-put", 4, "metadata-unqualified operation ack", 8),
+    "unqualified-discover": ("metadata-retired-owner", 4, "metadata-unqualified operation discover", 31),
+    "unqualified-submit": ("metadata-admitted", 4, "metadata-unqualified operation submit", 14),
+    "ignore-recovery-drain": ("metadata-recovered-admission", 4, "metadata reopened without complete recovery qualification", 16),
+    "unqualified-finish": ("metadata-finish", 4, "metadata-unqualified operation finish", 21),
+    "metadata-consumer-leak": ("metadata-finish", 3, "metadata-unqualified consumer read_ledger", 24),
+    "partial-finish-on-abort": ("metadata-atomic-finish-abort", 3, "meter differs from first eligible finish", 19),
+    "metadata-visible": ("metadata-visibility", 6, "metadata-unqualified target exposed rows", 45),
+    "metadata-cache-leak": ("metadata-visibility", 6, "metadata-unqualified cached result exposed", 45),
+    "privacy-prepare": ("privacy-prepare", 6, "privacy-unqualified prepare", 10),
+    "privacy-stale-admission": ("privacy-pending", 6, "privacy-unqualified submit", 67),
+    "privacy-unsafe-generation": ("privacy-pending", 6, "privacy-unqualified fill_generation", 72),
+    "privacy-old-cutover": ("privacy-cutover", 6, "privacy-unqualified cutover", 53),
+    "privacy-unsafe-replay": ("privacy-restore-replay", 6, "privacy-unqualified inspect", 25),
+    "privacy-unsafe-replay-admission": ("privacy-restore-replay", 6, "privacy-unqualified submit", 26),
+    "privacy-restore-generation": ("privacy-restore-generation", 6, "privacy-unqualified restore_generations", 57),
+    "privacy-cache-leak": ("privacy-unknown-origin", 6, "privacy-restricted cached result exposed", 23),
+    "privacy-visible": ("privacy-unknown-origin", 6, "privacy-restricted row visible", 23),
+    "privacy-no-invalidation": ("privacy-cutover", 5, "privacy restriction did not invalidate clean rollup", 52),
+    "select-unknown-origin": ("privacy-cutover", 2, "hidden generation fill differs from pinned membership", 50),
     "idle-means-ended": ("out-of-order-stream-and-late-put-after-idle", 4, "watermark overshot in-flight PUT", 24),
     "expire-batch-owner": ("retry-discovered-after-batch-owner-expiry", 1, "duplicate log record", 35),
     "no-admission-fence": ("paused-holder-resumes-after-token-expiry", 1, "duplicate log record", 25),
@@ -846,7 +1424,27 @@ CONTROLS = {
 
 def random_schedule(r):
     rng, m = r.rng, r.m
-    profile = rng.randrange(9)
+    profile = rng.randrange(14)
+    if profile >= 9:
+        if profile == 9:
+            metadata_load_interleaving(r)
+        elif profile == 10:
+            rng.choice((metadata_registration, metadata_unknown_boundary, metadata_late_put,
+                        metadata_retired_owner, metadata_admitted, metadata_recovered_admission,
+                        metadata_finish, metadata_atomic_finish_abort, metadata_visibility, metadata_recovered_visibility,
+                        metadata_rollup_revision, metadata_recovered_publication,
+                        metadata_recovered_retired_owner, metadata_current_image,
+                        metadata_external_unverified, metadata_external_mismatch))(r)
+        elif profile == 11:
+            rng.choice((privacy_pending, privacy_cutover, privacy_prepare,
+                        privacy_restore_replay, privacy_restore_generation, privacy_unknown_origin,
+                        privacy_current_pin, privacy_restore_retired_source))(r)
+        elif profile == 12:
+            metadata_visibility_interleaving(r)
+        else:
+            privacy_interleaving(r)
+        r.done()
+        return profile
     r.call("register", "a")
     if profile == 8:
         expiry_interleaving(r)

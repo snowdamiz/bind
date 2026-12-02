@@ -19,6 +19,9 @@ conditions), not values computed from those functions.
 | `snapshot_refresh_allowed` | refresh_snapshot | I2 new refresh cannot fall below the prior claimed or fetched pin, or exceed the published version |
 | `read_allowed` | visible | I6 journal match or restoring target forbids read |
 | `rollup_install_allowed` | install_rollups | I5 stale revision, restore, missing packet or an unresolved write affecting a packet key forbids install |
+| `metadata_operation_allowed`, `metadata_recovery_allowed` | guarded metadata operations, recover_metadata | I1–I6 freeze during unqualified metadata recovery; a known boundary, exact suffix if needed, terminal drain and external reconciliation are mandatory |
+| `privacy_allowed` | project restriction guards for visible rows, cached results, old units, correction and restore | I1/I2/I5/I6 restricted output requires the current pin, provenance and verified compliance |
+| `known_hosted_origin` | begin_generation | I2 correction excludes edge and unknown-origin records |
 
 These are scalar universal law obligations for transition functions,
 **not proofs of the six global invariants**. In particular, comparing
@@ -32,8 +35,7 @@ scalar guards cannot prove that the snapshot floor includes the last
 implicit claim, dirty intent was committed before admission, or the
 unresolved-write fact actually describes all affected buckets. The
 [pending structural theorems](laws-pending/README.md) state those
-stronger obligations. The checker must qualify these 12 active
-laws against the D19 compiler before any proof claim.
+stronger obligations. The exact-pin compiler qualifies all 16 scalar laws. It does not establish the independent inputs to metadata recovery or actual output compliance.
 
 Run from the repository root with the pinned toolchain:
 
@@ -45,14 +47,9 @@ meshc test evals/loader-protocol/mesh
 # Replay emitted proofs using the same pinned meshc and its --project option.
 ```
 
-The checked-in Mesh regression test covers 211 vectors: every combination
+The checked-in Mesh regression test covers 289 vectors: every combination
 of Boolean inputs and sampled integer relations (less, equal, greater) at
 the epoch, revision, TTL, start, snapshot and strict frontier boundaries. Regenerate
 only after intentional transition changes. Vector agreement alone is
 not proof; the independent oracle and full relational schedule checks
-remain necessary. During the restack, the exact-pin compiler and runtime passed all 12
-compiled regression tests, all 12 active laws, and all 12 project-bound
-dual-verdict proof replays. See the [Mesh receipt](../evidence/restack-mesh.txt)
-for the full checks and pin. Hosted qualification on the final checkout remains
-required. These laws do not cover the new metadata-rollback and superseded-PII
-obligations in current §6.
+remain necessary. The current-contract package passes all 16 compiled regression tests, 16 active laws, preservation of the 12 original requirements, and 16 project-bound dual-verdict proof replays at the recorded pin. See the [current Mesh receipt](../evidence/current-contract-mesh.txt). The [restack receipt](../evidence/restack-mesh.txt) records the preceding 12-law result. Full hosted qualification remains required.

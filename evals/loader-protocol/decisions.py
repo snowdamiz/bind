@@ -52,3 +52,21 @@ def snapshot_refresh_allowed(previous, version, published):
 
 def rollup_install_allowed(restoring, packet_present, revision, current_revision, writes_pending):
     return not restoring and packet_present and revision == current_revision and not writes_pending
+
+
+def metadata_recovery_allowed(boundary_known, image_position, expected_position,
+                              suffix_complete, external_drained, effects_verified):
+    return (boundary_known and external_drained and effects_verified and image_position <= expected_position
+            and (image_position == expected_position or suffix_complete))
+
+
+def metadata_operation_allowed(frozen):
+    return not frozen
+
+
+def privacy_allowed(restricted, pinned_policy, required_policy, provenance_known, verified_output):
+    return not restricted or (pinned_policy == required_policy and provenance_known and verified_output)
+
+
+def known_hosted_origin(edge, provenance_known):
+    return not edge and provenance_known

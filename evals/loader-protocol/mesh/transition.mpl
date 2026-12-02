@@ -53,3 +53,19 @@ end
 pub fn rollup_install_allowed(restoring :: Bool, packet_present :: Bool, revision :: Int, current_revision :: Int, writes_pending :: Bool) -> Bool do
   !restoring && packet_present && revision == current_revision && !writes_pending
 end
+
+pub fn metadata_operation_allowed(frozen :: Bool) -> Bool do
+  !frozen
+end
+
+pub fn metadata_recovery_allowed(boundary_known :: Bool, image_position :: Int, expected_position :: Int, suffix_complete :: Bool, external_drained :: Bool, effects_verified :: Bool) -> Bool do
+  boundary_known && external_drained && effects_verified && image_position <= expected_position && (image_position == expected_position || suffix_complete)
+end
+
+pub fn privacy_allowed(restricted :: Bool, pinned_policy :: Int, required_policy :: Int, provenance_known :: Bool, verified_output :: Bool) -> Bool do
+  !restricted || (pinned_policy == required_policy && provenance_known && verified_output)
+end
+
+pub fn known_hosted_origin(edge :: Bool, provenance_known :: Bool) -> Bool do
+  !edge && provenance_known
+end

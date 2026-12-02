@@ -35,6 +35,10 @@ def vectors():
     yield d.read_allowed, product(BOOL, repeat=2)
     yield d.snapshot_refresh_allowed, product((1, 2, 3), repeat=3)
     yield d.rollup_install_allowed, flatten(product(BOOL, BOOL, REL, BOOL))
+    yield d.metadata_operation_allowed, product(BOOL, repeat=1)
+    yield d.metadata_recovery_allowed, flatten(product(BOOL, REL, BOOL, BOOL, BOOL))
+    yield d.privacy_allowed, flatten(product(BOOL, REL, BOOL, BOOL))
+    yield d.known_hosted_origin, product(BOOL, repeat=2)
 
 
 def literal(value):
