@@ -368,3 +368,81 @@ unchanged.
 `RegistryCluster.enqueue_due` is the entry point for a periodic sweep of an authorized project. The sweep lets quiet clusters qualify without another observation. The loader integration owns the sweep schedule. Job arguments contain the project ID, service name, and signature. The worker can use those fields to read the samples under project RLS.
 
 The package requires a database initialized by `Jobs.migrate` and Mesh Jobs producer grants for the service roles that call it. The worker name is `structure.new-shape` in the `structure` queue, with a namespace of `bind-project-<project_id>`. No model or external integration is invoked by this package or its gate.
+
+## December 2 — actual R3 PG18.7/Jobs and focused law receipts (scoped PASS / laws FAIL)
+
+The independently authenticated [PG18.7/Jobs run 46924003915](https://github.com/snowdamiz/bind/actions/runs/46924003915)
+passed both jobs on `a52bde8bcdd57ef77f8257951053c4434767d2e9`, sole
+parent `f1d49f74dbef1ddcb5a78fb8651e7f6896be835d`, recorded Mesh pin
+`ebd49fece6a0d000604eb2c4c7e4b1b20c587469`. The actual producer
+passed 214 regressions; the cluster gate passed 8/8 tests and ten
+integration milestones plus the final completion line. See the retained
+[receipt artifact 15629969134](https://github.com/snowdamiz/bind/actions/runs/46924003915/artifacts/15629969134),
+SHA-256 `a14a1e3b1628281be71e2a8af580bfe54b746fc83586e79ee495e1b119fa4447`,
+and coordinator `.build/plan-coordination/pr54-r3-audit/AUDIT.md`.
+The record is scoped to the exact source/pin; no laws ran in that gate.
+
+The separate [focused law run 46930711299](https://github.com/snowdamiz/bind/actions/runs/46930711299)
+used the same source parent/pin and temporary diagnostic head
+`f03d4c17be0a26cc7362687a3d363fb417c8a79d`, tree
+`2d1a9b8f89faf11b04dfbec04e30257e307031fb`. Its successful exact-pin
+producer passed 214 tests (including 8/8 cluster tests); the authenticated
+diagnostic completed all 20 inventory/verdict commands across four
+isolated roots. The collector exited 1, retaining every raw result. No
+PG/Jobs or FGA rerun was done in this law diagnostic.
+
+| Requirement | Actual inventory / verdict on R3 |
+| --- | --- |
+| `has_shape/1` (active) | P0201, file-level parse failure |
+| `admission_allowed/4` (active) | Same P0201, no bound law |
+| `encode_kind/1` (pending) | E0069 unknown type `TokenKind` |
+| `decode_kind/1` (pending) | Masked by the preceding codec error |
+| `shape_job_spec/3` (pending) | Bound in both inventories; genuine target-specific V0003 in native, reference and independent native |
+| `valid_rec_seq/1` (pending) | Bound in both inventories; genuine target-specific V0003 in native, reference and independent native |
+
+The first four targets have no observed bound requirement digest;
+P0201/E0069 are not V0003. The two successful inventories and all
+corresponding verdict reports agree on these full digests:
+
+- `shape_job_spec`: `f770230711dcadaac7a5a74be9f62b34105b22048cbed75e58e77dd8126442c2`.
+- `valid_rec_seq`: `998cb0a309c84be7dd07e5ec0d16f7aff0b1a04a485b5ee9a04555503734e130`.
+
+The refusal is the actual signature-domain gate, not independent
+solver equivalence evidence. None of the six laws was verified or
+replayed; zero proof artifacts. The exact
+[law receipt artifact 15632914472](https://github.com/snowdamiz/bind/actions/runs/46930711299/artifacts/15632914472)
+is 79,921 bytes, SHA-256
+`5a966a656a7c79851cf1712289953463b58bc604304837fb052017abb8988761`.
+The independent audit is
+`.build/plan-coordination/pr54-r3-law-audit/AUDIT.md` (SHA-256
+`8225ef2fdfcd8d32ce8f426eefc39e6b0f79d3cb8587a8d17d51a72c6d4f7f37`);
+its complete audit manifest was rechecked read-only.
+
+### R4 binding-only source correction — NOT RUN
+
+The pinned law parser requires one target import per statement. Split
+the two-target comma import in `laws/admission.law` without changing
+either law body, target or active root. For `laws-pending/codec.law`,
+select the actual public nominal type with
+`context from MinerTokens import TokenKind`. The unchanged cluster
+manifest already directly depends on `bind-miner` at `../../miner`;
+`miner_tokens.mpl` declares the actual public `TokenKind` enum. Both
+private target imports, bodies and pending classification are retained.
+
+This corrects only the observed syntax and type-context binding defects.
+It does not establish that the codec's equality, constructors, nominal
+proof-model admission or either scalar law will verify. If a further
+binding error still masks another target, retain the actual error and
+review the next narrow change separately. The two observed V0003
+requirements remain unchanged and will be exact digest/status controls
+in the separate held R4 diagnostic; no digest is assumed for the other
+four targets.
+
+The production Mesh, SQL migration, fixture, tests, manifests, root
+classification and pin remain byte-identical to R3. Both prior R3
+diagnostic refs and audited receipts survive. No compiler/database run,
+build, install, dispatch or external mutation is performed for this
+source-only correction. Fresh independent review, actual exact-pin
+active/pending verdicts and independent replay, trusted-base preservation,
+current-base integration after #47/#52 and required checks remain open.
+#52 FGA remains FAIL; full #54/T2.3.2 remains HOLD.

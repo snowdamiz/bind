@@ -1,6 +1,6 @@
 from RegistryCluster import private encode_kind
 from RegistryCluster import private decode_kind
-from MinerTokens import TokenKind
+context from MinerTokens import TokenKind
 
 # The persisted tag vocabulary is a fixed bijection, including the legacy
 # spelling "json" rather than the variant name JsonValue.

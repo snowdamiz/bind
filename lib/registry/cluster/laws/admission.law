@@ -1,4 +1,5 @@
-from RegistryCluster import admission_allowed, has_shape
+from RegistryCluster import admission_allowed
+from RegistryCluster import has_shape
 
 # No persisted Drain shape can contain zero tokens.
 law has_shape(token_count :: Int) -> Bool do
