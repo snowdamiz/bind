@@ -431,10 +431,11 @@ fn compile_scale(op :: JsonValue,
   value :: String,
   path :: String,
   check_int :: Bool) -> String!String do
+  let numeric_source = "bps_json_number_value(#{value})"
   let number = if check_int do
-    "bps_int_hole_scale_float(#{value})"
+    "bps_int_hole_scale_float(#{numeric_source})"
   else
-    "bps_to_float(#{value},true)"
+    "bps_to_float(#{numeric_source},true)"
   end
   case (property(op, "mul"), property(op, "div")) do
     (Some(factor), None) -> scale_expr(number, factor, path, "mul")
@@ -462,7 +463,7 @@ fn compile_unit(op :: JsonValue, value :: String) -> String!String do
   let common = gcd(numerator, denominator)
   let multiplier = numerator / common
   let divisor = denominator / common
-  let number = "bps_to_float(#{value},true)"
+  let number = "bps_to_float(bps_json_number_value(#{value}),true)"
   let product = if multiplier == 1 do
     number
   else
@@ -492,11 +493,12 @@ fn compile_time(op :: JsonValue, value :: String, path :: String) -> String!Stri
     format) do
     return Err("unknown timestamp format")
   end
+  let numeric_source = "bps_json_number_value(#{value})"
   case format do
-    "unix_s" -> Ok("bps_unix_timestamp(bps_unix_seconds(#{value}))")
-    "unix_ms" -> Ok("bps_unix_timestamp(bps_to_int(#{value},true))")
-    "unix_us" -> Ok("bps_unix_timestamp(bps_div_time(bps_to_int(#{value},true),1000))")
-    "unix_ns" -> Ok("bps_unix_timestamp(bps_div_time(bps_to_int(#{value},true),1000000))")
+    "unix_s" -> Ok("bps_unix_timestamp(bps_unix_seconds(#{numeric_source}))")
+    "unix_ms" -> Ok("bps_unix_timestamp(bps_to_int(#{numeric_source},true))")
+    "unix_us" -> Ok("bps_unix_timestamp(bps_div_time(bps_to_int(#{numeric_source},true),1000))")
+    "unix_ns" -> Ok("bps_unix_timestamp(bps_div_time(bps_to_int(#{numeric_source},true),1000000))")
     _ ->
       let format_sql = spec_string(path <> ",'format'")
       Ok("bps_parse_time_explicit(#{value},#{format_sql},parser_year)")

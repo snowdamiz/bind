@@ -7,8 +7,10 @@ from decimal import Decimal
 import hashlib
 import hmac
 import json
+import math
 from pathlib import Path
 import shlex
+import struct
 import subprocess
 import tempfile
 from urllib.error import HTTPError, URLError
@@ -600,6 +602,106 @@ def fixture_vectors():
                 "bool_implicit": scalar_result("bool", boolean, False),
                 "drop_after_int": dropped if int_explicit["status"] == "ok" else int_explicit,
             }})
+    # Arithmetic consumes binary64, while explicit Unix conversions consume
+    # the original decimal token. Only the JSON numeric scalar may cross
+    # either boundary; a decoded JSON string/bool/container is not numeric.
+    arithmetic = {
+        "scale_mul": ({"op": "scale", "mul": 2}, lambda n: n * 2),
+        "scale_div": ({"op": "scale", "div": 2}, lambda n: n / 2),
+        "unit_mul": ({"op": "unit", "from": "s", "to": "ms"}, lambda n: n * 1000),
+        "unit_div": ({"op": "unit", "from": "ms", "to": "s"}, lambda n: n / 1000),
+        "unit_ratio": ({"op": "unit", "from": "KiB", "to": "KB"}, lambda n: n * 128 / 125),
+        "unit_identity": ({"op": "unit", "from": "s", "to": "s"}, lambda n: n),
+    }
+    unix_formats = ("unix_s", "unix_ms", "unix_us", "unix_ns")
+
+    def arithmetic_result(token, name):
+        if token is None:
+            return error("type_mismatch")
+        result = arithmetic[name][1](float(token))
+        return (ok("float", struct.pack(">d", result).hex()) if math.isfinite(result)
+                else error("float_overflow"))
+
+    # Do not require timestamp results beyond the shared safe-integer domain.
+    # In particular signed Int64 endpoints are tested only with unix_ns,
+    # whose quotient is in that domain; signed overflow is rejected before
+    # division even when its quotient would be safe.
+    for matcher, match, binding, payload in (
+        ("object", object_match, {"path": "x"},
+         lambda raw: {"kind": "object", "body_json": '{"x":' + raw + '}'}),
+        ("args", args_match, source,
+         lambda raw: {"kind": "args", "strings": ["", ""], "args_json": '[' + raw + ']'}),
+        ("text", text_match("rest"), hole,
+         lambda raw: {"kind": "text", "line": raw}),
+    ):
+        def converted(raw, as_text=False):
+            return payload(encode(raw) if as_text and matcher != "text" else raw)
+
+        def routes(label, raw, token, epochs, *, as_text=False, names=None, prefix=(cast_json,)):
+            names = list(arithmetic) if names is None else names
+            fields = [field(name, "float", binding, *prefix, arithmetic[name][0]) for name in names]
+            fields += [field(fmt, "timestamp", binding, *prefix, parse_time(fmt)) for fmt in epochs]
+            wanted = {name: arithmetic_result(token, name) for name in names}
+            wanted.update({fmt: ok("timestamp", value) if value is not None else error("invalid_time")
+                           for fmt, value in epochs.items()})
+            return vector(f"json_numeric_arithmetic_{matcher}_{label}", match, fields,
+                          converted(raw, as_text), {"matched": True, "fields": wanted})
+
+        yield routes("ordinary", "1234", "1234", dict(zip(unix_formats, (1234000, 1234, 1, 0))))
+        yield routes("negative", "-1234", "-1234", dict(zip(unix_formats, (-1234000, -1234, -1, 0))))
+        yield routes("fraction_rounds_to_one", "1.0000000000000001", "1.0000000000000001",
+                     dict(zip(unix_formats, (1000, None, None, None))))
+        yield routes("exact_fraction", "1.001", "1.001", dict(zip(unix_formats, (1001, None, None, None))))
+        yield routes("negative_fraction", "-1.0019", "-1.0019",
+                     dict(zip(unix_formats, (-1001, None, None, None))))
+        yield routes("parsed_numeric_text", " \t1.001\r\n", "1.001",
+                     dict(zip(unix_formats, (1001, None, None, None))), as_text=True)
+        yield routes("signed_zero", "-0.0", "-0.0", dict(zip(unix_formats, (0, 0, 0, 0))))
+        yield routes("wide", "9007199254740993", "9007199254740993",
+                     {"unix_us": 9007199254740, "unix_ns": 9007199254})
+        yield routes("safe_ms", "9007199254740991.0", "9007199254740991.0",
+                     {"unix_ms": 9007199254740991, "unix_us": 9007199254740, "unix_ns": 9007199254}, names=[])
+        yield routes("safe_seconds", "9007199254740.991", "9007199254740.991",
+                     {"unix_s": 9007199254740991}, names=[])
+        yield routes("negative_safe_seconds", "-9007199254740.991", "-9007199254740.991",
+                     {"unix_s": -9007199254740991}, names=[])
+        yield routes("max_ns", "9223372036854775807.0", "9223372036854775807.0",
+                     {"unix_ns": 9223372036854}, names=[])
+        yield routes("min_ns", "-9223372036854775808.0", "-9223372036854775808.0",
+                     {"unix_ns": -9223372036854}, names=[])
+        yield routes("max_ns_exponent", "9.223372036854775807e18", "9.223372036854775807e18",
+                     {"unix_ns": 9223372036854}, names=[])
+        yield routes("above_int64", "9223372036854775808", None, dict.fromkeys(unix_formats), names=[])
+        yield routes("below_int64", "-9223372036854775809", None, dict.fromkeys(unix_formats), names=[])
+        for label, raw, as_text in (
+            ("true", "true", False), ("false", "false", False),
+            ("quoted_number", '"1"', True), ("null", "null", True),
+            ("array", "[1]", False), ("object", '{"n":1}', False),
+        ):
+            yield routes(label, raw, None, dict.fromkeys(unix_formats), as_text=as_text)
+
+        # Existing typed decimal-text conversion paths must still work. An
+        # explicitly parsed JSON string above cannot take the same route.
+        yield routes("direct_typed_text", "1", "1", dict(zip(unix_formats, (1000, 1, 0, 0))),
+                     as_text=True, prefix=())
+        if matcher != "text":
+            yield vector(f"json_numeric_arithmetic_{matcher}_implicit_text_control", match, [
+                field("implicit", "int", binding),
+                field("explicit", "int", binding, cast_int),
+            ], payload(encode("1")), {"matched": True, "fields": {
+                "implicit": error("type_mismatch"), "explicit": ok("int", "1"),
+            }})
+
+    # A leading cast on an int hole takes the special scale path. It must
+    # consume the JSON scalar without reinterpreting it as an unchecked
+    # textual integer, while preserving the prior raw-hole range behavior.
+    for label, raw in (("ordinary", "1"), ("wide", "9007199254740993")):
+        yield vector(f"json_numeric_arithmetic_int_hole_{label}", text_match("int"), [
+            field(name, "float", hole, cast_json, op)
+            for name, (op, _) in arithmetic.items()
+        ], {"kind": "text", "line": raw}, {"matched": True, "fields": {
+            name: arithmetic_result(raw, name) for name in arithmetic
+        }})
     for name, match, data in (
         ("object", object_match, {"kind": "object", "body_json": '{"x": 1 . 2}'}),
         ("args", args_match, {"kind": "args", "strings": ["", ""], "args_json": '[1e + 2]'}),
