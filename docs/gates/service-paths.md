@@ -61,9 +61,18 @@ requirement remains executable in the pending root, without an open
 proof goal or a substitute implementation.
 [Law qualification receipts](service-paths/20261202/pending-laws.jsonl)
 and [decision obligations](../../lib/indexing/service_paths/laws/README.md).
-The focused active root inventory has no executable laws, and the
-existing law gate accepts that new-package state. No verified parent
-law is removed or changed.
+The new package has no executable active laws. The trusted parent
+inventory and candidate gate both ran with the exact same compiler and
+the parent's unchanged gate script. All 26 active laws across five
+parent packages verified with preservation intact. The gate replayed
+all 26 emitted proof artifacts against the candidate with independent
+verdicts and matching project identities. The isolated pending helper
+also accepted all nine executable files, covering 22 targets in the
+committed archive. See the [active law gate](service-paths/20261202/active-law-gate.txt)
+and [integrated summary](service-paths/20261202/integrated-summary.json).
+These receipts identify source commit
+`e89f75de709da92addc3475eab192c7707eeed0b`.
+The subsequent receipt-only commit changes no executable source or laws.
 
 The task's named mapping check ran successfully. This does not mark the
 task integrated or authorize merge ahead of the D19 and earlier layers.
