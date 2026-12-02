@@ -1,0 +1,46 @@
+name: ClickHouse local backup restore qualification
+on:
+  pull_request:
+    paths:
+      - 'evals/gates/backup/**'
+      - '.github/workflows/backup-qualification.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-minio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.23.5'
+      - name: Run offline fixture checks
+        run: |
+          set -euo pipefail
+          node --test evals/gates/backup/test.mjs
+          node evals/gates/backup/run.mjs --target minio --scale standard --dry-run
+      - name: Prepare exact local disposable images
+        run: |
+          set -euo pipefail
+          docker --host unix:///var/run/docker.sock pull clickhouse/clickhouse-server:26.3.72.6@sha256:19e2bfe7b6509662a1e92d53d6e5bd818525dab1211cb9717f1fd822134d96b7
+          docker --host unix:///var/run/docker.sock pull cgr.dev/chainguard/minio@sha256:35c1d3c16b7c042cf841993813a59533ac5b05638bb0dde72ebef5af8c8104b0
+      - name: Full and incremental backup and exact restore in local MinIO
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/bind-backup-local"
+          mkdir "$evidence"
+          node evals/gates/backup/run.mjs --target minio --scale standard --allow-local-run \
+            --write-report "$evidence/report.md" --write-json "$evidence/result.json" \
+            >"$evidence/stdout.json" 2>"$evidence/run.log"
+          test -s "$evidence/result.json"
+          test -s "$evidence/report.md"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: local-backup-receipt
+          path: ${{ runner.temp }}/bind-backup-local/
+          if-no-files-found: error

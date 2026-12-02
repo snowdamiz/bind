@@ -1,0 +1,9 @@
+[package]
+name = "bind-resolution-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-matcher = { path = "../../../matcher" }
+bind-parser = { path = "../../../parser" }
+bind-record = { path = "../../../record" }
+bind-resolution = { path = ".." }
