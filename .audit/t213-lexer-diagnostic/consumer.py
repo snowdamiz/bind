@@ -17,10 +17,12 @@ BASE = "2808d0af50f51790d4e0a0f396e3d0a66fbff27a"
 BASE_TREE = "2afa708641fa40d34fd66f8f90e179fd38fabf14"
 PIN = "ebd49fece6a0d000604eb2c4c7e4b1b20c587469"
 BRANCH = api_wire.BRANCH
-DIAGNOSTIC_PARENT = "4e59ef5faba23db6d80dec58ec354c2d1f6de6ca"
-DIAGNOSTIC_PARENT_TREE = "c22657f060dc71f49b68cae6ef80dab4217cdd21"
+DIAGNOSTIC_PARENT = "fe6a241670c60274a5c8e4dd2c076459a3fe5a1e"
+DIAGNOSTIC_PARENT_TREE = "e83db3b46b5ab62b1e35b617ac36c6bd314175d7"
+PREVIOUS_DIAGNOSTIC = "4e59ef5faba23db6d80dec58ec354c2d1f6de6ca"
+PREVIOUS_DIAGNOSTIC_TREE = "c22657f060dc71f49b68cae6ef80dab4217cdd21"
 PREFLIGHT_JOB = "diagnostic-preflight"
-PRODUCER_GATE = b"    needs: diagnostic-preflight\n    if: ${{ success() && needs.diagnostic-preflight.result == 'success' && needs.diagnostic-preflight.outputs.admitted == github.sha && needs.diagnostic-preflight.outputs.run_id == github.run_id && needs.diagnostic-preflight.outputs.artifact_id != '' && needs.diagnostic-preflight.outputs.artifact_digest != '' && needs.diagnostic-preflight.outputs.marker_id != '' && needs.diagnostic-preflight.outputs.marker_digest != '' && github.repository == 'snowdamiz/bind' && github.workflow_ref == 'snowdamiz/bind/.github/workflows/mesh-toolchain.yml@refs/heads/diagnostic/t213-lexer-laws-r3-9863a4b-ebd49fe' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && github.ref == 'refs/heads/diagnostic/t213-lexer-laws-r3-9863a4b-ebd49fe' }}\n"
+PRODUCER_GATE = b"    needs: diagnostic-preflight\n    if: ${{ success() && needs.diagnostic-preflight.result == 'success' && needs.diagnostic-preflight.outputs.admitted == github.sha && needs.diagnostic-preflight.outputs.run_id == github.run_id && needs.diagnostic-preflight.outputs.artifact_id != '' && needs.diagnostic-preflight.outputs.artifact_digest != '' && needs.diagnostic-preflight.outputs.marker_id != '' && needs.diagnostic-preflight.outputs.marker_digest != '' && github.repository == 'snowdamiz/bind' && github.workflow_ref == 'snowdamiz/bind/.github/workflows/mesh-toolchain.yml@refs/heads/diagnostic/t213-lexer-laws-r4-fe6a241-d1366108' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && github.ref == 'refs/heads/diagnostic/t213-lexer-laws-r4-fe6a241-d1366108' }}\n"
 WORKFLOW = ".github/workflows/mesh-toolchain.yml"
 WORKFLOW_SHA = "627cc8621233ffc71828330b26073be7f91f65ebb43608aae26f64327c8a8ba3"
 JOB = "t213-lexer-laws-diagnostic"
@@ -291,7 +293,11 @@ def source_identity(context):
     assert g("rev-parse","HEAD^{commit}")==commit
     assert g("rev-list","--parents","-n","1",commit).split()==[commit,DIAGNOSTIC_PARENT]
     assert g("rev-parse",DIAGNOSTIC_PARENT+"^{tree}")==DIAGNOSTIC_PARENT_TREE
-    assert g("rev-list","--parents","-n","1",DIAGNOSTIC_PARENT).split()==[DIAGNOSTIC_PARENT,PARENT]
+    assert g("rev-list","--parents","-n","1",DIAGNOSTIC_PARENT).split()==[DIAGNOSTIC_PARENT,PREVIOUS_DIAGNOSTIC]
+    assert g("rev-parse",PREVIOUS_DIAGNOSTIC+"^{tree}")==PREVIOUS_DIAGNOSTIC_TREE
+    assert g("rev-list","--parents","-n","1",PREVIOUS_DIAGNOSTIC).split()==[PREVIOUS_DIAGNOSTIC,PARENT]
+    delta=set(g("diff-tree","--no-commit-id","--name-status","-r","--no-renames",DIAGNOSTIC_PARENT,commit).splitlines())
+    assert delta=={"M\t"+WORKFLOW}|{"M\t"+SOURCE_DIR+"/"+x for x in ("README.md","api_reader.py","consumer.py","offline-check.py")}
     assert g("rev-parse",PARENT+"^{tree}")==PARENT_TREE
     assert g("rev-parse",BASE+"^{tree}")==BASE_TREE
     assert g("rev-list","--parents","-n","1",PARENT).split()==[PARENT,"aee5b0c660e5b6f8debc07f0dcfc470f49dd9122"]
@@ -802,7 +808,7 @@ def main():
     assert sys.platform=="linux" and platform.machine()=="x86_64" and os.getuid()==0
     assert sys.argv[1] in ("preflight","auth","collect") and len(sys.argv)==5
     operation,base,uid,gid=sys.argv[1],Path(sys.argv[2]).resolve(),int(sys.argv[3]),int(sys.argv[4])
-    assert uid>0 and gid>0 and base.name==("bind-t213-lexer-r3-preflight" if operation=="preflight" else "bind-t213-lexer-r3")
+    assert uid>0 and gid>0 and base.name==("bind-t213-lexer-r4-preflight" if operation=="preflight" else "bind-t213-lexer-r4")
     assert re.fullmatch(r"/[A-Za-z0-9_./-]+",str(base))
     context=unique_object(c.bounded_read(base/"context.json",r.META))
     assert context["RUNNER_TEMP"]==str(base.parent) and context["GITHUB_WORKSPACE"]==str(Path.cwd().resolve())

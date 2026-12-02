@@ -5,6 +5,93 @@ import containment as c
 import runtime as r
 import consumer as x
 
+def check_bearer_boundary():
+    import api_reader as api
+    import http.client
+    from unittest.mock import patch
+
+    endpoint="repos/"+api.REPO+"/actions/runs/123"
+    argv=["api_reader.py","run",endpoint,"123"]
+
+    class Response(io.BytesIO):
+        status,version,chunked,length=200,11,False,2
+
+        def __init__(self):
+            super().__init__(b"{}")
+            self.headers=http.client.HTTPMessage()
+            self.headers["Content-Type"]="application/json"
+            self.headers["Content-Length"]="2"
+
+    def invoke(token):
+        stdout=io.BytesIO()
+        stderr=io.StringIO()
+        with patch.dict(os.environ,{"T213_API_TOKEN":token},clear=True), \
+                patch.object(sys,"argv",argv), \
+                patch.object(sys,"stdout",io.TextIOWrapper(stdout,encoding="utf-8")), \
+                patch.object(sys,"stderr",stderr), \
+                patch.object(http.client,"HTTPSConnection") as transport:
+            conn=transport.return_value
+            conn.getresponse.return_value=Response()
+            status=api.main()
+            assert "T213_API_TOKEN" not in os.environ
+            result=(status,stdout.getvalue(),stderr.getvalue())
+            if status==0:
+                transport.assert_called_once()
+                host,port=transport.call_args.args
+                assert (host,port)==(api.HOST,443)
+                assert transport.call_args.kwargs["context"].check_hostname
+                conn.request.assert_called_once()
+                method,path=conn.request.call_args.args
+                assert (method,path)==("GET","/"+endpoint)
+                assert conn.request.call_args.kwargs["headers"]["Authorization"]=="Bearer "+token
+                conn.close.assert_called_once()
+            else:
+                transport.assert_not_called()
+            return result
+
+    # Opaque synthetic values only; no provider prefix, secret or network.
+    accepted=("synthetic-token","synthetic.opaque","synthetic~opaque",
+              "synthetic+opaque/part==","synthetic_opaque","x","x"*4096)
+    for token in accepted:
+        assert invoke(token)==(0,b"{}",""),"valid opaque bearer refused"
+    refused=("","x"*4097," ","synthetic space","synthetic\tvalue",
+             "synthetic\nvalue","synthetic\rvalue","synthetic\x7fvalue",
+             "synthetic\x1fvalue","syntheticé","synthetic=value","=",'"synthetic"')
+    for token in refused:
+        assert invoke(token)==(1,b"","api-token\n"),"invalid opaque bearer admitted"
+    # NUL cannot occur in an OS environment; test the actual fetch boundary.
+    with patch.object(http.client,"HTTPSConnection") as transport:
+        try:api.fetch("run",endpoint,"123","synthetic\x00value")
+        except api.Refusal as exc:assert str(exc)=="api-token"
+        else:raise AssertionError("NUL admitted")
+        transport.assert_not_called()
+    # Exercise the unchanged supervisor-to-child environment route with a
+    # fake runner; the subprocess itself is replaced by the parser above.
+    from types import SimpleNamespace
+    token="synthetic.opaque+value=="
+    runner=SimpleNamespace(base=Path("/offline"),ledger=SimpleNamespace(raw=Path("/offline/raw")))
+
+    def observe(owner,label,argv,cwd,seconds,env,*,validate):
+        assert owner is runner and label=="api-run" and cwd==runner.base and seconds==30
+        assert argv[:3]==["/usr/bin/python3","-I","-B"]
+        assert argv[3]==Path(x.SOURCE_DIR).resolve()/"api_reader.py"
+        assert argv[4:]==["run",endpoint,"123"] and env=={"T213_API_TOKEN":token}
+        status,body,err=invoke(env["T213_API_TOKEN"])
+        meta={"returncode":status}
+        observed=validate(meta,{"stdout":body,"stderr":err.encode()},[])
+        assert observed=={"status":"bounded-api-response","sha256":x.digest(body)}
+        return observed,meta,[]
+
+    with patch.object(x,"observed_command",side_effect=observe), \
+            patch.object(c,"bounded_read",return_value=b"{}"):
+        assert x.api_client(runner,{"GITHUB_RUN_ID":"123"},token)("run",endpoint)=={}
+    print("PASS real API child bearer boundary: 7 accepted, 14 refused; synthetic supervisor env route; no network or secret")
+
+
+check_bearer_boundary()
+if sys.argv[1:]==["--bearer-only"]:
+    sys.exit(0)
+
 HERE=Path(__file__).resolve().parent
 REPO=HERE.parents[1]
 os.chdir(REPO)
@@ -331,14 +418,15 @@ print("PASS real HTTPConnection local socketpair response lifecycle")
 # The exact protected-review failure must be rejected by the same
 # committed workflow identity guard, not merely a simulated schedule.
 original=x.git("show",x.PARENT+":"+x.WORKFLOW)
-failed=x.git("show",x.DIAGNOSTIC_PARENT+":"+x.WORKFLOW)
+failed=x.git("show",x.PREVIOUS_DIAGNOSTIC+":"+x.WORKFLOW)
+old_scope=x.git("show",x.DIAGNOSTIC_PARENT+":"+x.WORKFLOW)
 current=Path(x.WORKFLOW).read_bytes()
 x.workflow_contract(original,current)
-for invalid in (failed,current.replace(x.PRODUCER_GATE,b"",1),
+for invalid in (failed,old_scope,current.replace(x.PRODUCER_GATE,b"",1),
                 current.replace(b"needs: diagnostic-preflight",b"needs: []",1),
                 current.replace(b"    if: ${{ success() && needs.diagnostic-preflight.result",b"    if: ${{ always() && needs.diagnostic-preflight.result",1)):
     assert invalid!=current
     try:x.workflow_contract(original,invalid)
     except AssertionError:pass
     else:raise AssertionError("producer-before-preflight path admitted")
-print("PASS exact 4e59ef5f producer-first negative and missing/always dependency mutations refused; original producer body exact")
+print("PASS exact 4e59ef5f producer-first negative, fe6a241 old scope and missing/always dependency mutations refused; original producer body exact")

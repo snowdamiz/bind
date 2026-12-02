@@ -9,7 +9,7 @@ from urllib.parse import quote, urlencode
 
 HOST = "api.github.com"
 REPO = "snowdamiz/bind"
-BRANCH = "diagnostic/t213-lexer-laws-r3-9863a4b-ebd49fe"
+BRANCH = "diagnostic/t213-lexer-laws-r4-fe6a241-d1366108"
 BODY = 1024 * 1024
 CONTROL = 64 * 1024
 CHUNK = 4096
@@ -142,7 +142,9 @@ def stream_body(response, cap=BODY):
 
 def fetch(label, endpoint, run_id, token):
     require(valid_endpoint(label, endpoint, run_id), "api-endpoint")
-    require(re.fullmatch(r"[A-Za-z0-9_-]{1,4096}", token) is not None, "api-token")
+    # RFC 6750 bearer token grammar, not a provider-specific prefix or format.
+    require(1 <= len(token) <= 4096 and
+            re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token) is not None, "api-token")
     deadline = time.monotonic() + SECONDS
     conn = http.client.HTTPSConnection(HOST, 443, timeout=5, context=ssl.create_default_context())
     conn.response_class = lambda sock, **kwargs: BoundedResponse(sock, deadline=deadline, **kwargs)
