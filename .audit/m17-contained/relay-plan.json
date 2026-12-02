@@ -1,0 +1,187 @@
+{
+  "collision-list": {
+    "argv": [
+      "verify",
+      "<project>",
+      "--list",
+      "--json"
+    ],
+    "diagnostic": "V0101",
+    "expected_rc": 1,
+    "project_files": {
+      "laws/first-route.law": "6de8fbe5a7a8519034e54d0a6205215c300471a1a6495ba7c1d021b7079b7826",
+      "mesh.toml": "f33538655b1e9adf92b8f76ea9afa31f41745be01b232bbe2f35d5db9249928e",
+      "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
+      "miner_tokens.mpl": "c0d9bf9115c5647b9ea19c4db7c6be92cb9574210253c61f2ade8bf9755e91ad",
+      "zzz_collision.mpl": "1108bd8437dab677856fbee21a570f469023376487fd48576cfb498264d09553"
+    },
+    "proof_slots": 0
+  },
+  "implicit-list": {
+    "argv": [
+      "verify",
+      "<project>",
+      "--list",
+      "--json"
+    ],
+    "diagnostic": "E0006",
+    "expected_rc": 1,
+    "project_files": {
+      "laws/first-route.law": "6de8fbe5a7a8519034e54d0a6205215c300471a1a6495ba7c1d021b7079b7826",
+      "mesh.toml": "f33538655b1e9adf92b8f76ea9afa31f41745be01b232bbe2f35d5db9249928e",
+      "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
+      "miner_tokens.mpl": "a113511d59d017bab0759916e0749e49e0e103712103589be6b313ee798a2fb0"
+    },
+    "proof_slots": 0
+  },
+  "manual-list": {
+    "argv": [
+      "verify",
+      "<project>",
+      "--list",
+      "--json"
+    ],
+    "diagnostic": "E0006",
+    "expected_rc": 1,
+    "project_files": {
+      "laws/first-route.law": "6de8fbe5a7a8519034e54d0a6205215c300471a1a6495ba7c1d021b7079b7826",
+      "mesh.toml": "f33538655b1e9adf92b8f76ea9afa31f41745be01b232bbe2f35d5db9249928e",
+      "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
+      "miner_tokens.mpl": "ea836e8ea6bd9738808a60f9f36d63095621fe61e14b95e3e6792cdc967fb7bb"
+    },
+    "proof_slots": 0
+  },
+  "original-list": {
+    "argv": [
+      "verify",
+      "<project>",
+      "--list",
+      "--json"
+    ],
+    "diagnostic": null,
+    "expected_rc": 0,
+    "project_files": {
+      "laws/first-route.law": "6de8fbe5a7a8519034e54d0a6205215c300471a1a6495ba7c1d021b7079b7826",
+      "mesh.toml": "f33538655b1e9adf92b8f76ea9afa31f41745be01b232bbe2f35d5db9249928e",
+      "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
+      "miner_tokens.mpl": "c0d9bf9115c5647b9ea19c4db7c6be92cb9574210253c61f2ade8bf9755e91ad"
+    },
+    "proof_slots": 0
+  },
+  "original-native-ordinary": {
+    "argv": [
+      "verify",
+      "<project>",
+      "--backend",
+      "native",
+      "--emit-proof",
+      "<project>/native-false-proofs",
+      "--json"
+    ],
+    "diagnostic": "V0002",
+    "expected_rc": 1,
+    "project_files": {
+      "laws/first-route.law": "6de8fbe5a7a8519034e54d0a6205215c300471a1a6495ba7c1d021b7079b7826",
+      "mesh.toml": "f33538655b1e9adf92b8f76ea9afa31f41745be01b232bbe2f35d5db9249928e",
+      "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
+      "miner_tokens.mpl": "c0d9bf9115c5647b9ea19c4db7c6be92cb9574210253c61f2ade8bf9755e91ad"
+    },
+    "proof_slots": 2
+  },
+  "original-native-verdict": {
+    "argv": [
+      "verify",
+      "<project>",
+      "--backend",
+      "native",
+      "--emit-proof",
+      "<project>/native-true-proofs",
+      "--verdict",
+      "--json"
+    ],
+    "diagnostic": "V0002",
+    "expected_rc": 1,
+    "project_files": {
+      "laws/first-route.law": "6de8fbe5a7a8519034e54d0a6205215c300471a1a6495ba7c1d021b7079b7826",
+      "mesh.toml": "f33538655b1e9adf92b8f76ea9afa31f41745be01b232bbe2f35d5db9249928e",
+      "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
+      "miner_tokens.mpl": "c0d9bf9115c5647b9ea19c4db7c6be92cb9574210253c61f2ade8bf9755e91ad"
+    },
+    "proof_slots": 2
+  },
+  "original-reference-ordinary": {
+    "argv": [
+      "verify",
+      "<project>",
+      "--backend",
+      "reference",
+      "--emit-proof",
+      "<project>/reference-false-proofs",
+      "--json"
+    ],
+    "diagnostic": "V0002",
+    "expected_rc": 1,
+    "project_files": {
+      "laws/first-route.law": "6de8fbe5a7a8519034e54d0a6205215c300471a1a6495ba7c1d021b7079b7826",
+      "mesh.toml": "f33538655b1e9adf92b8f76ea9afa31f41745be01b232bbe2f35d5db9249928e",
+      "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
+      "miner_tokens.mpl": "c0d9bf9115c5647b9ea19c4db7c6be92cb9574210253c61f2ade8bf9755e91ad"
+    },
+    "proof_slots": 2
+  },
+  "original-reference-verdict": {
+    "argv": [
+      "verify",
+      "<project>",
+      "--backend",
+      "reference",
+      "--emit-proof",
+      "<project>/reference-true-proofs",
+      "--verdict",
+      "--json"
+    ],
+    "diagnostic": "V0002",
+    "expected_rc": 1,
+    "project_files": {
+      "laws/first-route.law": "6de8fbe5a7a8519034e54d0a6205215c300471a1a6495ba7c1d021b7079b7826",
+      "mesh.toml": "f33538655b1e9adf92b8f76ea9afa31f41745be01b232bbe2f35d5db9249928e",
+      "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
+      "miner_tokens.mpl": "c0d9bf9115c5647b9ea19c4db7c6be92cb9574210253c61f2ade8bf9755e91ad"
+    },
+    "proof_slots": 2
+  },
+  "payload-list": {
+    "argv": [
+      "verify",
+      "<project>",
+      "--list",
+      "--json"
+    ],
+    "diagnostic": "E0006",
+    "expected_rc": 1,
+    "project_files": {
+      "laws/first-route.law": "6de8fbe5a7a8519034e54d0a6205215c300471a1a6495ba7c1d021b7079b7826",
+      "mesh.toml": "f33538655b1e9adf92b8f76ea9afa31f41745be01b232bbe2f35d5db9249928e",
+      "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
+      "miner_tokens.mpl": "6aaa10a9ca803b6bef46a7d75b3dc558f0c5960ae346b0bcc77b2f60d798ef24"
+    },
+    "proof_slots": 0
+  },
+  "unselected-list": {
+    "argv": [
+      "verify",
+      "<project>",
+      "--list",
+      "--json"
+    ],
+    "diagnostic": "V0101",
+    "expected_rc": 1,
+    "project_files": {
+      "laws/first-route.law": "a21e5f6de6052cdb51e072a31994ea1febd701db39a32317e90eb77fc42f028b",
+      "mesh.toml": "f33538655b1e9adf92b8f76ea9afa31f41745be01b232bbe2f35d5db9249928e",
+      "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
+      "miner_tokens.mpl": "c0d9bf9115c5647b9ea19c4db7c6be92cb9574210253c61f2ade8bf9755e91ad"
+    },
+    "proof_slots": 0
+  }
+}

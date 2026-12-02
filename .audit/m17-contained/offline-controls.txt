@@ -1,0 +1,34 @@
+test_exact_inventory_and_manifest_bindings (__main__.Contract.test_exact_inventory_and_manifest_bindings) ... ok
+test_exact_source_law_counts_and_package_paths (__main__.Contract.test_exact_source_law_counts_and_package_paths) ... ok
+test_hold_without_mount_or_producer (__main__.Contract.test_hold_without_mount_or_producer) ... ok
+test_ledger_and_proof_reservation (__main__.Contract.test_ledger_and_proof_reservation) ... ok
+test_relay_plan_exact_fixture_and_test_only_delta (__main__.Contract.test_relay_plan_exact_fixture_and_test_only_delta) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 5.290s
+
+OK
+test_clean_source_rejects_wrong_revision_tree_and_dirty_checkout (__main__.QualificationContract.test_clean_source_rejects_wrong_revision_tree_and_dirty_checkout) ... ok
+test_exact_refusal_and_inventory_identity (__main__.QualificationContract.test_exact_refusal_and_inventory_identity) ... ok
+test_full_baseline_source_and_span (__main__.QualificationContract.test_full_baseline_source_and_span) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.209s
+
+OK
+{
+  "bind": "8547edcf6454c323333dd6625b074ee864e523cc",
+  "tree": "2deadea82fd840d2a4c6b12457d0b964fe47a74f",
+  "fixture": {
+    "miner_tokens.mpl": "c0d9bf9115c5647b9ea19c4db7c6be92cb9574210253c61f2ade8bf9755e91ad",
+    "miner.mpl": "5872ebc68b952998eaf467553c01f64f3f1c86fa0103187a085f283c36fc3034",
+    "first-route.law": "6de8fbe5a7a8519034e54d0a6205215c300471a1a6495ba7c1d021b7079b7826"
+  },
+  "control_law_source_sha256": {
+    "lib/miner/laws-pending/prefer.law": "34d5fa7d3cc62f1e7260f671e1e7338bc20d0f7ffd600efa3d76028582aa726d",
+    "lib/miner/laws-pending/fit.law": "30335cfcc538c307ef83e09cebe4ae3f0d76ae85c38b5a6ae333a258500ce73d",
+    "lib/miner/laws-pending/timestamps.law": "9e11d01684a0fd3f50fe0519ff4043d952ff0ad9ebe965bbb567b5d07bf912c9",
+    "lib/miner/laws/whitespace.law": "20df743089912e37ed6ea9a5a1c8a9be81a858016b421335b1352d2df1f6e2a7"
+  }
+}
+Source extraction checked; compiler inventories and verdicts not run.
