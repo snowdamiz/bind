@@ -1,0 +1,57 @@
+# Copy to staging.tfvars and replace ALL placeholders. This is intentionally
+# not a runnable configuration. No credentials or actual account IDs.
+servers = {
+  gateway = {
+    service_name      = "REPLACE_WITH_GATEWAY_SERVICE_NAME"
+    public_interface  = "REPLACE_PUBLIC"
+    private_interface = "REPLACE_PRIVATE"
+    # vrack_interface_id = "<enabled vRack VNI UUID, only for configurable networking>"
+    # wg_interface = "wg0"
+    peer_tcp_ports = [7500] # Tang from the exact private peer
+  }
+  api = {
+    service_name      = "REPLACE_WITH_API_SERVICE_NAME"
+    public_interface  = "REPLACE_PUBLIC"
+    private_interface = "REPLACE_PRIVATE"
+    # vrack_interface_id = "<enabled vRack VNI UUID, only for configurable networking>"
+    # wg_interface = "wg0"
+    peer_tcp_ports = [5432, 7500, 8443] # Postgres TLS; Tang; ClickHouse HTTPS
+  }
+}
+expected_datacenter = "REPLACE_WITH_ACTUAL_US_DATACENTER_CODE"
+
+# Existing dedicated staging vRack (no new order):
+vrack = {
+  existing_service_name = "REPLACE_WITH_VRACK_SERVICE_NAME"
+}
+# Alternatively, after confirming a free US vRack catalog offer and approval:
+# vrack = {
+#   plan = {
+#     plan_code    = "vrack"
+#     duration     = "REPLACE_WITH_VERIFIED_DURATION"
+#     pricing_mode = "REPLACE_WITH_VERIFIED_PRICING_MODE"
+#   }
+# }
+
+vrack_cidr       = "10.42.0.0/24" # Example only; check for overlap.
+admin_ipv4_cidrs = ["192.0.2.10/32"] # TEST-NET example; replace with real admin egress.
+
+cloudflare_zone_id    = "REPLACE_WITH_ZONE_ID"
+cloudflare_zone_name  = "example.invalid"
+cloudflare_account_id = "REPLACE_WITH_ACCOUNT_ID"
+r2_bucket_prefix      = "bind-staging" # Match founder-created staging buckets for import.
+r2_location_hint      = "enam"        # Or wnam near Hillsboro, or null.
+
+# Leave disabled until R2, edge rules and host configuration are verified.
+publish_dns = false
+publication_verification = {
+  zone_owner_verified       = false
+  ingest_rate_rule_verified = false
+  admin_waf_verified        = false
+  r2_lifecycle_verified     = false
+  host_network_verified     = false
+  review_reference          = ""
+}
+
+# Inject TF_VAR_state_passphrase, OVH authentication variables and
+# CLOUDFLARE_API_TOKEN outside this file.
