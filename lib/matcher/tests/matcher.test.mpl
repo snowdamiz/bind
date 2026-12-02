@@ -412,3 +412,59 @@ test("the trie rejects invalid variable placements and excessive normalized temp
   let limit = String.repeat("x ", 128)
   expect_hit(insert(trie, 1, [Step.Literal(limit)]), limit, 1, [])
 end
+
+fn expect_capture_offsets(trie :: Trie,
+  text :: String,
+  template_id :: Int,
+  spans :: List<(Int, Int, String)>) do
+  case Matcher.match_body(trie, text) do
+    Ok(Some(hit)) ->
+      assert_eq(hit.template_id, template_id)
+      assert_eq(List.map(hit.captures,
+          fn capture -> (capture.start, capture.stop, capture.text) end),
+        spans)
+    _ -> panic("expected capture spans")
+  end
+end
+
+test("delimiter-normalized templates preserve exact hole offsets and ID ordering") do
+  let shape = [
+    Step.Literal("A "),
+    Step.Wildcard(HoleClass.Word),
+    Step.Wildcard(HoleClass.Until),
+    Step.Literal(" Z")
+  ]
+  let variant = [
+    Step.Literal("A\u{3000}"),
+    Step.Wildcard(HoleClass.Word),
+    Step.Wildcard(HoleClass.Until),
+    Step.Literal("=Z")
+  ]
+  let first = Matcher.empty_trie()
+    |> insert(19, shape)
+    |> insert(7, variant)
+  let second = Matcher.empty_trie()
+    |> insert(7, variant)
+    |> insert(19, shape)
+  for trie in [first, second] do
+    expect_capture_offsets(trie,
+      "A\u{00a0}é,β\u{2003}😺=Z",
+      7,
+      [(3, 5, "é"), (6, 15, "β\u{2003}😺")])
+    expect_capture_offsets(trie, "A=é, Z", 7, [(2, 4, "é"), (6, 6, "")])
+    expect_capture_offsets(trie,
+      "A=é,1 2 3 4 5 6 7 8=Z",
+      7,
+      [(2, 4, "é"), (5, 20, "1 2 3 4 5 6 7 8")])
+    expect_miss(trie, "A=é,1 2 3 4 5 6 7 8 9=Z")
+  end
+end
+
+test("joined Unicode literal boundaries and final rest keep raw byte spans") do
+  let trie = Matcher.empty_trie()
+    |> insert(1, [Step.Literal("前:"), Step.Wildcard(HoleClass.Word), Step.Literal(":後")])
+    |> insert(2, [Step.Literal("tail "), Step.Wildcard(HoleClass.Rest)])
+  expect_capture_offsets(trie, "前:é😺:後", 1, [(4, 10, "é😺")])
+  expect_capture_offsets(trie, "tail\u{00a0}é,😺\u{2003}", 2, [(6, 16, "é,😺\u{2003}")])
+  expect_capture_offsets(trie, "tail\u{3000}", 2, [(7, 7, "")])
+end
