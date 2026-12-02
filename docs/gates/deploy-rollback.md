@@ -123,3 +123,19 @@ portability or real systemd qualification.
 
 Current staging acceptance remains **NOT RUN**. No live deployment,
 native release build or host activation was performed.
+
+
+## Staged parent R2 integration (2026-12-02)
+
+The local restack `1a81348e611d828b40caa0c782d36a46db944b8d`
+inherits the independently reviewed #25 R2 candidate
+`fbf0f3f7eca6100d3d9136c371f06be06431ca9c` and the landed D19
+pin `284e8485a86bb2f172521bd54f7b6b5b37135090`.
+All deployment controller source, tests, workflow and prior gate
+report bytes are unchanged from local qualified head
+`51d5440863dd41f7d3ebb17021264aac8e220cdb`.
+The exact parent-to-head task delta contains only the deployment
+paths and gate report; ownership passes with shared. The 14/14
+synthetic Linux result above qualifies that earlier source and
+fixture, not a fresh combined parent run. Fresh hosted qualification
+and independent review remain required after #25 lands.
