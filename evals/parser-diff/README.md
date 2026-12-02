@@ -35,7 +35,7 @@ explicit integer-unit `parse_time` rejecting out-of-Int64 inputs **before**
 dividing to milliseconds. Once the transform runs, its integer-conversion
 failure code is `invalid_time`; earlier hole validation, ordinary integer
 casts and implicit timestamp conversion paths are unchanged. The
-[open public domain decisions](https://github.com/snowdamiz/bind-oss/blob/f8d3365e17a8e351a13a3b29a2a47741c43fe463/spec/vectors/README.md#open-cross-runtime-domain-decisions-p2-follow-up)
+[open public domain decisions](https://github.com/snowdamiz/bind-oss/blob/72ecfb1734357b3b77696bfd4b8a8f43304a185d/spec/vectors/README.md#open-cross-runtime-domain-decisions-p2-follow-up)
 are not new validation rules: safe-integer `scale` factors, exact Int64
 timestamp results versus the reference's safe-integer range, and structured
 JSON number precision still require agreement. The fuzzer does not round,
@@ -87,13 +87,15 @@ the actual tracked TS source before it packs. For local executable
 paths the caller still must build the runners from the recorded
 sources; the checkout verifier does not authenticate arbitrary binaries.
 
-**Unpublished staging only:** the current pin is the reviewed public
-placement commit `b8d04fd26a6793ff99e3457960c8b1eb63ef706a`, not the
-final landed public TS/reference correction. Both hosted workflows
-refuse a pin with `publication_ready: false`. Replace the commit,
-all three tree IDs, and the four core blob IDs from the final
-reviewed landed public commit before setting that flag to true.
-No hosted qualification is implied by the staging pin.
+The current pin is the actual merged Bind-OSS #10 commit
+`72ecfb1734357b3b77696bfd4b8a8f43304a185d`, containing 933 public
+golden vectors and the shared four-module differential core. Its
+three tree identities and all four core blobs are recorded in the
+pin file. Both hosted workflows refuse a pin with
+`publication_ready: false`. The public source qualification is
+separate from Bind's actual hosted parser and full-duration differential
+qualification, which remain required; see
+[the consumer handoff](../../docs/gates/parser-core-relocation.md).
 
 ### 3. Golden corpus conformance
 

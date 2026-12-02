@@ -1,10 +1,10 @@
 {
-  "publication_ready": false,
-  "revision": "b8d04fd26a6793ff99e3457960c8b1eb63ef706a",
+  "publication_ready": true,
+  "revision": "72ecfb1734357b3b77696bfd4b8a8f43304a185d",
   "trees": {
     "spec/differential": "61b5f07c0ef64439de293c73e4feb6c08bab3dc9",
-    "spec/vectors": "37fba62080d2a8308e15a3b7fe85176cac5272b5",
-    "runtime-ts": "fce09e5a7906f7dd0bcbefaa1a238cd90f8e09aa"
+    "spec/vectors": "237d295a0f98a8f52609904f37b9d33b93f5c3f4",
+    "runtime-ts": "898a168a0e8a6c22a9b1d02885f70ecafde27e06"
   },
   "core_blobs": {
     "canonical": "237109867f687a020826648caa4810f5a490fa6a",

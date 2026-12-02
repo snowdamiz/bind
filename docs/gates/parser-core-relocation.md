@@ -145,3 +145,103 @@ This staging work does not resolve the separately tracked #45 numeric
 domain decisions or residual transform re-entry gaps. No source
 build, install, container, runtime runner, push or PR mutation was
 performed in this stage.
+
+## Final landed pin and R5 composition (local candidate, 2026-12-02)
+
+The temporary stage `cac0dd03b8900a8b07def4bcfd0caab321def6ee`
+is preserved on its original local branch. Its exact patch was
+cherry-picked as `e92ac0f` onto the independently corrected R5 source
+`4695edef68bff9e07c79243de9f6005fcaf0e600` (parent
+`c1e17fa07a32103f835787ec3b083d49f211c282`). Both migration commits
+have stable patch ID `06e9f25c094388e2abdc78bc5d3868b2f49bdcb0`.
+The R5 combined ancestry retains actual Bind main
+`a6cb60caeba8a5603b0090b4e31f6142b1166123` and prior remote #47 head
+`03ac762f99fababb5d746baf40a12757e6b0370a`. The R5 test-only change
+defines the missing local fail-closed `Unit!String` helper; no assertion
+or production parser code was changed by that correction.
+
+Public Bind-OSS #10 merged at 12:59 UTC on 2026-12-02. The remote
+`refs/heads/main` was independently read using `git ls-remote`, then
+only its exact commit was fetched without updating the public author
+branch or FETCH_HEAD. Actual public main and merge commit:
+`72ecfb1734357b3b77696bfd4b8a8f43304a185d`, tree
+`8012aacbe0eab37eb142185245b47af3147634a7`. The actual merge has the
+reviewed head `2ed466f1f30e3a868c1e01e45386288a8774da38` as second
+parent and the same exact tree as that reviewed head. The coordinator's
+hosted receipt reports the synthetic qualification head `b0249c85`
+also had this tree; that synthetic object was not fetched locally.
+
+The landed object verifies these exact source trees:
+
+| Tree | Git identity |
+| --- | --- |
+| spec/differential | 61b5f07c0ef64439de293c73e4feb6c08bab3dc9 |
+| spec/vectors | 237d295a0f98a8f52609904f37b9d33b93f5c3f4 |
+| runtime-ts | 898a168a0e8a6c22a9b1d02885f70ecafde27e06 |
+
+All four landed public core blob IDs remain exactly the ones listed
+above. `public-pin.json` now records this actual landed revision, all
+three actual tree IDs and the four verified blob IDs, with
+`publication_ready: true`. This enables the normal hosted pin
+selection; it does **not** assert Bind runtime qualification.
+
+### Reported public hosted evidence
+
+Coordinator supplied actual Bind-OSS [run 46886242926](https://github.com/snowdamiz/bind-oss/actions/runs/46886242926)
+at the reviewed tree, 3/3 jobs passed:
+
+- [Spec job 143478057377](https://github.com/snowdamiz/bind-oss/actions/runs/46886242926/job/143478057377):
+  102 tests; 933 deterministically generated vectors, 905 SQL-supported
+  and 28 documented refusals.
+- [Runtime job 143478056647](https://github.com/snowdamiz/bind-oss/actions/runs/46886242926/job/143478056647):
+  actual build/typecheck, 101 tests, compiled CLI against all 933 golden
+  vectors and six shared core tests; 700 generated cases, 337 matched
+  with 850 independently expected fields and 363 envelope-only;
+  zero disagreements and all four seeded controls caught.
+
+These are public-job receipts supplied by the coordinator, not a
+local TS build or Bind private-run receipt. Actual R5 Bind branch-only
+[run 46885691957](https://github.com/snowdamiz/bind/actions/runs/46885691957)
+has candidate/toolchain and laws passing per the coordinator, with
+conformance still running at handoff. Do not claim its pass, and do
+not infer a new 933-vector Bind pass from the public runtime tests.
+
+Fresh independent full-source and protected-workflow review of the
+final composed candidate is mandatory. After R5 actual conformance
+result, the coordinator will publish the existing #47 with
+`parser-full-qualification` set before push; current actual hosted
+strict 3600-second PR differential, all current required checks,
+independent controls, normal/GC-stress Mesh and SQL conformance on
+the 933-vector pin and full private fixtures remain mandatory.
+No push or PR mutation was made here.
+
+### Offline recheck against the final landed pin
+
+A second disposable Git identity scaffold materialized 56 exact landed
+source/suite blobs (3,850,179 bytes), with the same bounded read-only
+object access. All eight former golden suite blobs are byte-identical;
+the two appended suites bring the actual public count to 933. Every
+expected result passed strict canonical self-validation, and structural
+SQL classification counted 905 supported and 28 documented refusals.
+All 522 retained private fixture objects are unchanged in sequence
+relative to the actual R5 correction (fixture generator AST identical).
+
+- Bind differential/conformance/checkout Python: 42 passed.
+- Bind private SQL fixture harness Python: 8 passed.
+- Landed public shared-core Python: 6 passed, including exact seed
+  mapping/oracle coverage digest controls.
+- Node 26 native source-only check: the actual landed
+  `runtime-ts/src/float-text.ts` and independent
+  `spec/scripts/lib/float-text.mjs` functions agree with all 20 retained
+  private binary64 patterns, and the independent source-number JSON
+  lexical control preserved 1.00, -0.0, exponent spelling and a wide
+  exact integer. This was not a built or packed TS CLI.
+- Final pin selector emits the actual landed SHA; modified/missing
+  actual core, suite and runtime-source blobs were rejected. Workflow
+  YAML, shell syntax and diff whitespace checks passed.
+
+The scaffold was removed. No Mesh compiler/runtime, ClickHouse server,
+npm install or TS build was run. No generator/comparer source differs
+from the R4 core; no private fixture definition or R5 test/production
+parser source differs from the R5 correction. Pending runtime evidence
+and independent review are not replaced by these offline results.

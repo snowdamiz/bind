@@ -333,3 +333,48 @@ strict differential controls and historical seeds, a real 3600-second
 run, and all current applicable checks. No full build or runtime
 qualification was run locally, and the public placement/correction work
 was not modified here.
+
+## Landed public scalar correction and remaining re-entry questions
+
+The earlier source matrices are historical snapshots at the old
+`f8d3365` public pin. Bind-OSS #10 now actually landed at
+`72ecfb1734357b3b77696bfd4b8a8f43304a185d`; the public correction
+adds JSON numeric final timestamp/bool dispatch, finite numeric and
+boolean JSON scalar hash dispatch, incumbent shortest binary64 text,
+observable JSON numeric spellings and binary64 unit arithmetic.
+The exact merged tree has 933 public golden vectors; current public
+hosted evidence and the new consumer pin are in
+[parser-core-relocation.md](parser-core-relocation.md).
+
+The following different intermediate-kind routes remain independent
+of those corrected JSON consumers. Source inspection of the landed
+TS implementation and the retained Mesh/SQL implementation identifies
+these differences; they are not waived and were not newly executed
+as compiled cross-runtime probes here:
+
+- Explicit `cast(json) -> cast(string) -> final int` on 1: Mesh
+  may re-enter its implicit numeric parser for StringValue, unlike
+  SQL and TS's typed-string prohibition.
+- `cast(json) -> cast(float) -> final timestamp` on integral 1:
+  TS accepts integral floats; Mesh and SQL do not have that branch.
+- `cast(json) -> cast(float) -> cast(bool)` on binary64 1 and
+  `cast(json) -> cast(int) -> final bool` on 1: the typed float/bool
+  cast and typed int/bool finalization differ between Mesh and
+  SQL/TS respectively.
+- `cast(float) -> cast(json) -> cast(string)`: producer-specific
+  spelling still matters even though the scalar hash/string consumer
+  now preserves incumbent tie behavior. Mesh uses Rust Debug when
+  constructing a JSON number from a float; SQL uses ClickHouse
+  `toString`; the observed .25 midpoint still distinguishes them.
+  The landed TS scalar correction preserves original numeric spelling
+  where observed but does not make newly produced float JSON text Rust
+  Debug. Do not mask structural exact JSON or explicit lexical
+  differences with binary64 rounding.
+- Timestamp-to-numeric/JSON and enum-to-JSON re-entry, and the other
+  historical typed-hole distinctions, remain separately tracked
+  source differences until independently qualified.
+
+The #45 proposals on unsafe scale factors, timestamp domain/storage
+range and numerical policy are unchanged. These separate re-entry
+questions do not waive any disagreement in the current strict gates,
+nor imply arbitrary domain tightening or broad coercions.

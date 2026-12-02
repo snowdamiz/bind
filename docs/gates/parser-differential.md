@@ -818,3 +818,24 @@ domain agreement and public runtime follow-up; the constructed-value oracle;
 full timed PR/nightly agreement; and fresh independent Sol review of this
 protected-path PR. No merge authorization or gate exception is inferred
 from this receipt.
+
+## Current landed-public consumer handoff (2026-12-02)
+
+Bind-OSS #10 is merged at `72ecfb1734357b3b77696bfd4b8a8f43304a185d`
+(tree `8012aacbe0eab37eb142185245b47af3147634a7`), with 933
+public vectors (905 SQL-supported and 28 documented refusals).
+The generator, constructed oracle, canonical codec and comparer are now
+consumed from the exact shared public checkout; the four duplicate
+Bind files are removed. The temporary placement-only pin has been
+replaced by the actual landed pin. See
+[the exact source and public hosted evidence](parser-core-relocation.md).
+
+The actual combined R5 correction is an ancestor of the local migration
+candidate. Its branch-only run 46885691957 has passing candidate/toolchain
+and laws per coordinator report; conformance is still pending at this
+handoff. No final current Bind private 933-vector/522-fixture execution
+or strict 3600-second PR differential result has been obtained here.
+Fresh independent full/protected source review, all current required
+checks and the actual 3600-second run remain mandatory. The #45 domain
+decisions and separate [re-entry gaps](parser-json-consumers.md) remain
+open; the gate does not waive their disagreements.
