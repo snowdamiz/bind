@@ -158,3 +158,184 @@ jobs:
           path: ${{ runner.temp }}/mesh-toolchain-${{ steps.mesh.outputs.pin }}-linux-x86_64${{ inputs.artifact_suffix }}.tar.gz
           if-no-files-found: error
           archive: false
+
+  t213-lexer-laws-diagnostic:
+    # Temporary exact diagnostic only; never merge or substitute for an ordinary gate.
+    needs: toolchain
+    if: >-
+      github.repository == 'snowdamiz/bind' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/diagnostic/t213-lexer-laws-r2-9863a4b-ebd49fe' &&
+      github.workflow_ref == 'snowdamiz/bind/.github/workflows/mesh-toolchain.yml@refs/heads/diagnostic/t213-lexer-laws-r2-9863a4b-ebd49fe' &&
+      github.run_attempt == '1' &&
+      needs.toolchain.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GIT_NO_REPLACE_OBJECTS: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Require exact dispatch scope and reserve independent HOLD marker
+        id: scope
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          umask 077
+          /usr/bin/python3 -I -B - <<'PY_SCOPE'
+          import json,os,re
+          from pathlib import Path
+          e=os.environ
+          branch="diagnostic/t213-lexer-laws-r2-9863a4b-ebd49fe"
+          expected={
+              "GITHUB_REPOSITORY":"snowdamiz/bind","GITHUB_REPOSITORY_ID":"1473591843",
+              "GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_REF_TYPE":"branch",
+              "GITHUB_REF_NAME":branch,"GITHUB_REF":"refs/heads/"+branch,
+              "GITHUB_WORKFLOW":"Mesh toolchain",
+              "GITHUB_WORKFLOW_REF":"snowdamiz/bind/.github/workflows/mesh-toolchain.yml@refs/heads/"+branch,
+              "GITHUB_RUN_ATTEMPT":"1","GITHUB_SERVER_URL":"https://github.com",
+              "GITHUB_API_URL":"https://api.github.com","RUNNER_OS":"Linux","RUNNER_ARCH":"X64",
+              "RUNNER_ENVIRONMENT":"github-hosted","ImageOS":"ubuntu24",
+          }
+          assert all(e.get(k)==v for k,v in expected.items())
+          assert re.fullmatch(r"[0-9a-f]{40}",e["GITHUB_SHA"]) and e["GITHUB_SHA"]==e["GITHUB_WORKFLOW_SHA"]
+          assert re.fullmatch(r"[1-9][0-9]{0,19}",e["GITHUB_RUN_ID"])
+          assert re.fullmatch(r"[0-9.]{1,60}",e["ImageVersion"]) and 0<len(e["RUNNER_NAME"])<=128
+          path=Path(e["GITHUB_EVENT_PATH"]);assert path.stat().st_size<=128*1024
+          with path.open("rb") as stream:raw=stream.read(128*1024+1)
+          assert len(raw)<=128*1024
+          event=json.loads(raw)
+          assert event["repository"]["full_name"]=="snowdamiz/bind" and event["repository"]["id"]==1473591843
+          assert event["ref"] in (branch,"refs/heads/"+branch) and not event.get("inputs")
+          context={**expected,**{k:e[k] for k in ("GITHUB_SHA","GITHUB_WORKFLOW_SHA","GITHUB_RUN_ID","ImageVersion","RUNNER_NAME")}}
+          for k in ("RUNNER_TEMP","GITHUB_WORKSPACE"):context[k]=str(Path(e[k]).resolve())
+          base=Path(context["RUNNER_TEMP"])/"bind-t213-lexer-r2"
+          assert re.fullmatch(r"/[A-Za-z0-9_./-]+",str(base))
+          base.mkdir(mode=0o700);(base/"failure").mkdir(mode=0o700)
+          labels=['scaled-limits', 'scaled-nested-exact', 'scaled-nested-out', 'scaled-nested-err', 'scaled-dense', 'scaled-sparse', 'scaled-inodes', 'scaled-proof-dense', 'scaled-proof-sparse', 'scaled-direct-out', 'scaled-direct-err', 'scaled-owner-overflow', 'scaled-owner-timeout', 'scaled-owner-failure', 'api-run', 'api-workflow', 'api-one-shot', 'api-branch-ref', 'api-jobs', 'api-artifacts', 'api-toolchain-artifact', 'meshc-version', 'z3-version', 'lean-version', 'lean-prefix', 'draft-scalar_end-native-inventory', 'draft-scalar_end-native-ordinary', 'draft-scalar_end-native-independent', 'draft-scalar_end-reference-inventory', 'draft-scalar_end-reference-ordinary', 'draft-scalar_end-reference-independent', 'draft-uuid_end-native-inventory', 'draft-uuid_end-native-ordinary', 'draft-uuid_end-native-independent', 'draft-uuid_end-reference-inventory', 'draft-uuid_end-reference-ordinary', 'draft-uuid_end-reference-independent', 'draft-hex_end-native-inventory', 'draft-hex_end-native-ordinary', 'draft-hex_end-native-independent', 'draft-hex_end-reference-inventory', 'draft-hex_end-reference-ordinary', 'draft-hex_end-reference-independent', 'draft-ip_hole_end-native-inventory', 'draft-ip_hole_end-native-ordinary', 'draft-ip_hole_end-native-independent', 'draft-ip_hole_end-reference-inventory', 'draft-ip_hole_end-reference-ordinary', 'draft-ip_hole_end-reference-independent', 'draft-time_hole_end-native-inventory', 'draft-time_hole_end-native-ordinary', 'draft-time_hole_end-native-independent', 'draft-time_hole_end-reference-inventory', 'draft-time_hole_end-reference-ordinary', 'draft-time_hole_end-reference-independent', 'draft-quoted_end-native-inventory', 'draft-quoted_end-native-ordinary', 'draft-quoted_end-native-independent', 'draft-quoted_end-reference-inventory', 'draft-quoted_end-reference-ordinary', 'draft-quoted_end-reference-independent', 'draft-quoted_value-native-inventory', 'draft-quoted_value-native-ordinary', 'draft-quoted_value-native-independent', 'draft-quoted_value-reference-inventory', 'draft-quoted_value-reference-ordinary', 'draft-quoted_value-reference-independent', 'draft-json_end-native-inventory', 'draft-json_end-native-ordinary', 'draft-json_end-native-independent', 'draft-json_end-reference-inventory', 'draft-json_end-reference-ordinary', 'draft-json_end-reference-independent', 'draft-find_literal-native-inventory', 'draft-find_literal-native-ordinary', 'draft-find_literal-native-independent', 'draft-find_literal-reference-inventory', 'draft-find_literal-reference-ordinary', 'draft-find_literal-reference-independent', 'draft-text_capture-native-inventory', 'draft-text_capture-native-ordinary', 'draft-text_capture-native-independent', 'draft-text_capture-reference-inventory', 'draft-text_capture-reference-ordinary', 'draft-text_capture-reference-independent', 'control-number_end-native-inventory', 'control-number_end-native-ordinary', 'control-number_end-native-independent', 'control-number_end-reference-inventory', 'control-number_end-reference-ordinary', 'control-number_end-reference-independent', 'control-seconds_milliseconds-native-inventory', 'control-seconds_milliseconds-native-ordinary', 'control-seconds_milliseconds-native-independent', 'control-seconds_milliseconds-reference-inventory', 'control-seconds_milliseconds-reference-ordinary', 'control-seconds_milliseconds-reference-independent', 'control-unix_integer-native-inventory', 'control-unix_integer-native-ordinary', 'control-unix_integer-native-independent', 'control-unix_integer-reference-inventory', 'control-unix_integer-reference-ordinary', 'control-unix_integer-reference-independent', 'reviewed-ordinary-root-native-inventory', 'reviewed-ordinary-root-native-ordinary', 'reviewed-ordinary-root-native-independent', 'reviewed-ordinary-root-reference-inventory', 'reviewed-ordinary-root-reference-ordinary', 'reviewed-ordinary-root-reference-independent', 'trusted-ordinary-root-native-inventory', 'trusted-ordinary-root-native-ordinary', 'trusted-ordinary-root-native-independent', 'trusted-ordinary-root-reference-inventory', 'trusted-ordinary-root-reference-ordinary', 'trusted-ordinary-root-reference-independent', 'draft-scalar_end-native-replay-detached', 'draft-scalar_end-native-replay-project', 'draft-uuid_end-native-replay-detached', 'draft-uuid_end-native-replay-project', 'draft-hex_end-native-replay-detached', 'draft-hex_end-native-replay-project', 'draft-ip_hole_end-native-replay-detached', 'draft-ip_hole_end-native-replay-project', 'draft-time_hole_end-native-replay-detached', 'draft-time_hole_end-native-replay-project', 'draft-quoted_end-native-replay-detached', 'draft-quoted_end-native-replay-project', 'draft-quoted_value-native-replay-detached', 'draft-quoted_value-native-replay-project', 'draft-json_end-native-replay-detached', 'draft-json_end-native-replay-project', 'draft-find_literal-native-replay-detached', 'draft-find_literal-native-replay-project', 'draft-text_capture-native-replay-detached', 'draft-text_capture-native-replay-project', 'control-number_end-native-replay-detached', 'control-number_end-native-replay-project', 'control-seconds_milliseconds-native-replay-detached', 'control-seconds_milliseconds-native-replay-project', 'control-unix_integer-native-replay-detached', 'control-unix_integer-native-replay-project', 'draft-scalar_end-reference-export-replay', 'draft-uuid_end-reference-export-replay', 'draft-hex_end-reference-export-replay', 'draft-ip_hole_end-reference-export-replay', 'draft-time_hole_end-reference-export-replay', 'draft-quoted_end-reference-export-replay', 'draft-quoted_value-reference-export-replay', 'draft-json_end-reference-export-replay', 'draft-find_literal-reference-export-replay', 'draft-text_capture-reference-export-replay', 'control-number_end-reference-export-replay', 'control-seconds_milliseconds-reference-export-replay', 'control-unix_integer-reference-export-replay']
+          rows={x:{"state":"missing","executed":False,"cleanup":"not-run","reason":"not-executed"} for x in labels}
+          marker={"schema":1,"qualification":False,"status":"hold","phase":"before-auth",
+                  "reason":"complete-verified-receipts-absent","cleanup":"unverified",
+                  "head":context["GITHUB_SHA"],"run_id":context["GITHUB_RUN_ID"],"rows":rows}
+          def write(path,value,limit):
+              data=(json.dumps(value,sort_keys=True,separators=(",",":"))+"\n").encode()
+              assert len(data)<=limit
+              with path.open("xb") as f:
+                  f.write(data);f.flush();os.fsync(f.fileno())
+          write(base/"failure/status.json",marker,512*1024)
+          write(base/"context.json",context,128*1024)
+          PY_SCOPE
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 4
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Require exact review source and reused audited containment bytes
+        id: source
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 9863a4b1356405295281b54eaefc246dfb7bf973
+          test "$(git rev-parse 'HEAD^^{tree}')" = d74a8a3105e1da72b48f61e87daa480cd72ef062
+          sha256sum -c - <<'HASHES'
+          14e0afbb76d6ffc45b15b0f1bd377f60c446bab062ebaadd9cf5c97ff3337449  .audit/t213-lexer-diagnostic/README.md
+          bc1b129c8dbbb993ca369dc8af8abc002c7b524f6eaa13b7d78980894d47e014  .audit/t213-lexer-diagnostic/consumer.py
+          cab49c5d4cf334b06243642685a5fe25dd9b7679894c537dc4a62528bac50259  .audit/t213-lexer-diagnostic/containment.py
+          1ec3961e27b6d0f2d10741cfba09e8cabaf0e303abdf6f64df3a88bd88152657  .audit/t213-lexer-diagnostic/contract.md
+          2584eba3f106d472ca621bf99cf7898eac040d115799a32cb1c7fd06bcb51158  .audit/t213-lexer-diagnostic/controls.py
+          4ac1e72c7de8bf0a6647095eec7fb151c55c742fb0d672e2f036a98ba851eae0  .audit/t213-lexer-diagnostic/fixture.py
+          806c05c4a7a1ad70232448213420d520bf6699fcf0f944b7524811c8b1592746  .audit/t213-lexer-diagnostic/offline-check.py
+          212f93103d390d2c5741cb2e509bc4ce70ce24f9b2286c0843cba9f80923b5f1  .audit/t213-lexer-diagnostic/preflight.py
+          e2598d13c83452722c9979bbdf7743f941547c5280614cae35f4565a9d0f0627  .audit/t213-lexer-diagnostic/runtime.py
+          17bc62cc2042acc54fdd1bd08fe1182d531c3e95815161de88aac17f76a98bfe  .audit/t213-lexer-diagnostic/scaled-fixture.py
+          HASHES
+          test -z "$(git status --porcelain)"
+      - name: Root-owned scaled synthetic preflight and same-run artifact authentication
+        id: auth
+        timeout-minutes: 8
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Empty environment for the supervisor. Token only via stdin;
+          # passed only to the exact read-only API child, never argv/receipt.
+          printf '%s' "$GH_TOKEN" | /usr/bin/sudo -n -- /usr/bin/env -i /usr/bin/python3 -B -E -s             "$GITHUB_WORKSPACE/.audit/t213-lexer-diagnostic/consumer.py" auth             "$RUNNER_TEMP/bind-t213-lexer-r2" "$(id -u)" "$(id -g)"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: download
+        timeout-minutes: 4
+        with:
+          name: mesh-toolchain-ebd49fece6a0d000604eb2c4c7e4b1b20c587469-linux-x86_64.tar.gz
+          path: ${{ runner.temp }}/t213-r2-toolchain-artifact
+      - name: Prepare fixed reference inputs only after authenticated producer
+        id: reference
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/t213-r2-reference"
+          mkdir "$root"
+          cd "$root"
+          z3=z3-4.15.7-x64-glibc-2.39.zip
+          lean=lean-4.36.0-linux.tar.zst
+          curl -fsSL --retry 1 --max-time 180 --max-filesize 104857600             "https://github.com/Z3Prover/z3/releases/download/z3-4.15.7/$z3" -o "$z3"
+          printf '%s  %s\n' '4436ab6381f0b9c68075a267ab13a5f3ad25f7c25f7626dec959c76805c9f2cb' "$z3" | sha256sum -c -
+          unzip -q "$z3"
+          curl -fsSL --retry 1 --max-time 240 --max-filesize 1073741824             "https://github.com/leanprover/lean4/releases/download/v4.36.0/$lean" -o "$lean"
+          printf '%s  %s\n' '2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb' "$lean" | sha256sum -c -
+          tar --zstd -xf "$lean"
+          z3_bin="$PWD/${z3%.zip}/bin/z3"
+          lean_bin="$PWD/${lean%.tar.zst}/bin"
+          test -x "$z3_bin" && test -x "$lean_bin/lean" && test -x "$lean_bin/leanexport" && test -x "$lean_bin/con-leche"
+          /usr/bin/python3 -I -B - "$z3_bin" "$lean_bin/lean" "$lean_bin/con-leche" "$lean_bin/leanexport" <<'PY_REFERENCE'
+          import hashlib,json,sys
+          from pathlib import Path
+          values={}
+          for name in sys.argv[1:]:
+              with open(name,"rb") as stream:values[name]=hashlib.file_digest(stream,"sha256").hexdigest()
+          raw=(json.dumps(values,sort_keys=True)+"\n").encode()
+          assert len(raw)<=16*1024
+          Path("tool-hashes.json").write_bytes(raw)
+          PY_REFERENCE
+      - name: Collect exact isolated laws using admitted kernel containment
+        id: collect
+        if: steps.scope.outcome == 'success' && steps.source.outcome == 'success' && steps.auth.outcome == 'success' && steps.download.outcome == 'success' && steps.reference.outcome == 'success'
+        timeout-minutes: 75
+        run: |
+          set -euo pipefail
+          sha256sum -c - <<'HASHES'
+          14e0afbb76d6ffc45b15b0f1bd377f60c446bab062ebaadd9cf5c97ff3337449  .audit/t213-lexer-diagnostic/README.md
+          bc1b129c8dbbb993ca369dc8af8abc002c7b524f6eaa13b7d78980894d47e014  .audit/t213-lexer-diagnostic/consumer.py
+          cab49c5d4cf334b06243642685a5fe25dd9b7679894c537dc4a62528bac50259  .audit/t213-lexer-diagnostic/containment.py
+          1ec3961e27b6d0f2d10741cfba09e8cabaf0e303abdf6f64df3a88bd88152657  .audit/t213-lexer-diagnostic/contract.md
+          2584eba3f106d472ca621bf99cf7898eac040d115799a32cb1c7fd06bcb51158  .audit/t213-lexer-diagnostic/controls.py
+          4ac1e72c7de8bf0a6647095eec7fb151c55c742fb0d672e2f036a98ba851eae0  .audit/t213-lexer-diagnostic/fixture.py
+          806c05c4a7a1ad70232448213420d520bf6699fcf0f944b7524811c8b1592746  .audit/t213-lexer-diagnostic/offline-check.py
+          212f93103d390d2c5741cb2e509bc4ce70ce24f9b2286c0843cba9f80923b5f1  .audit/t213-lexer-diagnostic/preflight.py
+          e2598d13c83452722c9979bbdf7743f941547c5280614cae35f4565a9d0f0627  .audit/t213-lexer-diagnostic/runtime.py
+          17bc62cc2042acc54fdd1bd08fe1182d531c3e95815161de88aac17f76a98bfe  .audit/t213-lexer-diagnostic/scaled-fixture.py
+          HASHES
+          /usr/bin/sudo -n -- /usr/bin/env -i /usr/bin/python3 -B -E -s             "$GITHUB_WORKSPACE/.audit/t213-lexer-diagnostic/consumer.py" collect             "$RUNNER_TEMP/bind-t213-lexer-r2" "$(id -u)" "$(id -g)"
+      - name: Upload only exact sealed complete diagnostic evidence
+        id: sealed_upload
+        if: always() && steps.scope.outcome == 'success' && steps.auth.outcome == 'success' && steps.download.outcome == 'success' && steps.reference.outcome == 'success' && steps.collect.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: t213-lexer-law-sealed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bind-t213-lexer-r2/sealed
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload only independent bounded HOLD marker on incomplete run
+        if: always() && steps.scope.outcome == 'success' && steps.collect.outcome != 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: t213-lexer-law-hold-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bind-t213-lexer-r2/failure/status.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Diagnostic evidence never qualifies the ordinary gate
+        if: always() && steps.scope.outcome == 'success'
+        run: exit 1
