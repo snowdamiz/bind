@@ -1,0 +1,53 @@
+context from ParserRuntime.Cursor import ScanInput
+from ParserRuntime.Scan import private json_end
+
+# Draft, unclassified. Initial at is just after the top-level opener
+# (a UTF-8 byte boundary), depth == 1; recursive entries have 1..129.
+# Structural only, not JSON validation. Remove complete quoted strings
+# as lexical units, then require that every proper bracket prefix leaves
+# positive depth <=129 and the last closing bracket leaves depth zero.
+# A mismatched bracket type or malformed value is rejected by the
+# subsequent RecordJson.parse_json_value, not necessarily by json_end.
+law json_end(src :: ScanInput, at :: Int, depth :: Int) -> Int do
+  let ends = for stop in (at + 1)..(src.size + 1) when List.contains([93, 125], List.get(src.bytes, stop - 1)) do
+    let decoded = case Bytes.slice(src.raw, at, stop - at) do
+      Ok(part) -> Bytes.to_utf8(part)
+      Err(reason) -> Err(reason)
+    end
+    case decoded do
+      Ok(prefix) ->
+        let naked = Regex.replace(~r/"(?:[^"\\]|\\.)*"/s, prefix, "")
+        let symbols = Bytes.to_list(Bytes.from_utf8(naked))
+        let count = List.length(symbols)
+        let delta = fn(c) do
+          if List.contains([91, 123], c) do
+            1
+          else if List.contains([93, 125], c) do
+            -1
+          else
+            0
+          end
+        end
+        let level = fn(n) do
+          let steps = for i in 0..n do
+            delta(List.get(symbols, i))
+          end
+          List.reduce(steps, depth, fn(a, b) -> a + b end)
+        end
+        let proper = for n in 0..count do
+          let value = level(n)
+          value >= 1 && value <= 129
+        end
+        if !String.contains(naked, "\"") && List.all(proper, fn(ok) -> ok end) && level(count) == 0 do
+          stop
+        else
+          -1
+        end
+      Err(_) -> -1
+    end
+  end
+  case List.filter(ends, fn(n) -> n >= 0 end) do
+    [] -> -1
+    stops -> List.head(stops)
+  end
+end

@@ -1,0 +1,31 @@
+context from ParserRuntime.Cursor import ScanInput
+from ParserRuntime.Scan import private quoted_value
+
+# Draft, unclassified. start/stop delimit a structurally closed quote of
+# the indicated type (34/39); the UTF-8 span includes the two delimiters.
+# Re-encode each source codepoint independently using parity of immediately
+# preceding backslashes. Only apostrophe escapes are extended; a raw
+# double quote inside single quotes becomes a JSON escape. Use the actual
+# JSON primitive as the string decoder, including its exact error result.
+law quoted_value(src :: ScanInput, start :: Int, stop :: Int, quote :: Int) -> String!String do
+  let body = Bytes.to_utf8(Bytes.slice(src.raw, start + 1, stop - start - 2)?)?
+  if String.contains(body, "\0") && (quote == 39 || String.contains(body, "\\'")) do
+    return Err("NUL in quoted value")
+  end
+  let count = String.length(body)
+  let pieces = for i in 0..count do
+    let current = String.slice(body, i, i + 1)
+    let next = String.slice(body, i + 1, i + 2)
+    let before = String.slice(body, 0, i)
+    let escaped = Regex.is_match(~r/(?:\A|[^\\])(?:\\\\)*\\\z/, before)
+    if current == "\\" && next == "'" && !escaped do
+      ""
+    else if current == "\"" && quote == 39 && !escaped do
+      "\\\""
+    else
+      current
+    end
+  end
+  let text = "\"" <> String.join(pieces, "") <> "\""
+  Json.as_string(Json.parse(text)?)
+end

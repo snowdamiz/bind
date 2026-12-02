@@ -1,0 +1,553 @@
+{
+  "status": "source-only_unclassified",
+  "bind_base": "2808d0af50f51790d4e0a0f396e3d0a66fbff27a",
+  "bind_base_tree": "2afa708641fa40d34fd66f8f90e179fd38fabf14",
+  "mesh_gitlink": "ebd49fece6a0d000604eb2c4c7e4b1b20c587469",
+  "ordinary_root": [
+    "laws"
+  ],
+  "candidate_root": "lib/parser/law-candidates-t213",
+  "public_pin": "72ecfb1734357b3b77696bfd4b8a8f43304a185d",
+  "public_vectors_tree": "237d295a0f98a8f52609904f37b9d33b93f5c3f4",
+  "golden_count_source_metadata": 933,
+  "unchanged_git_objects": {
+    "lib/parser/laws": "1ca02ac3dc0123e3dcbb0fc5ec0d9f81fcb5da53",
+    "lib/parser/laws-pending": "e8b84aa6d88a1125d0cd32e10df504af8651c89f",
+    "lib/parser/mesh.toml": "d4bf4553097af5a456fd670e5604a542e6fc7aa5",
+    "lib/parser/parser_runtime": "56d35634f68ef153593d5c041684e0359857ece1",
+    "lib/parser/tests": "946fd7ef767a75a58ab7e67eea5b295b1b6ccb50",
+    "lib/parser/parser.mpl": "8f0cd5cf1bf8c5b6ae7e9aa0eb0045199cc40895",
+    "lib/parser/README.md": "1efac2352cf646e40599dbbb241aab826325829c",
+    "evals/parser-diff/public-pin.json": "a8a1a6c7db2d303443edb9647a3c66ec9df09e56",
+    "vendor/mesh": "ebd49fece6a0d000604eb2c4c7e4b1b20c587469"
+  },
+  "existing_pending_source_hashes": {
+    "lib/parser/laws-pending/number_end.law": {
+      "git_blob": "9abc74171af2a4821b23c988ef29c45afd036b7e",
+      "sha256": "71a8b62935d1398e34b559b0fafb2cf6103f5e5a6a25c595e7671155ccd83ce6"
+    },
+    "lib/parser/laws-pending/seconds_milliseconds.law": {
+      "git_blob": "8c691a3d37e6e120e35201b26162b730d4e3d942",
+      "sha256": "943bf272b587861657fb8819843349fd960dcb1f28389ec4374a9845c7b6cb06"
+    },
+    "lib/parser/laws-pending/unix_integer.law": {
+      "git_blob": "36b5a4e6c88d45dafeb4deb786b7bef1b8ec505b",
+      "sha256": "02bb8e5214e9361b0609e9a5ceee2e69e54cc0e97647f754410691de8881765a"
+    }
+  },
+  "classes": [
+    {
+      "class": "word",
+      "targets": [
+        {
+          "file": "word-scalar-end.law",
+          "target": "ParserRuntime.Scan.scalar_end/4",
+          "visibility": "private",
+          "production_source": "lib/parser/parser_runtime/scan.mpl",
+          "declaration_line": 403,
+          "sha256": "6bcdb802c900d612bc466c28e21311baa238effa0e4a684c813a189cb4e7aac9",
+          "classification": "not_run"
+        }
+      ],
+      "expected_formula": "For Word and coherent B with 0<=a<=limit<=N, return min({i in [a,limit) : B[i] in {9,10,13,32}} union {limit}). Other class arguments have independent full scalar grammar expectations in the same law; nonscalar tags return a.",
+      "remaining_composition": "scan_hole selects literal bound and rejects empty/incomplete ordinary word (README scalar equation).",
+      "focused_regressions": [
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "scalar captures stop at the first literal within the line"
+        },
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "interior literals select the first complete capture and adjacent holes use the lexer"
+        },
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "until selects the first literal and counts the UTF-8 byte limit"
+        }
+      ],
+      "goldens": [
+        {
+          "suite": "01-holes-word-int-float.json",
+          "id": "vec_hole_word_solo_006",
+          "matched": true
+        },
+        {
+          "suite": "01-holes-word-int-float.json",
+          "id": "vec_hole_word_reject_empty_010",
+          "matched": false
+        },
+        {
+          "suite": "01-holes-word-int-float.json",
+          "id": "vec_hole_word_before_comma_id_no_backtrack_021",
+          "matched": false
+        },
+        {
+          "suite": "07-boundaries-unicode-adjacent-large.json",
+          "id": "vec_unicode_nbsp_inside_word_001",
+          "matched": true
+        },
+        {
+          "suite": "07-boundaries-unicode-adjacent-large.json",
+          "id": "vec_unicode_ideographic_space_inside_word_005",
+          "matched": true
+        }
+      ]
+    },
+    {
+      "class": "uuid",
+      "targets": [
+        {
+          "file": "uuid-end.law",
+          "target": "ParserRuntime.Scan.uuid_end/2",
+          "visibility": "private",
+          "production_source": "lib/parser/parser_runtime/scan.mpl",
+          "declaration_line": 45,
+          "sha256": "18d8d691a941dc21e03fade9c1e20c64623a37d715cb5b69e9d6e7d896a24128",
+          "classification": "not_run"
+        }
+      ],
+      "expected_formula": "Return a+36 iff the complete 36-byte UTF-8 prefix matches [0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}; otherwise a. Following literal is irrelevant to this cursor.",
+      "remaining_composition": "scan_hole maps the fixed end to exact text, and the enclosing matcher checks trailing input.",
+      "focused_regressions": [
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "fixed syntax consumes delimiters inside UUIDs and timestamps"
+        },
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "adjacent fixed and self-delimiting holes decode without backtracking"
+        }
+      ],
+      "goldens": [
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_uuid_nil_003",
+          "matched": true
+        },
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_uuid_uppercase_preserved_005",
+          "matched": true
+        },
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_uuid_reject_non_hex_010",
+          "matched": false
+        },
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_uuid_reject_extra_trailing_char_011",
+          "matched": false
+        },
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_uuid_before_hex_lit_f_013",
+          "matched": true
+        }
+      ]
+    },
+    {
+      "class": "hex",
+      "targets": [
+        {
+          "file": "hex-end.law",
+          "target": "ParserRuntime.Scan.hex_end/3",
+          "visibility": "private",
+          "production_source": "lib/parser/parser_runtime/scan.mpl",
+          "declaration_line": 63,
+          "sha256": "43a91570edc3f51ffd1312ace42d5da0a48dd00965b69cee2df99ca1509dc69c",
+          "classification": "not_run"
+        }
+      ],
+      "expected_formula": "If [a,a+2) inside bound is 0x or 0X, maximize e<=limit with B[a:e] matching 0[xX][0-9A-Fa-f]+, else maximize with [0-9A-Fa-f]+. Empty set returns a; an incomplete 0x does not backtrack to 0.",
+      "remaining_composition": "scan_hole enforces complete bounded capture; redaction override and field transforms separate.",
+      "focused_regressions": [
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "scalar captures stop at the first literal within the line"
+        },
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "IP prefixes, mask tokens, and dropped fields remain distinct"
+        }
+      ],
+      "goldens": [
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_hex_single_digit_004",
+          "matched": true
+        },
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_hex_reject_underscore_010",
+          "matched": false
+        },
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_hex_before_hex_lit_f_013",
+          "matched": true
+        },
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_hex_before_hex_lit_f_no_backtrack_014",
+          "matched": false
+        }
+      ]
+    },
+    {
+      "class": "ip",
+      "targets": [
+        {
+          "file": "ip-end.law",
+          "target": "ParserRuntime.Address.ip_hole_end/3",
+          "visibility": "public",
+          "production_source": "lib/parser/parser_runtime/address.mpl",
+          "declaration_line": 117,
+          "sha256": "3f3d153500ac8e1b56f9037dfd31a216a06f95a6aeeeecbdd97f85764996a952",
+          "classification": "not_run"
+        }
+      ],
+      "expected_formula": "Let d be the maximal decimal/dot run stopping at limit. If 1..15 bytes and exactly four canonical decimal octets each 0..255, return d. Otherwise let e be maximal hex/colon/dot run; 1..45 bytes, contains colon, each 1..4 hex digit group weighs 1 and only final IPv4 tail weighs 2. With no :: require exactly total 8; with one :: require total <8 and no dotted group on its left. Invalid groups/compression or empty candidate return a; no shorter-prefix retry.",
+      "remaining_composition": "scan_hole enforces whole bounded lexeme before literal; no mask conversion is proved.",
+      "focused_regressions": [
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "scalar captures stop at the first literal within the line"
+        },
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "interior literals select the first complete capture and adjacent holes use the lexer"
+        },
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "IP prefixes, mask tokens, and dropped fields remain distinct"
+        }
+      ],
+      "goldens": [
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_ip_v4_adjacent_port_005",
+          "matched": true
+        },
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_ip_v6_ipv4_mapped_012",
+          "matched": true
+        },
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_ip_reject_v4_256_013",
+          "matched": false
+        },
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_ip_reject_v6_triple_colon_017",
+          "matched": false
+        },
+        {
+          "suite": "07-boundaries-unicode-adjacent-large.json",
+          "id": "vec_adj_ip_hex_invalid_v6",
+          "matched": false
+        },
+        {
+          "suite": "07-boundaries-unicode-adjacent-large.json",
+          "id": "vec_adj_ip_hex_valid_v4",
+          "matched": true
+        },
+        {
+          "suite": "07-boundaries-unicode-adjacent-large.json",
+          "id": "vec_ip_v6_before_hex_literal",
+          "matched": true
+        }
+      ]
+    },
+    {
+      "class": "time",
+      "targets": [
+        {
+          "file": "time-end.law",
+          "target": "ParserRuntime.Timestamp.time_hole_end/2",
+          "visibility": "public",
+          "production_source": "lib/parser/parser_runtime/timestamp.mpl",
+          "declaration_line": 247,
+          "sha256": "19d39b15823d5e344d57a0f0cecd13255bd25c9868ee089ddb0f8061625ef962",
+          "classification": "not_run"
+        }
+      ],
+      "expected_formula": "Maximize complete calendar-valid prefix with YYYY-MM-DD[Tt ]hh:mm:ss optional .digits then Z/z, ±hhmm or ±hh:mm; Apache d{1,2}/Mon/YYYY:hh:mm:ss ±hhmm optionally paired brackets; syslog Mon SP{1,2}d{1,2} SP hh:mm:ss. Gregorian/UTC validity through pinned DateTime decoder after normalization; leap year 2000 only for lexical syslog. No valid prefix returns a.",
+      "remaining_composition": "Self-delimited cursor cannot be truncated by following literal; later field parse may use a different year.",
+      "focused_regressions": [
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "fixed syntax consumes delimiters inside UUIDs and timestamps"
+        },
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "time holes handle ISO 8601, syslog, and Apache offsets"
+        }
+      ],
+      "goldens": [
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_time_iso_space_sep_007",
+          "matched": true
+        },
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_time_apache_offset_009",
+          "matched": true
+        },
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_time_syslog_padded_day_011",
+          "matched": true
+        },
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_time_reject_offsetless_iso_020",
+          "matched": false
+        },
+        {
+          "suite": "02-holes-uuid-hex-ip-time.json",
+          "id": "vec_hole_time_iso_compact_offset_021",
+          "matched": true
+        }
+      ]
+    },
+    {
+      "class": "quoted",
+      "targets": [
+        {
+          "file": "quoted-end.law",
+          "target": "ParserRuntime.Scan.quoted_end/3",
+          "visibility": "private",
+          "production_source": "lib/parser/parser_runtime/scan.mpl",
+          "declaration_line": 78,
+          "sha256": "ecf8cda2e7e5f340b0b6a6ea60f1ec0574cfdad4ff3a98da1624f4c7816aed1a",
+          "classification": "not_run"
+        },
+        {
+          "file": "quoted-value.law",
+          "target": "ParserRuntime.Scan.quoted_value/4",
+          "visibility": "private",
+          "production_source": "lib/parser/parser_runtime/scan.mpl",
+          "declaration_line": 111,
+          "sha256": "fb2b29aa0563b79e1aeb379364d55fb28be67318e47aa10f036d7b1adad7e268",
+          "classification": "not_run"
+        }
+      ],
+      "expected_formula": "After opening quote q=34/39, first endpoint e after an unescaped matching q with preceding complete non-q/non-backslash units or backslash+unit; none=-1. On structurally closed span, translate apostrophe escapes by odd backslash parity and escape bare double quotes in single-quoted form; JSON string decoder defines exact value/error, with existing explicit NUL normalization error.",
+      "remaining_composition": "Class-specific opener/no-close and capture/error equations in README; quoted_end is not a complete escape decoder.",
+      "focused_regressions": [
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "adjacent fixed and self-delimiting holes decode without backtracking"
+        },
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "both quote styles decode dense escapes at the 64 KiB boundary"
+        }
+      ],
+      "goldens": [
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_quoted_double_empty_002",
+          "matched": true
+        },
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_quoted_reject_escaped_closing_quote_016",
+          "matched": false
+        },
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_quoted_double_escaped_apos",
+          "matched": true
+        },
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_quoted_single_reject_unknown_escape",
+          "matched": false
+        },
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_quoted_double_unicode_lone_high",
+          "matched": false
+        },
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_quoted_single_unicode_valid_pairs",
+          "matched": true
+        }
+      ]
+    },
+    {
+      "class": "json",
+      "targets": [
+        {
+          "file": "json-end.law",
+          "target": "ParserRuntime.Scan.json_end/3",
+          "visibility": "private",
+          "production_source": "lib/parser/parser_runtime/scan.mpl",
+          "declaration_line": 126,
+          "sha256": "7b2ee0fc8b35992935877fb35ba6c945fbd5e556849c3e3378b6ce767cabeb4b",
+          "classification": "not_run"
+        }
+      ],
+      "expected_formula": "After opener at depth 1 (or recursive entry with 1<=depth<=129), remove complete quoted string units; earliest closing-bracket endpoint whose proper bracket-prefix depths lie in [1,129] and final depth is zero; otherwise -1. Bracket pairing and valid values are not inferred from structural depth.",
+      "remaining_composition": "Full JSON class requires actual scan_hole opener + independent structural endpoint + parse_json_value exact Result and CapturedJson(raw,value); exact formula and syntax/binder blocker recorded in README.",
+      "focused_regressions": [
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "adjacent fixed and self-delimiting holes decode without backtracking"
+        },
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "JSON holes retain the original text for string fields"
+        },
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "decoded inner-edge tags mask quoted text and whole JSON captures"
+        }
+      ],
+      "goldens": [
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_json_empty_array_003",
+          "matched": true
+        },
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_json_braces_inside_string_006",
+          "matched": true
+        },
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_json_as_string_field_012",
+          "matched": true
+        },
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_json_reject_unquoted_key_016",
+          "matched": false
+        },
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_json_reject_trailing_comma_017",
+          "matched": false
+        },
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_json_reject_bare_number_019",
+          "matched": false
+        }
+      ]
+    },
+    {
+      "class": "until",
+      "targets": [
+        {
+          "file": "until-find-literal.law",
+          "target": "ParserRuntime.Cursor.find_literal/5",
+          "visibility": "public",
+          "production_source": "lib/parser/parser_runtime/cursor.mpl",
+          "declaration_line": 77,
+          "sha256": "cb3f1bc426f30badf7672ad92376e5cdad03205732c8ad9c54824e11bb830194",
+          "classification": "not_run"
+        }
+      ],
+      "expected_formula": "Nonempty literal L, a/limit UTF-8 boundaries, 1<=width<=131072. Return Ok(min{i in [a,limit-len(L)] where B[i:i+len(L)]==L}); empty set Err(\"literal missing\"). Independent of window width, no literal consumed.",
+      "remaining_composition": "Until scan_hole must use width 32 and limit N, then exact text capture at first endpoint; missing following error/empty capture equation in README.",
+      "focused_regressions": [
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "until selects the first literal and counts the UTF-8 byte limit"
+        },
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "empty holes and holes that touch a token boundary keep their values"
+        }
+      ],
+      "goldens": [
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_until_empty_match_014",
+          "matched": true
+        },
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_until_leftmost_non_greedy_015",
+          "matched": true
+        },
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_until_reject_partial_delim_019",
+          "matched": false
+        },
+        {
+          "suite": "07-boundaries-unicode-adjacent-large.json",
+          "id": "vec_unicode_emoji_zwj_as_until_delimiter_014",
+          "matched": true
+        }
+      ]
+    },
+    {
+      "class": "rest",
+      "targets": [
+        {
+          "file": "rest-text-capture.law",
+          "target": "ParserRuntime.Scan.text_capture/3",
+          "visibility": "private",
+          "production_source": "lib/parser/parser_runtime/scan.mpl",
+          "declaration_line": 323,
+          "sha256": "7954adb5770fecea885c0e17f045871aeea0050cdca7b12cf659cc6932a641c7",
+          "classification": "not_run"
+        }
+      ],
+      "expected_formula": "For coherent B and 0<=a<=stop<=N, decode independently enumerated B[a:stop] as UTF-8; return exact Err or Ok((stop,CapturedText(decoded))). Rest instantiates stop=N, including a=N. Until also uses helper at its first delimiter.",
+      "remaining_composition": "Rest-specific public scan_hole equation must select stop=N regardless of following/remaining; no class-conditioned body or checked premise syntax for that actual target; README records exact requirement.",
+      "focused_regressions": [
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "until selects the first literal and counts the UTF-8 byte limit"
+        },
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "empty holes and holes that touch a token boundary keep their values"
+        },
+        {
+          "path": "lib/parser/tests/section5.test.mpl",
+          "name": "adjacent fixed and self-delimiting holes decode without backtracking"
+        }
+      ],
+      "goldens": [
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_rest_empty_002",
+          "matched": true
+        },
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_rest_preserves_padding_003",
+          "matched": true
+        },
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_rest_multiline_newlines_005",
+          "matched": true
+        },
+        {
+          "suite": "03-holes-quoted-json-until-rest.json",
+          "id": "vec_hole_rest_unicode_006",
+          "matched": true
+        },
+        {
+          "suite": "07-boundaries-unicode-adjacent-large.json",
+          "id": "vec_large_64kib_text_rest_001",
+          "matched": true
+        }
+      ]
+    }
+  ],
+  "scope": "No compiler inventory, verifier, proof replay, test, executable, fuzz, build, install, push, PR or dispatch performed. No new requirement digest has been computed."
+}

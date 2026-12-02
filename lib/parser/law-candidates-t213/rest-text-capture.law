@@ -1,0 +1,18 @@
+context from ParserRuntime.Cursor import ScanInput
+context from ParserRuntime.Scan import ParserCapture
+context from RecordJson import JsonValue
+from ParserRuntime.Scan import private text_capture
+
+# Draft, unclassified. scan_input source; 0 <= at <= stop <= src.size.
+# Exact slice and UTF-8 result, including empty, never trims/decodes
+# escapes or consumes the next literal. Rest supplies stop = src.size;
+# Until supplies the first literal start. This helper cannot on its
+# own prove that scan_hole selects the right stop for either class.
+law text_capture(src :: ScanInput, at :: Int, stop :: Int) -> (Int, ParserCapture)!String do
+  let selected = for i in at..stop do
+    List.get(src.bytes, i)
+  end
+  let raw = Bytes.from_list(selected)?
+  let text = Bytes.to_utf8(raw)?
+  Ok((stop, CapturedText(text)))
+end

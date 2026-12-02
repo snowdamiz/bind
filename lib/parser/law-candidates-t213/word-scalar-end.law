@@ -1,0 +1,145 @@
+context from ParserRuntime.Cursor import ScanInput
+context from ParserRuntime.Scan import ParserHoleClass
+from ParserRuntime.Scan import private scalar_end
+
+# Draft, unclassified. scan_input source; 0 <= at <= limit <= src.size.
+# Word is the first ASCII space/tab/LF/CR byte or limit.
+# A result law must cover the entire existing signature, not just Word.
+# Independent grammar references specify the other scalar cases as well;
+# no calls to scalar_end, number_end, hex_end, ip_hole_end or scan_while.
+law scalar_end(src :: ScanInput, at :: Int, class :: ParserHoleClass, limit :: Int) -> Int do
+  case class do
+    Word ->
+      let breaks = for i in at..limit when List.contains([9, 10, 13, 32], List.get(src.bytes, i)) do
+        i
+      end
+      case breaks do
+        [] -> limit
+        _ -> List.head(breaks)
+      end
+    Ip ->
+      let ipv4_valid = fn(text :: String) do
+        Regex.is_match(~r/\A(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])(?:\.(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])){3}\z/, text)
+      end
+      let group_count = fn(text :: String, dotted_tail :: Bool) do
+        if text == "" do
+          0
+        else
+          let parts = String.split(text, ":")
+          let weights = for i in 0..List.length(parts) do
+            let part = List.get(parts, i)
+            if Regex.is_match(~r/\A[0-9A-Fa-f]{1,4}\z/, part) do
+              1
+            else if dotted_tail && i == List.length(parts) - 1 && ipv4_valid(part) do
+              2
+            else
+              99
+            end
+          end
+          List.reduce(weights, 0, fn(a, b) -> a + b end)
+        end
+      end
+      let ipv6_valid = fn(text :: String) do
+        if !String.contains(text, ":") do
+          false
+        else
+          let halves = String.split(text, "::")
+          case List.length(halves) do
+            1 -> group_count(text, true) == 8
+            2 -> group_count(List.get(halves, 0), false)
+              + group_count(List.get(halves, 1), true) < 8
+            _ -> false
+          end
+        end
+      end
+      let v4_breaks = for i in at..limit when
+        !List.contains([46, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57], List.get(src.bytes, i)) do
+        i
+      end
+      let v4_stop = case v4_breaks do
+        [] -> limit
+        _ -> List.head(v4_breaks)
+      end
+      let v4_ok = if v4_stop > at && v4_stop - at <= 15 do
+        case Bytes.slice(src.raw, at, v4_stop - at) do
+          Ok(part) ->
+            case Bytes.to_utf8(part) do
+              Ok(text) -> ipv4_valid(text)
+              Err(_) -> false
+            end
+          Err(_) -> false
+        end
+      else
+        false
+      end
+      let v6_breaks = for i in at..limit when
+        !List.contains([46, 58, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57,
+          65, 66, 67, 68, 69, 70, 97, 98, 99, 100, 101, 102], List.get(src.bytes, i)) do
+        i
+      end
+      let v6_stop = case v6_breaks do
+        [] -> limit
+        _ -> List.head(v6_breaks)
+      end
+      if v4_ok do
+        v4_stop
+      else if v6_stop <= at || v6_stop - at > 45 do
+        at
+      else
+        case Bytes.slice(src.raw, at, v6_stop - at) do
+          Ok(part) ->
+            case Bytes.to_utf8(part) do
+              Ok(text) ->
+                if ipv6_valid(text) do
+                  v6_stop
+                else
+                  at
+                end
+              Err(_) -> at
+            end
+          Err(_) -> at
+        end
+      end
+    IntegerHole | FloatHole | HexHole ->
+      let prefixed = limit - at >= 2 && List.get(src.bytes, at) == 48
+        && List.contains([88, 120], List.get(src.bytes, at + 1))
+      let hex_valid = fn(text :: String) do
+        if prefixed do
+          Regex.is_match(~r/\A0[xX][0-9A-Fa-f]+\z/, text)
+        else
+          Regex.is_match(~r/\A[0-9A-Fa-f]+\z/, text)
+        end
+      end
+      let valid = fn(text :: String) do
+        case class do
+          IntegerHole -> Regex.is_match(~r/\A[+-]?[0-9]+\z/, text)
+          FloatHole -> Regex.is_match(~r/\A[+-]?(?:[0-9]+(?:[.][0-9]+)?|[.][0-9]+)(?:[eE][+-]?[0-9]+)?\z/, text)
+          _ -> hex_valid(text)
+        end
+      end
+      let candidates = for i in at..limit do
+        let stop = i + 1
+        let decoded = case Bytes.slice(src.raw, at, stop - at) do
+          Ok(part) -> Bytes.to_utf8(part)
+          Err(reason) -> Err(reason)
+        end
+        case decoded do
+          Ok(text) ->
+            if valid(text) do
+              stop
+            else
+              at
+            end
+          Err(_) -> at
+        end
+      end
+      List.reduce(candidates, at, fn(best, candidate) do
+        if candidate > best do
+          candidate
+        else
+          best
+        end
+      end)
+    _ -> at
+  end
+end
