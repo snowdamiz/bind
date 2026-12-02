@@ -7,7 +7,7 @@ import { safeReturnTo } from "../lib/return-to.ts";
 import { useDocumentTitle } from "../lib/title.ts";
 import { SessionContext } from "../session/session.tsx";
 import { useRedirect } from "../session/redirect.ts";
-import { Button, buttonClass, CenteredCard, Icon, Spinner, TextField } from "#design";
+import { Button, buttonClass, CenteredCard, displayClass, Icon, Spinner, TextField } from "#design";
 import styles from "./login.module.css";
 
 const POLL_MS = 2000;
@@ -72,7 +72,7 @@ export function Login() {
         </Match>
         <Match when={sentTo() === null}>
           <div class={styles.heading}>
-            <h1>Sign in to dipper</h1>
+            <h1 class={displayClass("2xs")}>Sign in to dipper</h1>
             <p>Continue with GitHub, or get a sign-in link by email.</p>
           </div>
           <a class={buttonClass({ variant: "primary", size: "lg", block: true })} href={githubSignInUrl(returnTo())} target="_self">
@@ -112,7 +112,7 @@ function CheckInbox(props: { email: string; onBack: () => void }) {
       <div class={styles.sentIcon}>
         <Icon svg={mailIcon} />
       </div>
-      <h1 ref={heading} tabindex="-1">
+      <h1 class={displayClass("2xs")} ref={heading} tabindex="-1">
         Check your inbox
       </h1>
       <p>

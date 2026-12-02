@@ -1,0 +1,94 @@
+.sheet {
+  --key: 70%;
+  padding: var(--space-2) var(--space-6) var(--space-4);
+  font-size: var(--text-md);
+}
+
+.table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+.table thead th:first-child {
+  width: var(--key);
+}
+
+.table th,
+.table td,
+.never > div {
+  padding: var(--space-3) 0;
+  border-bottom: var(--hairline);
+  text-align: left;
+}
+
+.table td,
+.never dd {
+  padding-left: var(--space-4);
+}
+
+.table thead th {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+}
+
+.table tbody th {
+  font-weight: var(--weight-medium);
+}
+
+.read {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.read::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.never > div {
+  display: grid;
+  grid-template-columns: var(--key) minmax(0, 1fr);
+}
+
+.never > div:last-child {
+  border-bottom: 0;
+}
+
+.never dt {
+  color: var(--color-text-muted);
+}
+
+.never dd {
+  font-weight: var(--weight-medium);
+}
+
+@media (width < 48rem) {
+  .sheet {
+    padding: var(--space-1) var(--space-4) var(--space-2);
+    font-size: var(--text-touch);
+  }
+}
+
+@media (width >= 64rem) {
+  .sheet {
+    padding: var(--space-3) var(--space-8) var(--space-5);
+    font-size: var(--text-lg);
+  }
+
+  .table th,
+  .table td,
+  .never > div {
+    padding-block: var(--space-4);
+  }
+
+  .table thead th {
+    font-size: var(--text-md);
+  }
+}

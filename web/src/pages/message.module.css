@@ -3,13 +3,6 @@
   gap: var(--space-3);
 }
 
-.message h1 {
-  font-size: 1.5rem;
-  font-stretch: var(--stretch-display);
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-}
-
 .message > p {
   color: var(--color-text-muted);
 }

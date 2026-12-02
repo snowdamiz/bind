@@ -1,6 +1,6 @@
 import { createMemo } from "solid-js";
 import { ApiFailure } from "../api/client.ts";
-import { Button, CenteredCard, Notice } from "#design";
+import { Button, CenteredCard, displayClass, Notice } from "#design";
 import styles from "./message.module.css";
 
 type Explanation = { title: string; detail: string };
@@ -35,7 +35,7 @@ export function FailureScreen(props: { error: unknown; onRetry: () => void }) {
   return (
     <CenteredCard>
       <div class={styles.message}>
-        <h1>{explanation().title}</h1>
+        <h1 class={displayClass("2xs")}>{explanation().title}</h1>
         <Notice tone="danger" title="What happened">
           {explanation().detail}
         </Notice>

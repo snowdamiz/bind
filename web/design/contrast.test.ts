@@ -47,13 +47,14 @@ function ratio(fg: string, bg: string, scheme: 0 | 1): number {
 }
 
 const TEXT_ON: Record<string, string[]> = {
-  text: ["bg", "surface", "surface-sunken", "surface-hover", "surface-selected", "panel", "row-hover", "row-current", "control", "control-hover", "well", "well-focus", "danger-surface", "accent-surface"],
-  "text-muted": ["bg", "surface", "surface-sunken", "surface-hover", "surface-selected", "panel", "panel-inset", "row-hover", "row-current", "control", "well"],
-  "text-faint": ["bg", "surface", "surface-sunken", "surface-hover", "surface-selected", "panel", "control", "well"],
-  "accent-text": ["bg", "surface", "accent-surface"],
+  text: ["bg", "surface", "surface-sunken", "surface-hover", "surface-selected", "panel", "panel-inset", "row-hover", "row-current", "control", "control-hover", "well", "well-focus", "danger-surface", "info-surface", "accent-surface", "code-bg", "code-added", "code-removed"],
+  "text-muted": ["bg", "surface", "surface-sunken", "surface-hover", "surface-selected", "panel", "panel-inset", "row-hover", "row-current", "control", "well", "info-surface", "accent-surface", "code-bg", "code-added", "code-removed"],
+  "text-faint": ["bg", "surface", "surface-sunken", "surface-hover", "surface-selected", "panel", "panel-inset", "row-hover", "row-current", "control", "control-hover", "well", "well-focus", "accent-surface", "code-bg"],
+  "accent-text": ["bg", "surface", "surface-hover", "accent-surface"],
+  "code-string": ["surface", "code-bg"],
   "on-primary": ["primary", "primary-hover"],
   "on-accent": ["accent", "accent-hover"],
-  danger: ["bg", "surface", "well"],
+  danger: ["bg", "surface", "surface-sunken", "well"],
   "danger-text": ["danger-surface"],
   "inverse-text": ["inverse-bg"],
   "inverse-muted": ["inverse-bg"],
@@ -71,9 +72,23 @@ test("every text color meets WCAG AA on the grounds it is set on, in both scheme
   expect(failures).toEqual([]);
 });
 
-test("the focus ring keeps 3:1 against every ground it can land on", () => {
-  const failures = ["bg", "surface", "surface-sunken", "panel"].flatMap((bg) =>
-    ([0, 1] as const).filter((scheme) => ratio("focus", bg, scheme) < 3).map((scheme) => `${scheme ? "dark" : "light"} on --color-${bg}`),
+const EDGE_ON: Record<string, string[]> = {
+  focus: ["bg", "surface", "surface-sunken", "panel", "header-bg", "well", "control"],
+  text: ["surface-sunken", "row-hover", "row-current", "surface", "surface-hover", "surface-selected"],
+  "inverse-text": ["inverse-bg"],
+  danger: ["surface", "well"],
+  primary: ["bg", "surface", "panel"],
+  accent: ["bg", "surface", "inverse-bg"],
+};
+
+test("every focus ring, error ring, filled button and current-item mark keeps 3:1 against the ground around it, in both schemes", () => {
+  const failures = Object.entries(EDGE_ON).flatMap(([edge, grounds]) =>
+    grounds.flatMap((bg) =>
+      ([0, 1] as const)
+        .map((scheme) => ({ scheme, r: ratio(edge, bg, scheme) }))
+        .filter(({ r }) => r < 3)
+        .map(({ scheme, r }) => `${scheme ? "dark" : "light"}: --color-${edge} against --color-${bg} is ${r.toFixed(2)}:1`),
+    ),
   );
   expect(failures).toEqual([]);
 });

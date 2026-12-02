@@ -74,3 +74,14 @@ test("only base.css and tokens.css declare color-scheme", () => {
     .map((file) => relative(web, file));
   expect(declared).toEqual([]);
 });
+
+test("every width and height query uses half-open range syntax", () => {
+  const queries = files
+    .filter((file) => file.endsWith(".css"))
+    .flatMap((file) =>
+      [...readFileSync(file, "utf8").matchAll(/@(?:media|container)\b([^{]*)\{/g)].map((m) => ({ file: relative(web, file), query: (m[1] ?? "").trim() })),
+    );
+  const mixed = queries.filter(({ query }) => /\b(?:min|max)-(?:width|height)\s*:|\b(?:width|height)\s*(?:<=|>(?!=))/.test(query));
+  expect(queries.length).toBeGreaterThan(0);
+  expect(mixed.map(({ file, query }) => `${file}: ${query}`)).toEqual([]);
+});

@@ -8,7 +8,7 @@ import { loginPath, projectPath } from "../lib/paths.ts";
 import { useDocumentTitle } from "../lib/title.ts";
 import { useRedirect } from "../session/redirect.ts";
 import { SessionContext, signedIn } from "../session/session.tsx";
-import { Icon, Logo } from "#design";
+import { displayClass, Icon, Logo } from "#design";
 import { ProjectContext } from "./project-context.ts";
 import { ProjectSwitcher } from "./project-switcher.tsx";
 import { SignOutButton } from "./sign-out-button.tsx";
@@ -111,7 +111,7 @@ function ProjectNotFound(props: { org: string; project: string }) {
   useDocumentTitle(() => "Project not found");
   return (
     <div class={styles.notFound}>
-      <h1>Project not found</h1>
+      <h1 class={displayClass("xs")}>Project not found</h1>
       <p>
         There is no project <code>{`${props.org}/${props.project}`}</code> that you can open. It may have been renamed, or you may not have access. Pick a project from the switcher.
       </p>

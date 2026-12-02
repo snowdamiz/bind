@@ -1,12 +1,27 @@
 .header {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-header);
+  box-shadow: 0 0.5px 0 var(--color-border);
+  background: var(--color-header-bg);
+  backdrop-filter: blur(12px) saturate(1.2);
+}
+
+.row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  max-width: 64rem;
-  margin: 0 auto;
-  padding: var(--space-4) var(--space-6);
+  gap: var(--space-6);
+  height: var(--header-height);
 }
 
 .home {
   display: flex;
+  align-items: center;
+  min-height: var(--control-height-touch);
+  border-radius: var(--radius-sm);
+}
+
+.home img {
+  height: 1.375rem;
 }

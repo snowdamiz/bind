@@ -4,14 +4,6 @@
   text-align: center;
 }
 
-.heading h1,
-.sent h1 {
-  font-size: 1.5rem;
-  font-stretch: var(--stretch-display);
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-}
-
 .heading p {
   color: var(--color-text-muted);
 }

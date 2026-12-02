@@ -1,5 +1,7 @@
 ---
 import "#design/global.css";
+import { Closing, SiteFooter } from "../sections/closing.tsx";
+import { siteUrl } from "../domain.ts";
 import { SiteHeader } from "../sections/site-header.tsx";
 import styles from "./page.module.css";
 
@@ -9,6 +11,7 @@ interface Props {
 }
 
 const { title, description } = Astro.props;
+const url = new URL(Astro.url.pathname, siteUrl).href;
 ---
 
 <!doctype html>
@@ -18,14 +21,22 @@ const { title, description } = Astro.props;
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <meta name="description" content={description} />
+    <link rel="canonical" href={url} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={url} />
+    <meta name="twitter:card" content="summary" />
     <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml" />
     <title>{title}</title>
   </head>
-  <body>
+  <body class={styles.page}>
     <a class="skip-link" href="#main">Skip to content</a>
     <SiteHeader />
     <main id="main" tabindex="-1" class={styles.main}>
       <slot />
+      <Closing />
     </main>
+    <SiteFooter />
   </body>
 </html>

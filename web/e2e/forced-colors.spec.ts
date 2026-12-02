@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { SITE_URL } from "../playwright.config.ts";
 import { signInWithGitHub, switcher } from "./helpers.ts";
 
 test.use({ forcedColors: "active" });
@@ -103,6 +104,68 @@ for (const colorScheme of ["light", "dark"] as const) {
       const check = panel.getByRole("link", { name: "Storefront" }).locator("svg");
       await expect(check, "the current project's check").toBeVisible();
       expect(await check.evaluate((el) => getComputedStyle(el).color), "the check paints in HighlightText").toBe(ink);
+    });
+
+    test.describe("on the site", () => {
+      test.use({ reducedMotion: "reduce" });
+
+      test("a pinned field and its holes and chips are marked in Highlight, and every hole, chip, card and toggle keeps an edge", async ({ page }) => {
+        await page.goto(`${SITE_URL}/`);
+        await expect(page.locator("astro-island")).not.toHaveAttribute("ssr");
+        const mark = await highlight(page);
+        const figure = page.getByRole("figure", { name: "One logging statement, from source to dashboard" });
+        const cents = figure.getByRole("button", { name: /^cents/ });
+        await cents.click();
+        await page.mouse.move(0, 0);
+        await expect(cents).toHaveAttribute("aria-pressed", "true");
+
+        const toggles = await figure.getByRole("button", { pressed: true }).or(figure.getByRole("button", { pressed: false })).evaluateAll((els) =>
+          els.map((el) => {
+            const style = getComputedStyle(el);
+            return { pressed: el.getAttribute("aria-pressed") === "true", fill: style.backgroundColor, edge: `${style.borderTopStyle} ${style.borderTopWidth}`, rule: getComputedStyle(el, "::before").backgroundColor };
+          }),
+        );
+        expect(toggles).toHaveLength(3);
+        expect(toggles.filter((t) => t.pressed).map((t) => t.fill), "the pinned toggle").toEqual([mark]);
+        expect(toggles.filter((t) => !t.pressed && t.fill === mark), "the other toggles").toEqual([]);
+        expect(toggles.map((t) => t.edge), "every toggle's edge").toEqual(["solid 1px", "solid 1px", "solid 1px"]);
+        expect(toggles.filter((t) => t.rule === "rgba(0, 0, 0, 0)"), "every toggle's rule to its hole").toEqual([]);
+        const pinned = await measureReadability(page, cents);
+        expect(readable(pinned), `the pinned toggle's label reads on its fill: ${JSON.stringify(pinned)}`).toBe(true);
+        const inks = await cents.evaluate((el) => [getComputedStyle(el, "::before").backgroundColor, ...[...el.querySelectorAll("*")].filter((c) => c.checkVisibility()).map((c) => getComputedStyle(c).color)]);
+        expect(new Set(inks), "the pinned toggle's text and rule paint in HighlightText").toEqual(new Set([await system(page, "HighlightText")]));
+
+        const marks = await figure.locator("span[data-f]").evaluateAll((els) =>
+          els.map((el) => {
+            const style = getComputedStyle(el);
+            const underline = style.textDecorationLine.includes("underline") && style.textDecorationStyle !== "none";
+            const outline = style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0;
+            return { field: el.getAttribute("data-f"), fill: style.backgroundColor, shadow: style.boxShadow, edge: underline || outline || parseFloat(style.borderTopWidth) > 0 };
+          }),
+        );
+        expect(marks).toHaveLength(6);
+        expect(marks.filter((m) => m.fill === mark).map((m) => m.field), "the lit holes and chips").toEqual(["cents", "cents"]);
+        expect(marks.filter((m) => m.fill === mark).map((m) => m.shadow), "the lit holes' and chips' accent shadows").toEqual(["none", "none"]);
+        expect(marks.filter((m) => !m.edge).map((m) => m.field), "holes and chips without an edge or underline").toEqual([]);
+        const chip = await measureReadability(page, figure.locator("span[data-f=cents]").nth(1));
+        expect(readable(chip), `the lit chip reads on its fill: ${JSON.stringify(chip)}`).toBe(true);
+
+        const stages = figure.getByText(/^[A-D]$/);
+        await expect(stages).toHaveCount(4);
+        for (const stage of await stages.all()) expect(await edge(stage), `stage ${await stage.textContent()}`).toBe("solid 1px");
+        const tiles = figure.locator("div:has(> svg)");
+        await expect(tiles).toHaveCount(3);
+        expect(await Promise.all((await tiles.all()).map(edge)), "every tile's edge, the pinned one wider").toEqual(["solid 1px", "solid 2px", "solid 1px"]);
+        expect(await figure.locator("div[data-f=cents]").evaluate((el) => getComputedStyle(el).outlineColor), "the pinned field's tile").toBe(mark);
+
+        const plate = page.locator("p", { has: page.getByText("The GitHub install can only read.", { exact: true }) });
+        const shape = page.locator("#how").getByText("One shape", { exact: true }).locator("../..");
+        const report = page.locator("#drift").getByText("Drift report", { exact: false }).locator("..");
+        for (const [name, card] of [["the figure", figure], ["the read-only plate", plate], ["the shape card", shape], ["the drift report", report]] as const) {
+          expect(await edge(card), name).toBe("solid 1px");
+        }
+        await figure.screenshot({ path: `test-results/screens/${test.info().project.name}-${colorScheme}-forced-figure-pinned.png` });
+      });
     });
   });
 }

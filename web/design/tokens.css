@@ -166,6 +166,12 @@
   --z-skip-link: 20;
 }
 
+@media (width < 48rem) {
+  :root {
+    --text-display-lg: clamp(2rem, min(9vw, 8.2svh), 2.5rem);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --duration-fast: 0ms;

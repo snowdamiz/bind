@@ -13,7 +13,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const appButton = app.getByRole("button", { name: "Email me a sign-in link" });
     const site = await context.newPage();
     await site.goto(`${SITE_URL}/`);
-    const siteButton = site.getByRole("link", { name: "See a line turn" });
+    const siteButton = site.getByRole("link", { name: "See how it works" }).first();
 
     for (const [page, el] of [[app, appButton], [site, siteButton]] as const) {
       await page.keyboard.press("Tab");

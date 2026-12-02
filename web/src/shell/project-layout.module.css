@@ -177,13 +177,6 @@
   gap: var(--space-3);
 }
 
-.notFound h1 {
-  font-size: var(--text-3xl);
-  font-stretch: var(--stretch-display);
-  line-height: 2.5rem;
-  letter-spacing: var(--tracking-display);
-}
-
 .notFound p {
   color: var(--color-text-muted);
 }

@@ -4,7 +4,7 @@ import { recallProject } from "../lib/last-project.ts";
 import { projectPath } from "../lib/paths.ts";
 import { SessionContext } from "../session/session.tsx";
 import { useRedirect } from "../session/redirect.ts";
-import { CenteredCard } from "#design";
+import { CenteredCard, displayClass } from "#design";
 import { SignOutButton } from "../shell/sign-out-button.tsx";
 import styles from "./message.module.css";
 
@@ -27,7 +27,7 @@ export function Home() {
     <Show when={target().kind === "no_projects"}>
       <CenteredCard footer={<SignOutButton />}>
         <div class={styles.message}>
-          <h1>No projects yet</h1>
+          <h1 class={displayClass("2xs")}>No projects yet</h1>
           <p>
             You are signed in, but no organization has given you access to a project. Ask an owner to invite you, then
             reload this page.

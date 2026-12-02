@@ -1,12 +1,26 @@
 ---
 import Page from "../layouts/page.astro";
+import TraceFigure from "../islands/trace-figure.tsx";
+import { Claims } from "../sections/claims.tsx";
+import { Drift } from "../sections/drift.tsx";
 import { Hero } from "../sections/hero.tsx";
-import TurnDemo from "../islands/turn-demo.tsx";
+import { How } from "../sections/how.tsx";
+import { Price } from "../sections/price.tsx";
+import { ReadOnly } from "../sections/read-only.tsx";
+import { Spec } from "../sections/spec.tsx";
 ---
 
-<Page title="dipper" description="dipper turns every log line into fields you can query.">
-  <Hero />
-  <section id="demo" aria-label="Demo">
-    <TurnDemo client:visible />
-  </section>
+<Page
+  title="dipper: logging with a schema from your source code"
+  description="dipper derives a typed schema for your logs from your source code, through a GitHub install that can only read."
+>
+  <Hero>
+    <TraceFigure client:load />
+  </Hero>
+  <How />
+  <Claims />
+  <ReadOnly />
+  <Drift />
+  <Spec />
+  <Price />
 </Page>

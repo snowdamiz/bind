@@ -1,0 +1,542 @@
+.trace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: clamp(var(--space-4), 2.2vw, var(--space-6));
+  container-type: inline-size;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+}
+
+.label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: 1.35;
+}
+
+.stage {
+  display: grid;
+  flex: none;
+  width: 1.375rem;
+  height: 1.375rem;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 1px var(--color-border-strong);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+}
+
+.name {
+  font-weight: var(--weight-medium);
+}
+
+.meta {
+  overflow: hidden;
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.line {
+  --mono-advance: 0.6;
+  --row-chars: 53.67;
+  font-family: var(--font-mono);
+  font-size: clamp(9px, 100cqi / (var(--row-chars) * var(--mono-advance)), 19px);
+  font-variant-ligatures: none;
+  letter-spacing: 0;
+  line-height: 2;
+  white-space: pre;
+}
+
+.fn {
+  font-weight: var(--weight-medium);
+}
+
+.punct {
+  color: var(--color-text-faint);
+}
+
+.str {
+  color: var(--color-code-string);
+}
+
+.wrap {
+  display: none;
+}
+
+.hole {
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.hole .punct {
+  color: inherit;
+}
+
+.chip {
+  display: inline-block;
+  line-height: 1.5;
+  text-align: center;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.w11 {
+  width: 11ch;
+}
+
+.w8 {
+  width: 8ch;
+}
+
+.w5 {
+  width: 5ch;
+}
+
+.fields {
+  position: relative;
+  height: 4.25rem;
+  line-height: 1;
+}
+
+.lead {
+  position: absolute;
+  top: 0;
+  display: grid;
+  gap: 0.2rem;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  padding: var(--space-1-5) var(--space-1-5) var(--space-1-5) var(--space-2);
+  border: 0;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: transparent;
+  color: var(--color-text);
+  font-size: inherit;
+  line-height: 1;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    scale var(--duration-fast) var(--ease-ui);
+}
+
+.lead::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  background: var(--color-accent-line);
+  transform-origin: top;
+}
+
+.lead:active {
+  scale: 0.97;
+}
+
+.atOrderId {
+  left: 15ch;
+}
+
+.atCents {
+  left: 32ch;
+}
+
+.atMs {
+  left: 44ch;
+}
+
+.leadName {
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+}
+
+.leadType {
+  color: var(--color-accent-text);
+  font-size: var(--text-sm);
+}
+
+.leadFrom {
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+}
+
+.lead[aria-pressed="true"] {
+  background: var(--color-accent-surface);
+}
+
+.lead[aria-pressed="true"]::before {
+  width: 2px;
+  background: var(--color-accent);
+}
+
+.lead[aria-pressed="true"] .leadFrom {
+  color: var(--color-text-muted);
+}
+
+.boardRow {
+  margin-top: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: var(--hairline);
+}
+
+.boardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.replay {
+  --label-row-height: 1.375rem;
+  margin-block: calc((var(--label-row-height) - var(--control-height-sm)) / 2);
+}
+
+@media (width < 48rem), (pointer: coarse) {
+  .replay {
+    margin-block: calc((var(--label-row-height) - var(--control-height-touch)) / 2);
+  }
+}
+
+.board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2-5);
+  margin-top: var(--space-1-5);
+}
+
+.tile {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-3) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  box-shadow: inset 0 0 0 0.5px var(--color-border);
+  transition: box-shadow var(--duration-fast) var(--ease-out);
+}
+
+.query {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.chart {
+  width: 100%;
+  height: 3rem;
+  overflow: visible;
+  border-bottom: 1px solid var(--color-border-strong);
+}
+
+.bars rect {
+  fill: var(--color-chart-quiet);
+  transform-box: fill-box;
+  transform-origin: bottom;
+}
+
+.bars rect:last-child {
+  fill: var(--color-chart-ink);
+}
+
+.area {
+  fill: var(--color-surface-hover);
+}
+
+.stroke {
+  fill: none;
+  stroke: var(--color-chart-ink);
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.trace[data-focus="order_id"] :is(.hole, .chip)[data-f="order_id"],
+.trace[data-focus="cents"] :is(.hole, .chip)[data-f="cents"],
+.trace[data-focus="ms"] :is(.hole, .chip)[data-f="ms"] {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.trace[data-focus="order_id"] .lead[data-f="order_id"]::before,
+.trace[data-focus="cents"] .lead[data-f="cents"]::before,
+.trace[data-focus="ms"] .lead[data-f="ms"]::before {
+  width: 2px;
+  background: var(--color-accent);
+}
+
+.trace[data-focus="cents"] .tile[data-f="cents"],
+.trace[data-focus="ms"] .tile[data-f="ms"] {
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+
+.trace[data-focus="cents"] .tile[data-f="cents"] .query,
+.trace[data-focus="ms"] .tile[data-f="ms"] .query {
+  color: var(--color-accent-text);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lead:hover {
+    background: var(--color-surface-hover);
+  }
+
+  .lead[aria-pressed="true"]:hover {
+    background: var(--color-accent-surface);
+  }
+}
+
+@container (width < 28rem) {
+  .label,
+  .stage,
+  .meta {
+    font-size: var(--text-xs);
+  }
+
+  .stage {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  .fields {
+    height: var(--control-height-touch);
+  }
+
+  .lead {
+    align-content: center;
+    gap: 0.15rem;
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-1-5);
+  }
+
+  .leadName {
+    font-size: var(--text-xs);
+  }
+
+  .leadType {
+    font-size: var(--text-xs);
+  }
+
+  .leadFrom {
+    display: none;
+  }
+
+  .boardRow {
+    margin-top: 0;
+    padding-top: var(--space-3);
+  }
+
+  .board {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1-5);
+  }
+
+  .tile {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    padding: var(--space-1-5) var(--space-3);
+  }
+
+  .chart {
+    height: 1.5rem;
+  }
+}
+
+@container (width < 24.5rem) {
+  .line {
+    --row-chars: 32.5;
+    font-size: clamp(12px, 100cqi / (var(--row-chars) * var(--mono-advance)), 15px);
+  }
+
+  .wrap {
+    display: inline;
+  }
+
+  .fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    height: auto;
+  }
+
+  .lead {
+    position: relative;
+    inset: auto;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-draw] .hole {
+    animation: hole-in 360ms var(--ease-out) 300ms backwards;
+  }
+
+  [data-draw] .hole[data-f="cents"] {
+    animation-delay: 390ms;
+  }
+
+  [data-draw] .hole[data-f="ms"] {
+    animation-delay: 480ms;
+  }
+
+  [data-draw] .shape {
+    animation: type-on 420ms steps(30, end) 520ms backwards;
+  }
+
+  [data-draw] .lead {
+    animation: drop-in 360ms var(--ease-out) 820ms backwards;
+  }
+
+  [data-draw] .lead::before {
+    animation: draw-y 360ms var(--ease-out) 820ms backwards;
+  }
+
+  [data-draw] .atCents,
+  [data-draw] .atCents::before {
+    animation-delay: 880ms;
+  }
+
+  [data-draw] .atMs,
+  [data-draw] .atMs::before {
+    animation-delay: 940ms;
+  }
+
+  [data-draw] .bars rect {
+    animation: grow-y 420ms var(--ease-out) 960ms backwards;
+  }
+
+  [data-draw] .bars rect:nth-child(2n) {
+    animation-delay: 990ms;
+  }
+
+  [data-draw] .bars rect:nth-child(3n) {
+    animation-delay: 1020ms;
+  }
+
+  [data-draw] .stroke {
+    animation: stroke-on 420ms var(--ease-out) 980ms backwards;
+  }
+
+  [data-draw] .area {
+    animation: fade-in 360ms var(--ease-out) 1040ms backwards;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .replay {
+    display: none;
+  }
+
+  .lead:active {
+    scale: none;
+  }
+}
+
+@keyframes hole-in {
+  from {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 transparent;
+    color: var(--color-text);
+  }
+}
+
+@keyframes type-on {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes drop-in {
+  from {
+    opacity: 0;
+    translate: 0 -0.25rem;
+  }
+}
+
+@keyframes draw-y {
+  from {
+    scale: 1 0;
+  }
+}
+
+@keyframes grow-y {
+  from {
+    scale: 1 0;
+  }
+}
+
+@keyframes stroke-on {
+  from {
+    stroke-dasharray: 0 1;
+  }
+
+  to {
+    stroke-dasharray: 1 0;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .lead {
+    border: 1px solid ButtonBorder;
+  }
+
+  .lead::before,
+  .trace[data-focus] .lead[data-f]::before {
+    background: CanvasText;
+  }
+
+  .stage,
+  .tile {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  .lead[aria-pressed="true"],
+  .trace[data-focus="order_id"] :is(.hole, .chip)[data-f="order_id"],
+  .trace[data-focus="cents"] :is(.hole, .chip)[data-f="cents"],
+  .trace[data-focus="ms"] :is(.hole, .chip)[data-f="ms"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    box-shadow: none;
+    color: HighlightText;
+  }
+
+  .lead[aria-pressed="true"] :is(.leadName, .leadType, .leadFrom) {
+    color: HighlightText;
+  }
+
+  .trace .lead[aria-pressed="true"][data-f]::before {
+    background: HighlightText;
+  }
+
+  .trace[data-focus="cents"] .tile[data-f="cents"],
+  .trace[data-focus="ms"] .tile[data-f="ms"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
