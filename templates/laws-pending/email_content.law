@@ -1,7 +1,6 @@
-# Blocking active obligation: contextual imports now parse, but the recorded
-# candidate checker refuses String fields before inventory (V0101). Keep the
-# complete law active until its actual target binds; only a genuine V0003
-# model limitation may qualify it as pending.
+# Mesh 26acb0a0 binds this complete actual requirement but reports V0003:
+# contextual proof model does not support checked signature type String.
+# Never verified; keep executable pending until the full model supports it.
 context from EmailTemplate import EmailContent
 from EmailTemplate import email_content
 
