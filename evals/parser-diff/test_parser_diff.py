@@ -47,11 +47,8 @@ from runners import (
 
 
 class PinnedContractTests(unittest.TestCase):
-    def test_exact_recovery_refs_and_historical_override(self) -> None:
-        wanted = (
-            "corpus:ffc78700fe0ed132e442f4ad79bbe432828d228a"
-            "+pr6:12ccdcb5d12bf14eb16a7d1bf4ff0b8e4ae0bcf8"
-        )
+    def test_exact_merged_public_ref_and_historical_override(self) -> None:
+        wanted = "f8d3365e17a8e351a13a3b29a2a47741c43fe463"
         self.assertEqual(DEFAULT_BIND_OSS_REF, wanted)
         with patch.dict(os.environ, {}, clear=True):
             for lane in ("golden", "fuzz", "self-check"):

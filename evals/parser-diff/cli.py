@@ -45,10 +45,7 @@ from runners import (
     TsRunner,
 )
 
-DEFAULT_BIND_OSS_REF = (
-    "corpus:ffc78700fe0ed132e442f4ad79bbe432828d228a"
-    "+pr6:12ccdcb5d12bf14eb16a7d1bf4ff0b8e4ae0bcf8"
-)
+DEFAULT_BIND_OSS_REF = "f8d3365e17a8e351a13a3b29a2a47741c43fe463"
 
 
 def _add_runner_args(parser: argparse.ArgumentParser) -> None:

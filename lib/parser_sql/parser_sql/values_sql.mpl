@@ -66,7 +66,9 @@ pub fn values_sql() -> String do
       explicit_ AND v.1 IN ('number','int','bool','timestamp'), bps_value('string',v.2),
       explicit_ AND v.1 = 'float', bps_value('string',toString(reinterpretAsFloat64(v.2))),
       bps_error('type_mismatch')), [bps_arg0],[bps_arg1])[1]) AS bps_to_string,
-  (v -> bps_to_string(bps_json_number_value(v),true)) AS bps_cast_string,
+  (bps_arg0 -> arrayMap(v -> if(v.1 = 'json',
+      bps_value('string',bps_json_text(bps_tokens(if(v.1 = 'json',v.2,'')))), bps_to_string(v,true)),
+      [bps_arg0])[1]) AS bps_cast_string,
   ((bps_arg0,bps_arg1) -> arrayMap((v,explicit_) -> multiIf(
       v.1 IN ('json','number','int','bool'), bps_value('json', v.2),
       v.1 = 'float', bps_value('json', toString(reinterpretAsFloat64(v.2))),
@@ -105,7 +107,8 @@ pub fn values_sql() -> String do
   (s -> replaceRegexpOne(lower(hex(s)), '^0+(.)', '\\\\1')) AS bps_ip_group,
   ((bps_arg0,bps_arg1,bps_arg2) -> arrayMap((a,b,c) -> concat(multiIf(c != '0', concat(a,':',b,':',c), b != '0', concat(a,':',b), a != '0', a, ''), '::/48'), [bps_arg0],[bps_arg1],[bps_arg2])[1]) AS bps_ip6_prefix,
   (bps_arg0 -> arrayMap(s -> bps_ip6_prefix(bps_ip_group(substring(s,1,2)),bps_ip_group(substring(s,3,2)),bps_ip_group(substring(s,5,2))), [bps_arg0])[1]) AS bps_ip6_bytes,
-  (bps_arg0 -> arrayMap(v -> multiIf(NOT bps_is_text(v), bps_error('type_mismatch'),
+  (bps_arg0 -> arrayMap(v -> multiIf(v.1 IN ('json','number'), bps_error('invalid_ip'),
+      NOT bps_is_text(v), bps_error('type_mismatch'),
       bps_ipv4(v.2), bps_value('string',concat(replaceRegexpOne(v.2, '[.][0-9]+$', ''),'.0/24')),
       bps_ipv6(v.2), bps_value('string',bps_ip6_bytes(IPv6StringToNumOrDefault(v.2))),
       bps_error('invalid_ip')), [bps_arg0])[1]) AS bps_mask_ip

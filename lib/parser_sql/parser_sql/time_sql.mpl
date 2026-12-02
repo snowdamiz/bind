@@ -40,6 +40,8 @@ pub fn time_sql() -> String do
   ((bps_arg0,bps_arg1,bps_arg2) -> arrayMap((v,format_,y) -> if(bps_is_text(v),
       bps_optional('timestamp',toString(bps_calendar(v.2,format_,y)),'invalid_time'),
       bps_error('type_mismatch')), [bps_arg0],[bps_arg1],[bps_arg2])[1]) AS bps_parse_time,
+  ((bps_arg0,bps_arg1,bps_arg2) -> arrayMap((v,format_,y) -> if(v.1 IN ('json','number'),
+      bps_error('invalid_time'),bps_parse_time(v,format_,y)), [bps_arg0],[bps_arg1],[bps_arg2])[1]) AS bps_parse_time_explicit,
   ((bps_arg0,bps_arg1,bps_arg2) -> arrayMap((v,year_,text_match) -> multiIf(
       v.1 = 'timestamp', v,
       v.1 IN ('number','int'), bps_optional('timestamp',toString(toInt64OrNull(bps_to_int(v,false).2)),'invalid_time'),

@@ -491,18 +491,63 @@ def fixture_vectors():
             ("exponent", "1.2300E+0002", ok("string", "1.2300E+0002")),
             ("signed_zero", "-0.0", ok("string", "-0.0")),
             ("json_whitespace", encode(" \t-0.125e+2\r\n"), ok("string", "-0.125e+2")),
-            ("boolean", "true", error("cast_failed")),
-            ("object", '{"x":9007199254740993}', error("cast_failed")),
-            ("array", "[9007199254740993]", error("cast_failed")),
-            ("json_string", encode('"9007199254740993"'), error("cast_failed")),
-            ("json_null", encode("null"), error("cast_failed")),
+            ("boolean", "true", ok("string", "true")),
+            ("object", '{"x":9007199254740993}', ok("string", '{"x":9007199254740993}')),
+            ("array", "[9007199254740993]", ok("string", "[9007199254740993]")),
+            ("json_string", encode('"9007199254740993"'), ok("string", '"9007199254740993"')),
+            ("json_null", encode("null"), ok("string", "null")),
         ):
             yield vector(f"json_number_string_cast_{matcher}_{label}", match, [
                 field("explicit", "string", binding, cast_json, cast_string),
                 field("implicit", "string", binding, cast_json),
+                field("calendar", "timestamp", binding, cast_json, parse_time("iso8601")),
+                field("ip", "string", binding, cast_json, {"op": "mask", "mode": "ip_prefix"}),
             ], payload(raw), {"matched": True, "fields": {
                 "explicit": wanted, "implicit": error("type_mismatch"),
+                "calendar": error("invalid_time"), "ip": error("invalid_ip"),
             }})
+
+        # Decode and quote each string/key separately; no parse of a whole
+        # numeric-containing container through ClickHouse's JSON number types.
+        escaped = r'"\u0061\/\\\/\u000B\u001F\u2028\u2029\uD83D\uDE00\u0022\\u0041"'
+        decoded = 'a/\\/\x0b\x1f\u2028\u2029😀"\\u0041'
+        container = r' { "\u006b\/" : [9007199254740993, 1.0000000000000001, ' + escaped + ', {"x":false, "y": null}] } '
+        canonical = '{"k/":[9007199254740993,1.0000000000000001,' + encode(decoded) + ',{"x":false,"y":null}]}'
+        for label, raw, expected in (
+            ("escaped_scalar", encode(escaped), encode(decoded)),
+            ("container", container, canonical),
+            ("container_from_text", encode(container), canonical),
+        ):
+            yield vector(f"json_stringify_{matcher}_{label}", match, [
+                field("encoded", "string", binding, cast_json, cast_string),
+                field("implicit", "string", binding, cast_json),
+            ], payload(raw), {"matched": True, "fields": {
+                "encoded": ok("string", expected), "implicit": error("type_mismatch"),
+            }})
+
+        hidden = r'\u003cemail:~' + "a" * 64 + '>'
+        for label, raw in (
+            ("nested_value", encode('{"v":["' + hidden + '"]}')),
+            ("duplicate_key", encode('{"v":"' + hidden + '","v":"public"}')),
+            ("nested_key", encode('{"' + hidden + '":1}')),
+        ):
+            # Scan raw/decoded inner tags before a lossy object projection.
+            yield vector(f"json_stringify_{matcher}_{label}_redacted", match, [
+                field("encoded", "string", binding, cast_json, cast_string),
+            ], payload(raw), {"matched": True, "fields": {
+                "encoded": {"status": "redacted", "token": "<redacted>"},
+            }})
+
+        # The new diagnostic rule is restricted to explicit JSON-lane
+        # operations, not other previously typed bool or text values.
+        yield vector(f"json_stringify_{matcher}_typed_controls", match, [
+            field("plain", "string", binding, cast_string),
+            field("calendar", "timestamp", binding, parse_time("iso8601")),
+            field("ip", "string", binding, {"op": "mask", "mode": "ip_prefix"}),
+        ], payload("true"), {"matched": True, "fields": {
+            "plain": ok("string", "true"), "calendar": error("type_mismatch"),
+            "ip": error("type_mismatch"),
+        }})
     # The JSON scalar can re-enter the existing exact integer, binary64, and
     # boolean conversion lanes without making containers or JSON strings numeric.
     for matcher, match, binding, payload in (

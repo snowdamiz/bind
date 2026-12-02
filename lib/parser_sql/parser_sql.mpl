@@ -499,7 +499,7 @@ fn compile_time(op :: JsonValue, value :: String, path :: String) -> String!Stri
     "unix_ns" -> Ok("bps_unix_timestamp(bps_div_time(bps_to_int(#{value},true),1000000))")
     _ ->
       let format_sql = spec_string(path <> ",'format'")
-      Ok("bps_parse_time(#{value},#{format_sql},parser_year)")
+      Ok("bps_parse_time_explicit(#{value},#{format_sql},parser_year)")
   end
 end
 
