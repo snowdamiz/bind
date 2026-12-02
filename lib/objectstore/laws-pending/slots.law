@@ -1,0 +1,91 @@
+context from StreamFence import SlotMetadata
+from StreamFence import next_index
+from StreamFence import valid_write_id
+from StreamFence import slot_key
+from StreamFence import slot_metadata
+from StreamFence import private required_header
+
+law next_index(previous :: Int) -> Int!String do
+  if previous >= 0 && previous < 9223372036854775807 do
+    Ok(previous + 1)
+  else
+    Err("invalid stream cursor")
+  end
+end
+
+# Presence is decided by the header map, not by whether the value is empty.
+law required_header(headers :: Map<String, String>, name :: String) -> String!String do
+  if List.contains(Map.keys(headers), name) do
+    Ok(Map.get(headers, name))
+  else
+    Err("missing slot header " <> name)
+  end
+end
+
+# Specify the identity independently of the URI encoder and hex decoder.
+# SHA-256(empty) is a fixed constant; checking body integrity is the caller's
+# separate operation, not part of this header-only decision.
+law slot_metadata(headers :: Map<String, String>) -> SlotMetadata!String do
+  let header_value = fn headers, name do
+    if List.contains(Map.keys(headers), name) do
+      Ok(Map.get(headers, name))
+    else
+      Err("missing slot header " <> name)
+    end
+  end
+  let kind = header_value(headers, "x-amz-meta-bind-slot")?
+  let write_id = header_value(headers, "x-amz-meta-write-id")?
+  let digest = header_value(headers, "x-amz-meta-bind-sha256")?
+  let alphabet = Bytes.to_list(Bytes.from_utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"))
+  let id_bytes = Bytes.to_list(Bytes.from_utf8(write_id))
+  if List.length(id_bytes) == 0 || List.length(id_bytes) > 128
+    || !List.all(id_bytes, fn byte -> List.contains(alphabet, byte) end)
+    || String.length(digest) != 64 do
+    return Err("invalid slot identity")
+  end
+  let hex = Bytes.to_list(Bytes.from_utf8("0123456789abcdefABCDEF"))
+  if !List.all(Bytes.to_list(Bytes.from_utf8(digest)), fn byte -> List.contains(hex, byte) end) do
+    return Err("invalid slot digest")
+  end
+  if !List.contains(["data", "closed", "retired"], kind) do
+    return Err("invalid slot kind")
+  end
+  if kind != "data" do
+    if digest != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" do
+      return Err("invalid stream marker")
+    end
+    if header_value(headers, "content-length")? != "0" do
+      return Err("invalid stream marker")
+    end
+  end
+  Ok(SlotMetadata { kind: kind, write_id: write_id, digest: digest })
+end
+
+law valid_write_id(write_id :: String) -> Bool do
+  let allowed = Bytes.to_list(Bytes.from_utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"))
+  let bytes = Bytes.to_list(Bytes.from_utf8(write_id))
+  let length = List.length(bytes)
+  length >= 1 && length <= 128
+    && List.all(bytes, fn byte -> List.contains(allowed, byte) end)
+end
+
+# Construct the ordinal one decimal digit at a time, rather than slicing a
+# prefixed decimal string. Nineteen digits cover every nonnegative Int64.
+law slot_key(prefix :: String, index :: Int) -> String!String do
+  if index < 0 || !String.ends_with(prefix, "/") || prefix == "/" do
+    return Err("invalid stream slot")
+  end
+  if List.any(String.split(prefix, "/"), fn part -> part == "." || part == ".." end) do
+    return Err("invalid stream prefix")
+  end
+  let weights = [1000000000000000000, 100000000000000000, 10000000000000000,
+    1000000000000000, 100000000000000, 10000000000000, 1000000000000,
+    100000000000, 10000000000, 1000000000, 100000000, 10000000, 1000000,
+    100000, 10000, 1000, 100, 10, 1]
+  let digits = "0123456789"
+  let ordinal = String.join(List.map(weights, fn weight do
+    let digit = (index / weight) % 10
+    String.slice(digits, digit, digit + 1)
+  end), "")
+  Ok(prefix <> ordinal <> ".slot")
+end
