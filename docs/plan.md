@@ -116,7 +116,7 @@ Research fact sheets are in `.audit/research/`. Each fact in them carries a sour
 | A19 | Design partners start when the structuring agent works (P4), before dashboards exist. | Their repos and logs are the evaluation set (D15). |
 | A20 | `events` rows older than 30 days live on an object storage disk, not on NVMe. `events` carries a compact sequence number in place of the random record ID. | D4 asked for the best and cheapest companion storage. The cost model found that 13 months of `events` on replicated NVMe costs more per GB than most competitors charge (section 16). |
 | A21 | Sign-in with GitHub uses a GitHub OAuth App that is separate from the read-only GitHub App. | Reading a verified email address needs the `user:email` scope. Keeping it apart leaves the GitHub App at four read permissions (A7). |
-| A22 | The billing meter is a ledger that `loader` writes per segment and project. `gateway` only keeps an in-memory counter for quotas. | A replayed segment cannot bill twice, and `gateway` never writes to Postgres. |
+| A22 | The billing meter is a ledger that `loader` writes per segment and project in the finish transaction, for eligible records of the durable selected batch copy. `gateway` uses an in-memory counter for quota enforcement and writes stream registrations to Postgres before appending to R2. | The gateway counter is not the bill. Exactly-once charging depends on preserving batch ownership and ledger state across replay and failover (sections 6 and 13); registration durability is a separate gate (sections 6 and 15). |
 
 ## Research fact sheets
 
@@ -146,11 +146,11 @@ Three model families reviewed the whole plan independently: Claude Opus, GPT and
 
 One finding was dismissed. A reviewer rated Cloudflare decrypting traffic outside the US as a broken decision, and the founder clarified D5a.
 
-Most findings were of one kind: a crash, a pause or a retry at one exact point in the loading protocol that loses, doubles or miscounts a record. Each round found new ones, including in the previous round's fixes. Review does not converge on that protocol, so the plan changed its method in two ways. The events rollup is recomputed from its base table and never patched. The loading protocol is proven by an executable model and a schedule simulator, which is the first loader task (section 6, T1.4.0).
+Most findings were of one kind: a crash, a pause or a retry at one exact point in the loading protocol that loses, doubles or miscounts a record. Each round found new ones, including in the previous round's fixes. Review does not converge on that protocol, so the plan changed its method in two ways. The events rollup is recomputed from its base table and never patched. The loading protocol is checked by an executable model and a schedule simulator, which is the first loader task (section 6, T1.4.0). The historical model and its fixes are evidence of bounded runs against that model, not a proof of the revised protocol or the behavior of the actual stores. Applicable Mesh theorems, model requalification and live-store qualification are separate obligations.
 
 ## What is not verified
 
-- **The loading protocol in section 6.** It is the best current statement, and it is not proven. Expect the simulator to find more defects.
+- **The loading protocol in section 6.** It is the best current statement, and it is not proven. Expect the simulator to find more defects. In particular, the model's atomic Postgres transitions do not prove that committed stream registrations, batch owners, deletion and visibility state survive failover or restore; detecting missing committed metadata and establishing recovery completeness require live qualification.
 - **The third fix round.** No reviewer has read it.
 - **Section 16's method.** Reviewers criticized the first cost method, and the final pass answered each point. No reviewer has read the final pass. The script's own check confirms that the section matches its output.
 - **Facts the design rests on that no one has tested.** A ClickHouse row policy on a custom setting sent with `readonly=1` (section 9). R2 as a ClickHouse disk and backup target. R2 listings showing an object as soon as its PUT returns. Mesh throughput for `gateway` and `loader`. Each has a gate in the first two weeks (section 21).
@@ -162,3 +162,4 @@ Most findings were of one kind: a crash, a pause or a retry at one exact point i
 1. **OVHcloud install fee or 12-month commitment.** The fee is $748 for the first stage. Section 15 recommends paying it and committing at the second stage.
 2. **The price list after the storage spike.** D17 is revisited when the spike reports.
 3. **What to do if no object store passes the cold volume gate.** `events` then stay on NVMe, the margin on the chosen list is 35.4%, and the choice is between that margin, a higher list, and a shorter default retention for `events`.
+4. **Retroactive PII classification and repair.** Decide the historical scope and permitted treatment of values already stored when a reviewer adds or tightens a PII rule, including events with expired source logs, edge rows, pinned or frozen work, archives and backups; decide the allowed repair, suppression or removal and its deadlines. Ordinary parser corrections do not answer this question. Until the policy and its implementation are qualified, affected data whose safety cannot be established is withheld (sections 6 and 14).
