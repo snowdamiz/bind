@@ -13,7 +13,7 @@ This section names every component, the data each one owns, and the five main da
 5. **A parser is data.** It is a declarative spec that four small runtimes execute. Nothing a customer or a model writes can run as code in the service.
 6. **Every number comes from a query.** Dashboard items and chat answers are produced by executing a validated query. The model never types a metric value.
 7. **One writer per project.** Each project's matcher state has a single owner, so no lock protects shared mutable state.
-8. **Derived data is replaceable.** Raw logs are the record. Parsed events carry the parser version and the generation that wrote them. A re-parse writes a new generation and then hides the rows it replaced, so re-parsing never rewrites rows in place.
+8. **Derived data is replaceable.** Raw logs are the record. Parsed events carry the parser version and the generation that wrote them. A re-parse writes a new generation and then hides only the older parses in its exact replacement membership, so re-parsing never rewrites rows in place (section 6).
 
 ## Components
 
@@ -58,6 +58,7 @@ flowchart LR
   API --> CH
   WK --> PG
   WK --> CH
+  WK --> R2
   WK --> LLM
   API --> LLM
   WK --> GH
@@ -74,15 +75,15 @@ Four Mesh programs make up the backend. Each one is a native Linux binary.
 
 | Process | Owns | Talks to |
 | --- | --- | --- |
-| `gateway` | Ingest endpoints, ingest key checks, per-project rate limits, the pre-durable scrubber, segment writes. | R2, Postgres (read-only, for the key table and usage totals). |
+| `gateway` | Ingest endpoints, ingest key checks, per-project rate limits, the pre-durable scrubber, segment writes. | R2, Postgres (key table, usage totals and stream registration). |
 | `loader` | Segment reads, the matcher, parser execution, field redaction, ClickHouse inserts, new-shape detection. | R2, ClickHouse, Postgres. |
 | `api` | The JSON API for the web app, CLI and SDK configuration. Sign-in and sessions. The query module. Chat sessions over WebSocket. Stripe and GitHub webhooks. | Postgres, ClickHouse, OpenRouter, Stripe, and GitHub for sign-in and the installation check only. |
-| `worker` | Mesh durable `Jobs` runners (D22): repo sync, call-site indexing, the structuring agent, the dashboard agent, drift analysis, backfills, alert evaluation, notifications, usage metering, rollups, retention. | Postgres, ClickHouse, OpenRouter, GitHub, notification channels. |
+| `worker` | Mesh durable `Jobs` runners (D22): repo sync, call-site indexing, the structuring agent, the dashboard agent, drift analysis, backfills, alert evaluation, notifications, usage metering, rollups, retention. | Postgres, ClickHouse, R2, OpenRouter, GitHub, notification channels. |
 
 Three shared modules are compiled into more than one process.
 
 - `registry` reads and writes templates, parser specs, event types and field semantics in Postgres. It publishes versioned snapshots that the loader and the SDKs consume.
-- `query` is the only code that reads ClickHouse. It compiles the query IR and logical SQL into tenant-scoped ClickHouse SQL and runs it under limits (section 7 and section 9).
+- `query` is the only code that reads ClickHouse on behalf of a user. It compiles the query IR and logical SQL into tenant-scoped ClickHouse SQL and runs it under limits (section 7 and section 9).
 - `llm` is the only code that calls OpenRouter. It applies the redaction guard, provider routing rules, budgets and metering (section 10 and section 14).
 
 ### Supporting pieces
@@ -100,11 +101,11 @@ Three shared modules are compiled into more than one process.
 
 | Store | Holds | Retention |
 | --- | --- | --- |
-| R2 `segments` | Scrubbed raw batches, zstd NDJSON, one object per flush. | 7 days after the batch is loaded. |
+| R2 `segments` | Scrubbed raw batches, zstd NDJSON, one stream slot per flush. | Payloads eligible for retirement 7 days after the unit is done; keep unloaded, quarantined and recovery-needed payloads and preserve slot markers (section 6). |
 | ClickHouse `logs` | One row per log record, with body text, template ID and transport attributes. | 30 days by default. |
-| ClickHouse `events` | One row per parsed record, with typed fields in slot columns. No body text. The newest 60 days sit on NVMe, older rows on an object storage disk. | 13 months by default. |
-| ClickHouse rollups | Per-minute counts per template and per event type. | 13 months. |
-| Postgres | Accounts, projects, keys, the registry, the call-site index, dashboards and their history, chat threads, alert rules and state, jobs, usage, the audit log. | Life of the account. |
+| ClickHouse `events` | At most one visible row per parsed record across generations, with typed fields in slot columns. No body text. The newest 60 days sit on NVMe, older rows on an object storage disk. | 13 months by default. |
+| ClickHouse rollups | Per-minute counts per template and per event type. | 13 months by default; longer-than-source aggregate semantics still need qualification (section 6). |
+| Postgres | Accounts, projects, keys, the registry, the call-site index, dashboards and their history, chat threads, alert rules and state, jobs, usage, the audit log, stream and load manifests, durable project batch owners, generation memberships, deletion journal and rollup invalidations. | Life of the account for account data; durable batch owners for the project lifetime; preserve recovery state for the reference lifetimes in section 6. |
 | Worker local disk | Repo checkouts for analysis. | 24 hours, then deleted. |
 
 ## The core data shapes
@@ -136,23 +137,27 @@ sequenceDiagram
   participant G as gateway
   participant R as R2 segments
   participant L as loader
+  participant P as Postgres
   participant C as ClickHouse
   S->>G: POST batch with ingest key
   G->>G: check key and rate limit, decode, scrub secrets
-  G->>R: PUT segment object, grouped flush
-  G-->>S: 200 after the PUT succeeds
-  L->>R: read next segment for its shard
-  L->>L: match each record to a template
-  L->>L: run the parser spec, redact marked fields
-  L->>C: insert logs rows and events rows, one deduplicated block
-  L->>C: rollups update through materialized views
+  G->>P: establish durable stream registration before first append
+  G->>R: conditional PUT of stream slot, grouped flush
+  G-->>S: 200 after qualified registration and append confirmation
+  L->>P: claim load unit, pin snapshot and policy
+  L->>R: read claimed segments
+  L->>P: select durable batch owners
+  L->>L: match, parse and redact selected records
+  L->>P: persist prepared manifest and dirty intent
+  L->>C: insert fenced chunks, verify exact membership
+  L->>P: record completion and finish unit
 ```
 
 1. The client sends a batch. The gateway checks the ingest key against a cached copy of the key table and applies the project's rate limit.
 2. The gateway decodes the batch into `RawRecord` values and runs the pre-durable scrubber, which masks secrets and common PII patterns.
-3. The gateway groups requests for up to 500 ms, 8 MB or 350 held requests on the node, writes one segment object to R2, and only then answers 200. A failed write answers 503 with `Retry-After`, and the SDK retries.
-4. The loader for that shard claims the segment, gives it the next ordinal of the shard, and reads it with its neighbors as one load unit. For each record it finds the template. A record with an SDK call-site key or template hash resolves by table lookup. Any other record goes through the prefix-tree matcher.
-5. The loader runs the template's parser spec, applies field-level redaction, and inserts into `logs` and `events`. It records each load unit in Postgres before it inserts, so a replay after a crash builds the same blocks and inserts nothing twice (section 6).
+3. The gateway groups requests for up to 500 ms, 8 MB or 350 held requests on the node, writes a stream slot conditionally to R2, and answers 200 only after confirming its durable append and qualified stream registration and authority (section 6). An unconfirmed append after retry answers 503 with `Retry-After`; the SDK retries and the loader settles the old stream as in section 6.
+4. The loader for that shard claims the segment, gives it an ordinal from the shared Postgres sequence, and reads it with its neighbors as one load unit. It pins the snapshot, per-project load policy and target incarnation, and loads only the durable selected copy of each project and batch ID, even after the hot cache expires. For each eligible record it finds the template. A record with an SDK call-site key or template hash resolves by table lookup. Any other record goes through the prefix-tree matcher.
+5. The loader runs the template's parser spec, applies field-level redaction, and inserts into `logs` and `events`. It persists prepared outputs and exact chunk membership before fenced admission. Recovery checks completeness of the current metadata across failover, drains earlier attempts and verifies membership before repairing missing identities; insert tokens are only a second guard. Finish records the ledger and watermark transactionally. Rollups follow the visible base rows and dirty-range protocol of section 6.
 
 ## Flow 2. An unfamiliar log shape
 
@@ -177,7 +182,7 @@ sequenceDiagram
   W->>W: validate against every sample, reject unsupported fields
   W->>P: publish template, event type, parser spec
   P-->>L: registry snapshot version changes
-  W->>C: backfill events for the last 30 days
+  W->>C: backfill frozen eligible history
 ```
 
 1. The matcher finds no template. The loader's miner groups the record with similar unknown records into a provisional cluster. The rows still land in `logs` at once, so the log viewer shows them.
@@ -185,7 +190,7 @@ sequenceDiagram
 3. The worker aligns the mined shape against the call-site index. Alignment is plain token comparison. If one call site wins, the worker loads the enclosing function and the definitions it references.
 4. The `llm` module redacts the samples and the snippet. If redaction fails, the call does not happen, and the cluster stays provisional with generic field names.
 5. The model returns a parser spec. The worker runs it against every stored sample and drops any field that has no evidence in the code or the samples (section 10).
-6. The registry publishes the result. The loader picks up the new snapshot within seconds. A backfill job fills `events` for the history already in `logs`.
+6. The registry publishes the result. The loader adopts it when pinning a new unit. A durable backfill job waits for the frontier and fills `events` from the eligible membership and source frozen at generation open (section 6).
 
 When no call site aligns, the worker falls back to inference from samples alone and marks the spec as low confidence.
 
@@ -286,7 +291,7 @@ sequenceDiagram
 - The worker indexes call sites per commit. The `releases` table maps each release to a commit when the mapping is known.
 - A reworded log statement creates a new template under the same event type. Both templates stay active, because old releases keep running. The matcher tells them apart by their text.
 - A change in field meaning creates a new parser spec version with a `valid_from_commit`. Records from older releases keep using the older version.
-- Re-parsing history writes new `events` rows under a new generation, hidden until the job finishes. The cutover is one Postgres transaction that reveals the new generation and hides the replaced version of that template. A background job then deletes the hidden rows (section 6).
+- Re-parsing history writes new `events` rows under a new generation, hidden until the job finishes. The cutover is one Postgres transaction that reveals the new generation, publishes its exact replacement membership and invalidates affected rollup buckets. Older parses outside that membership stay visible. A durable background job deletes superseded rows only when the write fence, visibility and restore policy permit it (section 6).
 
 ## Where each requirement of the brief lands
 

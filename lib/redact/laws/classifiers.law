@@ -1,0 +1,209 @@
+from Redact.Lexer import digit
+from Redact.Lexer import alpha
+from Redact.Lexer import alnum
+from Redact.Lexer import hex
+from Redact.Lexer import word
+from Redact.Lexer import space
+from Redact.Lexer import horizontal
+from Redact.Context import private key_char
+from Redact.Context import private key_initial
+from Redact.Context import private bare_value
+from Redact.Context import private scheme_char
+from Redact.Context import private authority_char
+from Redact.Personal import private email_char
+from Redact.Personal import private host_char
+from Redact.Personal import private phone_separator
+from Redact.Personal import private ipv6_size
+from Redact.Secrets import private base64url
+from Redact.Heuristics import private base64
+from Redact import private prefix_character
+from Redact import private lower_hex
+
+# ASCII byte classes on the original Int domain. These result laws specify
+# sets directly rather than reuse the production classifiers in their bodies.
+law digit(c :: Int) -> Bool do
+  48 <= c && c <= 57
+end
+
+law alpha(c :: Int) -> Bool do
+  (65 <= c && c <= 90) || (97 <= c && c <= 122)
+end
+
+law alnum(c :: Int) -> Bool do
+  (48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122)
+end
+
+law hex(c :: Int) -> Bool do
+  (48 <= c && c <= 57) || (65 <= c && c <= 70) || (97 <= c && c <= 102)
+end
+
+law word(c :: Int) -> Bool do
+  case c do
+    95 -> true
+    _ -> (48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122)
+  end
+end
+
+law space(c :: Int) -> Bool do
+  case c do
+    9 -> true
+    10 -> true
+    13 -> true
+    32 -> true
+    _ -> false
+  end
+end
+
+law horizontal(c :: Int) -> Bool do
+  case c do
+    9 -> true
+    32 -> true
+    _ -> false
+  end
+end
+
+# Context key and delimiter classes; these are not parser hole classes.
+law key_char(c :: Int) -> Bool do
+  case c do
+    45 -> true
+    95 -> true
+    _ -> (48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122)
+  end
+end
+
+law key_initial(c :: Int) -> Bool do
+  case c do
+    65 -> true
+    67 -> true
+    80 -> true
+    83 -> true
+    84 -> true
+    97 -> true
+    99 -> true
+    112 -> true
+    115 -> true
+    116 -> true
+    _ -> false
+  end
+end
+
+law bare_value(c :: Int) -> Bool do
+  case c do
+    9 -> false
+    10 -> false
+    13 -> false
+    32 -> false
+    34 -> false
+    39 -> false
+    44 -> false
+    59 -> false
+    93 -> false
+    125 -> false
+    _ -> c >= 0
+  end
+end
+
+law scheme_char(c :: Int) -> Bool do
+  case c do
+    43 -> true
+    45 -> true
+    46 -> true
+    _ -> (48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122)
+  end
+end
+
+law authority_char(c :: Int) -> Bool do
+  case c do
+    9 -> false
+    10 -> false
+    13 -> false
+    32 -> false
+    34 -> false
+    35 -> false
+    39 -> false
+    47 -> false
+    60 -> false
+    62 -> false
+    63 -> false
+    92 -> false
+    _ -> c >= 0
+  end
+end
+
+# Personal-data lexer character classes and the IPv6 group-count decision.
+law email_char(c :: Int) -> Bool do
+  case c do
+    33 -> true
+    35 -> true
+    36 -> true
+    37 -> true
+    38 -> true
+    39 -> true
+    42 -> true
+    43 -> true
+    45 -> true
+    46 -> true
+    63 -> true
+    94 -> true
+    95 -> true
+    96 -> true
+    126 -> true
+    _ -> (48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122)
+  end
+end
+
+law host_char(c :: Int) -> Bool do
+  case c do
+    45 -> true
+    _ -> (48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122)
+  end
+end
+
+law phone_separator(c :: Int) -> Bool do
+  case c do
+    32 -> true
+    45 -> true
+    46 -> true
+    _ -> false
+  end
+end
+
+# The scanner starts with zero groups and only adds groups. The scalar law
+# also describes the helper on the full signed Int domain, without changing it.
+law ipv6_size(groups :: Int, compressed :: Bool) -> Bool do
+  if compressed do
+    groups <= 7
+  else
+    groups == 8
+  end
+end
+
+law base64url(c :: Int) -> Bool do
+  case c do
+    45 -> true
+    95 -> true
+    _ -> (48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122)
+  end
+end
+
+law base64(c :: Int) -> Bool do
+  case c do
+    43 -> true
+    45 -> true
+    47 -> true
+    95 -> true
+    _ -> (48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122)
+  end
+end
+
+law prefix_character(c :: Int) -> Bool do
+  case c do
+    45 -> true
+    95 -> true
+    _ -> (48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122)
+  end
+end
+
+law lower_hex(c :: Int) -> Bool do
+  (48 <= c && c <= 57) || (97 <= c && c <= 102)
+end
