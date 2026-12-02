@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Apply the canonical Bind migrations using resolved local Compose configuration on stdin."""
+
+import json
+import os
+from pathlib import Path
+import sys
+from urllib.parse import quote
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def published_port(service, target):
+    ports = [p for p in service["ports"] if p["target"] == target and p.get("protocol", "tcp") == "tcp"]
+    if len(ports) != 1 or ports[0].get("host_ip") != "127.0.0.1":
+        raise ValueError(f"Expected one loopback-only published port for container port {target}")
+    value = int(ports[0]["published"])
+    if not 1 <= value <= 65535:
+        raise ValueError(f"Invalid local published port {value}")
+    return value
+
+
+def main():
+    # Do not inherit production endpoints or libpq routing/service overrides.
+    # The same resolved Compose config supplies credentials, database names and
+    # published ports, including overrides in infra/local/.env.
+    try:
+        services = json.load(sys.stdin)["services"]
+        pg, ch = services["postgres"], services["clickhouse"]
+        pg_port, ch_port = published_port(pg, 5432), published_port(ch, 8123)
+        pg_env, ch_env = pg["environment"], ch["environment"]
+
+        pg_db = quote(pg_env["POSTGRES_DB"], safe="")
+        env = {key: value for key, value in os.environ.items() if not key.startswith("PG")}
+        env.update(
+            DATABASE_URL=f"postgresql://bind_migrator@127.0.0.1:{pg_port}/{pg_db}?sslmode=disable&connect_timeout=5",
+            PGPASSWORD=pg_env["BIND_MIGRATOR_PASSWORD"],
+            CLICKHOUSE_URL=f"http://127.0.0.1:{ch_port}",
+            CLICKHOUSE_DATABASE=ch_env["CLICKHOUSE_DB"],
+            CLICKHOUSE_USER=ch_env["CLICKHOUSE_USER"],
+            CLICKHOUSE_PASSWORD=ch_env["CLICKHOUSE_PASSWORD"],
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        print(f"Invalid local Compose configuration: {error}", file=sys.stderr)
+        return 1
+
+    migrate = ROOT / "scripts/migrate"
+    os.execve(migrate, [str(migrate)], env)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
