@@ -2,6 +2,15 @@ from RegistryCluster import admission_allowed, has_shape, valid_rec_seq, shape_j
 from MinerTokens import Token, TokenKind, tokenize
 from Miner import sample_prefix
 
+fn checked<T>(result :: T!String) -> T do
+  case result do
+    Ok(value) -> value
+    Err(error) ->
+      panic(error)
+      checked(result)
+  end
+end
+
 test("only canonical positive UInt64 loader sequence decimals are accepted") do
   for seq in ["1", "9", "10000000000000000000", "9223372036854775808",
     "18446744073709551614", "18446744073709551615"] do
@@ -48,33 +57,33 @@ test("the shared persisted sample prefix uses UTF-8 bytes rather than characters
 end
 
 test("the production job spec binds the cluster tuple with stable exact request bytes") do
-  let spec = Json.parse(shape_job_spec(3, "loader-proof", "drain-v1:1"))?
-  assert_eq(Json.as_string(Json.object_get(spec, "request_key")?)?,
+  let spec = checked(Json.parse(shape_job_spec(3, "loader-proof", "drain-v1:1")))
+  assert_eq(checked(Json.as_string(checked(Json.object_get(spec, "request_key")))),
     "shape:ddc77c2a060e86f2ce56e773375bc6f39003d315ed51d3297e29009c71574b53")
-  assert_eq(Json.as_string(Json.object_get(spec, "worker")?)?, "structure.new-shape")
-  assert_eq(Json.as_string(Json.object_get(spec, "queue")?)?, "structure")
-  assert_eq(Json.as_int(Json.object_get(spec, "timeout_ms")?)?, 150000)
-  assert_eq(Json.as_int(Json.object_get(spec, "max_attempts")?)?, 4)
-  let args = Json.object_get(spec, "args")?
-  assert_eq(Json.as_int(Json.object_get(args, "project_id")?)?, 3)
-  assert_eq(Json.as_string(Json.object_get(args, "service_name")?)?, "loader-proof")
-  assert_eq(Json.as_string(Json.object_get(args, "signature")?)?, "drain-v1:1")
-  let unique = Json.object_get(spec, "unique")?
-  let fields = Json.object_get(unique, "fields")?
-  let keys = Json.object_get(unique, "keys")?
-  assert_eq(Json.array_length(fields)?, 2)
-  assert_eq(Json.as_string(Json.array_get(fields, 0)?)?, "worker")
-  assert_eq(Json.as_string(Json.array_get(fields, 1)?)?, "args")
-  assert_eq(Json.array_length(keys)?, 3)
-  assert_eq(Json.as_string(Json.array_get(keys, 0)?)?, "project_id")
-  assert_eq(Json.as_string(Json.array_get(keys, 1)?)?, "service_name")
-  assert_eq(Json.as_string(Json.array_get(keys, 2)?)?, "signature")
-  assert_eq(Json.as_string(Json.object_get(unique, "states")?)?, "incomplete")
-  assert_eq(Json.as_string(Json.object_get(unique, "period_ms")?)?, "infinity")
-  let a = Json.parse(shape_job_spec(3, "a:b", "c"))?
-  let b = Json.parse(shape_job_spec(3, "a", "b:c"))?
-  assert(Json.as_string(Json.object_get(a, "request_key")?)?
-    != Json.as_string(Json.object_get(b, "request_key")?)?)
+  assert_eq(checked(Json.as_string(checked(Json.object_get(spec, "worker")))), "structure.new-shape")
+  assert_eq(checked(Json.as_string(checked(Json.object_get(spec, "queue")))), "structure")
+  assert_eq(checked(Json.as_int(checked(Json.object_get(spec, "timeout_ms")))), 150000)
+  assert_eq(checked(Json.as_int(checked(Json.object_get(spec, "max_attempts")))), 4)
+  let args = checked(Json.object_get(spec, "args"))
+  assert_eq(checked(Json.as_int(checked(Json.object_get(args, "project_id")))), 3)
+  assert_eq(checked(Json.as_string(checked(Json.object_get(args, "service_name")))), "loader-proof")
+  assert_eq(checked(Json.as_string(checked(Json.object_get(args, "signature")))), "drain-v1:1")
+  let unique = checked(Json.object_get(spec, "unique"))
+  let fields = checked(Json.object_get(unique, "fields"))
+  let keys = checked(Json.object_get(unique, "keys"))
+  assert_eq(checked(Json.array_length(fields)), 2)
+  assert_eq(checked(Json.as_string(checked(Json.array_get(fields, 0)))), "worker")
+  assert_eq(checked(Json.as_string(checked(Json.array_get(fields, 1)))), "args")
+  assert_eq(checked(Json.array_length(keys)), 3)
+  assert_eq(checked(Json.as_string(checked(Json.array_get(keys, 0)))), "project_id")
+  assert_eq(checked(Json.as_string(checked(Json.array_get(keys, 1)))), "service_name")
+  assert_eq(checked(Json.as_string(checked(Json.array_get(keys, 2)))), "signature")
+  assert_eq(checked(Json.as_string(checked(Json.object_get(unique, "states")))), "incomplete")
+  assert_eq(checked(Json.as_string(checked(Json.object_get(unique, "period_ms")))), "infinity")
+  let a = checked(Json.parse(shape_job_spec(3, "a:b", "c")))
+  let b = checked(Json.parse(shape_job_spec(3, "a", "b:c")))
+  assert(checked(Json.as_string(checked(Json.object_get(a, "request_key"))))
+    != checked(Json.as_string(checked(Json.object_get(b, "request_key")))))
 end
 
 test("persisted pattern codec preserves every tag and rejects unknown tags") do
@@ -87,19 +96,19 @@ test("persisted pattern codec preserves every tag and rejects unknown tags") do
     Token { kind: List.get(kinds, i), text: "value", space_before: i > 0 }
   end
   let encoded = encode_pattern(tokens)
-  let stored = Json.object_get(Json.parse(encoded)?, "tokens")?
-  let decoded = decode_pattern(encoded)?
+  let stored = checked(Json.object_get(checked(Json.parse(encoded)), "tokens"))
+  let decoded = checked(decode_pattern(encoded))
   assert_eq(List.length(decoded), List.length(kinds))
   for i in 0..List.length(kinds) do
     let item = List.get(decoded, i)
     assert(item.kind == List.get(kinds, i))
     assert_eq(item.text, "value")
     assert(item.space_before == (i > 0))
-    assert_eq(Json.as_string(Json.object_get(Json.array_get(stored, i)?, "kind")?)?,
+    assert_eq(checked(Json.as_string(checked(Json.object_get(checked(Json.array_get(stored, i)), "kind")))),
       List.get(names, i))
   end
   let legacy = """{"tokens":[{"kind":"literal","text":"req_18452","space_before":false}]}"""
-  let upgraded = List.head(decode_pattern(legacy)?)
+  let upgraded = List.head(checked(decode_pattern(legacy)))
   assert(upgraded.kind == TokenKind.Identifier)
   assert_eq(upgraded.text, "req_")
   case decode_pattern("""{"tokens":[{"kind":"future","text":"x","space_before":false}]}""") do

@@ -188,6 +188,40 @@ the disk threshold and coordinator authorization. #52 grouping/law
 qualification is independently blocking; fresh independent Sol review,
 protected-path review and required hosted checks remain after qualification.
 
+## December 2 — hosted diagnostic and test-binding correction (UNQUALIFIED)
+
+The isolated registered-workflow diagnostic
+[run 46898125688, toolchain job 143519984984](https://github.com/snowdamiz/bind/actions/runs/46898125688/job/143519984984)
+used temporary branch head `fd8cbef5bcd4f78f0596e5cf4a486fcc2f91a290`,
+directly above task source `21264abb920ece11d99e7e07ced09540fae9da9a`.
+The raw toolchain log is retained locally at
+`/tmp/bind-dec2-failure-triage/pr54-toolchain.log` (SHA-256
+`df52ffea49a722b04e23e3740f5ba35075812fe12f82f2edbceaaaad3323c95a`).
+
+The source toolchain reported `meshc 0.1.13 (git ebd49fece6a0d000604eb2c4c7e4b1b20c587469)`;
+all six packaged component/metadata checksum checks passed. The required
+Bind Mesh regression job then exited 1 compiling
+`lib/registry/cluster/tests/decisions.test.mpl`, with exactly two E0036
+diagnostics: the first at line 51 (`Json.parse(shape_job_spec(...))?`)
+and the second at line 90 (the nested `Json.parse(encoded)?`).
+The unit-returning test bodies cannot propagate `Result<Json, String>`.
+The guarded cluster job correctly failed its toolchain prerequisite;
+**no PostgreSQL 18.7 / Jobs fixture verdict was produced**. The active
+and pending law gates were not run by this diagnostic.
+
+The task-local source correction replaces all 50 Result propagation
+sites in the two unit-returning tests with an explicit `checked`
+case helper, returning the Ok value and panicking on Err (the same
+helper pattern compiled earlier in the exact-pin service-path tests).
+Existing explicit Option cases are unchanged. The original test
+expressions, assertions, expected values and negative controls are
+retained. No production source, fixture, migration, law, workflow or
+Mesh pin changes accompany the correction. Compilation, active and
+pending law classification, and the real disposable cluster fixture
+are still pending; this is a source-only correction for independent
+review and one branch-only diagnostic rerun, not task qualification.
+The original diagnostic workflow must never be merged into #54 or main.
+
 ## Package contract
 
 `RegistryCluster.record_unknown` takes the loader's original `rec_seq` and the text that reached Drain for an authorized project and service. The registry scrubs the text before storing a sample or a pattern. Its transaction serializes cluster selection and cap admission within the project. The cluster signature stays fixed as the Drain pattern changes.
