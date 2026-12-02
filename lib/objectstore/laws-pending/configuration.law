@@ -1,0 +1,26 @@
+from ObjectStore import validate_store_configuration
+
+# Check the existing request-construction alphabet directly, independently of
+# the implementation's URI encoder. This is not a general DNS validator.
+law validate_store_configuration(host :: String, bucket :: String, region :: String, access_key :: String, use_tls :: Bool) -> Unit!String do
+  let lower = "abcdefghijklmnopqrstuvwxyz0123456789-._~"
+  let host_alphabet = Bytes.to_list(Bytes.from_utf8(lower <> ":"))
+  let alphabet = Bytes.to_list(Bytes.from_utf8(lower <> "ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+  let host_bytes = Bytes.to_list(Bytes.from_utf8(host))
+  if !List.any(host_bytes, fn byte -> byte != 58 end)
+    || !List.all(host_bytes, fn byte -> List.contains(host_alphabet, byte) end) do
+    return Err("invalid object store host")
+  end
+  if !use_tls && !String.starts_with(host, "127.0.0.1:") do
+    return Err("plaintext object store requires a loopback endpoint")
+  end
+  if bucket == "" || bucket == "." || bucket == ".."
+    || !List.all(Bytes.to_list(Bytes.from_utf8(bucket)), fn byte -> List.contains(alphabet, byte) end) do
+    return Err("invalid object store bucket")
+  end
+  if region == "" || access_key == ""
+    || !List.all(Bytes.to_list(Bytes.from_utf8(region <> access_key)), fn byte -> List.contains(alphabet, byte) end) do
+    return Err("invalid object store signing configuration")
+  end
+  Ok(())
+end
