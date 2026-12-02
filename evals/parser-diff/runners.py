@@ -42,6 +42,8 @@ from canonical import (
     validate_match_result,
 )
 
+from input_transport import input_json, sql_input, validated_input
+
 # Mesh File.write_bytes has a hard 16 MiB (16,777,216 byte) output ceiling.
 # Keeping each Mesh input chunk under 1.5 MiB and <= 256 cases keeps the
 # serialized output safely below that limit even with 64 KiB boundary records.
@@ -95,16 +97,25 @@ def validate_loopback_clickhouse_url(url: str) -> str:
     return url.rstrip("/")
 
 
-def _vector_payload(case: dict[str, Any]) -> dict[str, Any]:
-    """Strip harness-only metadata before sending a vector to Mesh or TS CLI."""
-    entry: dict[str, Any] = {
-        "id": case["id"],
-        "spec": case["spec"],
-        "input": case["input"],
-    }
+def _vector_payload(case: dict[str, Any]) -> str:
+    """Serialize the envelope, splicing only the validated source input."""
+    fields = [
+        '"id":' + dumps_lossless(case["id"]),
+        '"spec":' + dumps_lossless(case["spec"]),
+        '"input":' + input_json(case),
+    ]
     if "context" in case and case["context"] is not None:
-        entry["context"] = case["context"]
-    return entry
+        fields.append('"context":' + dumps_lossless(case["context"]))
+    return "{" + ",".join(fields) + "}"
+
+
+def _suite_prefix(chunk_idx: int) -> str:
+    return ('{"schema_version":1,"suite":' + dumps_lossless(f"diff-chunk-{chunk_idx:04d}")
+            + ',"context":{},"vectors":[')
+
+
+def _suite_payload(chunk_idx: int, chunk: Sequence[dict[str, Any]]) -> str:
+    return _suite_prefix(chunk_idx) + ",".join(map(_vector_payload, chunk)) + "]}"
 
 
 def _chunk_cases(
@@ -115,17 +126,19 @@ def _chunk_cases(
 ) -> list[list[dict[str, Any]]]:
     chunks: list[list[dict[str, Any]]] = []
     current: list[dict[str, Any]] = []
-    current_bytes = 0
+    current_bytes = len(_suite_prefix(0).encode("utf-8")) + 2
     for case in cases:
-        payload_bytes = len(dumps_lossless(_vector_payload(case)).encode("utf-8"))
+        payload_bytes = len(_vector_payload(case).encode("utf-8"))
         if current and (
-            len(current) >= max_cases or current_bytes + payload_bytes > max_input_bytes
+            len(current) >= max_cases or current_bytes + 1 + payload_bytes > max_input_bytes
         ):
             chunks.append(current)
             current = []
-            current_bytes = 0
+            current_bytes = len(_suite_prefix(len(chunks)).encode("utf-8")) + 2
+        if current_bytes + bool(current) + payload_bytes > max_input_bytes:
+            raise RunnerConfigError(f"vector {case['id']!r} exceeds input batch byte limit")
+        current_bytes += bool(current) + payload_bytes
         current.append(case)
-        current_bytes += payload_bytes
     if current:
         chunks.append(current)
     return chunks
@@ -161,13 +174,7 @@ class MeshRunner:
             for chunk_idx, chunk in enumerate(chunks):
                 in_path = tmp / f"in-{chunk_idx}.json"
                 out_path = tmp / f"out-{chunk_idx}.json"
-                suite_payload = {
-                    "schema_version": 1,
-                    "suite": f"diff-chunk-{chunk_idx:04d}",
-                    "context": {},
-                    "vectors": [_vector_payload(c) for c in chunk],
-                }
-                in_path.write_text(dumps_lossless(suite_payload), encoding="utf-8")
+                in_path.write_bytes(_suite_payload(chunk_idx, chunk).encode("utf-8"))
                 proc = subprocess.run(
                     [str(self.binary_path), str(in_path), str(out_path)],
                     capture_output=True,
@@ -241,13 +248,7 @@ class TsRunner:
             for chunk_idx, chunk in enumerate(chunks):
                 in_path = tmp / f"in-{chunk_idx}.json"
                 out_path = tmp / f"out-{chunk_idx}.json"
-                suite_payload = {
-                    "schema_version": 1,
-                    "suite": f"diff-chunk-{chunk_idx:04d}",
-                    "context": {},
-                    "vectors": [_vector_payload(c) for c in chunk],
-                }
-                in_path.write_text(dumps_lossless(suite_payload), encoding="utf-8")
+                in_path.write_bytes(_suite_payload(chunk_idx, chunk).encode("utf-8"))
                 proc = subprocess.run(
                     [
                         self.node_bin,
@@ -516,8 +517,7 @@ class SqlRunner:
         for row_idx, case in enumerate(batch_cases):
             data = case["input"]
             kind = data["kind"]
-            body = data.get("line", "") if kind == "text" else dumps_lossless(data.get("object"))
-            args = dumps_lossless(data.get("args", []))
+            body, args = sql_input(case)
             strings = data.get("strings", [])
             template = "CAST([" + ",".join(_sql_string(s) for s in strings) + "] AS Array(String))"
             ctx = case.get("context") or {}
@@ -580,6 +580,7 @@ class SqlRunner:
         unique_specs: list[str] = []
         seen_specs: set[str] = set()
         for case in cases:
+            validated_input(case)
             spec_str = case.get("spec_json") or dumps_lossless(case["spec"])
             spec_for_case[case["id"]] = spec_str
             if spec_str not in seen_specs:
@@ -608,7 +609,7 @@ class SqlRunner:
             batch: list[dict[str, Any]] = []
             batch_bytes = 0
             for case in group_cases:
-                est_bytes = len(dumps_lossless(case["input"]).encode("utf-8")) * 2 + 256
+                est_bytes = len(input_json(case).encode("utf-8")) * 2 + 256
                 if batch and (
                     len(batch) >= self.max_rows_per_query
                     or batch_bytes + est_bytes > self.max_bytes_per_query

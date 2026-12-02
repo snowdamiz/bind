@@ -15,9 +15,30 @@ This directory contains the Python 3.10+ standard-library differential conforman
 | `bind-oss/spec/differential/constructed.py` | Expected field results for clean generated cases, computed from the bindings the generator chose. Fields with a literal collision or an open #45 numeric domain are counted as excluded from this oracle, never from pairwise comparison. |
 | `bind-oss/spec/differential/generator.py` | Deterministic `SplitMix64` synthetic case generator with direct `O(1)` `(seed, case_index)` replay. Spends ~50% of its budget on `until`, `rest`, `quoted`, and `json` holes next to literals (§17). |
 | `public-pin.json`, `public_checkout.py` | One explicit public Git commit/tree/blob pin shared by all Bind consumers; verifies the actual bytes and loads the public modules with no local copy or PYTHONPATH fallback. |
+| `input_transport.py` | Private source spans for golden input envelopes, validated against decoded values with the shared comparator. Preserves raw structured inputs and replay evidence without changing the public codec. |
 | `runners.py` | Subprocess/HTTP adapters (`MeshRunner`, `TsRunner`, `SqlRunner`) with Mesh 16 MiB chunking, loopback ClickHouse enforcement, and opt-in `SeededMismatchRunner` negative controls. |
 | `cli.py` | CLI entry point with `golden`, `fuzz`, `replay`, and `self-check` subcommands. |
 | `test_parser_diff.py` | Unit tests covering lossless numerics, IEEE binary64 bits, strict status validation, SQL refusal normalization, generator invariants, chunking, and seeded mismatch controls. |
+
+## Source identity for golden inputs
+
+Golden input is not the same as a canonical comparison value. The private
+harness stores the exact UTF-8 JSON input fragment in `raw_input_json`,
+including whitespace, number spelling, escapes and duplicate record members.
+It rejects duplicate suite, vector and input envelope keys and validates the
+complete fragment against the decoded input with the pinned shared JSON
+comparator before emission. Mesh and TS receive the raw input field; SQL
+receives the original object and args fragments through the existing string
+encoders (text lines remain decoded strings). Batch limits include the actual
+serialized UTF-8 input size. Generated cases use their unchanged deterministic
+encoding.
+
+New golden reproducers retain the validated fragment inside the case.
+Pre-fix golden reproducers without source evidence must be re-created from
+the pinned suites; their original lexical inputs cannot be reconstructed.
+Generated replay and minimization retain the shared behavior; source-bound
+golden cases are not minimized. The conventional SQL fixtures retain their
+explicit raw body/args and spec overrides, including malformed-input controls.
 
 ## Lossless canonical comparison contract
 

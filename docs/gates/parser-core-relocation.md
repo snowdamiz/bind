@@ -245,3 +245,97 @@ npm install or TS build was run. No generator/comparer source differs
 from the R4 core; no private fixture definition or R5 test/production
 parser source differs from the R5 correction. Pending runtime evidence
 and independent review are not replaced by these offline results.
+
+## Private raw-input transport correction (local source, 2026-12-02)
+
+The source review of `2c1da009b8b6a2fa026176720188fdbb368da827`
+found that mathematical JSON decoding was being reused as the runtime
+input encoding. The pinned suite's lexical record is part of the test:
+`4.2e1`, `1e-6`, `1e21`, `5e-324` and the fixed scientific-tie
+decimal were changed by the prior transport, including three tokens
+in each nested-record case. Both suite 08 duplicate-member inputs also
+lost the earlier member. Changing expectations or the public comparer
+would not repair that defect.
+
+The private `input_transport.py` boundary validates complete suite,
+vector, input and replay envelopes with JSON grammar/source spans.
+It retains a raw input string independent of the decoded mathematical
+value, binds it with the actual pinned comparator, and transports
+exact source bytes to both CLI adapters and exact object/args
+fragments to both SQL adapters. Text lines remain decoded strings.
+The CLI chunk calculation accounts for the complete serialized UTF-8
+suite, including raw whitespace and multibyte characters. Golden
+reproducers preserve the validated source across the shared formatter;
+golden cases are not shrunk and source-less historical golden artifacts
+are rejected rather than silently normalized. Synthetic generation,
+minimization, canonical comparison, expected results and private fixture
+overrides remain unchanged.
+
+### Offline source receipts
+
+The tests used the same verified landed public revision
+`72ecfb1734357b3b77696bfd4b8a8f43304a185d`, exact public trees and
+four exact core blobs. Only the necessary source blobs were
+materialized in a disposable local Git identity scaffold. A separate
+recursive JSON span oracle checked all 933 vectors (777 retained plus
+156 new) against the actual input files constructed by the two CLI
+adapters and the hex literals constructed by the differential SQL
+adapter. The conventional SQL adapter's transport helper was checked
+for all 933; its actual query construction was inspected for all 905
+supported vectors, and its 28 documented refusals were checked to
+issue no SQL query. Transport tests substituted process/query outputs;
+these are not runtime or ClickHouse results.
+
+- All 51 private differential/conformance/checkout Python tests passed
+  (the previous 42 plus nine new targeted raw-transport tests).
+- All eight existing conventional private SQL Python tests passed;
+  all 522 private fixture definitions are unchanged and the actual
+  fixture generator AST equals the exact parent.
+- All six public shared-core tests passed, including the seed mapping
+  and oracle coverage controls.
+- All 16 previously altered suite 10 structured inputs and both
+  suite 08 duplicate-member records were checked explicitly. The
+  source/transport SHA-256 aggregate of all 933 input fragments
+  (ordered UTF-8 strings with unsigned 64-bit big-endian length prefixes)
+  was `2f5a59eca62f2c4aabed3e8cf7e9490e1fa90e5edd5843bb1769c9fa93017b9f`
+  on both sides. The analogous ordered SQL body/args aggregate was
+  `8586f5de2511eff397814a624944331b556747efc0957863b8cc6f48226f5f60`
+  on both sides.
+- The actual Mesh chunk byte sizes were 179363, 225788, 595728 and
+  339358 (1,500,000-byte cap); TS chunks were 405080 and 935015
+  (4,000,000-byte cap). Boundary controls covered exact caps, UTF-8,
+  whitespace and oversized rejection. Golden serialized replay
+  covered nested numeric spellings and duplicate members.
+- Raw local receipts (under the isolated implementation checkout's
+  `.build/`, not hosted artifacts):
+  - `r5-raw-identity.txt` SHA-256
+    `823b87796336144800529c5c26b68557991b416db82b4bc591fe7faaecb382d7`
+  - `r5-raw-targeted.txt` SHA-256
+    `e1aa21ff7c768775022f7f99daccf156339385d750f60e42cdd3c7e26e74b355`
+  - `r5-raw-all-tests.txt` SHA-256
+    `dec16290d8d4219a80473c0348cab1745c2bbfd4a7e7e8a43fb58d969d7f5f38`
+  - `r5-raw-private-tests.txt` SHA-256
+    `4980347018faa09591ce3febcfd344c3b204a82295f641ecfb85f3d0ec35a27f`
+  - `r5-raw-public-tests.txt` SHA-256
+    `cc09ea569b74fa9cc6ed3f0a26d2e9a4596351830c5d0fe0c68b7a38750beac2`
+
+The coordinator supplied the prior branch-only R5 hosted receipts at
+`4695edef68bff9e07c79243de9f6005fcaf0e600` and Mesh
+`749fab8e1137305258015af2b7b7a27632bf06e3`: toolchain job
+143476142112 ran all seven `json_string_cast` tests (7/7), and
+laws job 143476508359 verified 63 active laws with project replay.
+The strict pending receipt 15606281217 (SHA-256
+`d751bf4cc729c03b21af102cd0c37d13fc3c7d958bf7b86877ee99bef44c7d79`)
+was independently parsed as 24 files / 54 targets, zero errors.
+Conformance job 143476508524 remained running at the handoff.
+These are scoped historical receipts, not a trusted base-preservation
+receipt or a qualification of the 933-vector composed candidate.
+
+No compiler, installed runtime, service, container or forge mutation
+was used for this transport correction. Fresh independent full-source
+review, current-base required checks and trusted law baseline, actual
+normal/GC-stress Mesh and SQL conformance including all 522 private
+fixtures and the 933 public vectors, real strict three-runtime golden
+and seeded controls, historical seeds, and the 3600-second strict
+hosted differential run remain required. The #45 numeric-domain
+policy and existing gate requirements remain unchanged.

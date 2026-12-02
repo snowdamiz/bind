@@ -25,6 +25,7 @@ load_public_core()
 
 from canonical import ValidationError, validate_int64_str
 from comparer import compare_match_results
+from input_transport import load_suite, sql_input, validated_input
 
 
 def encode(value):
@@ -1125,6 +1126,7 @@ def compare_fixture_result(vector, actual):
 
 
 def evaluate(url, vector, plan, *, query_timeout=15):
+    validated_input(vector)
     if not vector["sql"]["supported"]:
         error = plan.get("error", "")
         if not error.startswith(vector["sql"]["refusal_code"] + ":"):
@@ -1135,8 +1137,7 @@ def evaluate(url, vector, plan, *, query_timeout=15):
 
     data = vector["input"]
     kind = data["kind"]
-    body = data.get("line", "") if kind == "text" else data.get("body_json", encode(data.get("object")))
-    args = data.get("args_json", encode(data.get("args", [])))
+    body, args = sql_input(vector, encode=encode, private_fixture=True)
     strings = data.get("strings", [])
     template = "CAST([" + ",".join(map(sql_string, strings)) + "] AS Array(String))"
     context = vector["context"]
@@ -1199,6 +1200,16 @@ def evaluate(url, vector, plan, *, query_timeout=15):
     return "evaluated"
 
 
+def load_golden_vectors(paths):
+    vectors = []
+    for path in verify_suite_paths(paths) if paths else ():
+        suite = load_suite(path)
+        for vector in suite["vectors"]:
+            vector["context"] = suite["context"] | vector.get("context", {})
+            vectors.append(vector)
+    return vectors
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--meshc", default="meshc")
@@ -1215,12 +1226,7 @@ def main():
     url = urlsplit(options.url)
     if url.scheme != "http" or url.hostname not in {"localhost", "127.0.0.1", "::1"}:
         parser.error("use the loopback HTTP URL of a local test ClickHouse")
-    vectors = list(fixture_vectors())
-    for path in verify_suite_paths(options.suites) if options.suites else ():
-        suite = json.loads(path.read_text(), parse_float=Decimal)
-        for vector in suite["vectors"]:
-            vector["context"] = suite["context"] | vector.get("context", {})
-            vectors.append(vector)
+    vectors = list(fixture_vectors()) + load_golden_vectors(options.suites)
     if options.select:
         vectors = [vector for vector in vectors if options.select in vector["id"]]
     if not vectors:

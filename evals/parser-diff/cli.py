@@ -31,12 +31,13 @@ from public_checkout import (
 
 load_public_core()
 
-from canonical import ValidationError, loads_lossless
+from canonical import ValidationError
+from input_transport import RAW_INPUT, load_suite, read_reproducer, validated_input
 from comparer import (
     compare_case,
     evaluate_all_runners,
-    format_reproducer,
-    minimize_case,
+    format_reproducer as public_format_reproducer,
+    minimize_case as public_minimize_case,
     serialize_report,
     summarize_disagreement_line,
 )
@@ -196,7 +197,7 @@ def load_golden_suites(paths: Sequence[str]) -> tuple[list[dict[str, Any]], list
     loaded_paths: list[str] = []
     for fpath in suite_files:
         loaded_paths.append(str(fpath))
-        suite = loads_lossless(fpath.read_text(encoding="utf-8"))
+        suite = load_suite(fpath)
         if not isinstance(suite, dict) or not isinstance(suite.get("vectors"), list):
             raise ValidationError(f"invalid golden vector suite: {fpath}")
         suite_ctx = suite.get("context") or {}
@@ -214,12 +215,31 @@ def load_golden_suites(paths: Sequence[str]) -> tuple[list[dict[str, Any]], list
                 "suite": suite_name,
                 "spec": vec["spec"],
                 "input": vec["input"],
+                RAW_INPUT: vec[RAW_INPUT],
                 "context": merged_ctx,
                 "sql": vec.get("sql"),
                 "expected": vec.get("expected"),
                 "tags": vec.get("tags", []),
             })
     return cases, loaded_paths
+
+
+def format_reproducer(
+    case: dict[str, Any], comparison: dict[str, Any], outputs: dict[str, Any],
+) -> dict[str, Any]:
+    """Keep the public artifact shape and attach private source evidence."""
+    validated_input(case)
+    report = public_format_reproducer(case, comparison, outputs)
+    if RAW_INPUT in case:
+        report["case"][RAW_INPUT] = case[RAW_INPUT]
+    return report
+
+
+def minimize_case(case: dict[str, Any], runners: Sequence[Any], **kwargs: Any):
+    """Only generated cases may change their input while shrinking."""
+    if validated_input(case) is not None:
+        raise ValidationError("source-bound golden inputs cannot be minimized")
+    return public_minimize_case(case, runners, **kwargs)
 
 
 def _write_out(out_dir: Path | None, report: dict[str, Any], reproducers: Sequence[dict[str, Any]]) -> None:
@@ -416,18 +436,13 @@ def _cmd_fuzz(args: argparse.Namespace) -> int:
 
 
 def _cmd_replay(args: argparse.Namespace) -> int:
-    runners, ch_version, meta = _build_runners(args)
     if args.reproducer:
-        doc = loads_lossless(Path(args.reproducer).expanduser().read_text(encoding="utf-8"))
-        case = doc["case"] if isinstance(doc, dict) and "case" in doc else doc
-        if "seed" in doc and "seed" not in case:
-            case["seed"] = doc["seed"]
-        if "case_index" in doc and "case_index" not in case:
-            case["case_index"] = doc["case_index"]
+        case = read_reproducer(Path(args.reproducer).expanduser())
     else:
         if args.seed is None or args.case_index is None:
             raise RunnerConfigError("replay requires either --reproducer PATH or --seed SEED --case-index N")
         case = generate_case(args.seed, args.case_index)
+    runners, ch_version, meta = _build_runners(args)
 
     print(
         f"[replay] ClickHouse {ch_version} | id={case['id']}"
