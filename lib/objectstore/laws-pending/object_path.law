@@ -1,4 +1,5 @@
 context from ObjectStore import ObjectStore
+context from SigV4 import SigningScope
 from ObjectStore import object_path
 
 # A key is not a URI yet: count bytes, reject whole dot components, and
