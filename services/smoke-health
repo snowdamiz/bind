@@ -92,13 +92,14 @@ check_invalid_port() {
     printf '%s rejected HTTP_PORT="%s" with exit 1\n' "$service" "$override"
 }
 
-unset HTTP_PORT
+unset HTTP_PORT HTTP_BIND_ADDRESS
 check_health gateway 8081
 check_health api 8082
 check_health loader 8083
 check_health worker 8084
 
 export HTTP_PORT="${BIND_HEALTH_TEST_PORT:-18081}"
+export HTTP_BIND_ADDRESS=127.0.0.1
 check_health gateway "$HTTP_PORT"
 
 for override in '' not-a-port 1.5 0 -1 65536 9223372036854775808; do
@@ -107,3 +108,14 @@ done
 check_invalid_port api 0
 check_invalid_port loader 0
 check_invalid_port worker 0
+
+# An invalid explicit bind address must not start a wildcard listener.
+service=gateway
+HTTP_BIND_ADDRESS=not-an-ip "$root/.build/bin/$service" >"$log" 2>&1 &
+pid=$!
+if ! wait_for_exit || [ "$exit_status" -ne 1 ]; then
+    printf '%s failed to reject an invalid HTTP_BIND_ADDRESS.\n' "$service" >&2
+    cat "$log" >&2
+    exit 1
+fi
+printf '%s rejected invalid HTTP_BIND_ADDRESS with exit 1\n' "$service"
