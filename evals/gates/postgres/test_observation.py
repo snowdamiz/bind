@@ -173,7 +173,8 @@ original_psql = run.psql
 
 class ReleaseTests(unittest.TestCase):
     def exercise(self, snapshots, *, error=None, expire_at_release=False,
-                 child_exits=False, delayed_detection=False, exit_at_release=False):
+                 child_exits=False, delayed_detection=False, exit_at_release=False,
+                 completion=str(run.TRANSACTIONS)):
         # All effects are fake except temporary local marker and log files.
         # The fake child confirms the release marker exists before returning
         # exact synthetic commit receipts.
@@ -202,6 +203,8 @@ class ReleaseTests(unittest.TestCase):
                 if release.exists():
                     (work / "mesh.stdout").write_text("".join(
                         f"COMMIT {i} 2 1\n" for i in range(1, run.TRANSACTIONS + 1)))
+                    if completion is not None:
+                        (markers / "finished").write_text(completion)
                 else:
                     self.assertTrue(child.kill.called)
                 child.returncode = 0 if release.exists() else -9
@@ -224,11 +227,16 @@ class ReleaseTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, error):
                         run.run_transactions("fake-mesh", Path("/unused"), work, 1,
                                              "unused", receipt)
-                    self.assertFalse(release.exists())
                     persisted.assert_not_called()
-                    if child_exits or exit_at_release:
+                    if completion != str(run.TRANSACTIONS):
+                        self.assertTrue(release.exists())
+                        self.assertNotIn("coordinator_completed", receipt)
+                        child.kill.assert_not_called()
+                    elif child_exits or exit_at_release:
+                        self.assertFalse(release.exists())
                         child.kill.assert_not_called()
                     else:
+                        self.assertFalse(release.exists())
                         child.kill.assert_called_once()
                 else:
                     run.run_transactions("fake-mesh", Path("/unused"), work, 1,
@@ -236,6 +244,7 @@ class ReleaseTests(unittest.TestCase):
                     self.assertTrue(release.exists())
                     persisted.assert_called_once()
                     child.kill.assert_not_called()
+                    self.assertTrue(receipt["coordinator_completed"])
                     self.assertEqual(receipt["before_commit"], parsed(COMPLETE))
                     self.assertEqual(len(receipt["commit_receipts"]), run.TRANSACTIONS)
 
@@ -260,6 +269,12 @@ class ReleaseTests(unittest.TestCase):
 
     def test_delayed_ready_detection_does_not_extend_deadline(self):
         self.exercise(iter([]), error="timed out", delayed_detection=True)
+
+    def test_child_success_without_coordinator_completion_is_rejected(self):
+        for completion in (None, "199"):
+            with self.subTest(completion=completion):
+                self.exercise(iter([COMPLETE]), error="missing or invalid Mesh completion marker",
+                              completion=completion)
 
 
 if __name__ == "__main__":

@@ -32,15 +32,17 @@ actor transact(pool :: PoolHandle, id :: Int, coordinator :: Pid<TransactionEven
   ()
 end
 
-fn await_observation(markers :: String, total :: Int) -> Unit!String do
-  # The host's independent psql transaction must see all writes in flight
-  # before it allows any actor to commit.
-  let _ = File.write(markers <> "/ready.tmp", "#{total}")?
-  let _ = File.rename(markers <> "/ready.tmp", markers <> "/ready")?
+fn publish_marker(path :: String, value :: String) -> Unit!String do
+  let _ = File.write(path <> ".tmp", value)?
+  let _ = File.rename(path <> ".tmp", path)?
+  Ok(())
+end
+
+fn await_marker(path :: String, timeout_ns :: Int, error :: String) -> Unit!String do
   let started = Monotonic.now_nanos()
-  while !File.exists(markers <> "/release") do
-    if Monotonic.now_nanos() - started > 30_000_000_000 do
-      return Err("timed out waiting for PostgreSQL observation")
+  while !File.exists(path) do
+    if Monotonic.now_nanos() - started > timeout_ns do
+      return Err(error)
     end
     Timer.sleep(10)
   end
@@ -62,7 +64,11 @@ actor coordinate(pool :: PoolHandle, markers :: String, total :: Int) do
       end
       ready?
     end
-    let _ = await_observation(markers, total)?
+    # The independent native PostgreSQL census must precede all commits.
+    let _ = publish_marker(markers <> "/ready", "#{total}")?
+    let _ = await_marker(markers <> "/release",
+      30_000_000_000,
+      "timed out waiting for PostgreSQL observation")?
     for worker in workers do
       let release = if send(worker, Commit) == 0 do
         Ok(())
@@ -86,7 +92,10 @@ actor coordinate(pool :: PoolHandle, markers :: String, total :: Int) do
   end
   let result = run()
   Pool.close(pool)
-  report_result(result)
+  case result do
+    Ok(()) -> report_result(publish_marker(markers <> "/finished", "#{total}"))
+    Err(error) -> report_result(Err(error))
+  end
 end
 
 fn run_gate(url :: String) -> Unit!String do
@@ -97,7 +106,12 @@ fn run_gate(url :: String) -> Unit!String do
   end
   let pool = Pool.open(url, total, total, 10_000)?
   let _ = spawn(coordinate, pool, markers, total)
-  Ok(())
+  # Returning from main starts scheduler shutdown, which can end an idle
+  # actor's receive even before its mailbox timeout. Keep main alive until
+  # the coordinator has collected every commit and closed the pool.
+  await_marker(markers <> "/finished",
+    190_000_000_000,
+    "timed out waiting for transaction coordinator completion")
 end
 
 fn probe_pool(url :: String) -> Unit!String do

@@ -391,6 +391,10 @@ def run_transactions(binary, pg_bin, work, port, password, receipt):
                 child.wait()
     if child.returncode or stderr.read_text():
         raise RuntimeError(f"Mesh exited {child.returncode}\n{stdout.read_text()}{stderr.read_text()}")
+    finished = markers / "finished"
+    if not finished.is_file() or finished.read_text() != str(TRANSACTIONS):
+        raise RuntimeError("missing or invalid Mesh completion marker")
+    receipt["coordinator_completed"] = True
     timings = verify_receipts(stdout.read_text())
     receipt["commit_receipts"] = [
         dict(id=worker, elapsed_ns=times[0], excluding_barrier_ns=times[1])

@@ -6,7 +6,7 @@ errors and reported latency. The task has no latency threshold.
 
 ## Recovery status
 
-**Current gate NOT RUN.** Recovered from Bind
+Recovered from Bind
 [#19](https://github.com/snowdamiz/bind/pull/19), exact source
 [`865650238bf84c3f2a3121736ce8f568a7a74314`](https://github.com/snowdamiz/bind/tree/865650238bf84c3f2a3121736ce8f568a7a74314).
 The original [Mesh fixture](https://github.com/snowdamiz/bind/blob/865650238bf84c3f2a3121736ce8f568a7a74314/evals/gates/postgres/main.mpl),
@@ -26,8 +26,8 @@ and ownership source: `Pool.open(url, min, max, checkout_timeout_ms)`,
 `File.rename`, `File.exists`, `Timer.sleep`, and
 `Monotonic.now_nanos`. The callback preserves its success value through the
 transaction. The pool probe emits a gate-owned failure prefix rather than
-depending on the runtime's pool-error prefix. This is source inspection, not
-a compile or runtime result. No current Mesh toolchain is present here.
+depending on the runtime's pool-error prefix. The current qualification
+results are below; the original recovery checks remain historical evidence.
 
 ## Hosted qualification (native PostgreSQL 18.7)
 
@@ -125,11 +125,87 @@ successful commit receipt; the driver rejects duplicates, missing IDs or
 invalid timings. The final independent `psql` query requires a count of
 exactly 200 rows and the exact ordered set of IDs 1 through 200.
 
+The main function stays alive during the entire protocol. Only after the
+coordinator collects every successful transaction result and closes the pool
+does it publish the atomic `finished` marker. The main function waits for
+that marker with a bounded deadline; the host independently requires the
+marker, a successful process exit, all commit receipts and exact persisted
+membership. Neither completion nor ready is a substitute for the native
+pre-commit census.
+
 Latency starts at the call to `Repo.transaction` and ends after commit and
 pool check-in. The runner reports the full duration and the duration after
 subtracting the wait from insert completion to receipt of the release signal.
 Both measurements use the same 200 transactions and exclude pool warmup.
 The report uses nearest-rank percentiles.
+
+## Current local qualification (2026-12-02)
+
+**Local PASS on the recorded Mesh pin and PostgreSQL 18.7.** Hosted
+qualification and independent review of the repaired PR are still required.
+
+The preceding candidate `24c5395b6973730cc312133e886ea95888e83525`
+failed the [hosted pool job](https://github.com/snowdamiz/bind/actions/runs/46796486431/job/143171955724).
+Its [receipt](https://github.com/snowdamiz/bind/actions/runs/46796486431/artifacts/15563557908)
+recorded all 200 TLS backends, but the number of distinct open write XIDs fell
+from 133 to 22 over 84 observations in five seconds. Zero rows were visible.
+The same failure reproduced locally on the exact recorded compiler/runtime:
+200 TLS backends remained connected while open writes fell from 157 to 14.
+The original fixture returned from `main` after spawning its coordinator,
+which started the Mesh scheduler shutdown. The pinned runtime's
+[`mesh_rt_run_scheduler`](https://github.com/snowdamiz/mesh-lang/blob/f8050490b4c5729505fa6028deaa2dd2607fb789/compiler/mesh-rt/src/actor/mod.rs)
+signals shutdown and its `receive_with` can return when the actor system
+becomes quiescent, even before the receive timeout. Waiting transaction
+callbacks can therefore return an error and roll back before the host's
+release. The fix makes the coordinator's terminal success explicit and
+keeps `main` alive until then. It does not extend the five-second host
+observation deadline, 30-second coordinator observation deadline, or
+60-second worker receive timeout, or change the census or TLS controls.
+
+Both local runs used an isolated Linux amd64 Ubuntu 24.04 Docker container
+on an Apple M5 Pro (macOS 27.0.1), capped at four CPUs and 2 GiB of memory,
+with the hosted compiler artifact mounted read-only and freshly generated
+disposable credentials. PostgreSQL reported version
+`18.7 (Ubuntu 18.7-1.pgdg24.04+5)`, `server_version_num=180007`.
+The compiler, runtime and test runtime checksums match the failed hosted
+receipt; the compiler reports `meshc 0.1.13 (git f8050490b4c5729505fa6028deaa2dd2607fb789)`.
+The exact invocation inside the container (with `compiler` and `gate` mounted
+read-only, `receipt` writable, and running unprivileged) was:
+
+```sh
+python3 -B /gate/run.py --mesh-artifact /compiler \
+  --mesh-revision f8050490b4c5729505fa6028deaa2dd2607fb789 \
+  --pg-bin /usr/lib/postgresql/18/bin --receipt /receipt/after.json
+```
+
+| Check | Original local | Repaired local |
+| --- | ---: | ---: |
+| Backends / TLS sessions | 200 / 200 | 200 / 200 |
+| Open transactions / distinct write XIDs, first census | 157 / 157 | 200 / 200 |
+| Open transactions / distinct write XIDs, last census | 14 / 14 | 200 / 200 |
+| Visible uncommitted rows | 0 | 0 |
+| Observation attempts | 20 | 1 |
+| Completed coordinator | Not reached | Yes |
+| Committed / persisted, exact IDs | Not reached | 200 / 200 |
+| Valid TLS and four TLS/authentication controls | Pass | Pass |
+| Overall | FAIL | PASS, zero errors |
+
+Repaired run latency (the timing includes emulation and local resource
+limits; this is not a production latency measurement):
+
+| Transaction latency | P50 | P95 | P99 | Max |
+| --- | ---: | ---: | ---: | ---: |
+| Including barrier | 2703.021 ms | 3424.773 ms | 3567.369 ms | 3582.859 ms |
+| Excluding barrier | 85.753 ms | 180.779 ms | 205.409 ms | 308.562 ms |
+
+Raw receipts: [original local FAIL](postgres/20261202-original-local.json)
+and [repaired local PASS](postgres/20261202-repaired-local.json) (including
+all 200 transaction timings and exact source and artifact hashes). Both
+private clusters were stopped by the runner. The focused observer/marker
+suite passed 18 tests; exact-pin `meshc check`, `meshc fmt --check`, and
+`meshc lint` also passed. The additional completion-marker rejection test
+refuses an absent or incorrect marker even with a successful exit and
+otherwise complete transaction receipts.
 
 ## Focused recovery checks (2026-12-01)
 
