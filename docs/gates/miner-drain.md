@@ -1,8 +1,8 @@
 # T2.3.1 — native Drain recovery
 
-**Latest qualification:** [lexical-structure continuation (2026-12-02)](#lexical-structure-continuation-2026-12-02). The [earlier exact-pin receipt](#local-exact-pin-receipt-2026-12-02) and R1 recovery receipt remain below.
+**Latest evidence:** [causal premise audit and hosted comparison (2026-12-02)](#causal-premise-audit-and-hosted-comparison-2026-12-02). T2.3.1 remains **FAIL**. The [lexical-structure continuation](#lexical-structure-continuation-2026-12-02), [earlier exact-pin receipt](#local-exact-pin-receipt-2026-12-02), and R1 recovery receipt remain below.
 
-**Status: R1 source and projection tests; not a green grouping gate.**
+**Historical R1 status: source and projection tests; not a green grouping gate.**
 The standalone targets from [section 17](../plan/17-testing-evaluation.md#the-miner-comparison-decides-between-drain-and-brain)
 are GA ≥ 0.85 and FGA ≥ 0.60 on the `mined` condition. There is no measured
 current GA, FGA, PA or FTA from a compiled Mesh replay yet.
@@ -660,3 +660,290 @@ No remote publication or merge. No target, corpus, canonical scorer,
 or T2.3.1 checkbox changed. The candidate is partial improvement
 only; further sound FGA work, current law qualification, independent
 review, and required hosted checks remain outstanding.
+
+
+## Causal premise audit and hosted comparison (2026-12-02)
+
+**FAIL. Retain Drain.** The authenticated T2.6.4 comparison confirms that
+the current native Drain misses FGA on the full and held-out generated
+corpora. Brain does not meet the switch rule. The independent evidence
+reconciliation passed, not the grouping quality gate. The unchanged
+T2.3.1 targets are GA ≥ 0.85 and FGA ≥ 0.60.
+
+This is an evidence-only continuation to local #52
+`4ee47f9f17cef5a497c37d6d24f86e6aade5bcdc`. The implementation and
+earlier receipts remain unchanged.
+
+### Source and evidence identity
+
+The offline premise diagnostic in `/tmp/bind-pr52-premise.UEDMNM`
+reads the original merged #40 source
+`a58fd8cd30318edcd73df8a514fc3721a6f81c73`, the ten canonical corpus
+checksum entries and seven retained local bare native prediction sets
+in `/tmp/bind-pr52-lexical.FcGeqD`. It recomputes the local scores
+with the unchanged #40 scorer. It also verifies the authenticated
+#56 archive and raw receipt hashes and regenerates the separately
+generated held-out corpus in memory.
+
+The hosted candidate
+`a905f55de60ebcb6f83233c554cef52cf20aa1c4` has identical Drain
+implementation, tests, active and pending law bodies, native Drain
+adapter, and native gate to the #52 source above. The #40 callsites,
+generator, value generator, tokenization, reference Drain and metric
+source are identical Git blobs. The premise diagnostic verifies the
+full corpus regeneration byte-for-byte. Its seed is 1729; the full
+corpus contains 4,000 records per profile and 28 templates. The
+held-out corpus has 4,000 independently generated records and 22
+templates, drawn from the fixed repo-disjoint list
+`synthetic-swift-demo`, `synthetic-synthetic`. Training uses
+`synthetic-node-demo`. Held-out is not a subset of full. All three
+full formatter profiles normalize to the same 4,000 scoped message
+inputs. Canonical bare input SHA-256:
+`6a9c032e9fd5c0730ed3b0e908e5dfc227b6ead8a71c25b5f06b88dbaa1e8769`.
+Canonical truth SHA-256:
+`c8a3a06baba91ad46bdaab0c19a7407299a75dd67be6b33df5f1db401fbfee08`.
+
+The offline diagnostic uses labels only for post-hoc error accounting,
+collision counts, and explicitly named conditional oracles. It does
+not fit or tune a miner, inject truth as a feature, relabel native
+predictions, or change the scorer. Reference class-mask statistics use
+the unchanged #40 Python reference tokenizer, not a new native lexer
+run. Local projected prediction files do not contain complete raw
+native token streams.
+
+### Authenticated native comparison
+
+[Hosted run 46890332190, attempt 1](https://github.com/snowdamiz/bind/actions/runs/46890332190)
+dispatch SHA `2ef7406383d0b79c084d102df2bd4d690d570cfc`,
+candidate SHA above, compiler pin
+`749fab8e1137305258015af2b7b7a27632bf06e3).
+The independent reconciliation in
+`/tmp/bind-pr56-hosted-native.1rclkg/reconciliation.txt` reports
+PASS for source, toolchain and binary identity, the 67 named Python
+regressions with compiled specimens, training-only parameter selection, 72 native
+replay records and arithmetic, shuffle summaries, and the actual
+switch predicates. Both build commands, the regression command, and
+the comparison command completed with exit 0. The comparison command
+completed the diagnostic; neither miner qualified. The hosted receipt
+contains aggregate scores, not raw line predictions, so the
+reconciliation did not independently rescore hosted line assignments.
+The local premise audit did rescore the retained local prediction
+files.
+
+The frozen training-only Brain parameters are weight 25 and branches
+5. The masked comparison ran five paired shuffles (0 through 4) for
+each split and each of the bare, pino and prefix profiles. The profile
+scores agree. The run also retained the held-out mask-off control.
+
+| Masked split | Drain GA median (min–max) | Drain FGA median (min–max) | Brain GA, FGA | Drain produced groups |
+| --- | ---: | ---: | ---: | ---: |
+| Full | .90850 (.88450–.90850) | .227488 (.209524–.227488) | 0, 0 | 182–183 |
+| Held-out | .86875 (.59900–.86875) | .119601 (.112957–.119601) | 0, 0 | 279–280 |
+
+The earlier sealed default measurement on pin 284e8485 remains GA
+.88450 and FGA .209524 (182 groups, 22 exact). Shuffle 3109 remains
+GA .90850 and FGA .227488 (183 groups, 24 exact). Neither the local
+diagnostic nor the newer hosted median replaces the failed gate.
+
+Brain's window-local grouping has a separate limitation on this
+specific replay. At the configured 25 ms between arrivals, 4,000
+records occupy two half-open 60-second windows of 2,400 and 1,600
+records. Every one of the 28 full and 22 held-out templates crosses
+both windows on every shuffle. Without cross-window stitching, no
+whole-corpus group can be exact. This accounts for the observed zero
+Brain GA and FGA; it is conditional on the tested window contract,
+not a general impossibility result for Brain.
+
+Brain's groups-per-ground-truth-template cost proxy is higher in
+every masked pair: full excess 3.535714–4.607143 and held-out excess
+2.909091–4.090909. These are template-cluster incidence ratios, not
+actual admitted Jobs counts. Brain has negative median FGA gain in
+every masked split and profile, and misses the standalone targets.
+The unchanged §17 switch rule fails on quality and cost, regardless
+of throughput. The synthetic 40-lines-per-second arrival clock is
+not measured production unmatched-rate evidence. Captured
+`no_callsite` input, the measured unmatched rate, and production
+capacity and integration qualification are still missing.
+
+### Four failure families in the retained #52 predictions
+
+The diagnostic uses the unchanged scorer and the sealed default and
+shuffle-3109 assignments. The following table separates pure excess
+fragments from an impure group.
+
+| Family (gold used only for diagnosis) | Rows | Default / shuffle-3109 result | Pure excess fragments |
+| --- | ---: | --- | ---: |
+| Unrestricted opaque rest value | 145 | 119 pure clusters in each order; 102 singletons, 17 groups of 2–4, none reaches 5 | 118 |
+| Untyped leading word with two-word suffix (stopped and started) | 127 + 40 | 20 and 18 pure clusters in both orders; all width 3 | 19 + 17 |
+| Boolean-like untyped terminal slot | 54 | Two pure clusters, three shared literal words | 1 |
+| Paid and refunded operations | 53 + 43 | One impure group in default, separate exact groups in shuffle 3109 | 0 |
+
+The opaque family has 123 distinct exact bodies of widths 1–5 and no
+gold static tokens. It accounts for **118 of 155 pure excess
+fragments**, despite being only 145 of 4,000 records. The
+default has one merged pair, hence 28 + 155 − 1 = 182 output
+groups and 462 incorrectly grouped records. Shuffle 3109 has
+183 output groups and 366 incorrectly grouped records.
+
+The cold paid/refunded join occurs on the first paid observation
+at arrival position 90 (one-based). Its assigned cluster had only
+the refunded observation at position 3. Both the untyped word
+and the distinguishing literal differ. The protection for a
+literal between two established values does not apply at this
+cold join. This is a specific structural weakness, not authority
+to declare every such differing word static. The held-out corpus
+has 270 opaque records and 245 distinct opaque bodies of widths
+1–5; the hosted aggregates do not establish how many held-out
+opaque clusters were actually produced.
+
+### Conditional bounds and observable evidence
+
+FGA equals `2*Nc/(Ng+Np)`, where `Nc` is the number of exactly
+correct groups, `Ng` the ground-truth group count and `Np` the
+produced group count.
+
+**Conditional label oracle, not a miner or a universal ceiling.**
+Preserve all 119 pure opaque clusters as distinct groups and correct
+all other 27 templates using labels. The unchanged scorer gives
+27 exact groups, 146 output groups, GA .96375, and
+FGA = 54/(28+27+119) = **.310345**. For this restricted case,
+with the opaque template still inexact and every other template
+exact, reaching .60 requires at most 35 opaque fragments. At
+least 84 of the 119 must disappear. Fixing the other three
+families while preserving the opaque fragments cannot pass.
+
+The realized corpus does **not** prove an unconditional FGA
+ceiling below .60. The diagnostic forms each equality key from
+observed input, then checks collision counts against gold:
+
+| Equality key | Full distinct / cross-template keys | Held-out distinct / cross-template keys |
+| --- | ---: | ---: |
+| Exact rendered bare body | 3,143 / 0 | 3,168 / 0 |
+| Reference class-masked token sequence retaining literals | 1,824 / 0 | 2,315 / 0 |
+| Only literal-versus-mask positions | 32 / 13 | 22 / 12 |
+
+For the first two keys, the conditional label-assisted equality
+oracle permits FGA 1.0 in both realized corpora. That says
+the equality keys do not force a cross-template collision in
+these samples. It does not supply the missing mapping between
+distinct keys, prove causal learnability, or establish sound
+production grouping. Repeated exact bodies include both static
+and dynamic messages. The position-only key loses information:
+the mixed keys touch 19 full and 15 held-out templates. The
+conditional oracle that must keep these mixed keys together
+achieves at most FGA .473684 and .466667, respectively.
+That result applies only to that key restriction, not all
+lexical methods.
+
+The prior premise was that observable lexical roles, anchors and
+length or position supply enough evidence for irrevocable online
+assignment. The retained role and exact-cohort diagnostics found
+zero causally eligible role sequences among 922 plain bare records.
+Their hard negatives also merge independently emitting families
+with identical role order or interleaved repeated static messages.
+
+The new premise audit identifies observable signals those rules
+do not capture:
+
+- All 119 default opaque cluster births use words observed earlier
+  somewhere in the stream. In 107 births all words previously
+  occurred in a context with some reference class-masked token.
+  None has an earlier identical body or reference-mask key. In
+  shuffle 3109 those familiarity counts are 115 and 107.
+- The stopped and started shapes have different stable two-word
+  suffixes. For 19 and 17 successive births, respectively, a prior
+  observation of the same gold template shares the suffix.
+- The two terminal Boolean-like variants share three literal words.
+
+The counts of same-template predecessors are post-hoc diagnostic
+counts. The earlier body, token and suffix occurrences themselves
+are visible at assignment time. Vocabulary familiarity in a
+structured message does not establish a value's role in a new
+context, and suffix or terminal variation alone does not
+distinguish a variable position from separate static messages.
+The premise audit includes identical scoped observed histories
+with different valid source partitions, including opaque values,
+shared-role families, static repetitions and class-like fixed
+statuses. These are counterexamples to universal causal
+correctness. They do not establish a universal population or
+finite-corpus FGA bound. No source-independent distinction
+sufficient to solve the dominant opaque family has been demonstrated.
+
+### Identity, law and integration holds
+
+The #54 durable candidate
+`7b33a40cac0dc936a42fb59d823cd8b0a01ed9b4` persists an
+immutable observation receipt for `(project_id, rec_seq)` with
+the scoped service and stable cluster signature. New signatures
+use `drain-v1:<first rec_seq>`. See
+`lib/registry/cluster/registry_cluster.mpl:251–273` and
+`db/migrations/postgres/20261126223552_shape_cluster_jobs.up.sql:23–45`
+at that commit. The transaction writes the receipt before
+checking admission. Replays return its signature. The job
+request key binds the stable project, service and signature,
+not the mutable pattern or samples. The marker and
+`Jobs.enqueue_in` share the project-serialized transaction.
+The existing sample cap is 20, each at most 512 UTF-8 bytes;
+admission remains five records or at least two and 60 seconds,
+subject to rolling project caps of 60 per hour and 500 per day.
+
+The gap between a first observation and job admission is not a
+right to change already assigned cluster identities. Singleton
+daily review, provisional retention, and unadmitted markers
+do not authorize merging receipts, cancelling an admitted job,
+or changing worker identity. The label oracles above are not
+valid durable reassignments. #54 remains unqualified; no
+cluster contract, Jobs admission, schema, authorization or policy
+changes are made here.
+
+The earlier active `whitespace_width/3` V0003 (unsupported
+explicit return) and unresolved pending `patterns.law` and
+`timestamps.law` E0069 bindings remain blockers. The retained
+284e8485 receipts are the actual last local verdicts for these
+targets. The hosted 749fab8e build and grouping diagnostic is
+not a fresh complete #52 law qualification. Mesh749's binding
+authority does not prove these requirements, and its scalar
+solver still refuses explicit return. Preserve the active and
+pending laws. No V0002 or binding failure is reclassified as
+V0003. Existing #56 law qualification, captured no-callsite
+evidence, measured unmatched rate, downstream durable
+admission, independent review and production/hosted acceptance
+remain outstanding.
+
+**Disposition:** keep the original scorer, corpus, GA and FGA
+floors, task status and current conservative Drain. Brain is
+not switched. Do not start another speculative lexical, role,
+cohort or wildcard implementation on these receipts. Further
+algorithm work requires a new, sound source of authorized
+observable evidence and review of its contract. No acceptance
+or policy decision is made here.
+
+### Retained raw evidence
+
+Local premise receipt: `/tmp/bind-pr52-premise.UEDMNM`.
+Its diagnostic binds the implementation checkout at
+`4ee47f9f17cef5a497c37d6d24f86e6aade5bcdc`, not this
+documentation-only continuation. If rerunning, use that exact
+source and the retained artifacts. The diagnostic itself is a
+small offline Python script and does not run either miner.
+
+| File | SHA-256 |
+| --- | --- |
+| `diagnostic.py` | `d012e0a261f3d1f8fa30984ee5655ca231b8fa8cc35e719a6227d22ba878db0f` |
+| `report.json` | `1112e5cca6213adaf43acb27deac2904957c4fb0d6b485705d92e0d69eb98088` |
+| `README.md` | `08799c8ac820f72550f4c26225bdc97daa6959ef693da9239a5b268423b5df2c` |
+
+Authenticated #56 receipt:
+`/tmp/bind-pr56-hosted-native.1rclkg`, artifact ID 15611355966.
+
+| File | SHA-256 |
+| --- | --- |
+| `receipts.zip` | `b75e805414847c3a12583036714f13516eee30693408c458c5c07dc167e92d6a` |
+| `raw/scores.json` | `df160ce5e03a017710ddcb071335d20b6dfbef8dc6650bd7f059c14caaafce00` |
+| `verify-reconciliation.py` | `6b689a650da31aee077c885e423d2dd9655540eb091aa4745ec0bfe47bd98543` |
+| `reconciliation.txt` | `b5ddd9869811f147cf6f1cbc7ce7ff9360e870603b8cff2405769957534e276f` |
+
+The local `SHA256SUMS` and hosted `raw-files.sha256` manifests were
+checked against the retained files before writing this continuation.
+No new native run, compiler build, download, worktree, inference
+experiment, publication or merge was performed for this receipt.
