@@ -1,5 +1,64 @@
 # Staging credential delivery (T0.4.4)
 
+## 2026-12-02 hosted failure correction
+
+**Focused synthetic qualification: PASS. Full hosted systemd qualification:
+pending on the corrected PR.**
+
+- Failed head: `b35d3370a3b316dbca95b90b8f38e6bdc328a55d`.
+- [Hosted job 143244141972](https://github.com/snowdamiz/bind/actions/runs/46817932695/job/143244141972)
+  reached the root-run roundtrip, then failed the synthetic test
+  `test_reject_insecure_store_and_symlinks` at line 363 (`ContractError not
+  raised`). It did not reach the live-unit checks.
+- Integrated `main`: `e1bd8002faab550a0f30a6369fc5478d24973550` (#43).
+- Tested source: `ebcd2311fda37f319aa5559c1287906b6ca6b67d`.
+- Mesh gitlink: `f8050490b4c5729505fa6028deaa2dd2607fb789` (unchanged, not built).
+
+The roundtrip script sets `umask 077` before running the synthetic suite.
+The original test requested a directory mode of `0755` with `mkdir`, which
+applies that mask and created a valid `0700` store instead. Direct mode
+observations on disposable directories confirmed this on both platforms:
+
+| Inherited umask | Requested mode | macOS actual mode | Linux root actual mode |
+| --- | --- | --- | --- |
+| `022` | `0755` | `0755` | `0755` |
+| `077` | `0755` | `0700` | `0700` |
+
+The corrected test explicitly sets and verifies the insecure `0755` mode,
+then checks rejection of the insecure directory and of a symlink to the
+owner-only directory. Both still require `ContractError`, an untouched store,
+and no encryption call. The encryption boundary is stubbed to fail if
+called; no real host key or encryption command is needed by this test.
+Production storage, owner, mode, and symlink guards, the roundtrip script,
+and the hosted workflow are unchanged.
+
+| Machine and command | Result |
+| --- | --- |
+| macOS arm64, Python 3.13.16, `umask 022; python3 -B -m unittest discover -s infra/secrets/tests -v` | PASS, 19 tests |
+| macOS, same command with `umask 077` | PASS, 19 tests |
+| Ubuntu 24.04.5 x86_64, Python 3.12.3, UID 0, same command with `umask 022` | PASS, 19 tests |
+| Ubuntu, same command with `umask 077` | PASS, 19 tests |
+| Both platforms, `python3 -B infra/secrets/scripts/render-dropins.py --check` | PASS, 5 drop-ins |
+| Both platforms, `python3 -B infra/secrets/scripts/audit-secrets.py` | PASS |
+| Both platforms, `bash -n infra/secrets/scripts/roundtrip-test.sh` | PASS |
+| `node scripts/check-track-ownership.mjs --base origin/main --head HEAD --labels shared` | PASS |
+| `git diff --check origin/main...HEAD` | PASS |
+
+Linux evidence used the already-cached Ubuntu image
+`bind-pr15-listener-fixture:768c8edf` (image ID
+`sha256:fbc0653be646fffcc34cb697250659ed04647775572c714a981f89ad4c855965`).
+Only `git archive <tested-source> infra/secrets` was streamed into a
+disposable container with a temporary filesystem, no network, no host
+mounts, no added privileges, and a single CPU / 256 MiB limit. PID 1 was
+the shell, not systemd. No image build or download, actual credentials,
+host configuration changes, or real service-manager checks were performed.
+
+Fresh hosted qualification of the entire existing systemd workflow and
+fresh independent Sol review of the corrected head remain required. The
+prior source review and the local root synthetic pass do not establish
+hosted gate success or founder-controlled staging acceptance. T0.4.4 remains
+open.
+
 ## 2026-12-02 integration of PR #24
 
 The focused local checks passed. The real systemd qualification for the
