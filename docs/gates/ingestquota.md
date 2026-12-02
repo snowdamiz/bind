@@ -392,3 +392,137 @@ even if all focused supported proofs replay. A full green diagnostic
 would still not replace the independent review, authoritative Mesh Q
 gate, D19 acceptance or gateway-native HTTP flood check (429 and
 Retry-After, second project unaffected). T1.3.4 remains open.
+
+
+## Actual current-pin focused diagnostic and independent receipt audit
+
+**Receipt integrity and scoped native execution audit PASS; Bind #57
+remains NOT QUALIFIED.** Run
+[46925282380](https://github.com/snowdamiz/bind/actions/runs/46925282380),
+attempt 1, used temporary diagnostic head
+`fc1c0a461b62a30cf4ba15fcf2135655651af814`, direct child of reviewed
+source `8e1b2525b4d6e5f3031755019a217d06d6dca1aa`. It inherited the
+actual D19 gitlink `ebd49fece6a0d000604eb2c4c7e4b1b20c587469`
+and the identical seven-file package tree
+`3c7ac9a76a7d13798de93183473156b6ebdb62c1`. Only the temporary
+workflow differed (append-only diagnostic job); its original
+registered bytes and gates stayed intact. This evidence append changes
+no package source, law root, requirement, test or gitlink.
+
+The ordinary toolchain job 143618198117 built the pinned Linux x86-64
+compiler from source (cache miss; Rust 1.99.0, pinned LLVM 21.1.8),
+verified the inner manifest, ran the hello smoke and completed 25
+regression suites. Diagnostic job 143627543924 authenticated the
+same-run toolchain artifact 15631607712, SHA-256
+`b4b04ba58024db8ab78d4acd48976a1a9dd974d8fec11307c7b7f99d0abc468b`.
+Compiler `meshc 0.1.13` identified the full recorded gitlink.
+Binary and runtime archive SHA-256 values:
+
+- compiler: `8ad81b11fca50f87ef4e552ad36cedd672e00cd9cfd9499ce422615aadb98b98`
+- normal runtime: `c13cd0a4e2e01e3139eeaaaaa929dfc6988d1ec1e33f160e48cd56de207f8dcb`
+- test runtime: `95d890984f0fb19ad26a5192fc272038dea24fbb78cb52984ecfc00df80bd95f`
+
+All 20 named compiled package tests passed twice, once in the ordinary
+toolchain suite and again in the fresh focused package run. No failed
+or skipped quota tests. The 13 full law requirement identities,
+including exact signatures, digests and source locations, match the
+retained historical projection. The independent audit also matched
+every fixture hash to the immutable package. These are actual scoped
+Linux executions; the independent audit checked retained raw
+receipts and proofs, not a new local binary execution.
+
+| Actual target(s) | Native | Independent native | Reference |
+| --- | --- | --- | --- |
+| valid_quota_time, max_value, daily_usage, quota_admitted, valid_assess_domain | verified | verified, project replay matched | verified |
+| reserve_budget/3 | V0002 | V0002 | verified |
+| assess/4 | V0002 | V0002 | V0002 |
+| all six pending: valid_reply_timeout, valid_project_limits, utc_day, round_up, refill_credit, rate_retry_seconds | genuine V0003 | genuine V0003 | genuine V0003 |
+
+Five distinct proof artifacts match their requirements and obligation
+digests, and each replay returned exit 0, `project_match=matched`,
+`independent_verdict=true` and `native_second_checker`. There
+is no native proof for reserve_budget, assess or any pending target.
+The domain predicate proof is not a proof of assess.
+
+The unchanged active `reserve_budget/3` requirement
+`507faf73482690cb5516bab51de804de78a039d1799c31c8c06e0ad562e8a65f`
+remains V0002: scalar decision BDD nodes limit exceeded (500000).
+The reference result verifies this requirement but does not close the
+native checker failure. The unchanged active `assess/4` requirement
+`10bcdc9534f6b571f580eead5e8eff21750a8b8edcb7b84e8f1ba6a8ee662abd`
+remains V0002 in all three verification modes: contextual nominal
+model admission refuses implementation helper refill_credit ->
+round_up -> binary operator Div at ingest_quota.mpl:215. Neither
+active V0002 is a pending classification or a counterexample.
+All six pending automatic targets returned unique matched V0003
+unsupported diagnostics in all three verification modes. There
+was no falsification, unexpected pending verification, timeout,
+missing target or unaccounted error. All 14 command receipts are
+complete. Both inventory commands and tests exited 0; every actual
+verification mode exited 1; five replays exited 0. There was no
+preservation run: all reports had `preservation=null`.
+
+Durable coordinator evidence:
+
+- `.build/plan-coordination/pr57-current-audit/AUDIT.md`
+  SHA-256 `bb032ab41f1181960ff056deeb41144cd443c8a49d0fb57e18f667b7ebc4eb61`.
+- `classification.tsv` in the same directory, with all 13 signatures,
+  digests and actual per-mode results, SHA-256
+  `c495ab224f3bbecb4b09800b14bb9a4fce8a532dc68d92c113e24d6982441c22`.
+- `receipt/active-inventory.stdout`, entire actual seven-law
+  inventory SHA-256
+  `aec42040fbb32fc07643e68c9911fbc8627e695ce34a5201eafd4f3993eed6b8`.
+- `receipt/pending-inventory.stdout`, entire actual six-law inventory
+  SHA-256
+  `64862d9b4418a8f9f3931ac4512f4bdc84ccc5f93e6bb0910e4ba9ebd7224f26`.
+- Retained receipt ZIP `.build/plan-coordination/receipts/bind-15631174522.zip`
+  (artifact 15631174522, 79,358 bytes), SHA-256
+  `934552f83d043a04c5e1668b03f45050f6ddcf9a6afc0b9cf5e7bf4cfe14c291`.
+  All 85 unique ZIP members and CRCs, copied bytes and 84 inner
+  file hashes were independently verified. `receipt/receipt.sha256`
+  SHA-256 is
+  `a53dd4b113cef90cb17e575f3891738dc7249b99640e6427832d1933a1f5de36`.
+  The original historical logs had disappeared; their previously
+  hash-verified projection is retained and matched, not newly
+  authenticated from missing log bytes.
+
+### Q2 source-only diagnostic preparation; do not dispatch yet
+
+Q1 `13ab66b2d5b90e0fe033dcb8d07abf9bb80413d4` had a successful
+supplemental diagnostic but failed authoritative run 46917503995
+(fixture CRLF, an actual previously unsupported falsification, and
+pinned syn syntax). It is not a qualification candidate.
+
+The separately reviewed Q2 source
+`8e4f4f055904efd563dc79f6f57f992895781655`
+on `qualification/m17-arithmetic-source-8e4f4f05` is the only
+hypothetical successor considered here. Its authoritative run
+[46926081447](https://github.com/snowdamiz/mesh-lang/actions/runs/46926081447)
+and supplemental run
+[46927238938](https://github.com/snowdamiz/mesh-lang/actions/runs/46927238938)
+were still in progress in the retained coordinator metadata.
+No Q2 qualification or successful execution is claimed.
+
+Any temporary Q2 diagnostic remains separate from this source-only
+record. In addition to the preserved full-package tests and per-target
+active/pending checks, it must use the exact authenticated current
+seven-law inventory bytes above with native `--preserve` on the
+entire unchanged active root. It must retain the preservation report,
+all verdicts and actual nonzero exit statuses, check every current and
+historical requirement identity, and separately execute the entire
+six-law scratch pending root. Actual unchanged automatic round_up/2,
+contextual assess/4 with its source-bound premise, and native
+reserve_budget/3 are not replaced by auxiliary lemmas or detached
+fixtures. Only genuinely verified native targets get independent
+project-bound proof replay; a newly verified pending target is
+reported as such without reclassification or promotion.
+
+The coordinator may dispatch only after actual authoritative and
+supplemental Q2 evidence have received independent audit and a
+fresh protected review of the exact temporary diagnostic. Neither
+temporary workflow nor hypothetical gitlink may merge. The ordinary
+candidate-pin/trusted-base law gate, strict repository-wide pending
+gate, required checks and real two-project gateway-native HTTP
+flood (429 and integer Retry-After, second project unaffected) remain
+mandatory. No policy, gate or acceptance criterion changes; T1.3.4
+remains open.
