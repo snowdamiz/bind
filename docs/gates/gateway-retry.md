@@ -1,11 +1,11 @@
 # T1.3.6 — SDK durable acknowledgement cache recovery
 
-**Status (2026-12-02): source-only continuation on the exact local #68
-candidate. The prior #67-pin native and active-law receipts are retained
-below as historical evidence; no #68-pin checks have run. The three
-cache-state obligations are isolated without changing their bodies.
-Full current-pin qualification, durable gateway/loader integration
-and independent review remain open.**
+**Status (2026-12-02): exact #68-pin hosted diagnostic received.
+All six active cache laws verified and replayed; three pending targets
+have genuine V0003 receipts. Two cache-state obligations still fail
+the strict pending gate. The prior native receipts remain historical.
+Full trusted qualification, durable gateway/loader integration and
+independent review remain open.**
 
 Source: archived integrated Bind commit
 `6459afa605a0cd822415079fd8a4e872e797e668`,
@@ -359,3 +359,68 @@ The public-helper requirement, any remaining diagnostic, fresh
 independent review, and actual durable-confirmation integration
 remain unresolved. No credentials, live gateway, push, PR retarget,
 new PR or hosted merge were used.
+
+## Actual hosted #68-pin law diagnostic (2026-12-02)
+
+[Run 46877735573](https://github.com/snowdamiz/bind/actions/runs/46877735573),
+[laws job 143448694032](https://github.com/snowdamiz/bind/actions/runs/46877735573/job/143448694032),
+attempt 1, checked `776daf62be83ff0732fec0a38b04bdfefa16a794` on
+landed main `21cb173a4fe8ad8c7eab18a6b5459e8a8bbec9c6`.
+Its tree `c75877142ed5b9fd478c75e5f5c8bf6803db8bfd` is identical to
+local source commit `46b713034dd5a9f8e01b58eae02793c255bd6b8b`.
+The compiler reported Mesh `749fab8e1137305258015af2b7b7a27632bf06e3`.
+
+Independently read the raw [pending artifact](https://github.com/snowdamiz/bind/actions/runs/46877735573/artifacts/15602190668)
+in memory: 8,313 bytes, SHA-256
+`418dc63365e272c71cba3202e5d5e1b4096af7e81995178f0e05270c2357f3fa`.
+All 15 executable pending-file source hashes match the committed blobs;
+13 files qualified unsupported and two failed. All five cache pending
+law declarations and bodies match the preserved source byte-for-byte.
+For inventoried cache targets, the package, module, function, arity,
+signature, access and source span matched the actual production source.
+The actual public delegation target exists in source but has no
+compiler inventory because its law body fails binding.
+
+| Actual cache obligation | Exact diagnostic outcome | Requirement digest (where inventoried) |
+| --- | --- | --- |
+| Public `retry_key(Int, String) -> Option<String>` | V0003, qualified unsupported | `2728bb6a4c63892f4ed18a552eac029a62934e79cd41bdbe9637f5b4d96f6938` |
+| Private `valid_retry_key(String) -> Bool` | V0003, qualified unsupported | `9704a2be41d623e65341d8bc5eecd9fed03d7c972d2b1ef755f9b5b6ceb487e3` |
+| Public `recently_confirmed(SdkRetryCache, String, Int) -> Bool` | V0003, contextual proof model does not support checked signature type String | `2dd38d16e5a1a353ed5662517902398713108b0ebbecffce420946bdfc0beb99` |
+| Public `record_write_result(SdkRetryCache, String, Bool, Int) -> SdkRetryCache` | Inventory exit 0, verification exit 1, V0002 | `bf66e1c4c749bfea547c073dae5c7168fba5439095b3811def213cd09dcfe9bc` |
+| Public `remember_confirmation(SdkRetryCache, String, Int) -> SdkRetryCache` | Inventory exit 1, E0004 | None |
+
+Exact remaining checker errors:
+
+- V0002: Checked private helper admission refused: unselected or unbound expected MIR project call `__queue_pop_Confirmation`.
+- E0004: Invalid law body for `SdkRetryCache.remember_confirmation`: undefined variable `record_write_result`.
+
+Body SHA-256 values (excluding the declaration line and final top-level
+`end`, matching the earlier source byte check):
+
+| Law | Original and hosted-tree body SHA-256 |
+| --- | --- |
+| `retry_key` | `9b2ebb5c700171a4268c90cfebea0c20927f4786d7476aff90d3b6c134bd1c6a` |
+| `valid_retry_key` | `6ad45cbce5c6da6afe5d7a16fa8cf5175280b79bd41e6a861bc6b14a85f3bcdd` |
+| `recently_confirmed` | `f9315706ac099db8f1f97569572156a1abf80da0167f28622c610eb008758390` |
+| `record_write_result` | `74a6f4c89ac01a1267027566873b80a97903715b449280351120e3b932b1e48e` |
+| `remember_confirmation` | `ec195573366151d704b9331a20c161e78f161bba579d2c046cb4007ec545ed18` |
+
+The separately inspected raw laws job log (SHA-256
+`fc25ea2dd949d86b6b4073ccf81b0c7a6ebcee194b641c8ac0dd48a49ff43642`)
+shows all six exact active cache targets verified with unchanged
+requirements and six corresponding project-matched independent
+replays. The full active verification step passed, but this diagnostic
+had no trusted baseline configured, so it is not a preservation
+qualification against landed main. The strict pending step failed;
+the laws job concluded failure. No current-pin native cache test
+result is established by this diagnostic.
+
+Public-helper support and the generated Queue/MIR helper admission
+are distinct remaining upstream issues. The coordinator reports
+public-helper R2 reviewed; any lifted closure issue remains to be
+demonstrated separately. Neither V0002 nor E0004 qualifies as V0003.
+All obligations are retained unchanged. Full trusted preservation,
+strict pending qualification, native regressions, fresh independent
+review and actual durable-confirmation integration remain required.
+No build, container, local test, source edit or publication was
+performed for this receipt update.
