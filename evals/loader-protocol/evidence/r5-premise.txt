@@ -1,0 +1,73 @@
+Fresh Sol restart after R4 and R5 independent FAIL (2026-12-02).
+Executed unmodified Python files from reviewed head 0ac02d40054ce44c5600dbaf09c6342bb9c39d9b.
+Base 0de35e146705b25090838a899eb476c088f0f109; Mesh gitlink 768c8edf54514d732982a986853ab7a8d55eeb86.
+
+Rejected premise A: equality at the start and end of the frozen interval
+is sufficient to qualify recovery. Register/load one history record, take
+metadata checkpoint, rollback with complete independent fixture inputs,
+remove a fragment then replace the same original rows, attempt recovery.
+P1 recovery premise falsified 25 I4 metadata reopened without complete recovery qualification model frozen: False
+
+Rejected premise B: filtering cached rows against current expiry/deletion
+is sufficient to qualify their authority. Register/load one history record,
+backup, cache v1, publish v2, settle frontier, fill/mark/cut over; read cache;
+restore backup and reopen, read cache again and drain.
+P1 publication premise falsified 36 cached [(1, 0)] visible [(2, 1)]
+P1 restore premise falsified 42 cached [(1, 0)] visible [(2, 1)]
+unmodified oracle passed 46 checkpoints
+
+Replacement premises:
+- Recovery evidence belongs to a frozen authority interval. Observed
+  divergence from independently retained effects is monotone uncertainty;
+  subsequent equality, repeated probes or an admitted terminal outcome are
+  not an independently qualified remedy. No such remedy is modeled.
+- Retained results have publication/deletion revision and recovery
+  incarnation authority. Capture is permitted only on a readable target;
+  publication and successful recovery/restore invalidate prior authority.
+  Current deletion, event expiry and privacy must also hold. The oracle
+  derives expected data and invalidations from admitted effects, original
+  membership and action history, not cache tags or visible model output.
+- R2 observed slots/markers are not independent witnesses of the original
+  append/retirement history; qualify exact contents against fixture evidence,
+  not a resnapshot of the target. Actual durability, listing completeness,
+  payload/marker provenance, and remediation mechanisms remain unqualified.
+
+Reproduce both original observations in a disposable checkout of the exact
+reviewed commit, from evals/loader-protocol (not the corrected sources):
+$ python3 -B - <<'PY'
+from scenarios import Run, fail_metadata
+from oracle import Violation
+r = Run()
+r.call("register", "a")
+r.put("a", r.batch("history"))
+r.load()
+image = r.call("checkpoint_metadata")
+uid, part = next(iter(r.m.parts))
+good = r.m.parts[uid, part]
+fail_metadata(r, image, complete=True)
+r.call("remove_part_row", uid, part)
+r.call("replace_part_rows", uid, part, good)
+try:
+    r.call("recover_metadata")
+except Violation as e:
+    print("P1 recovery premise falsified", r.checkpoint, e, "model frozen:", r.m.metadata_frozen)
+r = Run()
+r.call("register", "a")
+r.put("a", r.batch("history"))
+r.load()
+backup = r.call("backup")
+r.call("cache_result", 1)
+version = r.call("publish")
+r.put("a")
+r.load()
+r.generation(version=version)
+print("P1 publication premise falsified", r.checkpoint,
+      "cached", [(x.version, x.generation) for x in r.call("read_cached_result", 1)],
+      "visible", [(x.version, x.generation) for x in r.m.visible("events")])
+r.restore_from(backup)
+print("P1 restore premise falsified", r.checkpoint,
+      "cached", [(x.version, x.generation) for x in r.call("read_cached_result", 1)],
+      "visible", [(x.version, x.generation) for x in r.m.visible("events")])
+r.done()
+print("unmodified oracle passed", r.oracle.observed, "checkpoints")
+PY

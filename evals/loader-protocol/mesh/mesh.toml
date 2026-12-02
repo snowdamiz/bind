@@ -1,0 +1,7 @@
+[package]
+name = "bind-loader-protocol"
+version = "0.1.0"
+description = "Pure transition obligations for the loader protocol model"
+
+[verify]
+law_roots = ["laws"]

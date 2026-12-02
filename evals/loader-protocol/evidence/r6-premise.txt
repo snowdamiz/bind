@@ -1,0 +1,23 @@
+R6 premise test against unchanged head 782875b91e643a1d5d6b48337bbb60ce13f710b3
+The full ticket and publication/deletion/incarnation-only authority do not distinguish the relevant histories.
+from scenarios import Run
+from model import Record
+r=Run(chunk_size=8); r.call("register","a"); t=r.m.now
+r.put("a",r.batch("first",Record(t))); r.load()
+r.call("advance",5); r.put("a"); r.load(); r.drain_rollups()
+r.call("cache_result",1); print("capture",len(r.call("read_cached_result",1)),r.m.result_authority(1))
+r.put("a",r.batch("late",Record(t,"bob"))); r.load(); r.drain_rollups()
+print("after late write",len(r.m.visible("events")),len(r.call("read_cached_result",1)),r.m.result_authority(1), "counts",sorted(v[0] for v in r.m.rollups.values()),"checkpoint",r.checkpoint)
+r.done()
+r=Run(chunk_size=8);r.call("register","a");r.put("a",r.batch("two",Record(r.m.now),Record(r.m.now,"bob")))
+u=r.ready();p=next(iter(u.plan));w=r.write(u,p,settle=False)
+r.call("replace_part_rows",u.id,p,w.rows[:1]); repair=r.call("inspect",u.id,p,w.epoch)
+print("outstanding",len(w.rows),"repair",len(repair.rows), "different",w!=repair, "checkpoint",r.checkpoint)
+print("second admission",r.call("submit",repair),len(r.m.writes), "checkpoint",r.checkpoint)
+try: r.call("settle_write",w)
+except Exception as e: print("terminal duplicate",r.checkpoint,e)
+capture 1 ResultAuthority(publication=0, deletion=0, recovery_incarnation=0)
+after late write 2 1 ResultAuthority(publication=0, deletion=0, recovery_incarnation=0) counts [2, 2] checkpoint 56
+outstanding 2 repair 1 different True checkpoint 13
+second admission True 2 checkpoint 14
+terminal duplicate 15 I1 duplicate log record
