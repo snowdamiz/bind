@@ -15,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 PYTHON = str(Path(sys.executable).resolve())
 RELAY = HERE / "relay.py"
 SOURCE = HERE / "fixture.rs"
+ADAPTER = HERE / "outer_adapter.rs"
 COMMON = {"close_fds": True, "stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
 
 
@@ -40,6 +41,11 @@ def wait_child(child, seconds=15):
     return streams["stdout"]
 
 
+def source_identity():
+    files = {path.name: hash_file(path, META * 4) for path in (SOURCE, ADAPTER)}
+    return digest(encode(files, META)), files
+
+
 def build(rustc, output):
     rustc = absolute(str(rustc.resolve(strict=True)))
     require(os.access(rustc, os.X_OK) and rustc.name == "rustc" and ".rustup/toolchains" in str(rustc),
@@ -47,17 +53,17 @@ def build(rustc, output):
     output.mkdir(mode=0o700)
     binary = output / "fixture"
     before = hash_file(rustc, 512 * 1024 * K)
-    source = hash_file(SOURCE, META * 4)["sha256"]
+    source, source_files = source_identity()
     build_env = {"PATH": "/usr/bin:/bin", "HOME": str(output.parent), "LC_ALL": "C"}
     version = wait_child(subprocess.Popen([rustc, "--version", "--verbose"], env=build_env, **COMMON), seconds=8)
     require(version.startswith(b"rustc ") and len(version) < META, "rust-version")
     argv = [str(rustc), "--edition=2021", "-C", "opt-level=0", "-C", "debuginfo=0",
             str(SOURCE), "-o", str(binary)]
     require(wait_child(subprocess.Popen(argv, env=build_env, **COMMON), seconds=30) == b"", "unexpected-build-output")
-    require(hash_file(rustc, 512 * 1024 * K) == before and hash_file(SOURCE, META * 4)["sha256"] == source,
+    require(hash_file(rustc, 512 * 1024 * K) == before and source_identity() == (source, source_files),
             "build-identity-changed")
     target = hash_file(binary, 8 * 1024 * K)
-    provenance = {"schema": 1, "source": source, "toolchain": digest(encode(
+    provenance = {"schema": 1, "source": source, "source_files": source_files, "toolchain": digest(encode(
                   {"path": str(rustc), "identity": before, "version": version.decode()}, META)),
                   "rustc": {"path": str(rustc), "identity": before, "version": version.decode()},
                   "argv": argv, "binary": target, "synthetic": True}
@@ -79,7 +85,7 @@ def plan_for(binary, provenance, project, scratch, calls, cap=LANE, proof_cap=0,
     raw = bounded_read(provenance, META)
     p = strict(raw)
     require(p["synthetic"] is True and p["binary"] == hash_file(binary, 8 * 1024 * K)
-            and p["source"] == hash_file(SOURCE, META * 4)["sha256"], "synthetic-target")
+            and (p["source"], p["source_files"]) == source_identity(), "synthetic-target")
     return {"schema": 1, "target": {"path": str(binary), "sha256": p["binary"]["sha256"],
                 "source": p["source"], "toolchain": p["toolchain"], "provenance": str(provenance),
                 "provenance_sha256": digest(raw)},
@@ -132,7 +138,7 @@ def negative(session, label, reason, prefix=None):
     message = caller(session, label, reason)
     require(message == f"{label} refused {reason} outer=0\n".encode()
             and state(session)["fault"] == reason, "rust-refusal-observed")
-    refused(session.validate, "incomplete-ledger")
+    refused(session.validate_inner, "incomplete-ledger")
     if prefix is not None:
         record = raw(session, label, *prefix)
         require(record["reason"] == reason, "refusal-receipt")
@@ -216,7 +222,7 @@ class Suite:
                                     ("signal", 3, 5, -15), ("exact", STREAM, STREAM, 0), ("proof", 16, 0, 0)):
             complete(positive, label, out, err, rc)
         require(bounded_read(positive.raw / "proof.proof", 4096) == b"p" * 4096, "canonical-proof")
-        caps = positive.validate()
+        caps = positive.validate_inner()
         self.record(positive, caps, {"complete": 6, "proof_bytes": 4096, "exit_codes": [0, 17, 125, -15, 0, 0]})
 
         for name, call, reason, prefix in (
@@ -288,14 +294,14 @@ class Suite:
             self.record(session, expected_members(["only"]), negative(session, label, reason))
         missing = self.session("missing", {"first": emit(7, 9), "second": emit(7, 9)})
         complete(missing, "first", 7, 9)
-        self.record(missing, expected_members(["first"]), {"seal_refused": refused(missing.validate, "incomplete-ledger")})
+        self.record(missing, expected_members(["first"]), {"seal_refused": refused(missing.validate_inner, "incomplete-ledger")})
         for name in ("missing-file", "extra-file"):
             session = self.session(name, {"only": emit(7, 9)})
             complete(session, "only", 7, 9)
             if name == "missing-file":
                 (session.raw / "only.stderr").unlink()
                 try:
-                    session.validate()
+                    session.validate_inner()
                 except (Refusal, FileNotFoundError):
                     pass
                 else:
@@ -303,18 +309,18 @@ class Suite:
                 caps = expected_members(["only"], omit="only.stderr")
             else:
                 (session.raw / "extra.raw").write_bytes(b"extra")
-                refused(session.validate, "unexpected-receipt")
+                refused(session.validate_inner, "unexpected-receipt")
                 caps = expected_members(["only"], extra="extra.raw")
             self.record(session, caps, {"seal_refused": True})
         interrupted = self.session("unacknowledged", {"only": emit(7, 9)})
         require(caller(interrupted, "only", "unacknowledged") == b"only unacknowledged outer=0\n"
                 and state(interrupted)["rows"]["only"]["state"] == "delivered", "unacknowledged-control")
-        self.record(interrupted, expected_members(["only"]), {"seal_refused": refused(interrupted.validate,
+        self.record(interrupted, expected_members(["only"]), {"seal_refused": refused(interrupted.validate_inner,
                     "incomplete-ledger"), "outer": 0})
         bad = self.session("identity-refusal", {"only": emit(7, 9)})
         require(caller(bad, "only", "call-identity", ["target", "emit", "8", "9", "0"])
                 == b"only refused call-identity outer=0\n", "argv-refusal")
-        self.record(bad, {}, {"seal_refused": refused(bad.validate, "incomplete-ledger"), "launches": 0})
+        self.record(bad, {}, {"seal_refused": refused(bad.validate_inner, "incomplete-ledger"), "launches": 0})
 
         for name, reason in (("binary-refusal", "binary-identity"), ("project-refusal", "project-identity")):
             p = plan_for(self.binary, self.provenance, self.project, self.scratch, {"only": emit(7, 9)},
@@ -331,7 +337,7 @@ class Suite:
         # Actual interruption after first staged copy; independent HOLD intact,
         # exact published directory absent. Positive complete seal separately.
         stage, final = self.base / "interrupt-stage", self.base / "interrupt-published"
-        members = sources(positive, positive.validate())
+        members = sources(positive, positive.validate_inner())
         pid = os.fork()
         if pid == 0:
             try:

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from relay import (K, STREAM, PLAN, META, MANIFEST, STATUS, UPLOAD, Refusal, Session, atom,
                    bounded_read, digest, encode, hash_file, inventory, require, seal_files, strict)
-from relay_controls import HERE, SOURCE, expected_suite, sources
+from relay_controls import HERE, SOURCE, expected_suite, sources, source_identity
 
 sys.path.insert(0, str(HERE.parent / "diagnostic-containment"))
 from containment import Budget, collect
@@ -157,7 +157,7 @@ class Hosted:
             require(session.plan["owner"] == descriptor, "suite-owner")
             inventory(session.raw, caps)
             if case == "positive":
-                require(session.validate() == caps, "positive-receipts")
+                require(session.validate_inner() == caps, "positive-receipts")
             members.update(sources(session, caps))
         return members, {"observed": observed, "cleanup": cleanup, "detached": identity,
                          "owner": descriptor, "scratch": self.scratch.snapshot()}
@@ -179,7 +179,7 @@ class Hosted:
         binary, provenance = self.target.path / "fixture", self.target.path / "provenance.json"
         raw = bounded_read(source_provenance, META)
         p = strict(raw)
-        require(p["synthetic"] is True and p["source"] == hash_file(SOURCE, 16 * K)["sha256"]
+        require(p["synthetic"] is True and (p["source"], p["source_files"]) == source_identity()
                 and p["binary"] == hash_file(source_binary, TARGET_SIZE), "built-fixture-identity")
         atom(binary, bounded_read(source_binary, TARGET_SIZE), mode=0o555)
         atom(provenance, raw, mode=0o444)

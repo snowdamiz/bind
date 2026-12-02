@@ -1,4 +1,6 @@
 // Standalone std-only first-party synthetic test; not a compiler or Mesh build.
+mod outer_adapter;
+use outer_adapter::{guarded_output, Startup};
 use std::env;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -147,11 +149,41 @@ fn caller(args: &[String]) -> i32 {
     0
 }
 
+fn guarded(args: &[String]) -> i32 {
+    // Independent authority path and assigned ID precede all startup config.
+    let root = Path::new(&args[0]);
+    let label = &args[1];
+    let expectation = &args[2];
+    let result = guarded_output(root, label, || {
+        let config = args.get(3..).ok_or("startup-config")?;
+        if config.len() < 5 { return Err("startup-config"); }
+        Ok(Startup {
+            python: config[0].clone(), relay: config[1].clone(),
+            session: config[2].clone(), plan_sha: config[3].clone(),
+            target: config[4].clone(), args: config[5..].to_vec(),
+        })
+    });
+    match result {
+        Ok(output) => {
+            assert_eq!(expectation, "complete");
+            let code = output.status.code().unwrap_or_else(|| -output.status.signal().unwrap());
+            println!("{label} guarded {code} {} {}", output.stdout.len(), output.stderr.len());
+        }
+        Err(code) => {
+            assert_eq!(expectation, code);
+            // Synthetic outer success is intentional: the authority must reject.
+            println!("{label} guarded-refused {code} outer=0");
+        }
+    }
+    0
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let rc = match args[1].as_str() {
         "target" => target(&args[2..]),
         "caller" => caller(&args[2..]),
+        "guarded" => guarded(&args[2..]),
         "detached" => {
             detached(&args[2]);
             0

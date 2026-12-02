@@ -390,7 +390,8 @@ class Session:
                 self.fault(state, "ack-mismatch")
                 raise Refusal("ack-mismatch") from None
 
-    def validate(self):
+    def validate_inner(self):
+        """Inner mechanical evidence only; consumer seal requires outer boundary."""
         with self.locked() as state:
             require(state["fault"] is None and all(row["state"] == "complete" for row in state["rows"].values()),
                     "incomplete-ledger")
