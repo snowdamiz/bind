@@ -508,11 +508,23 @@ def render_all():
                     elif name == "20-storage-policy.xml":
                         assert xml.find("./storage_configuration/policies/hot_cold/volumes/cold") is not None
                         assert xml.findtext("./storage_configuration/disks/cold_local/path") != xml.findtext("path")
+                        ddl = ROOT.parent.parent / "db/migrations/clickhouse/20261126000003_create_events.sql"
+                        assert "storage_policy = 'hot_cold'" in ddl.read_text() and "TO VOLUME 'cold'" in ddl.read_text()
+                    elif name == "30-keeper.xml":
+                        assert xml.findtext("default_replica_path") == "/clickhouse/tables/{shard}/{database}/{table}"
+                        assert xml.findtext("default_replica_name") == "{replica}"
+                        assert xml.findtext("./keeper_server/tcp_port_secure") == str(vals["bind_clickhouse_keeper_tls_port"])
+                        assert xml.findtext("./zookeeper/node/secure") == "1"
                     elif name == "40-metrics.xml":
                         assert xml.findtext("./access_control_improvements/throw_on_unmatched_row_policies") == "true"
                         assert xml.findtext("custom_settings_prefixes") == "SQL_"
                     elif name == "50-access-profiles.xml":
                         assert xml.findtext("./profiles/ops_agent/readonly") == "1"
+                        migrations = ROOT.parent.parent / "db/migrations/clickhouse"
+                        sql = "\n".join(p.read_text() for p in migrations.glob("*.sql"))
+                        sql_profiles = set(re.findall(r"CREATE SETTINGS PROFILE IF NOT EXISTS (\w+)", sql))
+                        assert sql_profiles
+                        assert sql_profiles.isdisjoint(p.tag for p in xml.findall("./profiles/*"))
                         for profile in ("bind_chat", "bind_chat_long", "bind_dash", "bind_dash_long"):
                             assert xml.findtext(f"./profiles/{profile}/readonly") == "0"
                             assert xml.find(f"./profiles/{profile}/constraints/serialize_query_plan/const") is not None
@@ -531,6 +543,12 @@ def render_all():
                     assert parser["global"]["repo1-cipher-type"] == "aes-256-cbc"
                 elif name == "init-roles.sql" and role == "postgres":
                     assert "NOBYPASSRLS" in content and "ALTER ROLE bind_api SET statement_timeout = '5s';" in content
+                    bootstrap = ROOT.parent.parent / "evals/storage/bootstrap_postgres.sql"
+                    canonical_roles = set(re.findall(r"(?m)^CREATE ROLE (\w+) LOGIN", bootstrap.read_text()))
+                    staged_roles = set(re.findall(r"(?m)^\s+CREATE ROLE (\w+) LOGIN", content))
+                    assert canonical_roles == staged_roles - {"ops_agent"}
+                    assert ("CREATE ROLE bind_load_dispatcher LOGIN NOSUPERUSER NOCREATEDB "
+                            "NOCREATEROLE NOREPLICATION NOBYPASSRLS;" in content)
                 elif name == "init-roles.sql" and role == "clickhouse":
                     assert "CREATE ROLE IF NOT EXISTS bind_migrator_role" in content
                     assert "CREATE USER" not in "\n".join(line for line in content.splitlines() if not line.startswith("--"))
