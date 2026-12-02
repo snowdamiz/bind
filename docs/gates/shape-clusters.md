@@ -222,6 +222,96 @@ are still pending; this is a source-only correction for independent
 review and one branch-only diagnostic rerun, not task qualification.
 The original diagnostic workflow must never be merged into #54 or main.
 
+## December 2 — second hosted diagnostic: matching-contract conflict (FAIL)
+
+[Run 46916684303, PostgreSQL/Jobs job 143596537498](https://github.com/snowdamiz/bind/actions/runs/46916684303/job/143596537498)
+ran diagnostic `3621289bdc362b1f5e90669130a7ab39f0e28d3e` directly
+above independently reviewed source `3e9a3a13bfdcac4176adbfecc2ce2a234bba9c02`.
+The compiler job, download, extraction and compiler receipt succeeded
+at Mesh `ebd49fece6a0d000604eb2c4c7e4b1b20c587469`; the fixture printed
+PostgreSQL 18.7 (Ubuntu 18.7-1.pgdg24.04+5) and 6/6 compiled cluster
+decisions tests passed. The actual compiled driver ran migrations and
+Jobs initialization, and the legacy route/index/receipt checks passed.
+The fixture then exited 1 at `verify.py:234`:
+
+```python
+assert record(108, "req_92abc worker sustained") == "drain-v1:103"
+```
+
+All preceding assertions in `spans_across_upgrade_and_restart` had
+returned, including the database restart, immutable receipt replay,
+variable-width reason/host span, changed-key negative, count, and one
+job for signature 101. The traceback does not print the actual returned
+signature; do not describe a source prediction as an observed result.
+The remaining fixture sections did not run; no active or pending law
+qualification was reported. The raw log
+`/tmp/bind-dec2-failure-triage/pr54-cluster-r2.log` has SHA-256
+`9e0a8143af2c341ddd1551425ec08fc9467d98b1d8964b114b98143429ee917f`.
+[Hosted failure receipt](https://github.com/snowdamiz/bind/actions/runs/46916684303/artifacts/15626288117).
+
+### Source diagnosis
+
+The original #54 fixture (`814cb0a459512459ff6b35c51f12797edc3802ac`)
+seeded signature 103 before the route migration with all three tokens
+literal: `req_18452 worker ready`, branch `*`. The matcher at that
+revision admitted two exact matches out of three on a common head;
+the test deliberately changed the last word so the tail was different.
+
+The composed parent now includes #52's
+`867789638e449abc17943a1bb03bd651be946c1c` (Require independent evidence
+before generalizing an isolated terminal word). This is a deliberate
+matching rule, not an accidental regression in registry persistence.
+The [parent receipt](miner-drain.md#production-behavior-implemented)
+documents the requirement and the negative witness
+`391 queue drained` vs. `655 queue halted`. Its active
+[`terminal_slot_evidence` law](../../lib/miner/laws/anchored-slot.law)
+requires a preceding delimiter or at least two literal anchors and a
+recognized value elsewhere; a class-masked identifier and one word
+are insufficient. The plan ([§6 Miner](../plan/06-ingest-storage.md#miner),
+[§21 E2.3](../plan/21-task-breakdown.md)) requires class masking,
+clustering and one job per cluster, not an unconditional match merely
+because a head route agrees.
+
+Source trace at the exact failed parent:
+
+1. `registry_drain_identifier` in the route migration recognizes the
+   historical literal as `req_`. The generated head key is
+   `md5('identifier:req_')`, already asserted before the failure.
+   `RegistryCluster.decode_token` calls `classify_identifier`;
+   the original and fresh input match the same identifier grammar.
+   The new input's short identifier does not meet the long-digit or
+   entropy scrub thresholds. Both token lists are therefore
+   `[Identifier(req_), Literal(worker), Literal(ready/sustained)]`,
+   with identical spacing but incompatible final literals.
+2. `write_observation` selects within project 6/service compat on
+   head OR tail; signature 103 is eligible by head, not by the
+   distinct tail keys. `restore_patterns` restores the decoded tokens;
+   `Miner.routes_for` recomputes the routes, not the old `*` branch.
+   `best_match` calls `fit` with `same_first=true`. Candidate eligibility
+   is not a promise of acceptance.
+3. In `miner_match.mpl:80-116`, slots 0 and 1 match. At slot 2:
+   `width=3, matches=2, wildcards=0, literal_anchors=1,
+   established_value=true, delimiter_before=false`. Thus
+   `terminal_slot_evidence(1,true,false)=false` and `slots` returns
+   None before the similarity threshold. No existing span is present;
+   `fits_span` takes the two-token common prefix and no tail, trims
+   the prefix to zero because no retained colon/equals exists, and
+   cannot meet the anchor floor. `fits_anchored_slot` rejects
+   `limit=2 < 3`. There is no fallback fit.
+4. With no match, `observe_restored` creates a fresh cluster with ID
+   one beyond the restored rows. `write_observation` assigns
+   `drain-v1:108` (source-predicted, not observed in the log).
+   This is the expected split under the parent rule. An existing
+   observation receipt is returned before tokenization and is not
+   reclassified or changed.
+
+The original positive assertion is retained in the reviewed source
+and both diagnostic refs. Reconciling the two task fixtures requires
+a separately reviewed test-only change, not bypassing the matcher in
+the registry or weakening the evidence law. #52's GA/FGA and law
+failures remain independently blocking. No compiled rerun was
+performed on this host.
+
 ## Package contract
 
 `RegistryCluster.record_unknown` takes the loader's original `rec_seq` and the text that reached Drain for an authorized project and service. The registry scrubs the text before storing a sample or a pattern. Its transaction serializes cluster selection and cap admission within the project. The cluster signature stays fixed as the Drain pattern changes.
