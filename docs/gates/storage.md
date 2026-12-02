@@ -279,3 +279,19 @@ Raw machine-generated [bounded measurement receipt](storage-replica-clone-bounde
 - Go race tests (including DDL preservation and partial-create cleanup), all seven Python offline recovery tests, and shell syntax validation passed.
 
 **Outstanding:** fresh hosted bounded qualification of the corrected head (including canonical migration history and all five witnesses), fresh independent Sol review, and remaining repository checks. The 100 GB run was not started: free host disk fell to 82.57 GiB at execution, the Docker VM had about 7.75 GiB RAM shared with several other active jobs, and safe full-scale capacity was not demonstrated. T0.3.8's 100 GB acceptance and T0.3.12's live R2 acceptance remain open. The local cold-disk fixture and bounded Wide measurements do not qualify either.
+
+### Combined qualification: PostgreSQL role prerequisite (2026-12-02)
+
+[Combined hosted run 46818725376, job 143246789381](https://github.com/snowdamiz/bind/actions/runs/46818725376/job/143246789381) failed before ClickHouse migration on the snapshot-read migration's explicit grant to `bind_loader`. The [parent migration gate](registry-snapshot.md) documents the provisioning prerequisite. The preceding registry migration also conditionally grants table access to existing runtime roles, so creating only the loader role after that migration would be insufficient.
+
+The storage workflow now applies [the disposable PostgreSQL bootstrap](../../evals/storage/bootstrap_postgres.sql) **before** either canonical migration pass. It matches the seven roles in the parent snapshot fixture; none is a superuser or has role creation, database creation, replication, or RLS bypass privileges. The isolated `bind_storage` database is owned by `bind_migrator`, which runs both migrations instead of the bootstrapping superuser. Only the migrator needs the disposable password. No schema file, canonical migration runner, ClickHouse witness, or storage benchmark acceptance bound changed.
+
+For a local `--canonical-migrate` run, first provision the roles in a fresh disposable cluster and set `DATABASE_URL` to its `bind_migrator`-owned database. The workflow's fixture is intentionally not for existing or production databases. The general [migration instructions](../../scripts/migrate.md) assume pre-provisioned databases and roles; production provisioning of the actual restricted service identities is separate from this storage task.
+
+**PASS — focused canonical migration integration:** on Darwin arm64, disposable containers from the same pinned PostgreSQL 18.7 and ClickHouse 26.3.72.6 images, capped at 512 MiB and 1536 MiB RAM respectively, with ephemeral loopback ports. Applied the exact bootstrap using `psql -X -w -v ON_ERROR_STOP=1 -v migrator_password=bind-disposable -f evals/storage/bootstrap_postgres.sql` against the fresh cluster's administrative database. Ran the real `make migrate` twice as `bind_migrator` against the two isolated databases.
+
+- All seven PostgreSQL pairs and all 28 ClickHouse migrations applied; both migration histories were byte-identical on replay (7 PostgreSQL rows and 56 ClickHouse phase rows).
+- PostgreSQL catalogs confirmed the seven restricted role attributes and no role memberships, the loader's table SELECT and snapshot-function EXECUTE privileges, API and worker conditional SELECT grants, no loader INSERT on project snapshots, no API EXECUTE on the loader function, forced RLS and migrator ownership on the snapshot table, and SECURITY INVOKER on the function.
+- Go race tests, all seven Python offline recovery tests, and runner shell syntax passed. The isolated containers and their volumes were removed.
+
+This focused rerun did not execute the five witnesses or the bounded benchmark again. Fresh combined hosted qualification and independent review of this CI change remain required; the 100 GB and live R2 gates remain pending.
