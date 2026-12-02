@@ -166,3 +166,179 @@ with tempfile.TemporaryDirectory() as t:
     assert json.loads((sealed/"status.json").read_text())["qualification"] is False
 print("PASS full flat synthetic ledger/checksum seal and interrupted pre-publication refusal")
 print("No hosted/Linux kernel scale proof, actual Mesh, compiler, law or qualification. Runtime scaled preflight is mandatory.")
+
+# Real production API response parser on offline synthetic HTTP wire
+# bytes; no socket connect, token or GitHub API access.
+import api_reader as api
+import http.client
+from unittest.mock import patch
+
+class TrackingRaw(io.BytesIO):
+    def __init__(self, raw):
+        super().__init__(raw)
+        self.total, self.largest = 0,0
+    def read(self, n=-1):
+        assert 0<=n<=api.CHUNK
+        value=super().read(n)
+        self.total+=len(value);self.largest=max(self.largest,n)
+        return value
+
+class WireSock:
+    def __init__(self, raw):
+        self.data=raw
+        self.raw=None
+    def makefile(self, mode, buffering=-1):
+        if buffering==0:
+            self.raw=TrackingRaw(self.data)
+            return self.raw
+        return io.BytesIO(self.data)  # superclass discarded before read
+    def settimeout(self, seconds):assert 0<seconds<=5
+
+def wire_response(raw):
+    sock=WireSock(raw)
+    response=api.BoundedResponse(sock,deadline=time.monotonic()+30,method="GET")
+    response.begin()
+    return sock,response
+
+def refuse(code,action):
+    try:action()
+    except api.Refusal as exc:assert str(exc)==code,(code,str(exc))
+    else:raise AssertionError("API refusal missing: "+code)
+
+base=b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+def fixed(n, actual=None, extra=b""):
+    header=base+b"Content-Length: "+str(n).encode()+b"\r\n"+extra+b"\r\n"
+    return header,header+b"a"*(n if actual is None else actual)
+def chunked(n):
+    header=base+b"Transfer-Encoding: chunked\r\n\r\n"
+    framing=f"{n:x}\r\n".encode()
+    return header+framing+b"a"*n+b"\r\n0\r\n\r\n",len(header)+len(framing)
+
+header,raw=fixed(api.BODY)
+sock,response=wire_response(raw)
+assert api.stream_body(response)==b"a"*api.BODY
+assert sock.raw.total==len(header)+api.BODY and sock.raw.largest<=4096
+header,raw=fixed(api.BODY+1)
+sock,response=wire_response(raw)
+refuse("api-body-limit",lambda:api.stream_body(response))
+assert sock.raw.total==len(header), "oversize fixed body read before refusal"
+response.close()
+for n in (api.BODY,api.BODY+1):
+    raw,prefix=chunked(n)
+    sock,response=wire_response(raw)
+    if n==api.BODY:
+        assert api.stream_body(response)==b"a"*n and sock.raw.total==len(raw)
+    else:
+        refuse("api-body-limit",lambda:api.stream_body(response))
+        assert sock.raw.total==prefix+api.BODY+1
+    assert sock.raw.largest<=4096
+    response.close()
+_,raw=fixed(100,actual=99)
+sock,response=wire_response(raw)
+refuse("api-truncated-body",lambda:api.stream_body(response))
+response.close()
+_,raw=fixed(0,extra=b"Content-Length: 0\r\n")
+sock,response=wire_response(raw)
+refuse("api-duplicate-header",lambda:api.stream_body(response))
+response.close()
+large=base+b"X-A: "+b"a"*40000+b"\r\nX-B: "+b"b"*40000+b"\r\nContent-Length: 0\r\n\r\n"
+sock=WireSock(large)
+response=api.BoundedResponse(sock,deadline=time.monotonic()+30,method="GET")
+refuse("api-framing-limit",response.begin)
+assert sock.raw.total==api.CONTROL
+response.close()
+wire=api.BoundedWire(io.BytesIO(b"x"),WireSock(b""),time.monotonic()-1)
+refuse("api-deadline",lambda:wire.read(1))
+refuse("api-unbounded-read",lambda:wire.read(-1))
+
+# The real fetch function must refuse wrong endpoints before creating a
+# connection; on a synthetic redirect, exactly one TLS-host GET occurs.
+class FakeHTTPS:
+    requests=[]
+    def __init__(self,host,port,timeout,context):
+        assert (host,port,timeout)==(api.HOST,443,5)
+        assert context.check_hostname and context.verify_mode!=0
+    def request(self,method,path,headers):
+        self.requests.append((method,path,headers))
+    def getresponse(self):
+        raw=b"HTTP/1.1 302 Found\r\nLocation: https://wrong.invalid/\r\nContent-Type: application/json\r\nContent-Length: 0\r\n\r\n"
+        return wire_response(raw)[1]
+    def close(self):pass
+endpoint="repos/"+api.REPO+"/actions/runs/123"
+with patch.object(http.client,"HTTPSConnection",FakeHTTPS):
+    refuse("api-endpoint",lambda:api.fetch("run","https://wrong.invalid/","123","synthetic-token"))
+    assert not FakeHTTPS.requests
+    refuse("api-status",lambda:api.fetch("run",endpoint,"123","synthetic-token"))
+    assert len(FakeHTTPS.requests)==1
+    method,path,headers=FakeHTTPS.requests[0]
+    assert (method,path)==("GET","/"+endpoint)
+    assert headers["Authorization"]=="Bearer synthetic-token" and headers["Accept-Encoding"]=="identity"
+print("PASS real bounded response reader: exact and overflow Content-Length/chunked, truncation, header cap, deadline and redirect/host refusal (offline wire)")
+
+# Separate early seal: no actual kernel/producer execution. Synthetic
+# receipts use the exact early terminal schema; no general consumer seal.
+def fill_early(ledger, omit=None):
+    for label in r.PREPRODUCER_COMMANDS:
+        if label==omit:continue
+        ledger.begin(label);ledger.started(label)
+        if label in ("scaled-proof-dense","scaled-proof-sparse"):
+            ledger.proof_budget.reserve(r.PROOF_RESERVATION)
+        ledger.complete(label,{"cleanup":"verified","synthetic_fixture":True},{"stdout":b"","stderr":b""})
+    for name in ("identity.json","dispatch-scope.json"):ledger.put(name,b"{}")
+
+with tempfile.TemporaryDirectory() as t:
+    root=Path(t).resolve();ledger=new_ledger(root)
+    fill_early(ledger,omit=r.PREPRODUCER_COMMANDS[-1])
+    try:r.seal_preproducer(ledger)
+    except c.Refusal as exc:assert str(exc)=="preflight-missing-command"
+    else:raise AssertionError("missing early API command admitted")
+    assert not (root/"preflight-sealed").exists() and (root/"failure/status.json").exists()
+
+with tempfile.TemporaryDirectory() as t:
+    root=Path(t).resolve();ledger=new_ledger(root);fill_early(ledger)
+    fake_kernel=root/"synthetic-cgroup";fake_kernel.mkdir()
+    with patch.object(r.p,"CGROOT",fake_kernel), patch.object(r.p,"mount_at",lambda path:None):
+        r.seal_preproducer(ledger)
+    sealed=root/"preflight-sealed"
+    assert len(list(sealed.iterdir()))==58
+    assert {f.name for f in sealed.iterdir()}==r.PREPRODUCER_MEMBERS|{"status.json","manifest.json"}
+    status=json.loads((sealed/"status.json").read_bytes())
+    marker=json.loads(ledger.marker.read_bytes())
+    assert set(status["rows"])==set(r.PREPRODUCER_COMMANDS) and status["consumer_qualification"] is False
+    assert marker["status"]=="hold" and marker["pre_producer_manifest_sha256"]==c.digest((sealed/"manifest.json").read_bytes())
+    assert not (root/"sealed").exists()
+print("PASS separate synthetic 18-command/58-member pre-producer seal, missing receipt refusal, linked independent HOLD marker")
+
+# Exercise actual HTTPConnection response ownership/connection-close on
+# a local socketpair, not a network service. The body remains readable
+# under deadline after HTTPConnection releases its socket reference.
+import socket
+client,peer=socket.socketpair()
+connection=http.client.HTTPConnection("offline.invalid",timeout=1)
+connection.sock=client
+connection.response_class=lambda sock,**kwargs:api.BoundedResponse(sock,deadline=time.monotonic()+3,**kwargs)
+try:
+    connection.request("GET","/offline",headers={"Connection":"close"})
+    assert peer.recv(4096).startswith(b"GET /offline HTTP/1.1")
+    _,response_bytes=fixed(3,extra=b"Connection: close\r\n")
+    peer.sendall(response_bytes)
+    with connection.getresponse() as response:
+        assert api.stream_body(response)==b"aaa"
+finally:
+    connection.close();client.close();peer.close()
+print("PASS real HTTPConnection local socketpair response lifecycle")
+
+# The exact protected-review failure must be rejected by the same
+# committed workflow identity guard, not merely a simulated schedule.
+original=x.git("show",x.PARENT+":"+x.WORKFLOW)
+failed=x.git("show",x.DIAGNOSTIC_PARENT+":"+x.WORKFLOW)
+current=Path(x.WORKFLOW).read_bytes()
+x.workflow_contract(original,current)
+for invalid in (failed,current.replace(x.PRODUCER_GATE,b"",1),
+                current.replace(b"needs: diagnostic-preflight",b"needs: []",1),
+                current.replace(b"    if: ${{ success() && needs.diagnostic-preflight.result",b"    if: ${{ always() && needs.diagnostic-preflight.result",1)):
+    assert invalid!=current
+    try:x.workflow_contract(original,invalid)
+    except AssertionError:pass
+    else:raise AssertionError("producer-before-preflight path admitted")
+print("PASS exact 4e59ef5f producer-first negative and missing/always dependency mutations refused; original producer body exact")

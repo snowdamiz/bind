@@ -5,6 +5,7 @@ from urllib.parse import quote, urlencode
 import containment as c
 import preflight as p
 import runtime as r
+import api_reader as api_wire
 
 OWNER = Path("lib/parser")
 DEPENDENCY = Path("lib/record")
@@ -15,7 +16,11 @@ PARENT_TREE = "d74a8a3105e1da72b48f61e87daa480cd72ef062"
 BASE = "2808d0af50f51790d4e0a0f396e3d0a66fbff27a"
 BASE_TREE = "2afa708641fa40d34fd66f8f90e179fd38fabf14"
 PIN = "ebd49fece6a0d000604eb2c4c7e4b1b20c587469"
-BRANCH = "diagnostic/t213-lexer-laws-r2-9863a4b-ebd49fe"
+BRANCH = api_wire.BRANCH
+DIAGNOSTIC_PARENT = "4e59ef5faba23db6d80dec58ec354c2d1f6de6ca"
+DIAGNOSTIC_PARENT_TREE = "c22657f060dc71f49b68cae6ef80dab4217cdd21"
+PREFLIGHT_JOB = "diagnostic-preflight"
+PRODUCER_GATE = b"    needs: diagnostic-preflight\n    if: ${{ success() && needs.diagnostic-preflight.result == 'success' && needs.diagnostic-preflight.outputs.admitted == github.sha && needs.diagnostic-preflight.outputs.run_id == github.run_id && needs.diagnostic-preflight.outputs.artifact_id != '' && needs.diagnostic-preflight.outputs.artifact_digest != '' && needs.diagnostic-preflight.outputs.marker_id != '' && needs.diagnostic-preflight.outputs.marker_digest != '' && github.repository == 'snowdamiz/bind' && github.workflow_ref == 'snowdamiz/bind/.github/workflows/mesh-toolchain.yml@refs/heads/diagnostic/t213-lexer-laws-r3-9863a4b-ebd49fe' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && github.ref == 'refs/heads/diagnostic/t213-lexer-laws-r3-9863a4b-ebd49fe' }}\n"
 WORKFLOW = ".github/workflows/mesh-toolchain.yml"
 WORKFLOW_SHA = "627cc8621233ffc71828330b26073be7f91f65ebb43608aae26f64327c8a8ba3"
 JOB = "t213-lexer-laws-diagnostic"
@@ -246,7 +251,7 @@ HELPER_HASHES = {
     "fixture.py":"4ac1e72c7de8bf0a6647095eec7fb151c55c742fb0d672e2f036a98ba851eae0",
     "contract.md":"1ec3961e27b6d0f2d10741cfba09e8cabaf0e303abdf6f64df3a88bd88152657",
 }
-SOURCE_FILES = set(HELPER_HASHES) | {"runtime.py","consumer.py","scaled-fixture.py","offline-check.py","README.md"}
+SOURCE_FILES = set(HELPER_HASHES) | {"runtime.py","consumer.py","scaled-fixture.py","offline-check.py","README.md","api_reader.py"}
 
 
 def scope_expected():
@@ -259,6 +264,23 @@ def scope_expected():
             "RUNNER_ENVIRONMENT":"github-hosted","ImageOS":"ubuntu24"}
 
 
+def workflow_contract(original,current):
+    assert digest(original)==WORKFLOW_SHA
+    _,body=original.split(b"\njobs:\n  toolchain:\n",1)
+    assert current.startswith(b"name: Mesh toolchain\n\non:\n  workflow_dispatch:\n\npermissions:\n  contents: read\n\njobs:\n  diagnostic-preflight:\n")
+    producer=current.split(b"\n  toolchain:\n",1)[1].split(("\n  "+JOB+":\n").encode(),1)[0]
+    assert producer==PRODUCER_GATE+body
+    assert current.count(b"\n  toolchain:\n")==1 and current.count(b"\n  diagnostic-preflight:\n")==1
+    jobs=current.split(b"\njobs:\n",1)[1]
+    assert re.findall(rb"(?m)^  ([a-z0-9-]+):$",jobs)==[b"diagnostic-preflight",b"toolchain",JOB.encode()]
+    early=jobs.split(b"\n  toolchain:\n",1)[0]
+    ids=[b"scope",b"source",b"preflight",b"admission_upload",b"marker_upload",b"admit"]
+    assert re.findall(rb"(?m)^        id: ([a-z_]+)$",early)==ids
+    assert b"        if: always() && steps.scope.outcome == 'success'\n" in early
+    assert b"        if: success() && steps.preflight.outcome == 'success' && steps.admission_upload.outcome == 'success' && steps.marker_upload.outcome == 'success'\n" in early
+    assert b"    needs: [diagnostic-preflight, toolchain]\n" in jobs
+
+
 def source_identity(context):
     assert all(context.get(k)==v for k,v in scope_expected().items())
     commit=context["GITHUB_SHA"]
@@ -267,7 +289,9 @@ def source_identity(context):
     assert re.fullmatch(r"[0-9.]{1,60}",context["ImageVersion"])
     assert 0<len(context["RUNNER_NAME"])<=128
     assert g("rev-parse","HEAD^{commit}")==commit
-    assert g("rev-list","--parents","-n","1",commit).split()==[commit,PARENT]
+    assert g("rev-list","--parents","-n","1",commit).split()==[commit,DIAGNOSTIC_PARENT]
+    assert g("rev-parse",DIAGNOSTIC_PARENT+"^{tree}")==DIAGNOSTIC_PARENT_TREE
+    assert g("rev-list","--parents","-n","1",DIAGNOSTIC_PARENT).split()==[DIAGNOSTIC_PARENT,PARENT]
     assert g("rev-parse",PARENT+"^{tree}")==PARENT_TREE
     assert g("rev-parse",BASE+"^{tree}")==BASE_TREE
     assert g("rev-list","--parents","-n","1",PARENT).split()==[PARENT,"aee5b0c660e5b6f8debc07f0dcfc470f49dd9122"]
@@ -275,7 +299,7 @@ def source_identity(context):
     changes=set(g("diff-tree","--no-commit-id","--name-status","-r","--no-renames",PARENT,commit).splitlines())
     assert changes=={"M\t"+WORKFLOW}|{"A\t"+SOURCE_DIR+"/"+x for x in SOURCE_FILES}
     original,current=git("show",PARENT+":"+WORKFLOW),git("show",commit+":"+WORKFLOW)
-    assert digest(original)==WORKFLOW_SHA and current.startswith(original+("\n  "+JOB+":\n").encode())
+    workflow_contract(original,current)
     assert c.bounded_read(Path(WORKFLOW),256*r.K)==current and not git("status","--porcelain")
     for ref,packages in ((commit,PARENT_PACKAGES),(PARENT,PARENT_PACKAGES),(BASE,BASE_PACKAGES)):
         assert g("ls-tree",ref,"vendor/mesh")=="160000 commit "+PIN+"\tvendor/mesh"
@@ -290,7 +314,7 @@ def source_identity(context):
         source_hashes[name]=digest(raw)
         if name in HELPER_HASHES:assert source_hashes[name]==HELPER_HASHES[name]
     return dict(candidate_commit=commit,candidate_tree=g("rev-parse",commit+"^{tree}"),parent=PARENT,
-                parent_tree=PARENT_TREE,trusted_base=BASE,trusted_tree=BASE_TREE,mesh_pin=PIN,
+                parent_tree=PARENT_TREE,diagnostic_parent=DIAGNOSTIC_PARENT,diagnostic_parent_tree=DIAGNOSTIC_PARENT_TREE,trusted_base=BASE,trusted_tree=BASE_TREE,mesh_pin=PIN,
                 package_trees=PARENT_PACKAGES,trusted_package_trees=BASE_PACKAGES,draft_tree=DRAFT_TREE,
                 draft_manifest_sha256=DRAFT_MANIFEST_SHA,source_hashes=source_hashes,
                 reviewed_helper_commit="a91cb81b64c73e5299aeca39aaae93ef02bc83ec",
@@ -314,23 +338,28 @@ def observed_command(runner,label,argv,cwd,seconds,env=None,proof=False,validate
         raise
 
 
-def authenticate(context,base,ledger,uid,gid,identity,token):
-    gh=next((Path(x) for x in ("/usr/bin/gh","/usr/local/bin/gh") if Path(x).is_file()),None)
-    c.require(gh is not None,"gh-unavailable")
-    runner=r.Runner(base,uid,gid,ledger,[gh,"/usr/bin/python3"],time.monotonic()+300)
-    # The actual hosted synthetic preflight must be rerun at these scaled
-    # consumer boundaries before an API or verifier command is admitted.
-    r.scaled_preflight(runner,Path(SOURCE_DIR).resolve()/"scaled-fixture.py")
-    rid=int(context["GITHUB_RUN_ID"])
-    root="repos/"+REPO+"/actions/"
+def api_client(runner,context,token):
+    rid=context["GITHUB_RUN_ID"]
+    script=Path(SOURCE_DIR).resolve()/"api_reader.py"
+    assert api_wire.BODY==r.STREAM
     def api(name,endpoint):
+        assert api_wire.valid_endpoint(name,endpoint,rid)
         def validate(meta,streams,proofs):
-            assert meta["returncode"]==0
+            if meta["returncode"]!=0:
+                code=streams["stderr"].decode().strip()
+                c.require(False,code if re.fullmatch(r"api-[a-z-]{1,40}",code) else "api-refused")
+            assert not streams["stderr"]
             return {"status":"bounded-api-response","sha256":digest(streams["stdout"])}
         label="api-"+name
-        observed,meta,_=observed_command(runner,label,[gh,"api","--method","GET",endpoint],base,30,
-                      {"GH_TOKEN":token,"GH_PROMPT_DISABLED":"1","GH_NO_UPDATE_NOTIFIER":"1"},validate=validate)
-        return unique_object(c.bounded_read(ledger.raw/(label+".stdout"),r.STREAM))
+        observed,meta,_=observed_command(runner,label,["/usr/bin/python3","-I","-B",script,name,endpoint,rid],
+                      runner.base,30,{"T213_API_TOKEN":token},validate=validate)
+        return unique_object(c.bounded_read(runner.ledger.raw/(label+".stdout"),r.STREAM))
+    return api
+
+
+def authenticate_scope(context,identity,api):
+    rid=int(context["GITHUB_RUN_ID"])
+    root="repos/"+REPO+"/actions/"
     run=api("run",root+f"runs/{rid}")
     workflow=api("workflow",root+"workflows/mesh-toolchain.yml")
     commit,tree=identity["candidate_commit"],identity["candidate_tree"]
@@ -348,18 +377,62 @@ def authenticate(context,base,ledger,uid,gid,identity,token):
     assert only["id"]==rid and only["head_sha"]==commit and only["run_attempt"]==1
     ref=api("branch-ref","repos/"+REPO+"/git/ref/heads/"+quote(BRANCH,safe="/"))
     assert ref["ref"]=="refs/heads/"+BRANCH and ref["object"]["type"]=="commit" and ref["object"]["sha"]==commit
+    return workflow
+
+
+def scaled_runner(context,base,ledger,uid,gid,token):
+    runner=r.Runner(base,uid,gid,ledger,["/usr/bin/python3"],time.monotonic()+300)
+    # Must run on each consumer VM; separate pre-producer proof is not
+    # a substitute for this same-VM containment admission.
+    r.scaled_preflight(runner,Path(SOURCE_DIR).resolve()/"scaled-fixture.py")
+    return runner,api_client(runner,context,token)
+
+
+def authenticate(context,base,ledger,uid,gid,identity,token):
+    runner,api=scaled_runner(context,base,ledger,uid,gid,token)
+    workflow=authenticate_scope(context,identity,api)
+    rid=int(context["GITHUB_RUN_ID"])
+    root="repos/"+REPO+"/actions/"
+    commit=identity["candidate_commit"]
     jobs=api("jobs",root+f"runs/{rid}/attempts/1/jobs?per_page=100")
     assert jobs["total_count"]==len(jobs["jobs"])<=10
+    earlier=[j for j in jobs["jobs"] if j["name"]==PREFLIGHT_JOB]
+    assert len(earlier)==1
+    early=earlier[0]
+    assert early["head_sha"]==commit and early["run_id"]==rid and early["status"]=="completed" and early["conclusion"]=="success"
+    for name in ("Require exact dispatch scope and reserve independent HOLD marker",
+                 "Run scaled kernel preflight and authenticate one-shot scope",
+                 "Upload only sealed pre-producer admission evidence",
+                 "Upload independent pre-producer HOLD marker",
+                 "Admit exact producer only after both uploads"):
+        assert [step["conclusion"] for step in early["steps"] if step["name"]==name]==["success"]
     producers=[j for j in jobs["jobs"] if j["name"]=="toolchain"]
     assert len(producers)==1
     producer=producers[0]
     assert producer["head_sha"]==commit and producer["run_id"]==rid
     assert producer["status"]=="completed" and producer["conclusion"]=="success"
+    from datetime import datetime
+    def stamp(value):return datetime.strptime(value,"%Y-%m-%dT%H:%M:%SZ")
+    # Seconds precision may coincide. The successful terminal dependency
+    # is independently enforced by the workflow scheduler.
+    assert stamp(early["started_at"])<=stamp(early["completed_at"])<=stamp(producer["started_at"])
     for name in ("Verify the Mesh checkout","Verify and package the toolchain","Run the Bind Mesh regression suites"):
         assert [s["conclusion"] for s in producer["steps"] if s["name"]==name]==["success"]
     name=f"mesh-toolchain-{PIN}-linux-x86_64.tar.gz"
     listing=api("artifacts",root+f"runs/{rid}/artifacts?per_page=100")
     assert listing["total_count"]==len(listing["artifacts"])<=10
+    admission_name=f"t213-lexer-preflight-{rid}-1"
+    marker_name=f"t213-lexer-preflight-hold-{rid}-1"
+    admission=[a for a in listing["artifacts"] if a["name"]==admission_name]
+    marker=[a for a in listing["artifacts"] if a["name"]==marker_name]
+    assert len(admission)==len(marker)==1
+    admission,marker=admission[0],marker[0]
+    for item,key,ceiling in ((admission,"PREFLIGHT_ARTIFACT",32*r.M),(marker,"PREFLIGHT_MARKER",2*r.M)):
+        assert not item["expired"] and 0<item["size_in_bytes"]<=ceiling
+        assert str(item["id"])==context[key+"_ID"]
+        assert item["digest"]=="sha256:"+context[key+"_DIGEST"]
+    assert stamp(admission["created_at"])<=stamp(early["completed_at"])
+    assert stamp(marker["created_at"])<=stamp(early["completed_at"])
     matches=[a for a in listing["artifacts"] if a["name"]==name]
     assert len(matches)==1
     artifact=api("toolchain-artifact",root+f"artifacts/{matches[0]['id']}")
@@ -371,8 +444,20 @@ def authenticate(context,base,ledger,uid,gid,identity,token):
     assert origin["repository_id"]==origin["head_repository_id"]==REPO_ID
     identity.update(workflow_id=workflow["id"],run_id=rid,run_attempt=1,producer_job=producer["id"],
                     artifact_id=artifact["id"],artifact_name=name,artifact_digest=artifact["digest"],
-                    artifact_bytes=artifact["size_in_bytes"],scaled_preflight=True)
+                    artifact_bytes=artifact["size_in_bytes"],scaled_preflight=True,
+                    pre_producer_job=early["id"],pre_producer_completed_at=early["completed_at"],
+                    producer_started_at=producer["started_at"],
+                    pre_producer_admission_artifact=admission,pre_producer_hold_artifact=marker)
     ledger.put_json("identity.json",identity)
+
+
+def early_preflight(context,base,ledger,uid,gid,identity,token):
+    runner,api=scaled_runner(context,base,ledger,uid,gid,token)
+    workflow=authenticate_scope(context,identity,api)
+    identity.update(workflow_id=workflow["id"],run_id=int(context["GITHUB_RUN_ID"]),
+                    run_attempt=1,pre_producer_admission=True,consumer_qualification=False)
+    ledger.put_json("identity.json",identity)
+    r.seal_preproducer(ledger)
 
 
 def unpack_toolchain(temp,scratch,ledger,identity):
@@ -715,18 +800,24 @@ def interrupt(_signum,_frame):
 
 def main():
     assert sys.platform=="linux" and platform.machine()=="x86_64" and os.getuid()==0
-    assert sys.argv[1] in ("auth","collect") and len(sys.argv)==5
+    assert sys.argv[1] in ("preflight","auth","collect") and len(sys.argv)==5
     operation,base,uid,gid=sys.argv[1],Path(sys.argv[2]).resolve(),int(sys.argv[3]),int(sys.argv[4])
-    assert uid>0 and gid>0 and base.name=="bind-t213-lexer-r2"
+    assert uid>0 and gid>0 and base.name==("bind-t213-lexer-r3-preflight" if operation=="preflight" else "bind-t213-lexer-r3")
     assert re.fullmatch(r"/[A-Za-z0-9_./-]+",str(base))
     context=unique_object(c.bounded_read(base/"context.json",r.META))
     assert context["RUNNER_TEMP"]==str(base.parent) and context["GITHUB_WORKSPACE"]==str(Path.cwd().resolve())
     assert all(context.get(k)==v for k,v in scope_expected().items())
+    for key in ("PREFLIGHT_ARTIFACT","PREFLIGHT_MARKER"):
+        if operation=="preflight":
+            assert key+"_ID" not in context and key+"_DIGEST" not in context
+        else:
+            assert re.fullmatch(api_wire.ID,context[key+"_ID"])
+            assert SHA64.fullmatch(context[key+"_DIGEST"])
     signal.signal(signal.SIGINT,interrupt);signal.signal(signal.SIGTERM,interrupt)
     os.umask(0o022)
     ledger=None
     try:
-        if operation=="auth":
+        if operation in ("preflight","auth"):
             os.chown(base,0,0);base.chmod(0o755)
             os.chown(base/"failure",0,0);(base/"failure").chmod(0o755)
         else:
@@ -738,14 +829,17 @@ def main():
         c.require(os.sysconf("SC_PAGE_SIZE")==4096,"page-size")
         release=c.bounded_read(Path("/usr/lib/os-release"),r.META).decode()
         c.require('ID=ubuntu' in release.splitlines() and 'VERSION_ID="24.04"' in release.splitlines(),"ubuntu-version")
-        if operation=="auth":
+        if operation in ("preflight","auth"):
             identity=source_identity(context)
             ledger.put_json("dispatch-scope.json",context)
             raw=sys.stdin.buffer.read(4097)
             assert 0<len(raw)<=4096 and b"\n" not in raw
             token=raw.decode("utf-8")
-            authenticate(context,base,ledger,uid,gid,identity,token)
-            ledger.hold("awaiting-consumer","verified","auth-complete")
+            if operation=="preflight":
+                early_preflight(context,base,ledger,uid,gid,identity,token)
+            else:
+                authenticate(context,base,ledger,uid,gid,identity,token)
+                ledger.hold("awaiting-consumer","verified","auth-complete")
         else:
             collect(context,base,ledger,uid,gid)
         return 0

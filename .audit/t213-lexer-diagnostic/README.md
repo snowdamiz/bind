@@ -6,13 +6,18 @@ consumer run. #39 ordinary retry retains precedence.
 
 Reviewed lexer source: 9863a4b1356405295281b54eaefc246dfb7bf973,
 tree d74a8a3105e1da72b48f61e87daa480cd72ef062. Failed predecessor
-diagnostic a762994acb206232dc50039661f90818daffc443 remains untouched.
+diagnostic a762994acb206232dc50039661f90818daffc443 and second
+protected-review HOLD 4e59ef5faba23db6d80dec58ec354c2d1f6de6ca
+remain untouched.
 Base 2808d0af50f51790d4e0a0f396e3d0a66fbff27a, recorded Mesh
 ebd49fece6a0d000604eb2c4c7e4b1b20c587469. All parser/record, draft,
 pending, ordinary root, production/test and unresolved composition
-specifications remain byte-identical. The workflow appends one
-branch-only diagnostic job to the original registered workflow; original
-bytes are preserved. No substitute producer, no ordinary gate changes.
+specifications remain byte-identical. The archived registered workflow
+path is manual-only **on this never-merge temporary branch**. The normal
+producer job body is copied byte-for-byte from the archived original
+workflow, with an outer dependency/guard; actual main (reported
+6702d30f) and its active workflow bytes are untouched. No substitute
+producer or ordinary gate relaxation.
 
 ## Exact reviewed mechanism provenance
 
@@ -45,6 +50,61 @@ an untrusted-program sandbox. The exact source hashes are verified
 before privileged execution and again against the exact committed
 tree. No arbitrary command entry point or process-group fallback.
 
+## Pre-producer ordering / bounded API correction
+
+The exact previous protected review held 4e59ef5f: the ordinary producer
+could execute meshc version/hello/regressions before the consumer
+preflight; gh api could internally buffer a body without the pipe cap.
+The temporary registered workflow is now manual-only: a distinct
+`diagnostic-preflight` job creates a bounded independent default HOLD
+marker before checkout or root work. It runs the unchanged scaled
+synthetic controls and four scoped read-only API checks (run, workflow,
+one-shot, branch). The independent pre-producer receipt consists of
+18 commands × 3 files + dispatch scope + identity + status + manifest
+= 58 members, <=32 MiB staged/atomic evidence. This is a separate
+ledger, not a new consumer command slot. No Mesh/compiler in this job.
+
+Only after successful preflight, sealed admission upload AND independent
+HOLD-marker upload does a final step publish matching run/SHA and exact
+artifact IDs/digests. The dependency and explicit success/run/SHA/branch
+guard are evaluated before any producer step or checkout. The archived
+producer body (including cache, build/pin, meshc version/hello/full
+regression and upload) is exact; no producer bypass or substitute.
+A preflight failure attempts the marker upload using always(); no
+admission output, so producer/consumer cannot run. A forced job
+termination before artifact upload cannot guarantee a remote failure
+receipt, but cannot admit a producer either. If producer fails after
+admission, the distinct preflight HOLD marker is already uploaded.
+
+The later consumer job requires both successful jobs; its VM repeats
+the 14 scaled controls, then runs all seven original API calls, all
+with the same bounded reader. It also checks the exact preflight job
+success, required step conclusions and timing, and the two exact
+admission/marker IDs/digests/name/status/size from the same-run
+artifact list and job outputs. These extra observations live in
+existing dispatch scope and identity JSON (no additional consumer
+slots or members). The preflight and marker archive listing sizes
+are capped at 32 MiB and 2 MiB respectively. Missing/expired/mismatched
+artifact or job refuses consumer admission. The consumer still
+authenticates the exact same-run producer archive separately; no
+preflight result qualifies any law or the ordinary gate.
+
+No gh api invocation. The fixed stdlib HTTPS child uses TLS hostname
+and certificate validation to api.github.com:443, exact per-label
+GET paths (including dynamic numeric IDs and fixed one-shot query),
+HTTP/1.1 status 200, identity encoding, JSON content type and explicit
+Content-Length or chunked framing. No redirect, proxy, retries,
+decompression, token in argv/receipt/log, or parsing before the
+body cap. Unbuffered wire reads are <=4096 B; cumulative status/header/
+chunk-line/trailer bytes <=64 KiB; body accumulation <=1 MiB with
+one sentinel before append, or immediate Content-Length refusal.
+Per-read <=5 s, reader absolute 25 s, outer audited owner deadline
+30 s (covers DNS/connect and any internal delay). Only complete raw
+body is returned; refusal emits a fixed nonsecret code. The independent
+raw selector/aggregate limits remain in force. TLS record buffers
+are library-bounded; no application unbounded response buffer.
+Actual HTTPS/TLS/hosted verification remains HOLD.
+
 ## Scaled T2.1.3 bounds (not qualified yet)
 
 | Boundary | New limit | Prior approved ceiling / interpretation |
@@ -71,8 +131,9 @@ limits. Missing privileges, mount identity, cgroup, reference tool
 identity, command completeness, cleanup, ledger, or seal gives HOLD;
 never fallback or successful unsealed receipt upload.
 
-Scaled synthetic preflight runs before API/actual verifier, on the
-actual consumer VM, with all exact consumer limits:
+Scaled synthetic preflight runs both before the producer (separate
+VM) and again before API/actual verifier on the actual consumer VM,
+with all exact consumer limits:
 nested three-file 1 MiB stdin/out/err (exact, out EFBIG, err EFBIG);
 dense allocated cap, sparse logical refusal, inode exhaustion; separate
 proof dense/sparse volume and hard logical bound; direct stream
@@ -112,7 +173,7 @@ read boundary. No claim about arbitrary producer internal memory
 or unknown nested producer writes. The real consumer receipt
 must be independently audited.
 
-The exact predeclared command ledger includes 14 scaled phases, 7
+The unchanged consumer command ledger (154 slots, 532 sealed members) includes 14 scaled phases, 7
 API calls, 4 versions, all 90 inventory/ordinary/independent slots
 on 15 layouts, 26 native replay slots and 13 reference replay slots.
 Actual condition-derived skipped slots are explicit, with empty
@@ -134,7 +195,7 @@ are generated by the fixed checker commands.
 Run `python3 -B .audit/t213-lexer-diagnostic/offline-check.py`
 from this exact commit. This executes only local cheap stand-ins,
 actual committed source copies, hard file primitive, audited
-selector (including API/version and cumulative reservation edges), synthetic archive-header rejection and ledger/seal
+selector (including API/version and cumulative reservation edges), actual bounded reader on synthetic HTTP wire, source-order negative, synthetic archive-header rejection and separate early/consumer ledger/seal
 negative/positive controls; not Linux mount, cgroup or Mesh.
 Actual scaled kernel preflight remains required on later separately
 approved hosted consumer run. All cap and teardown claims not

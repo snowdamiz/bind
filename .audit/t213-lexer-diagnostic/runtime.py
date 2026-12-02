@@ -498,3 +498,68 @@ def scaled_preflight(runner,fixture):
         except BaseException as exc:
             ledger.failed(label,safe_code(exc),"unverified")
             raise
+
+
+# Separate pre-producer job receipt. The original consumer schema and
+# budgets are untouched; this independent job has its own fresh ledger.
+PREPRODUCER_COMMANDS = PREFLIGHT + API[:4]
+PREPRODUCER_MEMBERS = {"dispatch-scope.json", "identity.json"} | {
+    label + "." + kind for label in PREPRODUCER_COMMANDS for kind in ("stdout", "stderr", "json")
+}
+PREPRODUCER_UPLOAD = 32 * M
+assert len(PREPRODUCER_COMMANDS) == 18 and len(PREPRODUCER_MEMBERS) == 56
+
+
+def seal_preproducer(ledger):
+    selected = set(PREPRODUCER_COMMANDS)
+    c.require(ledger.first_failure is None, "preflight-prior-failure")
+    c.require(all(row["state"] == "executed" and row["executed"] and row["cleanup"] == "verified"
+                  for name,row in ledger.rows.items() if name in selected), "preflight-missing-command")
+    c.require(all(row["state"] == "missing" and not row["executed"] and row["cleanup"] == "not-run"
+                  for name,row in ledger.rows.items() if name not in selected), "preflight-unexpected-command")
+    c.require(ledger.files == PREPRODUCER_MEMBERS, "preflight-receipt-inventory")
+    c.inventory(ledger.raw, PREPRODUCER_MEMBERS)
+    c.require(ledger.proof_budget.used == 2 * PROOF_RESERVATION, "preflight-proof-reservation")
+    c.require(sum((ledger.raw/n).stat().st_size for n in ledger.files if n.endswith((".stdout",".stderr")))
+              == ledger.raw_budget.used, "preflight-raw-accounting")
+    c.require(sum((ledger.raw/n).stat().st_size for n in ledger.files if not n.endswith((".stdout",".stderr")))
+              == ledger.meta_budget.used, "preflight-metadata-accounting")
+    prefix="bind-t213-"+ledger.context["GITHUB_RUN_ID"]+"-"
+    # Source of proof is each actual command receipt and final owner census.
+    c.require(not any(p.mount_at(path/"scratch") for path in ledger.base.iterdir()
+                      if path.name.startswith(("temp-","proof-"))), "preflight-mount-remains")
+    c.require(not any(path.name.startswith(prefix) for path in p.CGROOT.iterdir()), "preflight-owner-remains")
+    stage,final=ledger.base/"preflight-staging",ledger.base/"preflight-sealed"
+    c.require(not os.path.lexists(stage) and not os.path.lexists(final), "preflight-publication-exists")
+    stage.mkdir(mode=0o700)
+    files,spent={},0
+    for name in sorted(PREPRODUCER_MEMBERS):
+        raw=c.bounded_read(ledger.raw/name,min(CAPS[name],PREPRODUCER_UPLOAD-STATUS-MANIFEST-spent))
+        spent+=len(raw)
+        c.atom(stage/name,raw)
+        files[name]={"bytes":len(raw),"sha256":c.digest(raw)}
+    status=c.encode(dict(schema=1,status="pre-producer-admission-only",qualification=False,
+                         consumer_qualification=False,head=ledger.context["GITHUB_SHA"],
+                         run_id=ledger.context["GITHUB_RUN_ID"],rows={k:ledger.rows[k] for k in PREPRODUCER_COMMANDS},
+                         expected_commands=list(PREPRODUCER_COMMANDS),raw_bytes=ledger.raw_budget.used,
+                         proof_reserved=ledger.proof_budget.used,metadata_bytes=ledger.meta_budget.used),STATUS)
+    c.atom(stage/"status.json",status)
+    files["status.json"]={"bytes":len(status),"sha256":c.digest(status)}
+    manifest=c.encode(dict(schema=1,files=files,payload_bytes=spent+len(status)),MANIFEST)
+    c.atom(stage/"manifest.json",manifest)
+    c.require(spent+len(status)+len(manifest)<=PREPRODUCER_UPLOAD,"preflight-upload-limit")
+    c.inventory(stage,PREPRODUCER_MEMBERS|{"status.json","manifest.json"})
+    for name,item in files.items():
+        c.require(c.digest(c.bounded_read(stage/name,item["bytes"]))==item["sha256"],"preflight-staged-hash")
+    for path in stage.iterdir():path.chmod(0o644)
+    stage.chmod(0o755)
+    stage.rename(final)
+    # Marker remains a HOLD even after preflight; the producer or consumer
+    # can fail later. Unlike failure updates, this admission write is strict.
+    marker=c.encode(dict(schema=1,qualification=False,status="hold",
+                         reason="preflight-sealed-awaiting-producer",cleanup="verified",
+                         phase="pre-producer-complete",head=ledger.context["GITHUB_SHA"],
+                         run_id=ledger.context["GITHUB_RUN_ID"],rows=ledger.rows,
+                         pre_producer_manifest_sha256=c.digest(manifest)),FAILURE)
+    c.atom(ledger.marker,marker,mode=0o644)
+    c.require(c.bounded_read(ledger.marker,FAILURE)==marker,"preflight-marker-unverified")
