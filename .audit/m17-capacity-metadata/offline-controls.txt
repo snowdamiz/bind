@@ -1,0 +1,13 @@
+test_complete_hold_and_incomplete_marker (__main__.Metadata.test_complete_hold_and_incomplete_marker) ... ok
+test_exact_reviewed_profile_and_arithmetic_parity (__main__.Metadata.test_exact_reviewed_profile_and_arithmetic_parity) ... ok
+test_exact_scope_and_no_credentials (__main__.Metadata.test_exact_scope_and_no_credentials) ... ok
+test_pseudo_file_parsers_and_bounds (__main__.Metadata.test_pseudo_file_parsers_and_bounds) ... ok
+test_workflow_exact_embeds_and_no_producer (__main__.Metadata.test_workflow_exact_embeds_and_no_producer) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.632s
+
+OK
+{"first_failure": "host-available-below-full-profile", "manifest_sha256": "692a099075976efe03f2b43f0024fa289fbc1b30b90d0dca14a07dc62d276968", "sample_status": "HOLD", "scope": "capacity-metadata-only", "total_bytes": 4055}
+{"first_failure": null, "manifest_sha256": "65bb3661f8731efe5a663cbd8c6bb9099c30b5d5e425fff16e5bcbbf9890d027", "sample_status": "PASS", "scope": "capacity-metadata-only", "total_bytes": 3957}
+{"max_ancestor_fixture_bytes": 42610, "potential_live_bytes": 13517455360, "required_export_4k": 146224272, "required_export_inodes": 3060, "required_ram_bytes": 15664939008, "scope": "synthetic-arithmetic-only"}

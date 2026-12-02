@@ -1,86 +1,94 @@
-# LOCAL HELD TEMPORARY DIAGNOSTIC ONLY. NEVER MERGE OR DISPATCH.
-# Exact source-only review candidate. Shared nested relay and scaled actual
-# Linux consumer limits are not qualified; the supervisor refuses before launch.
+# LOCAL METADATA-ONLY MANUAL DIAGNOSTIC. NEVER MERGE.
+# Separate source-review candidate: no checkout, ordinary producer, build,
+# compiler, mount, workload allocation or credential access.
+# External independent exact-head review and one-shot authorization REQUIRED.
 name: Mesh toolchain
 
 on:
   workflow_dispatch:
     inputs:
       expected_head:
-        description: Exact independently protected-reviewed diagnostic candidate (currently HOLD)
+        description: Exact independently reviewed one-shot metadata-only commit
         required: true
         type: string
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
-  group: bind-m17-contained-19adfd7d
+  group: bind-m17-eq-capacity-metadata-19adfd7d
   cancel-in-progress: false
 
 jobs:
-  m17-contained:
+  capacity-metadata:
     if: >-
       github.repository == 'snowdamiz/bind' &&
       github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/t3/m17-derived-eq-contained-diagnostic-19adfd7d' &&
+      github.ref == 'refs/heads/diagnostic/m17-eq-capacity-metadata-19adfd7d' &&
       github.run_attempt == '1' &&
       github.sha == inputs.expected_head
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 3
     defaults:
       run:
         shell: bash
     env:
       EXPECTED_HEAD: ${{ inputs.expected_head }}
-      BIND_PARENT: 7a9005c90548b97acb810495883f5ec51abd01c0
-      BIND_PARENT_TREE: 862d2b2ff25a83a62a017b39bd548730a213f180
-      BIND_SEAM_PARENT: 330ffe0d98ca5d5a258c1c2da9854961ad56225f
-      BIND_SOURCE: 8547edcf6454c323333dd6625b074ee864e523cc
-      BIND_TREE: 2deadea82fd840d2a4c6b12457d0b964fe47a74f
-      TRUSTED_BIND: 8194b459e1d006babcfe783425bb66a00edb1fca
-      TRUSTED_BIND_TREE: 69d8dbd4242a038f5a20fb4a3b01cf7569855aa7
-      MESH_BASE: ebd49fece6a0d000604eb2c4c7e4b1b20c587469
-      MESH_BASE_TREE: 4f4b122a4fd32193d7f2c0acefecb32e0a4e248a
-      MESH_RETURN: 6a530dbb9161ad08a8b14068e32e781cfa8b8989
-      MESH_RETURN_TREE: 133829f468fa0e87352dc4ac289cce202ca76d14
-      MESH_RETURN_PARENT: 7675b76d8b5bf3d68309d27abd0959b681c61b48
-      MESH_STANDALONE_EQ: 2a8709f57c5da550d9506e4ca3b799c0a8dd198d
-      MESH_STANDALONE_TREE: 3a3d39aa544bb1c3b630c2f91d9455445b4d74b1
-      MESH_COMPOSITION: 4d54847736de14ae8a73ccb60063fa667e7d88ec
-      MESH_COMPOSITION_TREE: 7b690758d843b13b63391b1a4cc1c08aa628e07c
-      MESH_COMPOSITION_DESIGN: 38b5b4de055e3184702ce200b29eff47bdb3cbb1
-      MESH_CANDIDATE: 7f01784b67fc1ea219af716d6d199bbb67f1b11d
-      MESH_CANDIDATE_TREE: 7599e4acf1f9abf73154c08bd7a4500694700624
-      MESH_OUTER_PARENT: 308d4cf49b9bd4588a22db8370223ae6602801a3
-      MESH_OUTER_PARENT_TREE: f858a3aa97044eb1695876c5021eac65e5a08cb3
-      RETURN_DELTA_SHA256: db05d86d478af3e77767bbe6dabc0a657998dbe60e598168e4e71eda3c1e903d
-      EQ_DELTA_SHA256: 1f8ed19d6b0f974dc486fd83fc8ee88015e115771625b36ce778e22ae4581121
-      MESH_RELAY_PARENT: 0c10741332d6c5f2ca3043f7359f3d3bb7c42e92
-      MESH_RELAY_PARENT_TREE: 40f51ad3d04eb6986e864a3e49ae0dbc69712fd6
-      MESH_BOUNDED_PARENT: 16369962101e67322895154f2037f013b655d0b2
-      MESH_BOUNDED_TREE: 50d8f971943c59002deb6b4bf89da92b4321fee3
     steps:
-      - name: Require exact case-sensitive manual dispatch and reserve independent failure marker
+      - name: Exact nonprivileged manual scope and independent bounded HOLD marker
         id: scope
         timeout-minutes: 1
         run: |
           set -euo pipefail
           umask 077
-          /usr/bin/python3 -I -B - <<'PY_SCOPE'
-          import json, os, re
+          # Exact embedded scope.py SHA-256: 11aa8c697b191f62bdcaa692b012fd6d23d89e6db22c12aeb7253935c7c1235e
+          /usr/bin/env -i LC_ALL=C.UTF-8 \
+            EXPECTED_HEAD="$EXPECTED_HEAD" \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+            GITHUB_REPOSITORY_ID="$GITHUB_REPOSITORY_ID" \
+            GITHUB_EVENT_NAME="$GITHUB_EVENT_NAME" \
+            GITHUB_REF_TYPE="$GITHUB_REF_TYPE" \
+            GITHUB_REF_NAME="$GITHUB_REF_NAME" \
+            GITHUB_REF="$GITHUB_REF" \
+            GITHUB_WORKFLOW="$GITHUB_WORKFLOW" \
+            GITHUB_WORKFLOW_REF="$GITHUB_WORKFLOW_REF" \
+            GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
+            GITHUB_SERVER_URL="$GITHUB_SERVER_URL" \
+            GITHUB_API_URL="$GITHUB_API_URL" \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            RUNNER_OS="$RUNNER_OS" \
+            RUNNER_ARCH="$RUNNER_ARCH" \
+            ImageOS="$ImageOS" \
+            ImageVersion="$ImageVersion" \
+            GITHUB_SHA="$GITHUB_SHA" \
+            GITHUB_WORKFLOW_SHA="$GITHUB_WORKFLOW_SHA" \
+            GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            RUNNER_NAME="$RUNNER_NAME" \
+            RUNNER_TEMP="$RUNNER_TEMP" \
+            GITHUB_EVENT_PATH="$GITHUB_EVENT_PATH" \
+            /usr/bin/python3 -I -B - <<'PY_SCOPE'
+          """Metadata-only manual one-shot scope guard (embedded into the workflow)."""
+          import json
+          import os
+          import re
+          import stat
           from pathlib import Path
-          e = os.environ
-          branch = "t3/m17-derived-eq-contained-diagnostic-19adfd7d"
-          exact = {
-              "GITHUB_REPOSITORY": "snowdamiz/bind",
-              "GITHUB_REPOSITORY_ID": "1473591843",
+
+          BRANCH = "diagnostic/m17-eq-capacity-metadata-19adfd7d"
+          BASE = "bind-m17-eq-capacity-metadata"
+          REPOSITORY = "snowdamiz/bind"
+          REPOSITORY_ID = "1473591843"
+          WORKFLOW = "Mesh toolchain"
+          WORKFLOW_REF = REPOSITORY + "/.github/workflows/mesh-toolchain.yml@refs/heads/" + BRANCH
+          EXPECTED = {
+              "LC_ALL": "C.UTF-8",
+              "GITHUB_REPOSITORY": REPOSITORY,
+              "GITHUB_REPOSITORY_ID": REPOSITORY_ID,
               "GITHUB_EVENT_NAME": "workflow_dispatch",
               "GITHUB_REF_TYPE": "branch",
-              "GITHUB_REF_NAME": branch,
-              "GITHUB_REF": "refs/heads/" + branch,
-              "GITHUB_WORKFLOW": "Mesh toolchain",
-              "GITHUB_WORKFLOW_REF": "snowdamiz/bind/.github/workflows/mesh-toolchain.yml@refs/heads/" + branch,
+              "GITHUB_REF_NAME": BRANCH,
+              "GITHUB_REF": "refs/heads/" + BRANCH,
+              "GITHUB_WORKFLOW": WORKFLOW,
+              "GITHUB_WORKFLOW_REF": WORKFLOW_REF,
               "GITHUB_RUN_ATTEMPT": "1",
               "GITHUB_SERVER_URL": "https://github.com",
               "GITHUB_API_URL": "https://api.github.com",
@@ -89,178 +97,508 @@ jobs:
               "RUNNER_ARCH": "X64",
               "ImageOS": "ubuntu24",
           }
-          def require(ok):
+          DYNAMIC = {"EXPECTED_HEAD", "GITHUB_SHA", "GITHUB_WORKFLOW_SHA", "GITHUB_RUN_ID",
+                     "ImageVersion", "RUNNER_NAME", "RUNNER_TEMP", "GITHUB_EVENT_PATH"}
+
+
+          class Refusal(Exception):
+              pass
+
+
+          def require(ok, reason):
               if not ok:
-                  raise SystemExit("HOLD: non-exact diagnostic dispatch")
-          require(all(e.get(k) == v for k, v in exact.items()))
-          require(re.fullmatch(r"[0-9a-f]{40}", e["EXPECTED_HEAD"]) and
-                  e["EXPECTED_HEAD"] == e["GITHUB_SHA"] == e["GITHUB_WORKFLOW_SHA"])
-          require(re.fullmatch(r"[1-9][0-9]{0,19}", e["GITHUB_RUN_ID"]) and
-                  re.fullmatch(r"[0-9.]{1,60}", e["ImageVersion"]) and
-                  0 < len(e["RUNNER_NAME"]) <= 128)
-          path = Path(e["GITHUB_EVENT_PATH"])
-          require(path.stat().st_size <= 128 * 1024)
-          with path.open("rb") as fp:
-              raw = fp.read(128 * 1024 + 1)
-          require(len(raw) <= 128 * 1024)
-          event = json.loads(raw)
-          require(event["repository"]["full_name"] == "snowdamiz/bind" and
-                  event["repository"]["id"] == 1473591843 and
-                  event["ref"] in (branch, "refs/heads/" + branch) and
-                  event["inputs"] == {"expected_head": e["EXPECTED_HEAD"]})
-          base = Path(e["RUNNER_TEMP"]).resolve() / "bind-m17-contained"
-          require(re.fullmatch(r"/[a-zA-Z0-9_./-]+", str(base)))
-          base.mkdir(mode=0o700)
-          (base / "failure").mkdir(mode=0o700)
-          context = {
-              "head": e["GITHUB_SHA"], "workflow_sha": e["GITHUB_WORKFLOW_SHA"],
-              "run_id": e["GITHUB_RUN_ID"], "attempt": e["GITHUB_RUN_ATTEMPT"],
-              "image_os": e["ImageOS"], "image_version": e["ImageVersion"],
-              "runner": e["RUNNER_ENVIRONMENT"], "runner_name": e["RUNNER_NAME"],
-              "runner_os": e["RUNNER_OS"], "runner_arch": e["RUNNER_ARCH"],
-              "repository": e["GITHUB_REPOSITORY"], "repository_id": e["GITHUB_REPOSITORY_ID"],
-              "workflow_ref": e["GITHUB_WORKFLOW_REF"],
-          }
-          marker = {"schema": 1, "qualification": False, "status": "hold",
-                    "phase": "before-seal", "reason": "complete-verified-receipts-absent",
-                    "head": context["head"], "run_id": context["run_id"], "cleanup": "unverified"}
-          def write(path, value, limit):
-              data = (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()
-              require(len(data) <= limit)
+                  raise Refusal(reason)
+
+
+          def strict(raw):
+              def pairs(items):
+                  result = {}
+                  for key, value in items:
+                      require(key not in result, "duplicate-json-key")
+                      result[key] = value
+                  return result
+              return json.loads(raw, object_pairs_hook=pairs,
+                                parse_constant=lambda _: (_ for _ in ()).throw(Refusal("json-constant")))
+
+
+          def encode(value, maximum):
+              raw = (json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)+"\n").encode()
+              require(len(raw) <= maximum, "receipt-cap")
+              return raw
+
+
+          def exact_context(env, event):
+              require(set(env) == set(EXPECTED) | DYNAMIC, "non-whitelisted-environment")
+              require(all(env.get(k) == v for k, v in EXPECTED.items()), "non-exact-scope")
+              head = env["EXPECTED_HEAD"]
+              require(re.fullmatch(r"[0-9a-f]{40}", head) and head == env["GITHUB_SHA"] == env["GITHUB_WORKFLOW_SHA"],
+                      "non-exact-head")
+              require(re.fullmatch(r"[1-9][0-9]{0,19}", env["GITHUB_RUN_ID"]), "invalid-run-id")
+              require(re.fullmatch(r"[0-9.]{1,60}", env["ImageVersion"])
+                      and re.fullmatch(r"[A-Za-z0-9_. -]{1,128}", env["RUNNER_NAME"]), "runner-image")
+              require(event["repository"]["full_name"] == REPOSITORY
+                      and event["repository"]["id"] == int(REPOSITORY_ID)
+                      and event["ref"] in (BRANCH, "refs/heads/"+BRANCH)
+                      and event["inputs"] == {"expected_head": head}, "non-exact-event")
+              temp=env["RUNNER_TEMP"]
+              require(len(temp)<=1024 and re.fullmatch(r"/[A-Za-z0-9_./-]+",temp), "runner-temp-path")
+              return {"schema":1,"head":head,"workflow_sha":env["GITHUB_WORKFLOW_SHA"],
+                      "run_id":env["GITHUB_RUN_ID"],"attempt":"1","repository":REPOSITORY,
+                      "repository_id":REPOSITORY_ID,"event":"workflow_dispatch","ref":"refs/heads/"+BRANCH,
+                      "workflow":WORKFLOW,"workflow_ref":WORKFLOW_REF,
+                      "runner":"github-hosted","runner_name":env["RUNNER_NAME"],"runner_os":"Linux",
+                      "runner_arch":"X64","image_os":"ubuntu24","image_version":env["ImageVersion"],
+                      "runner_temp":temp}
+
+
+          def regular_read(path, cap):
+              fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+              with os.fdopen(fd,"rb") as f:
+                  st=os.fstat(f.fileno())
+                  require(stat.S_ISREG(st.st_mode) and 0<=st.st_size<=cap,"input-file")
+                  raw=f.read(cap+1)
+                  after=os.fstat(f.fileno())
+                  require(len(raw)==st.st_size and (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)==
+                          (after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns),"input-changed")
+              return raw
+
+
+          def write_exclusive(path, value, cap):
+              raw=encode(value,cap)
               with path.open("xb") as f:
-                  f.write(data)
-                  f.flush()
-                  os.fsync(f.fileno())
-          write(base / "failure" / "status.json", marker, 4096)
-          write(base / "context.json", context, 8192)
+                  f.write(raw);f.flush();os.fsync(f.fileno())
+
+
+          def main():
+              # Only selected nonsecret metadata was passed by env -i.
+              env=dict(os.environ)
+              require(set(env)==set(EXPECTED)|DYNAMIC and all(env.get(k)==v for k,v in EXPECTED.items()),
+                      "non-exact-scope")
+              temp=Path(env["RUNNER_TEMP"])
+              require(temp.is_absolute() and temp.resolve(strict=True)==temp and temp.is_dir(),"runner-temp")
+              event=Path(env["GITHUB_EVENT_PATH"])
+              require(event.is_absolute() and event.resolve(strict=True)==event
+                      and event.is_relative_to(temp),"event-path")
+              context=exact_context(env,strict(regular_read(event,128*1024)))
+              require(os.geteuid()>0,"metadata-nonprivileged-only")
+              base=temp/BASE
+              require(not os.path.lexists(base),"fresh-metadata-root")
+              base.mkdir(mode=0o700);(base/"failure").mkdir(mode=0o700)
+              marker={"schema":1,"status":"HOLD","sample_complete":False,"qualification":False,
+                      "scope":"capacity-metadata-only","reason":"complete-observation-absent",
+                      "head":context["head"],"run_id":context["run_id"]}
+              write_exclusive(base/"failure/status.json",marker,4096)
+              write_exclusive(base/"context.json",context,4096)
+
+
+          if __name__=="__main__":
+              main()
           PY_SCOPE
-
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 6
-          persist-credentials: false
-          submodules: false
-          lfs: false
-
-      - name: Authenticate exact Bind source, pin and held diagnostic-only delta
-        id: bind_identity
-        timeout-minutes: 2
+      - name: Single read-only capacity observation (complete PASS or HOLD)
+        id: sample
+        timeout-minutes: 1
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-          test "$(git rev-parse HEAD^)" = "$BIND_PARENT"
-          test "$(git rev-parse "$BIND_PARENT^{tree}")" = "$BIND_PARENT_TREE"
-          test "$(git rev-parse HEAD^^)" = "$BIND_SEAM_PARENT"
-          test "$(git rev-parse HEAD^^^)" = "$BIND_SOURCE"
-          test "$(git rev-parse "$BIND_SOURCE^{tree}")" = "$BIND_TREE"
-          test "$(git rev-parse "$TRUSTED_BIND^{tree}")" = "$TRUSTED_BIND_TREE"
-          git merge-base --is-ancestor "$TRUSTED_BIND" "$BIND_SOURCE"
-          test "$(git rev-parse "$BIND_SOURCE:vendor/mesh")" = "$MESH_BASE"
-          test "$(git rev-parse "$TRUSTED_BIND:vendor/mesh")" = "$MESH_BASE"
-          expected=$(printf '%s\n' \
-            .audit/m17-contained/README.md \
-            .audit/m17-contained/consumer.py \
-            .audit/m17-contained/consumer_controls.py \
-            .audit/m17-contained/offline-controls.txt \
-            .audit/m17-contained/relay-authority.json \
-            .audit/m17-contained/relay_adapter.py \
-            .audit/m17-contained/relay_adapter_controls.py \
-            .github/workflows/mesh-toolchain.yml)
-          test "$(git diff-tree --no-commit-id --name-only --no-renames -r HEAD)" = "$expected"
-          test -z "$(git status --porcelain --untracked-files=all)"
-          sha256sum -c - <<'BIND_HASHES'
-          b39bc321582f62f32359c29a6f46b2e659cc8cb798b5816511866a88314bba30  .audit/m17-contained/consumer.py
-          6689ab0019b3741e1cdb48388e5c112a700ee2ed375c0dbb5613514c4fa4d430  .audit/m17-contained/consumer_controls.py
-          cab49c5d4cf334b06243642685a5fe25dd9b7679894c537dc4a62528bac50259  .audit/m17-contained/containment.py
-          2584eba3f106d472ca621bf99cf7898eac040d115799a32cb1c7fd06bcb51158  .audit/m17-contained/controls.py
-          4ac1e72c7de8bf0a6647095eec7fb151c55c742fb0d672e2f036a98ba851eae0  .audit/m17-contained/fixture.py
-          f7e2fea9ec9a92d07acc0f1cf2a6b78a31f8581f371b6172cb0f586ea997dfcd  .audit/m17-contained/packages.json
-          212f93103d390d2c5741cb2e509bc4ce70ce24f9b2286c0843cba9f80923b5f1  .audit/m17-contained/preflight.py
-          56a83b4ac4385dc46899b6b24c32fd1d9d9a37db7fdd50abd4d2b551b8618405  .audit/m17-contained/relay-authority.json
-          35dd402b0502322fcd2133fdb08b1e736a077fc5207aa7e3396bc58f5db028c5  .audit/m17-contained/relay-plan.json
-          a33233787d92e742effa568fefb1c6cddd02da3bf911e29dbf0db6dd7a6e897e  .audit/m17-contained/relay_adapter.py
-          dfc02f1ab2b9d317ec6d077ec9f1195d5d101f93acc66d3ba78ca00c35fee4fa  .audit/m17-contained/relay_adapter_controls.py
-          BIND_HASHES
+          umask 077
+          # Exact embedded sample.py SHA-256: 15dc6788ebf1d0c9f9aba60440755b4be535950afcb48660c6de11a9e956dfab
+          /usr/bin/env -i LC_ALL=C.UTF-8 \
+            EXPECTED_HEAD="$EXPECTED_HEAD" \
+            RUNNER_TEMP="$RUNNER_TEMP" \
+            /usr/bin/python3 -I -B - <<'PY_SAMPLE'
+          """One nonprivileged metadata observation, no producer or profile allocation."""
+          import hashlib
+          import json
+          import os
+          import re
+          import stat
+          import sys
+          import time
+          from datetime import datetime, timezone
+          from pathlib import Path
 
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          repository: snowdamiz/mesh-lang
-          ref: 7f01784b67fc1ea219af716d6d199bbb67f1b11d
-          path: .diagnostic/mesh
-          fetch-depth: 9
-          persist-credentials: false
-          submodules: false
-          lfs: false
+          BRANCH="diagnostic/m17-eq-capacity-metadata-19adfd7d"
+          BASE="bind-m17-eq-capacity-metadata"
+          REPO="snowdamiz/bind"
+          WORKFLOW_REF=REPO+"/.github/workflows/mesh-toolchain.yml@refs/heads/"+BRANCH
+          K=1024; M=1024**2; G=1024**3; PAGE=4096
+          PROFILE={
+              "bind_profile_commit":"ab387bedb6d1e30abcd190052c88aa1e3a42d754",
+              "bind_profile_tree":"3bf22f1fee47d304ad210be23be0eaabd63cdb11",
+              "scale_profile_sha256":"292a571916db09e92a0d4b5f6388f6aa9be8bacfb7728b57fe439394f79af1b9",
+              "profile_authority_sha256":"b2857b3f25f1196b8f8c397a02e0fe792aef3a706aee8cd4662c77cd7083f69f",
+              "consumer_adapter_sha256":"a33233787d92e742effa568fefb1c6cddd02da3bf911e29dbf0db6dd7a6e897e",
+              "volume_live_bytes":{"target":513*M,"receipts":2*M,"journal":256*K,"proof":8*M,"build":12*G,"outer":80*M},
+              "ram_headroom":2*G,"host_disk_headroom":64*M,"host_inode_headroom":128,
+              "raw_members":1463,"sealed_members":1465,"outer_upload":32*M,
+          }
+          FULL=sum(PROFILE["volume_live_bytes"].values())
+          RAM_REQUIRED=FULL+PROFILE["ram_headroom"]
+          HOST_FILES=PROFILE["raw_members"]+PROFILE["sealed_members"]+4
+          INODES_REQUIRED=HOST_FILES+PROFILE["host_inode_headroom"]
+          CTX=4*K; OBS=48*K; STATUS=4*K; MANIFEST=4*K; FAILURE=4*K; UPLOAD=64*K
+          RAW_CAPS={"context.json":CTX,"capacity.json":OBS,"status.json":STATUS}
 
-      - name: Authenticate the preserved Mesh composition and test-only successor
-        id: mesh_identity
-        timeout-minutes: 2
-        run: |
-          set -euo pipefail
-          cd .diagnostic/mesh
-          test "$(git rev-parse HEAD)" = "$MESH_CANDIDATE"
-          test "$(git rev-parse 'HEAD^{tree}')" = "$MESH_CANDIDATE_TREE"
-          test "$(git rev-parse HEAD^)" = "$MESH_OUTER_PARENT"
-          test "$(git rev-parse "$MESH_OUTER_PARENT^{tree}")" = "$MESH_OUTER_PARENT_TREE"
-          test "$(git rev-parse HEAD^^)" = "$MESH_RELAY_PARENT"
-          test "$(git rev-parse "$MESH_RELAY_PARENT^{tree}")" = "$MESH_RELAY_PARENT_TREE"
-          test "$(git rev-parse HEAD^^^)" = "$MESH_BOUNDED_PARENT"
-          test "$(git rev-parse "$MESH_BOUNDED_PARENT^{tree}")" = "$MESH_BOUNDED_TREE"
-          test "$(git rev-parse HEAD^^^^)" = "$MESH_COMPOSITION"
-          test "$(git rev-parse "$MESH_COMPOSITION^{tree}")" = "$MESH_COMPOSITION_TREE"
-          test "$(git rev-parse "$MESH_COMPOSITION^")" = "$MESH_COMPOSITION_DESIGN"
-          test "$(git rev-parse "$MESH_COMPOSITION_DESIGN^")" = "$MESH_RETURN"
-          test "$(git rev-parse "$MESH_RETURN^{tree}")" = "$MESH_RETURN_TREE"
-          test "$(git rev-parse "$MESH_RETURN^")" = "$MESH_RETURN_PARENT"
-          test "$(git rev-parse "$MESH_RETURN_PARENT^")" = "$MESH_BASE"
-          test "$(git rev-parse "$MESH_BASE^{tree}")" = "$MESH_BASE_TREE"
-          delta() { git diff-tree --raw -r -z --no-renames --no-abbrev "$1" "$2" | sha256sum | cut -d' ' -f1; }
-          test "$(delta "$MESH_BASE" "$MESH_RETURN")" = "$RETURN_DELTA_SHA256"
-          test "$(delta "$MESH_RETURN" "$MESH_COMPOSITION")" = "$EQ_DELTA_SHA256"
-          git diff --quiet "$MESH_BASE" HEAD -- Cargo.lock scripts/ci-x86_64-linux-gnu-clang
-          expected=$(printf '%s\n' compiler/meshc/tests/e2e_context_derived_eq.rs compiler/meshc/tests/support/m17_outer_adapter.rs scripts/tests/m17-derived-eq-bind.py)
-          test "$(git diff-tree --no-commit-id --name-only --no-renames -r HEAD)" = "$expected"
-          git diff --quiet "$MESH_COMPOSITION" HEAD -- compiler/meshc/src Cargo.lock
-          test -z "$(git status --porcelain --untracked-files=all)"
-          sha256sum -c - <<'MESH_HASHES'
-          cdb3eb728e3095148963892b800d06492385cbbb1ead0e0d2b6b739dc101cee0  scripts/tests/m17-derived-eq-bind.py
-          d0c0353e1eaa0f81d915423e1580a8ade19a2e1bb869aefdc185c54d77a1cd97  scripts/tests/m17-derived-eq-bind.test.py
-          bf937237a4be5e3955b8eb6557fecc44a484100fb8836a5878e5f7107929cfdf  scripts/tests/m17_bounded_capture.py
-          b377c25013ed20dd84c8c362c33241f2264414ddc755c90685f880fab77b0bc2  compiler/meshc/tests/e2e_context_derived_eq.rs
-          06093411b54cbe06f72bbfcd626920a75c2bfc6edf7b78a2d7ee4ec6e663e89b  compiler/meshc/src/verify_process.rs
-          d77e9632d3010081c867d955b0af39c0ff20779cb86d88ab4d6939ac3320e883  compiler/meshc/tests/support/m17_outer_adapter.rs
-          MESH_HASHES
 
-      - name: Held source-bound consumer supervisor
-        id: qualify
-        timeout-minutes: 110
-        run: |
-          set -euo pipefail
-          # Current exact source refuses before any producer or mount.
-          # The future separately reviewed source must bind the exact common
-          # v3 outer relay, scaled actual storage and outer mount/export source;
-          # no input can override HOLD. No shared checkout is authorized here.
-          /usr/bin/sudo -n -- /usr/bin/unshare --mount --propagation private -- \
-            /usr/bin/env -i /usr/bin/python3 -B -E -s \
-            "$GITHUB_WORKSPACE/.audit/m17-contained/consumer.py" \
-            "$RUNNER_TEMP/bind-m17-contained" "$GITHUB_WORKSPACE" \
-            "$GITHUB_WORKSPACE/.diagnostic/mesh" "$(id -u)" "$(id -g)"
+          class Refusal(Exception):
+              pass
 
-      - name: Upload only complete atomic manifest-bound receipts
-        if: ${{ always() && steps.scope.outcome == 'success' && steps.bind_identity.outcome == 'success' && steps.mesh_identity.outcome == 'success' && steps.qualify.outcome == 'success' }}
+
+          def require(ok, reason):
+              if not ok:raise Refusal(reason)
+
+
+          def encode(value,cap):
+              raw=(json.dumps(value,sort_keys=True,separators=(",",":"),allow_nan=False)+"\n").encode()
+              require(len(raw)<=cap,"receipt-cap")
+              return raw
+
+
+          def strict(raw):
+              def pairs(items):
+                  result={}
+                  for k,v in items:
+                      require(k not in result,"duplicate-json-key")
+                      result[k]=v
+                  return result
+              return json.loads(raw,object_pairs_hook=pairs,
+                                parse_constant=lambda _: (_ for _ in ()).throw(Refusal("json-constant")))
+
+
+          def sha(raw):return hashlib.sha256(raw).hexdigest()
+
+
+          def uint(value):
+              require(type(value) is int and 0<=value<2**64,"nonnegative-integer")
+              return value
+
+
+          def host_export_need(fragment):
+              require(type(fragment) is int and PAGE<=fragment<=64*K and fragment&(fragment-1)==0,
+                      "export-fragment")
+              return (2*PROFILE["outer_upload"]+
+                      (PROFILE["raw_members"]+PROFILE["sealed_members"])*(fragment-1)
+                      +4*fragment+PROFILE["host_disk_headroom"])
+
+
+          def decide(snapshot):
+              """Exact reviewed initial-admission arithmetic; record all known failures.
+
+              No allocation credit, swap allowance or other future stage is sampled.
+              """
+              require((FULL,RAM_REQUIRED,INODES_REQUIRED)==(13517455360,15664939008,3060)
+                      and host_export_need(PAGE)==146224272,"profile-arithmetic-drift")
+              require(set(snapshot)=={"mem_total","mem_available","swap_total","swap_free","ancestors",
+                                      "export_available","export_inodes","export_fragment"},"capacity-schema")
+              total,available=uint(snapshot["mem_total"]),uint(snapshot["mem_available"])
+              require(available<=total and uint(snapshot["swap_free"])<=uint(snapshot["swap_total"]),
+                      "capacity-observation")
+              checks=[]; limits=[]; structural=[]
+              def check(reason,actual,required,**extra):
+                  ok=actual>=required
+                  checks.append({"reason":reason,"actual":actual,"required":required,"pass":ok,**extra})
+              check("host-total-below-full-profile",total,RAM_REQUIRED)
+              if total<RAM_REQUIRED:structural.append("observed-host-total")
+              check("host-available-below-full-profile",available,RAM_REQUIRED)
+              rows=snapshot["ancestors"]
+              require(isinstance(rows,list) and len(rows)<=32,"memory-ancestor-schema")
+              for index,row in enumerate(rows):
+                  require(set(row)=={"path","current","max","high"} and isinstance(row["path"],str)
+                          and row["path"].startswith("/") and row["path"]!="/" and len(row["path"])<=512,"memory-ancestor")
+                  current=uint(row["current"])
+                  for kind in ("max","high"):
+                      limit=row[kind]
+                      if limit=="max":
+                          limits.append({"ancestor_index":index,"kind":kind,"current":current,
+                                         "limit":"max","headroom":None,"finite":False})
+                          continue
+                      limit=uint(limit)
+                      headroom=max(0,limit-current)
+                      limits.append({"ancestor_index":index,"kind":kind,"current":current,
+                                     "limit":limit,"headroom":headroom,"finite":True})
+                      check("cgroup-memory-headroom",headroom,RAM_REQUIRED,ancestor_index=index,kind=kind)
+                      if limit<RAM_REQUIRED:structural.append({"ancestor_index":index,"kind":kind})
+              disk=uint(snapshot["export_available"]);inodes=uint(snapshot["export_inodes"])
+              fragment=uint(snapshot["export_fragment"])
+              try:disk_need=host_export_need(fragment)
+              except Refusal:
+                  disk_need=None
+                  checks.append({"reason":"export-fragment","actual":fragment,"pass":False})
+              if disk_need is not None:
+                  check("host-export-space",disk,disk_need)
+              check("host-export-inodes",inodes,INODES_REQUIRED)
+              failures=[row["reason"] for row in checks if not row["pass"]]
+              # Same first-failure order as the reviewed profile, while retaining
+              # other measured checks instead of losing them behind an early raise.
+              return {"sample_status":"HOLD" if failures else "PASS",
+                      "scope":"single-unprivileged-capacity-sample-only",
+                      "first_failure":failures[0] if failures else None,
+                      "failed_checks":failures,"checks":checks,"finite_and_unbounded_limits":limits,
+                      "observed_absolute_caps_below_requirement":structural,
+                      "required_host_memory_bytes":RAM_REQUIRED,"required_finite_headroom_bytes":RAM_REQUIRED,
+                      "potential_live_bytes":FULL,"required_export_bytes":disk_need,
+                      "required_export_inodes":INODES_REQUIRED,"already_allocated":0,"credited_own_allocated":0,
+                      "swap_counted":False,"geometry_qualified":False,"allocated_build_12gib":False,
+                      "physical_reservation":False,"rechecks_qualified":False,"qualification":False}
+
+
+          def parse_meminfo(text):
+              wanted={"MemTotal":"mem_total","MemAvailable":"mem_available",
+                      "SwapTotal":"swap_total","SwapFree":"swap_free"}
+              result={}
+              for line in text.splitlines():
+                  name,sep,tail=line.partition(":")
+                  if name in wanted:
+                      require(sep and wanted[name] not in result,"meminfo-duplicate")
+                      match=re.fullmatch(r"\s*([0-9]+)\s+kB\s*",tail)
+                      require(match is not None,"meminfo-unit")
+                      result[wanted[name]]=int(match.group(1))*K
+              require(set(result)==set(wanted.values()),"meminfo-required")
+              return result
+
+
+          def parse_membership(text):
+              require(re.fullmatch(r"0::/(?:[A-Za-z0-9_.@:+-]+/)*[A-Za-z0-9_.@:+-]*\n?",text) is not None,
+                      "unified-membership")
+              path=Path(text.strip()[3:])
+              require(path.is_absolute() and ".." not in path.parts and "." not in path.parts,
+                      "cgroup-path")
+              require(len(str(path))<=512,"cgroup-path-bound")
+              return path
+
+
+          def parse_mountinfo(text):
+              found=[]
+              for line in text.splitlines():
+                  left,sep,right=line.partition(" - ")
+                  require(sep,"mountinfo-schema")
+                  fields=left.split();fs=right.split()
+                  require(len(fields)>=6 and len(fs)>=3,"mountinfo-fields")
+                  if fields[4]=="/sys/fs/cgroup":
+                      found.append({"id":fields[0],"device":fields[2],"root":fields[3],
+                                    "mountpoint":fields[4],"options":fields[5],"type":fs[0]})
+              require(len(found)==1 and found[0]["root"]=="/" and found[0]["type"]=="cgroup2",
+                      "cgroup2-root-mount")
+              value=found[0]
+              require(re.fullmatch(r"[0-9]{1,16}",value["id"])
+                      and re.fullmatch(r"[0-9]{1,12}:[0-9]{1,12}",value["device"])
+                      and 0<len(value["options"])<=256,"cgroup-mount-metadata-bound")
+              return value
+
+
+          def parse_os_release(text):
+              selected={}
+              for line in text.splitlines():
+                  key,sep,value=line.partition("=")
+                  if key not in {"ID","VERSION_ID","PRETTY_NAME","VERSION_CODENAME"}:continue
+                  require(sep and key not in selected,"os-release-field")
+                  if value.startswith('"'):
+                      require(value.endswith('"') and len(value)>=2,"os-release-quoted")
+                      value=value[1:-1]
+                  require(0<len(value)<=160 and re.fullmatch(r"[A-Za-z0-9_. -]+",value),"os-release-value")
+                  selected[key]=value
+              require(selected.get("ID")=="ubuntu" and selected.get("VERSION_ID")=="24.04",
+                      "actual-ubuntu-24.04")
+              return selected
+
+
+          def memory_value(text,key):
+              raw=text.strip()
+              require((raw=="max" and key!="current") or re.fullmatch(r"[0-9]+",raw),
+                      "memory-"+key+"-value")
+              return raw if raw=="max" else int(raw)
+
+
+          def kernel_text(path,cap,reason):
+              # proc/sys pseudo-files often have st_size=0; only read bounded bytes,
+              # not an arbitrary device or a file selected from user input.
+              try:
+                  with Path(path).open("rb") as f:raw=f.read(cap+1)
+                  require(len(raw)<=cap,reason+"-cap")
+                  return raw.decode("ascii")
+              except (OSError,UnicodeError):
+                  raise Refusal(reason+"-unavailable") from None
+
+
+          def collect(temp):
+              require(sys.platform=="linux" and os.geteuid()>0 and os.getuid()>0
+                      and os.sysconf("SC_PAGE_SIZE")==PAGE,"nonprivileged-linux-page-size")
+              uname=os.uname()
+              require(uname.sysname=="Linux" and uname.machine=="x86_64","actual-linux-x64")
+              require(len(uname.release)<=256 and len(uname.version)<=512,"kernel-identity-bound")
+              started=datetime.now(timezone.utc).isoformat()
+              clock=time.monotonic()
+              release=parse_os_release(kernel_text("/etc/os-release",8192,"os-release"))
+              snapshot=parse_meminfo(kernel_text("/proc/meminfo",16*K,"meminfo"))
+              mount=parse_mountinfo(kernel_text("/proc/self/mountinfo",128*K,"mountinfo"))
+              member=parse_membership(kernel_text("/proc/self/cgroup",4*K,"self-cgroup"))
+              root=Path("/sys/fs/cgroup")
+              require(root.resolve(strict=True)==root,"cgroup-root-canonical")
+              ancestors=[]
+              chain=[path for path in (member,*member.parents) if path!=Path("/")]
+              require(len(chain)<=32,"cgroup-ancestor-count")
+              for path in chain:
+                  full=root/path.relative_to("/")
+                  require(full.resolve(strict=True)==full and full.is_dir(),"cgroup-ancestor")
+                  row={"path":str(path)}
+                  for key in ("current","max","high"):
+                      row[key]=memory_value(kernel_text(full/("memory."+key),64,"memory-"+key),key)
+                  ancestors.append(row)
+              # Read the actual filesystem to be used by future root export, not an
+              # advertised disk size. No allocation or write probe.
+              fs=os.statvfs(temp)
+              fields={key:uint(getattr(fs,key)) for key in ("f_bavail","f_favail","f_frsize","f_bsize",
+                                                            "f_blocks","f_bfree","f_files","f_ffree","f_flag")}
+              snapshot.update(ancestors=ancestors,export_available=fields["f_bavail"]*fields["f_frsize"],
+                              export_inodes=fields["f_favail"],export_fragment=fields["f_frsize"])
+              elapsed_ms=int((time.monotonic()-clock)*1000)
+              require(0<=elapsed_ms<=20000,"observation-window")
+              return {"measured_at_start":started,"measured_at_end":datetime.now(timezone.utc).isoformat(),
+                      "window_ms":elapsed_ms,"os_release":release,
+                      "kernel":{"system":uname.sysname,"release":uname.release,"version":uname.version,
+                                "machine":uname.machine,"page_bytes":PAGE},
+                      "python":sys.version.split()[0],"uid":os.getuid(),"euid":os.geteuid(),
+                      "membership":str(member),"cgroup_mount":mount,
+                      "root_excluded_from_ancestor_limits":True,
+                      "export_filesystem":{"path":str(temp),"device":temp.stat().st_dev,**fields},
+                      "snapshot":snapshot}
+
+
+          def regular_read(path,cap):
+              fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+              with os.fdopen(fd,"rb") as f:
+                  before=os.fstat(f.fileno())
+                  require(stat.S_ISREG(before.st_mode) and 0<=before.st_size<=cap,"receipt-file")
+                  raw=f.read(cap+1);after=os.fstat(f.fileno())
+                  require(len(raw)==before.st_size and
+                      (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns)==
+                      (after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns),"receipt-changed")
+              return raw
+
+
+          def write_file(path,raw):
+              with path.open("xb") as f:
+                  f.write(raw);f.flush();os.fsync(f.fileno())
+
+
+          def seal(base,ctx_raw,observation,decision,*,before_publish=None):
+              raw={"context.json":ctx_raw,"capacity.json":encode(observation,OBS),
+                   "status.json":encode({"schema":1,"scope":"capacity-metadata-only",
+                      "sample_complete":True,"sample_status":decision["sample_status"],
+                      "first_failure":decision["first_failure"],"qualification":False,
+                      "geometry_qualified":False,"physical_reservation":False,
+                      "rechecks_qualified":False,"allocated_build_12gib":False},STATUS)}
+              stage=base/"stage-private";sealed=base/"sealed"
+              require(not os.path.lexists(stage) and not os.path.lexists(sealed),"publication-fresh")
+              manifest={"schema":1,"scope":"capacity-metadata-only",
+                        "files":{name:{"bytes":len(data),"sha256":sha(data)} for name,data in raw.items()},
+                        "payload_bytes":sum(map(len,raw.values()))}
+              manifest_raw=encode(manifest,MANIFEST)
+              require(sum(map(len,raw.values()))+len(manifest_raw)+FAILURE<=UPLOAD,"publication-cap")
+              stage.mkdir(mode=0o700)
+              for name,data in raw.items():
+                  require(len(data)<=RAW_CAPS[name],"raw-cap")
+                  write_file(stage/name,data)
+              write_file(stage/"manifest.json",manifest_raw)
+              require(set(x.name for x in stage.iterdir())==set(RAW_CAPS)|{"manifest.json"},"sealed-inventory")
+              for name,entry in manifest["files"].items():
+                  data=regular_read(stage/name,RAW_CAPS[name])
+                  require(entry=={"bytes":len(data),"sha256":sha(data)},"sealed-hash")
+              require(regular_read(stage/"manifest.json",MANIFEST)==manifest_raw,"manifest-hash")
+              if before_publish:before_publish()
+              for path in stage.iterdir():path.chmod(0o644)
+              stage.chmod(0o755);stage.rename(sealed)
+              return {"manifest_sha256":sha(manifest_raw),"total_bytes":sum(map(len,raw.values()))+len(manifest_raw)}
+
+
+          def verify_context(context,head,temp):
+              fixed={"schema":1,"repository":REPO,"repository_id":"1473591843","event":"workflow_dispatch",
+                     "ref":"refs/heads/"+BRANCH,"workflow":"Mesh toolchain","workflow_ref":WORKFLOW_REF,
+                     "attempt":"1","runner":"github-hosted","runner_os":"Linux","runner_arch":"X64",
+                     "image_os":"ubuntu24","runner_temp":str(temp)}
+              require(set(context)==set(fixed)|{"head","workflow_sha","run_id","runner_name","image_version"},
+                      "context-schema")
+              require(all(context[k]==v for k,v in fixed.items()),"context-scope")
+              require(re.fullmatch(r"[0-9a-f]{40}",head) and context["head"]==context["workflow_sha"]==head,
+                      "context-head")
+              require(re.fullmatch(r"[1-9][0-9]{0,19}",context["run_id"])
+                      and re.fullmatch(r"[0-9.]{1,60}",context["image_version"])
+                      and re.fullmatch(r"[A-Za-z0-9_. -]{1,128}",context["runner_name"]),"context-image")
+
+
+          def failure_marker(base,context,phase,exc):
+              # Independent scope marker is the only failure upload path. No private
+              # staging content can turn an incomplete sample into a complete one.
+              try:
+                  marker=base/"failure/status.json"
+                  regular_read(marker,FAILURE)
+                  reason=str(exc) if isinstance(exc,Refusal) and re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}",str(exc)) else type(exc).__name__
+                  value={"schema":1,"scope":"capacity-metadata-only","status":"HOLD",
+                         "sample_complete":False,"qualification":False,"phase":phase,"reason":reason,
+                         "head":context["head"],"run_id":context["run_id"]}
+                  tmp=marker.with_name("status.new")
+                  write_file(tmp,encode(value,FAILURE));os.replace(tmp,marker)
+              except BaseException:
+                  pass # original independent HOLD marker or no qualifying evidence
+
+
+          def main():
+              env=dict(os.environ)
+              require(set(env)=={"LC_ALL","RUNNER_TEMP","EXPECTED_HEAD"} and env["LC_ALL"]=="C.UTF-8",
+                      "sample-non-whitelisted-environment")
+              temp=Path(env["RUNNER_TEMP"])
+              require(temp.resolve(strict=True)==temp and temp.is_dir(),"sample-runner-temp")
+              base=temp/BASE
+              require(base.resolve(strict=True)==base and base.is_dir()
+                      and base.stat().st_uid==os.geteuid() and stat.S_IMODE(base.stat().st_mode)==0o700,
+                      "sample-owned-root")
+              failure=base/"failure"
+              require(failure.resolve(strict=True)==failure and failure.is_dir()
+                      and failure.stat().st_uid==os.geteuid() and stat.S_IMODE(failure.stat().st_mode)==0o700,
+                      "sample-owned-failure")
+              ctx_raw=regular_read(base/"context.json",CTX);context=strict(ctx_raw)
+              require(ctx_raw==encode(context,CTX),"context-canonical")
+              verify_context(context,env["EXPECTED_HEAD"],temp)
+              require(set(x.name for x in base.iterdir())=={"context.json","failure"}
+                      and set(x.name for x in (base/"failure").iterdir())=={"status.json"},"sample-fresh-base")
+              phase="collect"
+              try:
+                  measured=collect(temp)
+                  phase="assess"
+                  decision=decide(measured["snapshot"])
+                  observation={"schema":1,"scope":"capacity-metadata-only","profile":PROFILE,
+                               "measured":measured,"decision":decision,
+                               "source_scope":{"mounts_created":0,"profile_allocations":0,
+                                   "profile_writers":0,"compiler_executed":False,"build_executed":False,
+                                   "consumer_executed":False,"credential_reads":False,
+                                   "note":"only bounded receipt files, not profile or workload allocation"}}
+                  phase="seal"
+                  result=seal(base,ctx_raw,observation,decision)
+                  # Green step means complete sample only. A complete capacity HOLD
+                  # is uploaded with explicit HOLD status; never a profile gate.
+                  print(json.dumps({"scope":"capacity-metadata-only","sample_status":decision["sample_status"],
+                                    "first_failure":decision["first_failure"],**result},sort_keys=True))
+              except BaseException as exc:
+                  failure_marker(base,context,phase,exc)
+                  raise SystemExit(1)
+
+
+          if __name__=="__main__":
+              main()
+          PY_SAMPLE
+      - name: Upload only complete manifest-bound metadata sample
+        if: ${{ always() && steps.scope.outcome == 'success' && steps.sample.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: m17-contained-sealed-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/bind-m17-contained/sealed
+          name: m17-eq-capacity-metadata-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bind-m17-eq-capacity-metadata/sealed
           retention-days: 7
           if-no-files-found: error
 
-      - name: Upload only independent bounded HOLD marker
-        if: ${{ always() && steps.scope.outcome == 'success' && steps.qualify.outcome != 'success' }}
+      - name: Upload only separate bounded HOLD marker on incomplete sample
+        if: ${{ always() && steps.scope.outcome == 'success' && steps.sample.outcome != 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: m17-contained-hold-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/bind-m17-contained/failure/status.json
+          name: m17-eq-capacity-incomplete-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bind-m17-eq-capacity-metadata/failure/status.json
           retention-days: 7
           if-no-files-found: error
