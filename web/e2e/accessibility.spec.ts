@@ -15,7 +15,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 
     test("the sign-in screens pass axe", async ({ page }, info) => {
       await page.goto("/login");
-      await expect(page.getByRole("heading", { name: "Sign in to Logturn" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Sign in to dipper" })).toBeVisible();
       await expectNoViolations(page);
       await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-login.png` });
 

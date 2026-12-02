@@ -11,7 +11,7 @@ test.describe("the production build without the fixture", () => {
     const response = await sessionCall;
     expect(response.status()).toBe(404);
     expect(response.headers()["x-bind-fixture"]).toBeUndefined();
-    await expect(page.getByRole("heading", { name: "Logturn can't reach its API" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "dipper can't reach its API" })).toBeVisible();
     await expect(page.getByText("/v1/session answered 404.")).toBeVisible();
     await expect(page.getByText("Storefront")).toHaveCount(0);
   });

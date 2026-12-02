@@ -62,13 +62,13 @@ export function Login() {
           : { kind: "editing", email, error: result.fix ? `${result.message} ${result.fix}` : result.message },
       );
     } catch {
-      setStep({ kind: "editing", email, error: "Logturn could not send the link. Check your connection and try again." });
+      setStep({ kind: "editing", email, error: "dipper could not send the link. Check your connection and try again." });
     }
   }
 
   return (
     <CenteredCard
-      footer={<p class={styles.footnote}>New to Logturn? Signing in creates your account.</p>}
+      footer={<p class={styles.footnote}>New to dipper? Signing in creates your account.</p>}
     >
       <Switch>
         <Match when={sentTo()}>
@@ -76,7 +76,7 @@ export function Login() {
         </Match>
         <Match when={sentTo() === null}>
           <div class={styles.heading}>
-            <h1>Sign in to Logturn</h1>
+            <h1>Sign in to dipper</h1>
             <p>Continue with GitHub, or get a sign-in link by email.</p>
           </div>
           <a class={buttonClass({ variant: "primary", size: "lg", block: true })} href={githubSignInUrl(returnTo())} target="_self">
