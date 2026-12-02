@@ -1,5 +1,5 @@
 from Redact import guard_policy, secrets_policy, with_vendor_prefixes, scan_scalar, scrub_scalar
-from Redact.Lexer import input, digit, alpha, alnum, hex, word, space, horizontal
+from Redact.Lexer import Input, input, byte, digit, alpha, alnum, hex, word, space, horizontal
 from Redact.Context import ContextMatch, key_detector, assignment, url_credentials
 from Redact.Personal import email, phone, ip
 from Redact.Secrets import jwt
@@ -105,6 +105,44 @@ test("secret and heuristic callers preserve synthetic detector thresholds") do
   assert_eq(high_entropy(input("ABCDEFGHIJKLMNOPQRSTUVW"), 0), 0)
   assert_eq(long_digits(input("123456789"), 0), 9)
   assert_eq(long_digits(input("12345678"), 0), 0)
+end
+
+test("long digits respects every bounded view of a synthetic digit run") do
+  for prefix in ["", "x", "é"] do
+    let start = Bytes.length(Bytes.from_utf8(prefix))
+    for length in 0..13 do
+      let fixture = prefix <> String.repeat("7", length) <> "z"
+      let fixture_bytes = Bytes.to_list(Bytes.from_utf8(fixture))
+      let source = input(fixture)
+      assert_eq(source.size, List.length(fixture_bytes))
+      let sizes = source.size + 1
+      for size in 0..sizes do
+        let view = Input { raw: source.raw, bytes: source.bytes, size: size }
+        let run_end = start + length
+        let stop = if size < run_end do
+          size
+        else
+          run_end
+        end
+        assert_eq(byte(view, -1), -1)
+        let offsets = size + 1
+        for at in 0..offsets do
+          let expected_byte = if at == size do
+            -1
+          else
+            List.get(fixture_bytes, at)
+          end
+          assert_eq(byte(view, at), expected_byte)
+          let expected_end = if at == start && stop - start >= 9 do
+            stop
+          else
+            at
+          end
+          assert_eq(long_digits(view, at), expected_end)
+        end
+      end
+    end
+  end
 end
 
 test("redact configuration and existing canonical tokens retain their contracts") do
