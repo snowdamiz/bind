@@ -1,4 +1,7 @@
-from Matcher import Match
+context from Matcher import Match
+context from Matcher import Winner
+context from Matcher import Fields
+context from Matcher import Value
 from Matcher import private prefer
 
 # The preferred hit is the sole successful hit, or the first of two hits

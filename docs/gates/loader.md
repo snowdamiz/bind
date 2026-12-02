@@ -552,3 +552,132 @@ translated or diagnostic result qualifies this threshold.
 No compiler/container/install/new checkout or throughput execution was
 performed locally for this classification, no forge mutation, and no
 new performance result is claimed.
+
+## Published #22 hosted results and pending context repair (2026-12-02)
+
+Published head `ae400601ed5e3cdbc44d176d1fe5ddd971c96aa8` has the exact
+independently reviewed `5331cd61017b8ababe112dc457025b54d321e420`
+tree `7640a674e7a439bdf071b2baa6409eb75a7e271d`. Both hosted runs below
+checked synthetic merge `3aba223e6d3fd87b76c027e05da64033d202820f`,
+whose GitHub commit record names actual landed main
+`21cb173a4fe8ad8c7eab18a6b5459e8a8bbec9c6` as first parent and the
+published head as second parent, with the same exact tree and
+Mesh pin `749fab8e1137305258015af2b7b7a27632bf06e3`.
+
+### Actual strict pending qualification
+
+[Hosted laws job 143454731217, run 46879461927](https://github.com/snowdamiz/bind/actions/runs/46879461927/job/143454731217)
+reached the actual strict pending-law gate after verifying 61 active
+requirements. Its preservation input was the event's stale
+`BASE_SHA=aab712f180573ddeb6b3069c210e7307252b2c0d`, not the synthetic
+merge's actual first parent. The PR has since been refreshed to actual
+main; current 56-requirement trusted preservation still needs a new
+exact hosted run.
+
+The authenticated [strict pending receipt artifact 15601807863](https://github.com/snowdamiz/bind/actions/runs/46879461927/artifacts/15601807863)
+is 9,511 bytes, raw SHA-256
+`fee87fe0d886efb9db8eac32bb9deeaf719a7a1ec5663c24177598d783170b96`.
+Of 21 executable pending files, 19 files / 34 targets qualify as
+unsupported and two files fail inventory; the job failed overall.
+The actual isolated inventories and verdicts for **all seven relocated
+tokenizer obligations** reproduce their original whole-file SHA-256,
+target, access, requirement digest and V0003 reason, including exact
+diagnostic spans in the new pending files. These match the
+[pre-move bound identities](../../lib/matcher/laws-pending/README.md#forward-tokenizer-model-boundaries-m17)
+and the retained history reconciliation. The existing rank obligation
+also qualifies with its unchanged digest. No relocated obligation or
+verified requirement needs a body change.
+
+The two failed files have no target inventory or bound requirement
+digest, not V0003; the artifact's source hashes match the exact
+published files and original recovered law source:
+
+| Pending file | Actual inventory error | Original source SHA-256 |
+| --- | --- | --- |
+| `evals/gates/loader/production/laws-pending/adapter.law` | E0069: `ProductionGate.step_from_text`, unknown `Step` | `5db7f398633317bc92fa6c2643475f40886f256f27485a98af655669eefb4318` |
+| `evals/gates/loader/simple/laws-pending/selection.law` | E0069: `Matcher.prefer`, unknown `Match` | `26f08a4dbb3a089605163f283a3fdab148931a166e1bb0c281b06c13934c463a` |
+
+The focused follow-up changes the invalid type selections into explicit
+nominal contexts only. In the production package, `Matcher.Step` is
+the real public sum in the directly declared path dependency
+`bind-matcher`; its wildcard payload is public
+`HoleClasses.HoleClass` in that dependency and both are imported
+by the ordinary target module. In the simple package, public
+`Matcher.Match` holds public `Winner` and `Fields`; the recursive
+public `Fields` sum contains public `Value` and itself. Explicitly
+select all four real declarations from the same target module.
+The original private `field_classes` and `prefer` remain private
+law targets, not new helper imports. Neither expected body calls a
+private helper. No nominal visibility, dependency, target, signature,
+expected expression, or regression changes.
+
+The pinned compiler admits concrete public context selections with
+explicit transitive field closure and checks recursive sum storage;
+ordinary unused target imports are rejected. The edits are source-level
+binding repairs, not a claim that the actual inventory or proof model
+now succeeds. Re-run the four law targets in the two files under the
+real strict isolated pending gate; record the first bound digests and
+actual verdicts without presuming V0003. The body bytes after the import
+headers are identical to the original files.
+
+Raw laws job log:
+`/tmp/bind-pr22-749fab8e-pending-hosted.IsKjwo/job.log`,
+SHA-256 `a55b3b2e9e60c877ef4caa0308c77f0bbb5e6c244ae9899c8ad24f4e89a4d086`.
+The authenticated archive, extracted JSONL, and exact reconciliation
+are retained in the same receipt directory; reconciliation SHA-256
+`c1186522d5494b1f888ac4fa48dc8183c49ec45820cc414faa9df4439755c9ff`.
+
+### Named native matcher throughput gate — PASS on published source
+
+[Native matcher throughput run 46879461868](https://github.com/snowdamiz/bind/actions/runs/46879461868)
+completed successfully on the exact published head/synthetic merge and
+recorded pin above. The authenticated production and simple receipts
+were read and their five round summaries recomputed from the logged
+match-region durations (within printed precision).
+
+| Implementation | Median lines/core/s | Range lines/core/s | Gate |
+| --- | ---: | ---: | --- |
+| Production | 70,585.756 | 70,448.409–70,603.390 | PASS: 50,000 |
+| Simple | 257,524.287 | 257,330.821–258,026.187 | Baseline-only; threshold pass |
+
+Each side completed all five 1M-row native Linux x86_64 replays with
+one parser thread, affinity to one allowed logical CPU and nice +10;
+500 templates, seed 613021, 20 shards, 58,269,393 input bytes.
+Every round had exactly 990,000 matches, 10,000 intentional misses,
+zero errors and the historical expected digest
+`4eeeb4849d7aff7ff2633037543a7dc153af2d464c76fe3ffdf6a8d70242a9ea`.
+Both 100-row smokes and the corrupt-manifest negative controls passed.
+The production match region lasted 14.163626–14.194785 seconds per
+round; whole-child CPU time was 14.892–14.931 seconds and replay wall
+time 14.910–14.949 seconds. The latter are consistent with a CPU-dominated
+single-core replay, not a separate native routine profile. The earlier
+translated diagnostic counts identified removed sibling and wildcard
+candidate work at unchanged 17,056 visited states; they are not native
+timing evidence or causal attribution.
+
+This is the timed production matcher/adapter/capture result path,
+**not** end-to-end loader storage throughput. The earlier native f805
+median was 25,515.158 lines/core/s, below threshold; different pins
+and source/host runs preclude attributing a speedup here. The named
+current threshold passed on the exact measured published source.
+There are no production .mpl, benchmark, corpus, test or threshold
+changes in this context-only follow-up, but the receipt is not a new
+run against the follow-up commit.
+
+| Artifact | Raw downloaded SHA-256 | Extracted receipt SHA-256 |
+| --- | --- | --- |
+| [Production 15602657754](https://github.com/snowdamiz/bind/actions/runs/46879461868/artifacts/15602657754) | `fd06fc49240ef041f427ae50667b97db46070dbade0ea7c899581051c1ce97f6` | `3ac44eb0792bc40c114bfa81c0c8d810e32489c9cb8be00543af27ba4e903efb` |
+| [Simple 15600678611](https://github.com/snowdamiz/bind/actions/runs/46879461868/artifacts/15600678611) | `88792b32c086e3965b915fa0796ce4c63de0184f31e7a7b54ede7ed00268b4c4` | `814f4104a48436030dfb26044b126e045b426a517975fa7b3fe20900cec6c293` |
+
+The optimized production binary SHA-256 is
+`b968c5ee4da5688c4dc80294be4df3f28722aa7f6f9b17726636b221a6caa0d3`;
+the simple binary is
+`08c2544614c8b8c5432c5fdfc8b7867ab8835f48368198699b78c95d5c43ab8d`.
+Raw archives, extracted text and their reconciliation remain in
+`/tmp/bind-pr22-749fab8e-pending-hosted.IsKjwo`.
+
+Fresh independent review and actual full active/trusted preservation,
+strict pending qualification and all required current-head checks remain
+blocking. No proof or current-head qualification is inferred for the
+two context repairs. No local compiler, container, installs, benchmark
+run, or forge mutation was performed.
