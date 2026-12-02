@@ -158,3 +158,229 @@ jobs:
           path: ${{ runner.temp }}/mesh-toolchain-${{ steps.mesh.outputs.pin }}-linux-x86_64${{ inputs.artifact_suffix }}.tar.gz
           if-no-files-found: error
           archive: false
+
+  # Temporary branch-only diagnostic. Never a PR, main, reusable, or D19 gate.
+  pr56-native-paired-diagnostic:
+    name: PR56 native paired comparison (diagnostic only)
+    needs: toolchain
+    if: >-
+      ${{ always() && github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/qualification/pr56-749fab8e-native-paired-diagnostic' &&
+          github.workflow_ref == 'snowdamiz/bind/.github/workflows/mesh-toolchain.yml@refs/heads/qualification/pr56-749fab8e-native-paired-diagnostic' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      CANDIDATE_SHA: a905f55de60ebcb6f83233c554cef52cf20aa1c4
+      MESH_PIN: 749fab8e1137305258015af2b7b7a27632bf06e3
+    steps:
+      - name: Require case-sensitive direct diagnostic dispatch identity
+        id: dispatch_guard
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = 'workflow_dispatch'
+          test "$GITHUB_REF" = 'refs/heads/qualification/pr56-749fab8e-native-paired-diagnostic'
+          test "$GITHUB_WORKFLOW_REF" = 'snowdamiz/bind/.github/workflows/mesh-toolchain.yml@refs/heads/qualification/pr56-749fab8e-native-paired-diagnostic'
+
+      - name: Record diagnostic identity and require successful pinned toolchain
+        id: upstream
+        env:
+          TOOLCHAIN_RESULT: ${{ needs.toolchain.result }}
+        run: |
+          set -euo pipefail
+          RECEIPTS="$RUNNER_TEMP/pr56-native-paired-receipts"
+          {
+            printf 'RECEIPTS=%s\n' "$RECEIPTS"
+            printf 'TOOLCHAIN=%s\n' "$RUNNER_TEMP/pr56-native-toolchain"
+            printf 'SPECIMENS=%s\n' "$RUNNER_TEMP/pr56-native-specimens"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$RECEIPTS"
+          {
+            printf 'run_id=%s\nrun_attempt=%s\nref=%s\nevent=%s\ncheckout_sha=%s\n' \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_REF" "$GITHUB_EVENT_NAME" "$GITHUB_SHA"
+            printf 'candidate_sha=%s\nmesh_pin=%s\ntoolchain_result=%s\nworkflow_ref=%s\nworkflow_sha=%s\n' \
+              "$CANDIDATE_SHA" "$MESH_PIN" "$TOOLCHAIN_RESULT" "$GITHUB_WORKFLOW_REF" "$GITHUB_WORKFLOW_SHA"
+            printf '%s\n' 'Diagnostic only: no measured unmatched-rate evidence; production qualification remains on hold.'
+          } > "$RECEIPTS/identity.txt"
+          test "$TOOLCHAIN_RESULT" = success
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify exact candidate source and record actual runner resources
+        id: source
+        run: |
+          set -euo pipefail
+          {
+            date -u
+            uname -srm
+            test "$(uname -s)" = Linux
+            test "$(uname -m)" = x86_64
+            lscpu
+            nproc
+            free -b
+            df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+            uptime
+            python3 --version
+            /usr/bin/time --version
+            printf 'runner_arch=%s\nimage_os=%s\nimage_version=%s\n' "$RUNNER_ARCH" "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+          } > "$RECEIPTS/platform-before.txt" 2>&1
+          {
+            set -x
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $CANDIDATE_SHA"
+            test "$(git ls-tree HEAD -- vendor/mesh)" = "$(printf '160000 commit %s\tvendor/mesh' "$MESH_PIN")"
+            test "$(git diff --name-only "$CANDIDATE_SHA" HEAD)" = .github/workflows/mesh-toolchain.yml
+            git diff --quiet HEAD --
+            git show "$CANDIDATE_SHA:.github/workflows/mesh-toolchain.yml" > "$RUNNER_TEMP/pr56-original-workflow.yml"
+            cmp -n "$(wc -c < "$RUNNER_TEMP/pr56-original-workflow.yml")" \
+              "$RUNNER_TEMP/pr56-original-workflow.yml" .github/workflows/mesh-toolchain.yml
+            git rev-parse HEAD HEAD^{tree} "$CANDIDATE_SHA" "$CANDIDATE_SHA^{tree}" HEAD:vendor/mesh
+            git ls-tree -r HEAD -- lib/miner lib/redact evals/grouping
+            sha256sum .github/workflows/mesh-toolchain.yml "$RUNNER_TEMP/pr56-original-workflow.yml"
+          } > "$RECEIPTS/source.txt" 2>&1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: download
+        with:
+          name: mesh-toolchain-749fab8e1137305258015af2b7b7a27632bf06e3-linux-x86_64.tar.gz
+          path: ${{ runner.temp }}/pr56-native-artifact
+
+      - name: Authenticate same-run source-built toolchain and runtime
+        id: authenticate
+        run: |
+          set -euo pipefail
+          {
+            set -x
+            archive="$RUNNER_TEMP/pr56-native-artifact/mesh-toolchain-$MESH_PIN-linux-x86_64.tar.gz"
+            sha256sum "$archive"
+            mkdir "$TOOLCHAIN" "$SPECIMENS"
+            tar -xzf "$archive" -C "$TOOLCHAIN"
+            cd "$TOOLCHAIN"
+            cp SHA256SUMS mesh-pin.txt meshc-version.txt build-toolchain.txt "$RECEIPTS/"
+            diff -u <(printf '%s\n' bin/meshc lib/libmesh_rt.a lib/libmesh_test_rt.a mesh-pin.txt meshc-version.txt build-toolchain.txt | LC_ALL=C sort) \
+              <(awk '{print $2}' SHA256SUMS | LC_ALL=C sort)
+            sha256sum --strict -c SHA256SUMS
+            test "$(cat mesh-pin.txt)" = "$MESH_PIN"
+            bin/meshc --version > "$RECEIPTS/compiler-version-actual.txt"
+            cmp meshc-version.txt "$RECEIPTS/compiler-version-actual.txt"
+            grep -F "(git $MESH_PIN)" "$RECEIPTS/compiler-version-actual.txt"
+            file bin/meshc
+            file bin/meshc | grep -F 'ELF 64-bit LSB' | grep -F 'x86-64'
+          } > "$RECEIPTS/toolchain.log" 2>&1
+
+      - name: Build production specimens, run both native regressions, and replay canonical paired comparison
+        id: replay
+        timeout-minutes: 55
+        run: |
+          set -euo pipefail
+          export MESH_RT_LIB_PATH="$TOOLCHAIN/lib/libmesh_rt.a"
+          export MESH_TEST_RT_LIB_PATH="$TOOLCHAIN/lib/libmesh_test_rt.a"
+          export BIND_DRAIN_BINARY="$SPECIMENS/bind-drain"
+          export BIND_BRAIN_BINARY="$SPECIMENS/bind-brain"
+          # Bound captured stdout and stderr independently, not the compiler's
+          # binary files or the comparison's input/algorithm. Overflow fails.
+          capture_limit=$((8 * 1024 * 1024))
+          run_recorded() {
+            local label=$1 wall=$2 stdout=$3 stderr=$4
+            shift 4
+            local scratch command_rc=0 stdout_rc=0 stderr_rc=0 stdout_pid stderr_pid
+            scratch=$(mktemp -d "$RUNNER_TEMP/pr56-capture.XXXXXX")
+            mkfifo "$scratch/stdout" "$scratch/stderr"
+            printf '%s\tstarted\n' "$label" >> "$RECEIPTS/exit-status.tsv"
+            printf '%q ' timeout --kill-after=15s "$wall" "$@" > "$RECEIPTS/$label.command.txt"
+            printf '\n' >> "$RECEIPTS/$label.command.txt"
+            head -c "$((capture_limit + 1))" < "$scratch/stdout" > "$stdout" &
+            stdout_pid=$!
+            head -c "$((capture_limit + 1))" < "$scratch/stderr" > "$stderr" &
+            stderr_pid=$!
+            timeout --kill-after=15s "$wall" "$@" > "$scratch/stdout" 2> "$scratch/stderr" || command_rc=$?
+            wait "$stdout_pid" || stdout_rc=$?
+            wait "$stderr_pid" || stderr_rc=$?
+            rm -- "$scratch/stdout" "$scratch/stderr"
+            rmdir -- "$scratch"
+            printf '%s\tcommand=%s\tstdout_capture=%s\tstderr_capture=%s\n' \
+              "$label" "$command_rc" "$stdout_rc" "$stderr_rc" >> "$RECEIPTS/exit-status.tsv"
+            if (( stdout_rc != 0 || stderr_rc != 0 || $(wc -c < "$stdout") > capture_limit || $(wc -c < "$stderr") > capture_limit )); then
+              printf '%s\tcapture failed or exceeded %s bytes\n' "$label" "$capture_limit" >> "$RECEIPTS/exit-status.tsv"
+              return 1
+            fi
+            return "$command_rc"
+          }
+          run_recorded drain-build 5m "$RECEIPTS/drain-build.stdout" "$RECEIPTS/drain-build.stderr" \
+            "$TOOLCHAIN/bin/meshc" build evals/grouping/drain --opt-level 2 --output "$BIND_DRAIN_BINARY"
+          sha256sum "$BIND_DRAIN_BINARY" > "$RECEIPTS/binary-sha256.txt"
+          run_recorded brain-build 5m "$RECEIPTS/brain-build.stdout" "$RECEIPTS/brain-build.stderr" \
+            "$TOOLCHAIN/bin/meshc" build evals/grouping/brain --opt-level 2 --output "$BIND_BRAIN_BINARY"
+          sha256sum "$BIND_BRAIN_BINARY" >> "$RECEIPTS/binary-sha256.txt"
+          file "$BIND_DRAIN_BINARY" "$BIND_BRAIN_BINARY" > "$RECEIPTS/binary-platform.txt"
+          for binary in "$BIND_DRAIN_BINARY" "$BIND_BRAIN_BINARY"; do
+            file "$binary" | grep -F 'ELF 64-bit LSB' | grep -F 'x86-64'
+          done
+          run_recorded regressions 8m "$RECEIPTS/regressions.stdout" "$RECEIPTS/regressions.stderr" \
+            python3 -B -m unittest evals.grouping.test_grouping evals.grouping.test_native_drain evals.grouping.test_native_brain -v
+          if grep -Eq '\.\.\. skipped |^OK \(skipped=' "$RECEIPTS/regressions.stderr"; then
+            echo 'Unexpected skipped regression; native replay not qualified.' >&2
+            exit 1
+          fi
+          run_recorded comparison 35m "$RECEIPTS/scores.json" "$RECEIPTS/comparison.stderr" \
+            python3 -B -m evals.grouping.compare_brain --drain-binary "$BIND_DRAIN_BINARY" --brain-binary "$BIND_BRAIN_BINARY"
+          python3 -B - "$RECEIPTS/scores.json" "$RECEIPTS/binary-sha256.txt" <<'PYTHON'
+          import json, sys
+          from pathlib import Path
+          with open(sys.argv[1]) as source:
+              report = json.load(source)
+          with open(sys.argv[2]) as source:
+              hashes = {str(Path(path).resolve()): digest
+                        for digest, path in (line.split(maxsplit=1) for line in source.read().splitlines())}
+          for miner in ("brain", "drain"):
+              binary = report["binaries"][miner]
+              assert hashes[binary["path"]] == binary["sha256"]
+          decision = report["decision"]
+          assert report["mode"] == "all" and len(report["tuning"]["brain"]) == 9
+          assert report["seed"] == 1729 and report["comparison_lines"] == 4000
+          assert len(report["results"]) == 7 and decision["complete_replay"] is True
+          assert decision["qualification_corpus_size_and_seed"] is True
+          assert decision["measured_unmatched_lines_per_second"] is None
+          assert decision["unmatched_rate_evidence"] is None and not decision["throughput_pass"]
+          assert not decision["brain_qualified"]
+          print("Complete diagnostic; unmatched-rate evidence absent, throughput qualification HOLD")
+          print(json.dumps(decision, indent=2))
+          PYTHON
+
+      - name: Preserve outcomes and final runner resource receipt
+        if: ${{ always() && steps.dispatch_guard.outcome == 'success' }}
+        env:
+          UPSTREAM_OUTCOME: ${{ steps.upstream.outcome }}
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          SOURCE_OUTCOME: ${{ steps.source.outcome }}
+          DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
+          AUTHENTICATE_OUTCOME: ${{ steps.authenticate.outcome }}
+          REPLAY_OUTCOME: ${{ steps.replay.outcome }}
+        run: |
+          set -euo pipefail
+          RECEIPTS="$RUNNER_TEMP/pr56-native-paired-receipts"
+          mkdir -p "$RECEIPTS"
+          printf 'upstream=%s\ncheckout=%s\nsource=%s\ndownload=%s\nauthenticate=%s\nreplay=%s\n' \
+            "$UPSTREAM_OUTCOME" "$CHECKOUT_OUTCOME" "$SOURCE_OUTCOME" "$DOWNLOAD_OUTCOME" "$AUTHENTICATE_OUTCOME" "$REPLAY_OUTCOME" > "$RECEIPTS/step-outcomes.txt"
+          {
+            date -u
+            free -b
+            df -h "$RUNNER_TEMP"
+            uptime
+          } > "$RECEIPTS/platform-after.txt" 2>&1
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() && steps.dispatch_guard.outcome == 'success' }}
+        with:
+          name: pr56-native-paired-diagnostic-receipts-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pr56-native-paired-receipts/
+          if-no-files-found: error
