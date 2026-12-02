@@ -468,10 +468,14 @@ func main() {
 	minFreeGB := flag.Float64("min-free-gb", 25.0, "Minimum free host disk GiB to preserve after projected peak usage")
 	allowLowDisk := flag.Bool("allow-low-disk", false, "Override disk headroom guard")
 	optimize := flag.Bool("optimize", true, "Run OPTIMIZE TABLE ... FINAL before measuring compression")
+	boundedWideParts := flag.Bool("bounded-wide-parts", false, "Use Wide parts for per-column metrics in a disposable bounded fixture only (<=0.01 GB, <=40000 planned rows)")
 	outJSON := flag.String("out-json", "", "Optional path to write full JSON report")
 	flag.Parse()
 
 	plan, err := planLoad(*rawGB, *mapMaxGB, *minFreeGB, *batchRows, *workers, *anchorUTC, *allowLowDisk)
+	if err == nil && *boundedWideParts {
+		err = validateBoundedWideParts(plan)
+	}
 	rawExplicit := false
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "raw-gb" {
@@ -484,7 +488,7 @@ func main() {
 	}
 	if !*execute {
 		result := map[string]any{"status": "planned_only", "gate": "T0.3.8", "clickhouse_version": pinnedVersion,
-			"plan": plan, "scale_100gb": "pending", "live_r2": "pending (T0.3.12)"}
+			"plan": plan, "bounded_wide_parts": *boundedWideParts, "scale_100gb": "pending", "live_r2": "pending (T0.3.12)"}
 		if *checkDisk {
 			avail, _, err := checkDiskSpace(*rawGB, *minFreeGB, *allowLowDisk)
 			result["host_free_disk_gib"] = avail
@@ -563,6 +567,18 @@ func main() {
 		}
 	}
 
+	// The bounded fixture's small partitions may be Compact even after FINAL.
+	// Compact parts cannot provide per-column sizes in ClickHouse 26.3.
+	// Opt in only for the bounded, disposable benchmark, after all witnesses.
+	if *boundedWideParts {
+		fmt.Println("BOUNDED FIXTURE ONLY: forcing Wide parts for measurable per-column sizes; not full-scale compression evidence")
+		for _, table := range []string{"bind.logs", "bind.events", "bind.template_counts_1m", "bind.event_counts_1m"} {
+			if err := configureWideParts(ch, table); err != nil {
+				fail(err)
+			}
+		}
+	}
+
 	numBatches := plan.Batches
 	*batchRows = plan.BatchRows
 	fmt.Printf("ClickHouse %s | anchor=%s | estimated_raw_bytes/row=%.2f | planned_batches=%d (%d rows/batch, workers=%d)\n",
@@ -635,15 +651,18 @@ func main() {
 	partsRes, err := ch.queryJSON(`
 		SELECT
 			table,
-			sum(rows) AS rows,
+			sum(p.rows) AS rows,
 			count() AS parts,
+			countIf(part_type = 'Wide') AS wide_parts,
+			countIf(part_type = 'Compact') AS compact_parts,
+			sumIf(p.rows, part_type = 'Compact') AS compact_rows,
 			sum(data_compressed_bytes) AS data_compressed_bytes,
 			sum(data_uncompressed_bytes) AS data_uncompressed_bytes,
 			sum(marks_bytes) AS marks_bytes,
 			sum(secondary_indices_compressed_bytes) AS secondary_indices_compressed_bytes,
 			sum(secondary_indices_uncompressed_bytes) AS secondary_indices_uncompressed_bytes,
 			sum(bytes_on_disk) AS bytes_on_disk
-		FROM system.parts
+		FROM system.parts AS p
 		WHERE database = 'bind' AND active = 1
 		  AND table IN ('logs', 'events', 'template_counts_1m', 'event_counts_1m')
 		GROUP BY table
@@ -758,9 +777,24 @@ func main() {
 	tplRollupOnDisk := asInt64(tableStats["template_counts_1m"]["bytes_on_disk"])
 	evtRollupOnDisk := asInt64(tableStats["event_counts_1m"]["bytes_on_disk"])
 
-	if logsContentBytes <= 0 || logsOnDisk <= 0 || eventsContentBytes <= 0 || eventsOnDisk <= 0 ||
-		totalSDKRows <= 0 || logsBody <= 0 || textIdxBytes <= 0 || tplRollupOnDisk <= 0 || evtRollupOnDisk <= 0 {
-		fail(fmt.Errorf("missing expected compression, index or rollup storage metrics"))
+	metrics := storageMetrics{
+		logsContentBytes: logsContentBytes, logsOnDisk: logsOnDisk,
+		eventsContentBytes: eventsContentBytes, eventsOnDisk: eventsOnDisk,
+		sdkRows: totalSDKRows, logsBody: logsBody, textIdxBytes: textIdxBytes,
+		tplRollupOnDisk: tplRollupOnDisk, evtRollupOnDisk: evtRollupOnDisk,
+	}
+	if err := metrics.validate(); err != nil {
+		printStorageMetricSources(partsRes, colsRes, idxRes)
+		fail(err)
+	}
+	if *boundedWideParts {
+		for _, table := range []string{"logs", "events", "template_counts_1m", "event_counts_1m"} {
+			stats := tableStats[table]
+			if err := requireWideParts(table, asInt64(stats["parts"]), asInt64(stats["wide_parts"])); err != nil {
+				printStorageMetricSources(partsRes, colsRes, idxRes)
+				fail(err)
+			}
+		}
 	}
 
 	// Text index search latency and exact needle identity, compared with a full scan.
@@ -799,6 +833,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "ERROR cloning events for comparison: %v\n", err)
 			os.Exit(1)
 		}
+		if *boundedWideParts {
+			if err := configureWideParts(ch, slotTable); err != nil {
+				fail(err)
+			}
+		}
 		if _, err := chAdmin.exec(slotSampleSQL(mapRowsLimit), nil, nil); err != nil {
 			fmt.Fprintf(os.Stderr, "ERROR populating deterministic slot sample: %v\n", err)
 			os.Exit(1)
@@ -831,6 +870,12 @@ func main() {
 			fmt.Fprintf(os.Stderr, "ERROR creating _spike_events_map: %v\n", err)
 			os.Exit(1)
 		}
+		if *boundedWideParts {
+			// Both physical comparison tables must use the same format.
+			if err := configureWideParts(ch, mapTable); err != nil {
+				fail(err)
+			}
+		}
 		if _, err := chAdmin.exec(mapPopulateSQL, nil, nil); err != nil {
 			fmt.Fprintf(os.Stderr, "ERROR populating _spike_events_map: %v\n", err)
 			os.Exit(1)
@@ -860,6 +905,19 @@ func main() {
 		}
 		if err := verifyComparisonRowset(p1001Rows, mapRowsLimit, slotRows, mapRows, missing); err != nil {
 			fail(err)
+		}
+		comparisonNonWideParts := map[string]int64{}
+		if *boundedWideParts {
+			for _, table := range []string{slotTable, mapTable} {
+				nonWide, err := queryCount(ch, "SELECT count() AS n FROM system.parts WHERE database='bind' AND table='"+strings.TrimPrefix(table, "bind.")+"' AND active=1 AND part_type != 'Wide'")
+				if err != nil {
+					fail(err)
+				}
+				if nonWide != 0 {
+					fail(fmt.Errorf("bounded Wide fixture: %s has %d active non-Wide parts", table, nonWide))
+				}
+				comparisonNonWideParts[table] = nonWide
+			}
 		}
 		slotOnDisk, err := queryCount(ch, "SELECT sum(bytes_on_disk) AS n FROM system.parts WHERE database='bind' AND table='_spike_events_slots' AND active=1")
 		if err != nil {
@@ -897,6 +955,9 @@ func main() {
 			"slot_samples":             slotSamples,
 			"map_samples":              mapSamples,
 			"sample_note":              "First sample is warmup; observed bytes read are from the median-latency sample, not the last query",
+		}
+		if *boundedWideParts {
+			mapBench["active_non_wide_parts"] = comparisonNonWideParts
 		}
 		for _, table := range []string{slotTable, mapTable} {
 			if _, err := ch.exec("DROP TABLE "+table+" SYNC", nil, nil); err != nil {
@@ -942,6 +1003,7 @@ func main() {
 		"raw_byte_accounting":                 "Historical envelope estimate: body + service + env + release + region lengths + 82 bytes; not exact serialized RawRecord wire bytes",
 		"live_r2":                             "pending (T0.3.12)",
 		"optimized_final":                     *optimize,
+		"bounded_wide_parts":                  *boundedWideParts,
 		"run_scale_label":                     scaleLabel,
 		"full_100gb_estimated_target_reached": isFull100GB,
 		"target_raw_gb":                       *rawGB,

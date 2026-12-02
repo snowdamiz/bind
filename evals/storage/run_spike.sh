@@ -32,6 +32,7 @@ MIN_FREE_GB="25.0"
 SKIP_BENCH="0"
 CANONICAL_MIGRATE=0
 ALLOW_LOW_DISK="0"
+BOUNDED_WIDE_PARTS="0"
 OUT_DIR=""
 
 while [[ $# -gt 0 ]]; do
@@ -55,12 +56,14 @@ while [[ $# -gt 0 ]]; do
     --skip-bench) SKIP_BENCH="1"; shift ;;
     --canonical-migrate) CANONICAL_MIGRATE=1; shift ;;
     --allow-low-disk) ALLOW_LOW_DISK="1"; shift ;;
+    --bounded-wide-parts) BOUNDED_WIDE_PARTS="1"; shift ;;
     --out-dir) OUT_DIR="$2"; shift 2 ;;
     -h|--help)
       sed -n '3,18p' "$0"
       echo "Flags: --dry-run (default), --execute, --raw-gb [0.0003..100], --map-max-gb [0..1],"
       echo "       --batch-rows 1005..100000, --workers 1..8, --anchor-utc YYYY-MM-DD,"
       echo "       --min-free-gb, --allow-low-disk, --skip-bench, --canonical-migrate, --out-dir (fresh directory)"
+      echo "       --bounded-wide-parts (disposable <=0.01 GB / <=40000 rows measurement only)"
       exit 0
       ;;
     *)
@@ -94,6 +97,9 @@ BENCH_ARGS=(
 )
 if [[ "$ALLOW_LOW_DISK" == 1 ]]; then
   BENCH_ARGS+=(--allow-low-disk)
+fi
+if [[ "$BOUNDED_WIDE_PARTS" == 1 ]]; then
+  BENCH_ARGS+=(--bounded-wide-parts)
 fi
 run_bench() {
   (cd "${SCRIPT_DIR}/bench" && GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off go run . "$@")

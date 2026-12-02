@@ -7,6 +7,7 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -154,4 +155,77 @@ func verifyComparisonRowset(projectRows, cap, slotRows, mapRows, missing int64) 
 		return fmt.Errorf("comparison rowset mismatch: project=%d cap=%d slot=%d map=%d missing=%d", projectRows, cap, slotRows, mapRows, missing)
 	}
 	return nil
+}
+
+// Wide is a measurement format for the explicitly bounded disposable run.
+// Do not change the size limits or use this override for scaled/full cost evidence.
+func validateBoundedWideParts(plan loadPlan) error {
+	if !finite(plan.TargetRawGB) || plan.TargetRawGB <= 0 || plan.TargetRawGB > 0.01 || plan.Rows <= 0 || plan.Rows > 40_000 {
+		return fmt.Errorf("--bounded-wide-parts requires <=0.01 GB target and <=40000 planned rows (got %g GB, %d rows)", plan.TargetRawGB, plan.Rows)
+	}
+	return nil
+}
+
+func configureWideParts(ch *chClient, table string) error {
+	// Only called with fixed benchmark table names, after truncation/creation
+	// and before inserts, on a disposable instance.
+	_, err := ch.exec("ALTER TABLE "+table+" MODIFY SETTING min_bytes_for_wide_part=0, min_rows_for_wide_part=0, min_level_for_wide_part=0", nil, map[string]string{"alter_sync": "2"})
+	if err != nil {
+		return fmt.Errorf("configuring bounded Wide parts for %s: %w", table, err)
+	}
+	return nil
+}
+
+func requireWideParts(table string, parts, wideParts int64) error {
+	if parts <= 0 || wideParts != parts {
+		return fmt.Errorf("bounded Wide fixture: %s active_parts=%d wide_parts=%d (require all active parts Wide and nonempty)", table, parts, wideParts)
+	}
+	return nil
+}
+
+type storageMetrics struct {
+	logsContentBytes, logsOnDisk, eventsContentBytes, eventsOnDisk    int64
+	sdkRows, logsBody, textIdxBytes, tplRollupOnDisk, evtRollupOnDisk int64
+}
+
+func (m storageMetrics) validate() error {
+	// Preserve every original positive-metric predicate, and identify all
+	// non-positive measurements, not just the first. Include the passing values
+	// too so a failed hosted run can be diagnosed without a second live query.
+	var invalid, values []string
+	for _, metric := range []struct {
+		name  string
+		value int64
+	}{
+		{"logs.content_compressed_bytes", m.logsContentBytes},
+		{"logs.bytes_on_disk", m.logsOnDisk},
+		{"events.content_compressed_bytes", m.eventsContentBytes},
+		{"events.bytes_on_disk", m.eventsOnDisk},
+		{"sdk_rows_loaded", m.sdkRows},
+		{"logs.body.compressed_bytes", m.logsBody},
+		{"logs.idx_body_text.data_compressed_bytes", m.textIdxBytes},
+		{"template_counts_1m.bytes_on_disk", m.tplRollupOnDisk},
+		{"event_counts_1m.bytes_on_disk", m.evtRollupOnDisk},
+	} {
+		value := fmt.Sprintf("%s=%d", metric.name, metric.value)
+		values = append(values, value)
+		if metric.value <= 0 {
+			invalid = append(invalid, value)
+		}
+	}
+	if len(invalid) != 0 {
+		return fmt.Errorf("missing expected compression, index or rollup storage metrics: non-positive=[%s]; all=[%s]", strings.Join(invalid, ", "), strings.Join(values, ", "))
+	}
+	return nil
+}
+
+func printStorageMetricSources(parts, columns, indices map[string]any) {
+	// Only system-table aggregates for the synthetic corpus, not query results
+	// from application data. Preserve complete source rows and correlated IDs.
+	data, err := json.Marshal(map[string]any{"parts": parts, "columns": columns, "indices": indices})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "storage metric source response encoding failed: %v\n", err)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "STORAGE_METRIC_SOURCES_JSON=%s\n", data)
 }
