@@ -1,0 +1,70 @@
+from Brain import brain_window_elapsed
+from Brain import private larger
+from Brain import private prefer_root
+from Brain import private parent_literal
+from Brain import private child_literal
+from Brain import private column_order
+
+# Elapsed at the first inclusive boundary; subtract only when safe on
+# signed Int. Nonnegative first/seen are the actual replay domain.
+law brain_window_elapsed(first_seen_ns :: Int, seen_ns :: Int) -> Bool do
+  if seen_ns < 60000000000 do
+    false
+  else
+    first_seen_ns <= seen_ns - 60000000000
+  end
+end
+
+law larger(left :: Int, right :: Int) -> Int do
+  if right >= left do
+    right
+  else
+    left
+  end
+end
+
+# Frequencies are window record counts (small enough for products by 100).
+# Eligibility is inclusive. Eligible candidates rank by position count,
+# then by frequency only on a position-count tie.
+law prefer_root(frequency :: Int, size :: Int, peak :: Int, weight :: Int,
+  best_frequency :: Int, best_size :: Int) -> Bool do
+  if frequency * 100 < peak * weight do
+    false
+  else if size == best_size do
+    best_frequency < frequency
+  else
+    best_size < size
+  end
+end
+
+law parent_literal(frequency :: Int, root_frequency :: Int, branches :: Int) -> Bool do
+  if branches != 1 do
+    false
+  else
+    root_frequency < frequency
+  end
+end
+
+law child_literal(branches :: Int, threshold :: Int) -> Bool do
+  if branches <= 0 do
+    false
+  else
+    threshold > branches
+  end
+end
+
+# Difference of the first differing component in ascending branch count,
+# descending frequency, ascending position order. Counts and indices are
+# nonnegative and bounded by the window or token limit.
+law column_order(a_branches :: Int, a_frequency :: Int, a_position :: Int,
+  b_branches :: Int, b_frequency :: Int, b_position :: Int) -> Int do
+  if a_branches == b_branches do
+    if a_frequency == b_frequency do
+      a_position - b_position
+    else
+      b_frequency - a_frequency
+    end
+  else
+    a_branches - b_branches
+  end
+end

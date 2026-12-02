@@ -1,0 +1,74 @@
+name: Native Brain and Drain comparison
+
+on:
+  pull_request:
+    paths:
+      - 'lib/miner/**'
+      - 'lib/redact/**'
+      - 'evals/grouping/**'
+      - .github/workflows/brain-comparison.yml
+      - vendor/mesh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  toolchain:
+    uses: ./.github/workflows/mesh-toolchain.yml
+    with:
+      artifact_suffix: '-brain-comparison'
+
+  paired-miners:
+    needs: toolchain
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Require exact source compiler
+        env:
+          TOOLCHAIN_RESULT: ${{ needs.toolchain.result }}
+        run: test "$TOOLCHAIN_RESULT" = success
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: 'mesh-toolchain-*-linux-x86_64-brain-comparison.tar.gz'
+          path: ${{ runner.temp }}/mesh-brain-artifact
+          merge-multiple: true
+      - name: Compile both actual Mesh miners and score five canonical permutations
+        run: |
+          set -euo pipefail
+          pin=$(git rev-parse HEAD:vendor/mesh)
+          toolchain="$RUNNER_TEMP/mesh-brain"
+          mkdir "$toolchain" "$RUNNER_TEMP/brain-receipts"
+          tar -xzf "$RUNNER_TEMP/mesh-brain-artifact/mesh-toolchain-$pin-linux-x86_64-brain-comparison.tar.gz" -C "$toolchain"
+          (cd "$toolchain"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$pin")
+          export MESH_RT_LIB_PATH="$toolchain/lib/libmesh_rt.a"
+          export MESH_TEST_RT_LIB_PATH="$toolchain/lib/libmesh_test_rt.a"
+          {
+            git rev-parse HEAD
+            git rev-parse HEAD:vendor/mesh
+            "$toolchain/bin/meshc" build evals/grouping/drain --opt-level 2 --output "$RUNNER_TEMP/bind-drain"
+            "$toolchain/bin/meshc" --version | grep -F "(git $pin)"
+            "$toolchain/bin/meshc" build evals/grouping/brain --opt-level 2 --output "$RUNNER_TEMP/bind-brain"
+            BIND_DRAIN_BINARY="$RUNNER_TEMP/bind-drain" python3 -B -m unittest evals.grouping.test_native_drain -v
+            BIND_BRAIN_BINARY="$RUNNER_TEMP/bind-brain" python3 -B -m unittest evals.grouping.test_native_brain -v
+            python3 -B -m evals.grouping.compare_brain --drain-binary "$RUNNER_TEMP/bind-drain" \
+              --brain-binary "$RUNNER_TEMP/bind-brain" > "$RUNNER_TEMP/brain-receipts/scores.json"
+            python3 -B - "$RUNNER_TEMP/brain-receipts/scores.json" <<'PYTHON'
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          assert report["decision"]["ship"] in ("drain", "brain"), report["decision"]
+          assert len(report["results"]) == 7, len(report["results"])
+          assert report["decision"]["complete_replay"] is True, report["decision"]
+          print("Complete paired comparison and masking ablation receipt")
+          PYTHON
+          } 2>&1 | tee "$RUNNER_TEMP/brain-receipts/run.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: brain-comparison-receipts
+          path: ${{ runner.temp }}/brain-receipts/
+          if-no-files-found: error
