@@ -68,6 +68,13 @@ fn expect_timestamp(result :: FieldResult, wanted :: Int) do
   end
 end
 
+fn verify(result :: Unit!String) do
+  case result do
+    Ok(_) -> ()
+    Err(reason) -> panic(reason)
+  end
+end
+
 fn wrapped_json_scalar_hashes() -> Unit!String do
   let context = ParserContext {
     syslog_year: 1970,
