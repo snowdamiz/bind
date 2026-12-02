@@ -8,6 +8,12 @@ on:
       - 'vendor/mesh'
   workflow_dispatch:
 
+  workflow_call:
+    inputs:
+      checkout_ref:
+        type: string
+        default: ''
+
 permissions:
   contents: read
 
@@ -15,6 +21,7 @@ jobs:
   toolchain:
     uses: ./.github/workflows/mesh-toolchain.yml
     with:
+      checkout_ref: ${{ inputs.checkout_ref || github.sha }}
       artifact_suffix: '-pg-tls'
   pool:
     needs: toolchain
@@ -28,6 +35,7 @@ jobs:
         run: test "$TOOLCHAIN_RESULT" = success
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -42,10 +50,12 @@ jobs:
           mkdir "$toolchain"
           tar -xzf "$RUNNER_TEMP/gate-toolchain/mesh-toolchain-$pin-linux-x86_64-pg-tls.tar.gz" -C "$toolchain"
           (cd "$toolchain"; sha256sum -c SHA256SUMS; test "$(cat mesh-pin.txt)" = "$pin")
-          echo "MESH_TOOLCHAIN_DIR=$toolchain" >> "$GITHUB_ENV"
-          echo "MESH_REVISION=$pin" >> "$GITHUB_ENV"
-          echo "MESH_RT_LIB_PATH=$toolchain/lib/libmesh_rt.a" >> "$GITHUB_ENV"
-          echo "MESH_TEST_RT_LIB_PATH=$toolchain/lib/libmesh_test_rt.a" >> "$GITHUB_ENV"
+          {
+            echo "MESH_TOOLCHAIN_DIR=$toolchain"
+            echo "MESH_REVISION=$pin"
+            echo "MESH_RT_LIB_PATH=$toolchain/lib/libmesh_rt.a"
+            echo "MESH_TEST_RT_LIB_PATH=$toolchain/lib/libmesh_test_rt.a"
+          } >> "$GITHUB_ENV"
       - name: Install the exact PostgreSQL 18.7 fixture
         run: |
           set -euo pipefail
