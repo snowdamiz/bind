@@ -1,0 +1,34 @@
+context from ParserRuntime.Cursor import ScanInput
+from ParserRuntime.Scan import private quoted_end
+
+# Draft, unclassified. at is the byte boundary just after the opener,
+# quote is 34 or 39; 0 <= at <= src.size. Structural stage only:
+# select the first close preceded by complete ordinary/escaped units.
+# Even malformed JSON escapes may be structurally closed; quoted_value
+# is responsible for validating/decoding them.
+law quoted_end(src :: ScanInput, at :: Int, quote :: Int) -> Int do
+  let ends = for stop in (at + 1)..(src.size + 1) when List.get(src.bytes, stop - 1) == quote do
+    let decoded = case Bytes.slice(src.raw, at, stop - at) do
+      Ok(part) -> Bytes.to_utf8(part)
+      Err(reason) -> Err(reason)
+    end
+    case decoded do
+      Ok(prefix) ->
+        let valid = if quote == 34 do
+          Regex.is_match(~r/\A(?:[^"\\]|\\.)*"\z/s, prefix)
+        else
+          Regex.is_match(~r/\A(?:[^'\\]|\\.)*'\z/s, prefix)
+        end
+        if valid do
+          stop
+        else
+          -1
+        end
+      Err(_) -> -1
+    end
+  end
+  case List.filter(ends, fn(n) -> n >= 0 end) do
+    [] -> -1
+    stops -> List.head(stops)
+  end
+end

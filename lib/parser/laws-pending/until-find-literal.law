@@ -1,0 +1,29 @@
+context from ParserRuntime.Cursor import ScanInput
+from ParserRuntime.Cursor import find_literal
+
+# Draft, unclassified. scan_input source; at and limit are UTF-8 byte
+# boundaries with 0 <= at <= limit <= src.size; 1 <= width <= 131072, and bounded
+# parser input. Literal is nonempty (compile_segments rejects empty).
+# Independent of the exponential search window: least exact complete
+# byte occurrence inside the bound, including an empty capture at at.
+law find_literal(src :: ScanInput, at :: Int, lit :: String, width :: Int, limit :: Int) -> Int!String do
+  let needle = Bytes.to_list(Bytes.from_utf8(lit))
+  let length = List.length(needle)
+  if length > limit - at do
+    return Err("literal missing")
+  end
+  let starts = for i in at..(limit - length + 1) do
+    let matches = for k in 0..length do
+      List.get(src.bytes, i + k) == List.get(needle, k)
+    end
+    if List.all(matches, fn(ok) -> ok end) do
+      i
+    else
+      -1
+    end
+  end
+  case List.filter(starts, fn(n) -> n >= 0 end) do
+    [] -> Err("literal missing")
+    hits -> Ok(List.head(hits))
+  end
+end

@@ -1,0 +1,1830 @@
+{
+  "active_root_unchanged": "laws",
+  "archived_evidence_checkpoint": "52e654252d3515e0432cea6e7061145aa5003d59",
+  "archived_evidence_tree": "2a75c1499204bbf81a4010451db5d222cbd6a73f",
+  "archived_source_contract": {
+    "bind_base": "2808d0af50f51790d4e0a0f396e3d0a66fbff27a",
+    "bind_base_tree": "2afa708641fa40d34fd66f8f90e179fd38fabf14",
+    "candidate_root": "lib/parser/law-candidates-t213",
+    "classes": [
+      {
+        "class": "word",
+        "expected_formula": "For Word and coherent B with 0<=a<=limit<=N, return min({i in [a,limit) : B[i] in {9,10,13,32}} union {limit}). Other class arguments have independent full scalar grammar expectations in the same law; nonscalar tags return a.",
+        "focused_regressions": [
+          {
+            "name": "scalar captures stop at the first literal within the line",
+            "path": "lib/parser/tests/section5.test.mpl"
+          },
+          {
+            "name": "interior literals select the first complete capture and adjacent holes use the lexer",
+            "path": "lib/parser/tests/section5.test.mpl"
+          },
+          {
+            "name": "until selects the first literal and counts the UTF-8 byte limit",
+            "path": "lib/parser/tests/section5.test.mpl"
+          }
+        ],
+        "goldens": [
+          {
+            "id": "vec_hole_word_solo_006",
+            "matched": true,
+            "suite": "01-holes-word-int-float.json"
+          },
+          {
+            "id": "vec_hole_word_reject_empty_010",
+            "matched": false,
+            "suite": "01-holes-word-int-float.json"
+          },
+          {
+            "id": "vec_hole_word_before_comma_id_no_backtrack_021",
+            "matched": false,
+            "suite": "01-holes-word-int-float.json"
+          },
+          {
+            "id": "vec_unicode_nbsp_inside_word_001",
+            "matched": true,
+            "suite": "07-boundaries-unicode-adjacent-large.json"
+          },
+          {
+            "id": "vec_unicode_ideographic_space_inside_word_005",
+            "matched": true,
+            "suite": "07-boundaries-unicode-adjacent-large.json"
+          }
+        ],
+        "remaining_composition": "scan_hole selects literal bound and rejects empty/incomplete ordinary word (README scalar equation). Ordinary class equation is selected only if the independent token_override_contract predicate is false; full selection/capture remains unresolved.",
+        "targets": [
+          {
+            "classification": "not_run",
+            "declaration_line": 403,
+            "file": "word-scalar-end.law",
+            "production_source": "lib/parser/parser_runtime/scan.mpl",
+            "sha256": "d65c344f58a0091fa17505b904fc7772bc4fc81c10e5dbd5d0d6f9f9227cedcf",
+            "target": "ParserRuntime.Scan.scalar_end/4",
+            "visibility": "private"
+          }
+        ]
+      },
+      {
+        "class": "uuid",
+        "expected_formula": "Return a+36 iff the complete 36-byte UTF-8 prefix matches [0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}; otherwise a. Following literal is irrelevant to this cursor.",
+        "focused_regressions": [
+          {
+            "name": "fixed syntax consumes delimiters inside UUIDs and timestamps",
+            "path": "lib/parser/tests/section5.test.mpl"
+          },
+          {
+            "name": "adjacent fixed and self-delimiting holes decode without backtracking",
+            "path": "lib/parser/tests/section5.test.mpl"
+          }
+        ],
+        "goldens": [
+          {
+            "id": "vec_hole_uuid_nil_003",
+            "matched": true,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          },
+          {
+            "id": "vec_hole_uuid_uppercase_preserved_005",
+            "matched": true,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          },
+          {
+            "id": "vec_hole_uuid_reject_non_hex_010",
+            "matched": false,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          },
+          {
+            "id": "vec_hole_uuid_reject_extra_trailing_char_011",
+            "matched": false,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          },
+          {
+            "id": "vec_hole_uuid_before_hex_lit_f_013",
+            "matched": true,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          }
+        ],
+        "remaining_composition": "scan_hole maps the fixed end to exact text, and the enclosing matcher checks trailing input. Ordinary class equation is selected only if the independent token_override_contract predicate is false; full selection/capture remains unresolved.",
+        "targets": [
+          {
+            "classification": "not_run",
+            "declaration_line": 45,
+            "file": "uuid-end.law",
+            "production_source": "lib/parser/parser_runtime/scan.mpl",
+            "sha256": "18d8d691a941dc21e03fade9c1e20c64623a37d715cb5b69e9d6e7d896a24128",
+            "target": "ParserRuntime.Scan.uuid_end/2",
+            "visibility": "private"
+          }
+        ]
+      },
+      {
+        "class": "hex",
+        "expected_formula": "If [a,a+2) inside bound is 0x or 0X, maximize e<=limit with B[a:e] matching 0[xX][0-9A-Fa-f]+, else maximize with [0-9A-Fa-f]+. Empty set returns a; an incomplete 0x does not backtrack to 0.",
+        "focused_regressions": [
+          {
+            "name": "scalar captures stop at the first literal within the line",
+            "path": "lib/parser/tests/section5.test.mpl"
+          },
+          {
+            "name": "IP prefixes, mask tokens, and dropped fields remain distinct",
+            "path": "lib/parser/tests/section5.test.mpl"
+          }
+        ],
+        "goldens": [
+          {
+            "id": "vec_hole_hex_single_digit_004",
+            "matched": true,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          },
+          {
+            "id": "vec_hole_hex_reject_underscore_010",
+            "matched": false,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          },
+          {
+            "id": "vec_hole_hex_before_hex_lit_f_013",
+            "matched": true,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          },
+          {
+            "id": "vec_hole_hex_before_hex_lit_f_no_backtrack_014",
+            "matched": false,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          }
+        ],
+        "remaining_composition": "scan_hole enforces complete bounded capture; redaction override and field transforms separate. Ordinary class equation is selected only if the independent token_override_contract predicate is false; full selection/capture remains unresolved.",
+        "targets": [
+          {
+            "classification": "not_run",
+            "declaration_line": 63,
+            "file": "hex-end.law",
+            "production_source": "lib/parser/parser_runtime/scan.mpl",
+            "sha256": "43a91570edc3f51ffd1312ace42d5da0a48dd00965b69cee2df99ca1509dc69c",
+            "target": "ParserRuntime.Scan.hex_end/3",
+            "visibility": "private"
+          }
+        ]
+      },
+      {
+        "class": "ip",
+        "expected_formula": "Let d be the maximal decimal/dot run stopping at limit. If 1..15 bytes and exactly four canonical decimal octets each 0..255, return d. Otherwise let e be maximal hex/colon/dot run; 1..45 bytes, contains colon, each 1..4 hex digit group weighs 1 and only final IPv4 tail weighs 2. With no :: require exactly total 8; with one :: require total <8 and no dotted group on its left. Invalid groups/compression or empty candidate return a; no shorter-prefix retry.",
+        "focused_regressions": [
+          {
+            "name": "scalar captures stop at the first literal within the line",
+            "path": "lib/parser/tests/section5.test.mpl"
+          },
+          {
+            "name": "interior literals select the first complete capture and adjacent holes use the lexer",
+            "path": "lib/parser/tests/section5.test.mpl"
+          },
+          {
+            "name": "IP prefixes, mask tokens, and dropped fields remain distinct",
+            "path": "lib/parser/tests/section5.test.mpl"
+          }
+        ],
+        "goldens": [
+          {
+            "id": "vec_hole_ip_v4_adjacent_port_005",
+            "matched": true,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          },
+          {
+            "id": "vec_hole_ip_v6_ipv4_mapped_012",
+            "matched": true,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          },
+          {
+            "id": "vec_hole_ip_reject_v4_256_013",
+            "matched": false,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          },
+          {
+            "id": "vec_hole_ip_reject_v6_triple_colon_017",
+            "matched": false,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          },
+          {
+            "id": "vec_adj_ip_hex_invalid_v6",
+            "matched": false,
+            "suite": "07-boundaries-unicode-adjacent-large.json"
+          },
+          {
+            "id": "vec_adj_ip_hex_valid_v4",
+            "matched": true,
+            "suite": "07-boundaries-unicode-adjacent-large.json"
+          },
+          {
+            "id": "vec_ip_v6_before_hex_literal",
+            "matched": true,
+            "suite": "07-boundaries-unicode-adjacent-large.json"
+          }
+        ],
+        "remaining_composition": "scan_hole enforces whole bounded lexeme before literal; no mask conversion is proved. Ordinary class equation is selected only if the independent token_override_contract predicate is false; full selection/capture remains unresolved.",
+        "targets": [
+          {
+            "classification": "not_run",
+            "declaration_line": 117,
+            "file": "ip-end.law",
+            "production_source": "lib/parser/parser_runtime/address.mpl",
+            "sha256": "70e09755b421447ddb8f2c9a4cf80cd1638170657315544b5552851f5a85b717",
+            "target": "ParserRuntime.Address.ip_hole_end/3",
+            "visibility": "public"
+          }
+        ]
+      },
+      {
+        "class": "time",
+        "expected_formula": "Maximize complete calendar-valid prefix with YYYY-MM-DD[Tt ]hh:mm:ss optional .digits then Z/z, \u00b1hhmm or \u00b1hh:mm; Apache d{1,2}/Mon/YYYY:hh:mm:ss \u00b1hhmm optionally paired brackets; syslog Mon SP{1,2}d{1,2} SP hh:mm:ss. Gregorian/UTC validity through pinned DateTime decoder after normalization; leap year 2000 only for lexical syslog. No valid prefix returns a.",
+        "focused_regressions": [
+          {
+            "name": "fixed syntax consumes delimiters inside UUIDs and timestamps",
+            "path": "lib/parser/tests/section5.test.mpl"
+          },
+          {
+            "name": "time holes handle ISO 8601, syslog, and Apache offsets",
+            "path": "lib/parser/tests/section5.test.mpl"
+          }
+        ],
+        "goldens": [
+          {
+            "id": "vec_hole_time_iso_space_sep_007",
+            "matched": true,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          },
+          {
+            "id": "vec_hole_time_apache_offset_009",
+            "matched": true,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          },
+          {
+            "id": "vec_hole_time_syslog_padded_day_011",
+            "matched": true,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          },
+          {
+            "id": "vec_hole_time_reject_offsetless_iso_020",
+            "matched": false,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          },
+          {
+            "id": "vec_hole_time_iso_compact_offset_021",
+            "matched": true,
+            "suite": "02-holes-uuid-hex-ip-time.json"
+          }
+        ],
+        "remaining_composition": "Self-delimited cursor cannot be truncated by following literal; later field parse may use a different year. Ordinary class equation is selected only if the independent token_override_contract predicate is false; full selection/capture remains unresolved.",
+        "targets": [
+          {
+            "classification": "not_run",
+            "declaration_line": 247,
+            "file": "time-end.law",
+            "production_source": "lib/parser/parser_runtime/timestamp.mpl",
+            "sha256": "19d39b15823d5e344d57a0f0cecd13255bd25c9868ee089ddb0f8061625ef962",
+            "target": "ParserRuntime.Timestamp.time_hole_end/2",
+            "visibility": "public"
+          }
+        ]
+      },
+      {
+        "class": "quoted",
+        "expected_formula": "After opening quote q=34/39, first endpoint e after an unescaped matching q with preceding complete non-q/non-backslash units or backslash+unit; none=-1. On structurally closed span, translate apostrophe escapes by odd backslash parity and escape bare double quotes in single-quoted form; JSON string decoder defines exact value/error, with existing explicit NUL normalization error.",
+        "focused_regressions": [
+          {
+            "name": "adjacent fixed and self-delimiting holes decode without backtracking",
+            "path": "lib/parser/tests/section5.test.mpl"
+          },
+          {
+            "name": "both quote styles decode dense escapes at the 64 KiB boundary",
+            "path": "lib/parser/tests/section5.test.mpl"
+          }
+        ],
+        "goldens": [
+          {
+            "id": "vec_hole_quoted_double_empty_002",
+            "matched": true,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_hole_quoted_reject_escaped_closing_quote_016",
+            "matched": false,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_hole_quoted_double_escaped_apos",
+            "matched": true,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_hole_quoted_single_reject_unknown_escape",
+            "matched": false,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_hole_quoted_double_unicode_lone_high",
+            "matched": false,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_hole_quoted_single_unicode_valid_pairs",
+            "matched": true,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          }
+        ],
+        "remaining_composition": "Class-specific opener/no-close and capture/error equations in README; quoted_end is not a complete escape decoder. Ordinary class equation is selected only if the independent token_override_contract predicate is false; full selection/capture remains unresolved.",
+        "targets": [
+          {
+            "classification": "not_run",
+            "declaration_line": 78,
+            "file": "quoted-end.law",
+            "production_source": "lib/parser/parser_runtime/scan.mpl",
+            "sha256": "ecf8cda2e7e5f340b0b6a6ea60f1ec0574cfdad4ff3a98da1624f4c7816aed1a",
+            "target": "ParserRuntime.Scan.quoted_end/3",
+            "visibility": "private"
+          },
+          {
+            "classification": "not_run",
+            "declaration_line": 111,
+            "file": "quoted-value.law",
+            "production_source": "lib/parser/parser_runtime/scan.mpl",
+            "sha256": "fb2b29aa0563b79e1aeb379364d55fb28be67318e47aa10f036d7b1adad7e268",
+            "target": "ParserRuntime.Scan.quoted_value/4",
+            "visibility": "private"
+          }
+        ]
+      },
+      {
+        "class": "json",
+        "expected_formula": "Initial after a top-level opener at depth 1 and UTF-8 boundary; recursive entries admit every byte offset 0<=a<=N (including continuation bytes) with positive depth; depth>129 returns -1. Project every byte to one ASCII symbol preserving quote, backslash and both bracket kinds, neutralizing all others; no source suffix UTF-8 decode. Remove complete quoted units; earliest closing-bracket endpoint whose proper bracket-prefix depths lie in [1,129] and final depth is zero; otherwise -1. JSON grammar/typed capture is separate.",
+        "focused_regressions": [
+          {
+            "name": "adjacent fixed and self-delimiting holes decode without backtracking",
+            "path": "lib/parser/tests/section5.test.mpl"
+          },
+          {
+            "name": "JSON holes retain the original text for string fields",
+            "path": "lib/parser/tests/section5.test.mpl"
+          },
+          {
+            "name": "decoded inner-edge tags mask quoted text and whole JSON captures",
+            "path": "lib/parser/tests/section5.test.mpl"
+          }
+        ],
+        "goldens": [
+          {
+            "id": "vec_hole_json_empty_array_003",
+            "matched": true,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_hole_json_braces_inside_string_006",
+            "matched": true,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_hole_json_as_string_field_012",
+            "matched": true,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_hole_json_reject_unquoted_key_016",
+            "matched": false,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_hole_json_reject_trailing_comma_017",
+            "matched": false,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_hole_json_reject_bare_number_019",
+            "matched": false,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          }
+        ],
+        "remaining_composition": "Full JSON class requires actual scan_hole opener + independent structural endpoint + parse_json_value exact Result and CapturedJson(raw,value); exact formula and syntax/binder blocker recorded in README. Ordinary class equation is selected only if the independent token_override_contract predicate is false; full selection/capture remains unresolved.",
+        "targets": [
+          {
+            "classification": "not_run",
+            "declaration_line": 126,
+            "file": "json-end.law",
+            "production_source": "lib/parser/parser_runtime/scan.mpl",
+            "sha256": "8ba743320708e5a483f7967f63fa26a7bb57bf4215abb8aad99b84170dea563c",
+            "target": "ParserRuntime.Scan.json_end/3",
+            "visibility": "private"
+          }
+        ]
+      },
+      {
+        "class": "until",
+        "expected_formula": "Nonempty literal L, a/limit UTF-8 boundaries, 1<=width<=131072. Return Ok(min{i in [a,limit-len(L)] where B[i:i+len(L)]==L}); empty set Err(\"literal missing\"). Independent of window width, no literal consumed.",
+        "focused_regressions": [
+          {
+            "name": "until selects the first literal and counts the UTF-8 byte limit",
+            "path": "lib/parser/tests/section5.test.mpl"
+          },
+          {
+            "name": "empty holes and holes that touch a token boundary keep their values",
+            "path": "lib/parser/tests/section5.test.mpl"
+          }
+        ],
+        "goldens": [
+          {
+            "id": "vec_hole_until_empty_match_014",
+            "matched": true,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_hole_until_leftmost_non_greedy_015",
+            "matched": true,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_hole_until_reject_partial_delim_019",
+            "matched": false,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_unicode_emoji_zwj_as_until_delimiter_014",
+            "matched": true,
+            "suite": "07-boundaries-unicode-adjacent-large.json"
+          }
+        ],
+        "remaining_composition": "Until scan_hole must use width 32 and limit N, then exact text capture at first endpoint; missing following error/empty capture equation in README. Branch precedes any token probing.",
+        "targets": [
+          {
+            "classification": "not_run",
+            "declaration_line": 77,
+            "file": "until-find-literal.law",
+            "production_source": "lib/parser/parser_runtime/cursor.mpl",
+            "sha256": "cb3f1bc426f30badf7672ad92376e5cdad03205732c8ad9c54824e11bb830194",
+            "target": "ParserRuntime.Cursor.find_literal/5",
+            "visibility": "public"
+          }
+        ]
+      },
+      {
+        "class": "rest",
+        "expected_formula": "For coherent B and 0<=a<=stop<=N, independently enumerate B[a:stop] into Bytes. Bytes.from_list construction error is unreachable in-domain (0..255) and handled separately outside domain; decode exact UTF-8 Result, returning its exact String error or Ok((stop,CapturedText(decoded))). Rest instantiates stop=N, including a=N. Until also uses helper at its first delimiter.",
+        "focused_regressions": [
+          {
+            "name": "until selects the first literal and counts the UTF-8 byte limit",
+            "path": "lib/parser/tests/section5.test.mpl"
+          },
+          {
+            "name": "empty holes and holes that touch a token boundary keep their values",
+            "path": "lib/parser/tests/section5.test.mpl"
+          },
+          {
+            "name": "adjacent fixed and self-delimiting holes decode without backtracking",
+            "path": "lib/parser/tests/section5.test.mpl"
+          }
+        ],
+        "goldens": [
+          {
+            "id": "vec_hole_rest_empty_002",
+            "matched": true,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_hole_rest_preserves_padding_003",
+            "matched": true,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_hole_rest_multiline_newlines_005",
+            "matched": true,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_hole_rest_unicode_006",
+            "matched": true,
+            "suite": "03-holes-quoted-json-until-rest.json"
+          },
+          {
+            "id": "vec_large_64kib_text_rest_001",
+            "matched": true,
+            "suite": "07-boundaries-unicode-adjacent-large.json"
+          }
+        ],
+        "remaining_composition": "Rest-specific public scan_hole equation must select stop=N regardless of following/remaining; no class-conditioned body or checked premise syntax for that actual target; README records exact requirement. Branch precedes any token probing.",
+        "targets": [
+          {
+            "classification": "not_run",
+            "declaration_line": 323,
+            "file": "rest-text-capture.law",
+            "production_source": "lib/parser/parser_runtime/scan.mpl",
+            "sha256": "afb64ab39c4af4030046e54541adfa5d7d2b758fadeb2eddc3c2ee010748a99a",
+            "target": "ParserRuntime.Scan.text_capture/3",
+            "visibility": "private"
+          }
+        ]
+      }
+    ],
+    "existing_pending_source_hashes": {
+      "lib/parser/laws-pending/number_end.law": {
+        "git_blob": "9abc74171af2a4821b23c988ef29c45afd036b7e",
+        "sha256": "71a8b62935d1398e34b559b0fafb2cf6103f5e5a6a25c595e7671155ccd83ce6"
+      },
+      "lib/parser/laws-pending/seconds_milliseconds.law": {
+        "git_blob": "8c691a3d37e6e120e35201b26162b730d4e3d942",
+        "sha256": "943bf272b587861657fb8819843349fd960dcb1f28389ec4374a9845c7b6cb06"
+      },
+      "lib/parser/laws-pending/unix_integer.law": {
+        "git_blob": "36b5a4e6c88d45dafeb4deb786b7bef1b8ec505b",
+        "sha256": "02bb8e5214e9361b0609e9a5ceee2e69e54cc0e97647f754410691de8881765a"
+      }
+    },
+    "golden_count_source_metadata": 933,
+    "mesh_gitlink": "ebd49fece6a0d000604eb2c4c7e4b1b20c587469",
+    "ordinary_root": [
+      "laws"
+    ],
+    "public_pin": "72ecfb1734357b3b77696bfd4b8a8f43304a185d",
+    "public_vectors_tree": "237d295a0f98a8f52609904f37b9d33b93f5c3f4",
+    "scope": "No compiler inventory, verifier, proof replay, test, executable, fuzz, build, install, push, PR or dispatch performed. No new requirement digest has been computed.",
+    "source_review": {
+      "changed_laws": [
+        "word-scalar-end.law",
+        "ip-end.law",
+        "rest-text-capture.law",
+        "json-end.law"
+      ],
+      "classification": "not_run",
+      "findings": [
+        {
+          "correction": "same-line first guard token, identical predicate",
+          "finding": "newline after when before guard",
+          "locations": [
+            "word-scalar-end.law:55,75",
+            "ip-end.law:44,64"
+          ]
+        },
+        {
+          "correction": "construction Result explicit; error unreachable under coherent-byte domain; decoder String error unchanged",
+          "finding": "Bytes.from_list has BytesError, target error String",
+          "locations": [
+            "rest-text-capture.law:15"
+          ]
+        },
+        {
+          "correction": "one structural ASCII symbol per byte, no UTF-8 suffix decode; arbitrary recursive byte offsets, positive depth, >129 failure",
+          "finding": "recursive byte cursor may start on UTF-8 continuation: {\u00e9}, at=2, depth=1, target inspected endpoint=4, prior strict decode=-1",
+          "locations": [
+            "json-end.law:13-18"
+          ]
+        },
+        {
+          "correction": "independent token grammar, precedence, class boundary and exact raw capture, Rest/Until first; full dispatch still unbound",
+          "finding": "unresolved override omitted; ordinary branch predicated on actual dispatch",
+          "locations": [
+            "lib/parser/parser_runtime/scan.mpl:341-358"
+          ]
+        }
+      ],
+      "predecessor_head": "aee5b0c660e5b6f8debc07f0dcfc470f49dd9122",
+      "predecessor_tree": "ec45d43153b5a6d7e99aa8da1d7bd7847885bdf0",
+      "static_check_result": "pass; exact pinned guard/API source, four guard edits unchanged predicates, predecessor continuation formula=-1 corrected formula=4, 11 fixed structural reference cases, exact 10 target declarations and signatures, all original links and 933-vector metadata, unchanged law sources/roots/production; not compiler admission",
+      "static_check_sha256": "1784cfec53686257701d89c8ee2cb8eb6222b6323b626005192bf2d621418e26",
+      "static_regression": "source-check.py"
+    },
+    "status": "source-only_unclassified",
+    "token_override_contract": {
+      "capture": "If predicate true, propagate exact S(a,t) error or return Ok((t,CapturedText(decoded))); even numeric, quoted or JSON classes produce raw text. Otherwise ordinary class equation; literal not consumed. Later span overlap is separate.",
+      "endpoint": "t is endpoint of complete known <K> or <K:P> prefix, K in catalog, P nonempty ASCII bytes 33..126 except < and >. Otherwise endpoint of complete <K:~[0-9a-f]{64}> with any K matching [a-z][a-z0-9_]*, otherwise a.",
+      "first_priority": "Rest and Until take own selection/capture equations unconditionally before token probing.",
+      "focused_regressions": [
+        {
+          "name": "lexical success keeps overflow and redaction separate from no-match",
+          "path": "lib/parser/tests/section5.test.mpl"
+        },
+        {
+          "name": "only a complete recognized captured value is a redaction token",
+          "path": "lib/parser/tests/section5.test.mpl"
+        },
+        {
+          "name": "custom inner-edge spans mask both sides of a literal boundary",
+          "path": "lib/parser/tests/section5.test.mpl"
+        },
+        {
+          "name": "empty holes and holes that touch a token boundary keep their values",
+          "path": "lib/parser/tests/section5.test.mpl"
+        },
+        {
+          "name": "a following colon takes a whole custom word token only at its end",
+          "path": "lib/parser/tests/section5.test.mpl"
+        }
+      ],
+      "goldens": [
+        {
+          "id": "vec_redact_mask_in_word_001",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_mask_in_int_002",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_mask_in_float_003",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_mask_in_uuid_004",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_mask_in_hex_005",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_mask_in_ip_006",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_mask_in_time_007",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_mask_in_quoted_008",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_mask_in_json_009",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_mask_in_until_010",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_mask_in_rest_011",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_reject_unknown_nil_in_int_007",
+          "matched": false,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_token_before_colon_literal_pseudonym_001",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_inner_edge_custom_kind_user_single_int_016",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_inner_edge_custom_kind_user_word_colon_rest_split_023",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_inner_edge_custom_kind_user_word_colon_rest_full_tag_024",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_inner_edge_until_colon_split_across_holes_008",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        },
+        {
+          "id": "vec_redact_inner_edge_embedded_in_rest_010",
+          "matched": true,
+          "suite": "05-transforms-privacy-and-redaction.json"
+        }
+      ],
+      "known_kinds": [
+        "address",
+        "auth_header",
+        "card",
+        "email",
+        "free_text",
+        "hash",
+        "high_entropy",
+        "ip",
+        "jwt",
+        "kv_secret",
+        "long_digits",
+        "name",
+        "phone",
+        "private_key",
+        "pseudonymous_id",
+        "redacted",
+        "secret",
+        "url_credentials",
+        "us_ssn",
+        "vendor_token"
+      ],
+      "predicate": "Non-Rest/Until and t>a and Boundary(t). Some((literal,_)): exact whole literal bytes in bounds at t. None/Word: t=N or B[t] in {9,10,13,32}. None/other: t=N or remaining!=0.",
+      "source": "lib/parser/parser_runtime/scan.mpl:163-259,328-359",
+      "status": "unbound composition; exact source requirement only",
+      "target": "ParserRuntime.Scan.scan_hole/5"
+    },
+    "unchanged_git_objects": {
+      "evals/parser-diff/public-pin.json": "a8a1a6c7db2d303443edb9647a3c66ec9df09e56",
+      "lib/parser/README.md": "1efac2352cf646e40599dbbb241aab826325829c",
+      "lib/parser/laws": "1ca02ac3dc0123e3dcbb0fc5ec0d9f81fcb5da53",
+      "lib/parser/laws-pending": "e8b84aa6d88a1125d0cd32e10df504af8651c89f",
+      "lib/parser/mesh.toml": "d4bf4553097af5a456fd670e5604a542e6fc7aa5",
+      "lib/parser/parser.mpl": "8f0cd5cf1bf8c5b6ae7e9aa0eb0045199cc40895",
+      "lib/parser/parser_runtime": "56d35634f68ef153593d5c041684e0359857ece1",
+      "lib/parser/tests": "946fd7ef767a75a58ab7e67eea5b295b1b6ccb50",
+      "vendor/mesh": "ebd49fece6a0d000604eb2c4c7e4b1b20c587469"
+    }
+  },
+  "combined_current_inventory": "not_run",
+  "combined_current_verification": "not_run",
+  "disposition": "source proposal only; genuinely unsupported in exact historical isolated observations, current gate not run",
+  "exact_independent_historical_observations": {
+    "attempt": 1,
+    "execution": {
+      "executed": 111,
+      "skipped": 43
+    },
+    "head": "684eff396b3e10aafdf5279d04fb25e285e7dbb0",
+    "law_observations": [
+      {
+        "file": "law-candidates-t213/word-scalar-end.law",
+        "identity": {
+          "access": "private",
+          "declaration": {
+            "column": 1,
+            "end": 10246,
+            "line": 403,
+            "path": "parser_runtime/scan.mpl",
+            "start": 9868
+          },
+          "location": {
+            "column": 1,
+            "end": 4711,
+            "line": 10,
+            "path": "law-candidates-t213/word-scalar-end.law",
+            "start": 505
+          },
+          "proof_location": null,
+          "requirement_digest": "04634046e8423a61180107ce0a13a13a0f65533a777ca5de639087f83a2f7421",
+          "target": {
+            "arity": 4,
+            "function": "scalar_end",
+            "module": "ParserRuntime.Scan",
+            "package": "bind-parser",
+            "signature": "(ScanInput, Int, ParserHoleClass, Int) -> Int"
+          }
+        },
+        "label": "draft-scalar_end",
+        "modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "reason": "contextual proof model does not support checked field `ParserRuntime.Cursor.ScanInput.bytes` of type `List<Int>`",
+        "snapshot": "reviewed",
+        "source_sha256": "d65c344f58a0091fa17505b904fc7772bc4fc81c10e5dbd5d0d6f9f9227cedcf"
+      },
+      {
+        "file": "law-candidates-t213/uuid-end.law",
+        "identity": {
+          "access": "private",
+          "declaration": {
+            "column": 1,
+            "end": 997,
+            "line": 45,
+            "path": "parser_runtime/scan.mpl",
+            "start": 664
+          },
+          "location": {
+            "column": 1,
+            "end": 760,
+            "line": 7,
+            "path": "law-candidates-t213/uuid-end.law",
+            "start": 311
+          },
+          "proof_location": null,
+          "requirement_digest": "4017bbc084060a7a9699b3a8337bffb96347dacb860d947cb408c76bd4ba0cfd",
+          "target": {
+            "arity": 2,
+            "function": "uuid_end",
+            "module": "ParserRuntime.Scan",
+            "package": "bind-parser",
+            "signature": "(ScanInput, Int) -> Int"
+          }
+        },
+        "label": "draft-uuid_end",
+        "modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "reason": "contextual proof model does not support checked field `ParserRuntime.Cursor.ScanInput.bytes` of type `List<Int>`",
+        "snapshot": "reviewed",
+        "source_sha256": "18d8d691a941dc21e03fade9c1e20c64623a37d715cb5b69e9d6e7d896a24128"
+      },
+      {
+        "file": "law-candidates-t213/hex-end.law",
+        "identity": {
+          "access": "private",
+          "declaration": {
+            "column": 1,
+            "end": 1314,
+            "line": 63,
+            "path": "parser_runtime/scan.mpl",
+            "start": 999
+          },
+          "location": {
+            "column": 1,
+            "end": 1197,
+            "line": 7,
+            "path": "law-candidates-t213/hex-end.law",
+            "start": 309
+          },
+          "proof_location": null,
+          "requirement_digest": "163ac40474c85a36fd6f4cecf97e961b5d1cd86c75f18f4f107746b35e7610cf",
+          "target": {
+            "arity": 3,
+            "function": "hex_end",
+            "module": "ParserRuntime.Scan",
+            "package": "bind-parser",
+            "signature": "(ScanInput, Int, Int) -> Int"
+          }
+        },
+        "label": "draft-hex_end",
+        "modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "reason": "contextual proof model does not support checked field `ParserRuntime.Cursor.ScanInput.bytes` of type `List<Int>`",
+        "snapshot": "reviewed",
+        "source_sha256": "43a91570edc3f51ffd1312ace42d5da0a48dd00965b69cee2df99ca1509dc69c"
+      },
+      {
+        "file": "law-candidates-t213/ip-end.law",
+        "identity": {
+          "access": "public",
+          "declaration": {
+            "column": 1,
+            "end": 3828,
+            "line": 117,
+            "path": "parser_runtime/address.mpl",
+            "start": 2903
+          },
+          "location": {
+            "column": 1,
+            "end": 2788,
+            "line": 9,
+            "path": "law-candidates-t213/ip-end.law",
+            "start": 446
+          },
+          "proof_location": null,
+          "requirement_digest": "2db354cf5fd7860fbfdcd74e07f1449c05a867f3562424f1022c69ea21da66cc",
+          "target": {
+            "arity": 3,
+            "function": "ip_hole_end",
+            "module": "ParserRuntime.Address",
+            "package": "bind-parser",
+            "signature": "(ScanInput, Int, Int) -> Int"
+          }
+        },
+        "label": "draft-ip_hole_end",
+        "modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "reason": "contextual proof model does not support checked field `ParserRuntime.Cursor.ScanInput.bytes` of type `List<Int>`",
+        "snapshot": "reviewed",
+        "source_sha256": "70e09755b421447ddb8f2c9a4cf80cd1638170657315544b5552851f5a85b717"
+      },
+      {
+        "file": "law-candidates-t213/time-end.law",
+        "identity": {
+          "access": "public",
+          "declaration": {
+            "column": 1,
+            "end": 6096,
+            "line": 247,
+            "path": "parser_runtime/timestamp.mpl",
+            "start": 5802
+          },
+          "location": {
+            "column": 1,
+            "end": 3230,
+            "line": 9,
+            "path": "law-candidates-t213/time-end.law",
+            "start": 463
+          },
+          "proof_location": null,
+          "requirement_digest": "96db4103214b7048ae5afecd6872729451f7afdac3d1afa2d2446bb86d8c9b27",
+          "target": {
+            "arity": 2,
+            "function": "time_hole_end",
+            "module": "ParserRuntime.Timestamp",
+            "package": "bind-parser",
+            "signature": "(ScanInput, Int) -> Int"
+          }
+        },
+        "label": "draft-time_hole_end",
+        "modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "reason": "contextual proof model does not support checked field `ParserRuntime.Cursor.ScanInput.bytes` of type `List<Int>`",
+        "snapshot": "reviewed",
+        "source_sha256": "19d39b15823d5e344d57a0f0cecd13255bd25c9868ee089ddb0f8061625ef962"
+      },
+      {
+        "file": "law-candidates-t213/quoted-end.law",
+        "identity": {
+          "access": "private",
+          "declaration": {
+            "column": 1,
+            "end": 1595,
+            "line": 78,
+            "path": "parser_runtime/scan.mpl",
+            "start": 1316
+          },
+          "location": {
+            "column": 1,
+            "end": 1161,
+            "line": 9,
+            "path": "law-candidates-t213/quoted-end.law",
+            "start": 425
+          },
+          "proof_location": null,
+          "requirement_digest": "d664ffad83f02d930e0ba43666b33509666de4cad3c42fe51f88cc95ca43bab7",
+          "target": {
+            "arity": 3,
+            "function": "quoted_end",
+            "module": "ParserRuntime.Scan",
+            "package": "bind-parser",
+            "signature": "(ScanInput, Int, Int) -> Int"
+          }
+        },
+        "label": "draft-quoted_end",
+        "modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "reason": "contextual proof model does not support checked field `ParserRuntime.Cursor.ScanInput.bytes` of type `List<Int>`",
+        "snapshot": "reviewed",
+        "source_sha256": "ecf8cda2e7e5f340b0b6a6ea60f1ec0574cfdad4ff3a98da1624f4c7816aed1a"
+      },
+      {
+        "file": "law-candidates-t213/quoted-value.law",
+        "identity": {
+          "access": "private",
+          "declaration": {
+            "column": 1,
+            "end": 2699,
+            "line": 111,
+            "path": "parser_runtime/scan.mpl",
+            "start": 2291
+          },
+          "location": {
+            "column": 1,
+            "end": 1390,
+            "line": 10,
+            "path": "law-candidates-t213/quoted-value.law",
+            "start": 544
+          },
+          "proof_location": null,
+          "requirement_digest": "12d3c8d6cd6d6f066a41eb4e0116281ed1cbb1c913e436d2bc905c2da383d6ac",
+          "target": {
+            "arity": 4,
+            "function": "quoted_value",
+            "module": "ParserRuntime.Scan",
+            "package": "bind-parser",
+            "signature": "(ScanInput, Int, Int, Int) -> Result<String, String>"
+          }
+        },
+        "label": "draft-quoted_value",
+        "modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "reason": "contextual proof model does not support checked signature type `Result<String, String>`",
+        "snapshot": "reviewed",
+        "source_sha256": "fb2b29aa0563b79e1aeb379364d55fb28be67318e47aa10f036d7b1adad7e268"
+      },
+      {
+        "file": "law-candidates-t213/json-end.law",
+        "identity": {
+          "access": "private",
+          "declaration": {
+            "column": 1,
+            "end": 3346,
+            "line": 126,
+            "path": "parser_runtime/scan.mpl",
+            "start": 2701
+          },
+          "location": {
+            "column": 1,
+            "end": 2166,
+            "line": 14,
+            "path": "law-candidates-t213/json-end.law",
+            "start": 790
+          },
+          "proof_location": null,
+          "requirement_digest": "78a2bc2bf2a8446547393456fcb8a2d5fc13899ee03eeb8e4f12a1210d3c6875",
+          "target": {
+            "arity": 3,
+            "function": "json_end",
+            "module": "ParserRuntime.Scan",
+            "package": "bind-parser",
+            "signature": "(ScanInput, Int, Int) -> Int"
+          }
+        },
+        "label": "draft-json_end",
+        "modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "reason": "contextual proof model does not support checked field `ParserRuntime.Cursor.ScanInput.bytes` of type `List<Int>`",
+        "snapshot": "reviewed",
+        "source_sha256": "8ba743320708e5a483f7967f63fa26a7bb57bf4215abb8aad99b84170dea563c"
+      },
+      {
+        "file": "law-candidates-t213/until-find-literal.law",
+        "identity": {
+          "access": "public",
+          "declaration": {
+            "column": 1,
+            "end": 2319,
+            "line": 77,
+            "path": "parser_runtime/cursor.mpl",
+            "start": 1836
+          },
+          "location": {
+            "column": 1,
+            "end": 1086,
+            "line": 9,
+            "path": "law-candidates-t213/until-find-literal.law",
+            "start": 459
+          },
+          "proof_location": null,
+          "requirement_digest": "b1726d6ef7f17075b52d872895918a695007e6851ed0a5db53eb477616bed124",
+          "target": {
+            "arity": 5,
+            "function": "find_literal",
+            "module": "ParserRuntime.Cursor",
+            "package": "bind-parser",
+            "signature": "(ScanInput, Int, String, Int, Int) -> Result<Int, String>"
+          }
+        },
+        "label": "draft-find_literal",
+        "modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "reason": "contextual proof model does not support checked signature type `String`",
+        "snapshot": "reviewed",
+        "source_sha256": "cb3f1bc426f30badf7672ad92376e5cdad03205732c8ad9c54824e11bb830194"
+      },
+      {
+        "file": "law-candidates-t213/rest-text-capture.law",
+        "identity": {
+          "access": "private",
+          "declaration": {
+            "column": 1,
+            "end": 7698,
+            "line": 323,
+            "path": "parser_runtime/scan.mpl",
+            "start": 7527
+          },
+          "location": {
+            "column": 1,
+            "end": 1093,
+            "line": 11,
+            "path": "law-candidates-t213/rest-text-capture.law",
+            "start": 545
+          },
+          "proof_location": null,
+          "requirement_digest": "2df680dd7d3e0e4e79bdf6d8b4209628233cabcd5ab3f7e8f65d0227c253660d",
+          "target": {
+            "arity": 3,
+            "function": "text_capture",
+            "module": "ParserRuntime.Scan",
+            "package": "bind-parser",
+            "signature": "(ScanInput, Int, Int) -> Result<(Int, ParserCapture), String>"
+          }
+        },
+        "label": "draft-text_capture",
+        "modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "reason": "contextual proof model does not support checked signature type `Result<(Int, ParserCapture), String>`",
+        "snapshot": "reviewed",
+        "source_sha256": "afb64ab39c4af4030046e54541adfa5d7d2b758fadeb2eddc3c2ee010748a99a"
+      },
+      {
+        "file": "laws-pending/number_end.law",
+        "identity": {
+          "access": "public",
+          "declaration": {
+            "column": 1,
+            "end": 3312,
+            "line": 104,
+            "path": "parser_runtime/cursor.mpl",
+            "start": 2459
+          },
+          "location": {
+            "column": 1,
+            "end": 1465,
+            "line": 11,
+            "path": "laws-pending/number_end.law",
+            "start": 642
+          },
+          "proof_location": null,
+          "requirement_digest": "01953da6ca106ab5e24ecb7bc7cced4af833a7de06e54669e85f92a2cf0e9937",
+          "target": {
+            "arity": 4,
+            "function": "number_end",
+            "module": "ParserRuntime.Cursor",
+            "package": "bind-parser",
+            "signature": "(ScanInput, Int, Int, Bool) -> Int"
+          }
+        },
+        "label": "control-number_end",
+        "modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "reason": "contextual proof model does not support checked field `ParserRuntime.Cursor.ScanInput.bytes` of type `List<Int>`",
+        "snapshot": "trusted",
+        "source_sha256": "71a8b62935d1398e34b559b0fafb2cf6103f5e5a6a25c595e7671155ccd83ce6"
+      },
+      {
+        "file": "laws-pending/seconds_milliseconds.law",
+        "identity": {
+          "access": "public",
+          "declaration": {
+            "column": 1,
+            "end": 2319,
+            "line": 85,
+            "path": "parser_runtime/value.mpl",
+            "start": 2222
+          },
+          "location": {
+            "column": 1,
+            "end": 960,
+            "line": 9,
+            "path": "laws-pending/seconds_milliseconds.law",
+            "start": 470
+          },
+          "proof_location": null,
+          "requirement_digest": "eb6bbc6462764137a9053c388d003fc8689aa42a8078c10c5449c08122b36a05",
+          "target": {
+            "arity": 1,
+            "function": "seconds_milliseconds",
+            "module": "ParserRuntime.Value",
+            "package": "bind-parser",
+            "signature": "(String) -> Result<Int, String>"
+          }
+        },
+        "label": "control-seconds_milliseconds",
+        "modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "reason": "Private helper law proof model does not support checked signature type `String`",
+        "snapshot": "trusted",
+        "source_sha256": "943bf272b587861657fb8819843349fd960dcb1f28389ec4374a9845c7b6cb06"
+      },
+      {
+        "file": "laws-pending/unix_integer.law",
+        "identity": {
+          "access": "private",
+          "declaration": {
+            "column": 1,
+            "end": 9097,
+            "line": 363,
+            "path": "parser_runtime/transform.mpl",
+            "start": 8954
+          },
+          "location": {
+            "column": 1,
+            "end": 604,
+            "line": 10,
+            "path": "laws-pending/unix_integer.law",
+            "start": 460
+          },
+          "proof_location": null,
+          "requirement_digest": "bf274418257f3fc619f5eb35f22724cd1e1a52c2eeeefcc9e9516957368056ce",
+          "target": {
+            "arity": 1,
+            "function": "unix_integer",
+            "module": "ParserRuntime.Transform",
+            "package": "bind-parser",
+            "signature": "(FieldValue) -> Result<Int, String>"
+          }
+        },
+        "label": "control-unix_integer",
+        "modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "reason": "contextual proof model does not support checked signature type `Result<Int, String>`",
+        "snapshot": "trusted",
+        "source_sha256": "02bb8e5214e9361b0609e9a5ceee2e69e54cc0e97647f754410691de8881765a"
+      },
+      {
+        "label": "reviewed-ordinary-root",
+        "modes": {
+          "native-inventory": "V0002 empty root",
+          "native-ordinary": "V0002 empty root",
+          "reference-inventory": "V0002 empty root",
+          "reference-ordinary": "V0002 empty root"
+        },
+        "root": "laws",
+        "snapshot": "reviewed"
+      },
+      {
+        "label": "trusted-ordinary-root",
+        "modes": {
+          "native-inventory": "V0002 empty root",
+          "native-ordinary": "V0002 empty root",
+          "reference-inventory": "V0002 empty root",
+          "reference-ordinary": "V0002 empty root"
+        },
+        "root": "laws",
+        "snapshot": "trusted"
+      }
+    ],
+    "mesh_pin": "ebd49fece6a0d000604eb2c4c7e4b1b20c587469",
+    "preflight_bytes": 9510879,
+    "preflight_members": 58,
+    "producer_original_body_sha256": "edcbbe656de6c604f6e41f18d9ddc69a44d5e0a29768c2e56c6faa061cece0ba",
+    "qualification": false,
+    "run": 46961884591,
+    "sealed_bytes": 10197689,
+    "sealed_members": 532,
+    "skip_reasons": {
+      "no-export": 39,
+      "ordinary-root-no-law": 4
+    },
+    "source_files_verified": {
+      "reviewed": 37,
+      "trusted": 24
+    },
+    "tree": "1541dd0f28a806444e2957942b6cf73d5375d76e"
+  },
+  "mechanical_source_and_observation_checks": {
+    "actual_combined_current_gate": false,
+    "archive_commit": "9863a4b1356405295281b54eaefc246dfb7bf973",
+    "archive_tree": "d74a8a3105e1da72b48f61e87daa480cd72ef062",
+    "archived_contract_manifest_sha256": "b779f642c5e5a0fac58d171bfd8ceb66c8f17a3271f0ff2442b6412f38574145",
+    "archived_draft_tree": "2364b67e3fb640bce2e20f901f72a5252ebfc2c7",
+    "audit_manifest_sha256": "0f19989b59d75fa7285d346dbceea16efef9c817ff3f4bc0cea17a51a25aebce",
+    "audit_member_count": 687,
+    "current_base": "6702d30f10f39014f7547b8ec40b20c00d17d39c",
+    "current_base_tree": "c268d3b36d923c73b17cfd82060a55304d993e06",
+    "diagnostic_head": "684eff396b3e10aafdf5279d04fb25e285e7dbb0",
+    "diagnostic_tree": "1541dd0f28a806444e2957942b6cf73d5375d76e",
+    "exact_unchanged_objects": {
+      "AGENTS.md": "33ba0fe6957d0646cc5ea95cb91b3c8371861060",
+      "docs/plan": "f21cbc566f280735a8ee7506f529c8f15d213903",
+      "docs/plan/05-parser-artifact.md": "c04b4466574b9229d94c70ecf686d30d1acbc3e8",
+      "docs/plan/17-testing-evaluation.md": "c4ec719a1e8966856ff8d4bdd3c6ac2fc1188bbc",
+      "docs/plan/18-roadmap.md": "a2a92ab745c70260a1b4304e68eea255a8dfeaa6",
+      "docs/plan/21-task-breakdown.md": "00ae5f766d8ae06adbb8ca668cb6748703af2299",
+      "evals/parser-diff": "bb13b3813d16c66f45bf57b623fc98e379f270b5",
+      "evals/parser-diff/public-pin.json": "a8a1a6c7db2d303443edb9647a3c66ec9df09e56",
+      "lib/parser/laws": "1ca02ac3dc0123e3dcbb0fc5ec0d9f81fcb5da53",
+      "lib/parser/laws-pending": "e8b84aa6d88a1125d0cd32e10df504af8651c89f",
+      "lib/parser/mesh.toml": "d4bf4553097af5a456fd670e5604a542e6fc7aa5",
+      "lib/parser/parser_runtime": "56d35634f68ef153593d5c041684e0359857ece1",
+      "lib/parser/tests": "946fd7ef767a75a58ab7e67eea5b295b1b6ccb50",
+      "lib/record": "d19b2920e83f425befaecb81d7323f1675fbb32c",
+      "lib/record/mesh.toml": "f6f6084ba8cc7eaa746814237ae3cf2788c8dcd7",
+      "scripts/ci": "85c3e4c64c9aea69d0d9364120023289d883525d",
+      "scripts/ci/check-parser-conformance": "7d1e3874c5d8f77c1a501a808a0bf46c2531b127",
+      "scripts/ci/check-pending-laws.py": "d960314468a809088c4558fed2a4f35523e68d96",
+      "scripts/ci/mesh-laws.py": "855aeb02e491b8678f78b5a830f2916c37fa64db",
+      "scripts/ci/qualify-parser-conformance": "d573d5a5fbb53c551642367c66939d6800bdc67c",
+      "scripts/ci/test-mesh": "9c35fd7e39574d49cff8f6e89728171a99a82f03",
+      "vendor/mesh": "ebd49fece6a0d000604eb2c4c7e4b1b20c587469"
+    },
+    "historical_pending_controls": [
+      {
+        "blob": "9abc74171af2a4821b23c988ef29c45afd036b7e",
+        "historical_modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "historical_requirement_digest": "01953da6ca106ab5e24ecb7bc7cced4af833a7de06e54669e85f92a2cf0e9937",
+        "path": "lib/parser/laws-pending/number_end.law",
+        "source_sha256": "71a8b62935d1398e34b559b0fafb2cf6103f5e5a6a25c595e7671155ccd83ce6"
+      },
+      {
+        "blob": "8c691a3d37e6e120e35201b26162b730d4e3d942",
+        "historical_modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "historical_requirement_digest": "eb6bbc6462764137a9053c388d003fc8689aa42a8078c10c5449c08122b36a05",
+        "path": "lib/parser/laws-pending/seconds_milliseconds.law",
+        "source_sha256": "943bf272b587861657fb8819843349fd960dcb1f28389ec4374a9845c7b6cb06"
+      },
+      {
+        "blob": "36b5a4e6c88d45dafeb4deb786b7bef1b8ec505b",
+        "historical_modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "historical_requirement_digest": "bf274418257f3fc619f5eb35f22724cd1e1a52c2eeeefcc9e9516957368056ce",
+        "path": "lib/parser/laws-pending/unix_integer.law",
+        "source_sha256": "02bb8e5214e9361b0609e9a5ceee2e69e54cc0e97647f754410691de8881765a"
+      }
+    ],
+    "historical_pr47": {
+      "audit_verdict_sha256": "d153a5ce754a21aaf6e9558070f17c91a02bd1a200a9464560644813435845ae",
+      "checksums_sha256": "4c3ff3b15ab95fbef6bb47aa7a7a453e27e490b76df2750caf76b31f09c94372",
+      "gc_job": 143589872481,
+      "manifest_sha256": "8bf8e22cceb31c84925c8bb7532d950add1ec1333c8bbd5a5a4a0354065d70cb",
+      "normal_job": 143589872655,
+      "public_pin": "72ecfb1734357b3b77696bfd4b8a8f43304a185d",
+      "run": 46917459030,
+      "tree": "2afa708641fa40d34fd66f8f90e179fd38fabf14"
+    },
+    "independent_verification_sha256": "691d9331218ba7d349a265e25d2061742f8c3740f1ec690fa26eff2aad701029",
+    "mesh_pin": "ebd49fece6a0d000604eb2c4c7e4b1b20c587469",
+    "origin_main_local_observed": "6702d30f10f39014f7547b8ec40b20c00d17d39c",
+    "placements": [
+      {
+        "access": "private",
+        "blob": "878a808ece2d2343c35f9e8d7e47981e3e1b52be",
+        "class_name": "word",
+        "current_combined_verification": "not_run",
+        "first_reported_limitation": "contextual proof model does not support checked field `ParserRuntime.Cursor.ScanInput.bytes` of type `List<Int>`",
+        "historical_modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "historical_requirement_digest": "04634046e8423a61180107ce0a13a13a0f65533a777ca5de639087f83a2f7421",
+        "observed_path": "lib/parser/law-candidates-t213/word-scalar-end.law",
+        "pending_path": "lib/parser/laws-pending/word-scalar-end.law",
+        "source_sha256": "d65c344f58a0091fa17505b904fc7772bc4fc81c10e5dbd5d0d6f9f9227cedcf",
+        "target": {
+          "arity": 4,
+          "function": "scalar_end",
+          "module": "ParserRuntime.Scan",
+          "package": "bind-parser",
+          "signature": "(ScanInput, Int, ParserHoleClass, Int) -> Int"
+        }
+      },
+      {
+        "access": "private",
+        "blob": "4ff8a7f5ae5530e38874a339771c7b379ff9cc56",
+        "class_name": "uuid",
+        "current_combined_verification": "not_run",
+        "first_reported_limitation": "contextual proof model does not support checked field `ParserRuntime.Cursor.ScanInput.bytes` of type `List<Int>`",
+        "historical_modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "historical_requirement_digest": "4017bbc084060a7a9699b3a8337bffb96347dacb860d947cb408c76bd4ba0cfd",
+        "observed_path": "lib/parser/law-candidates-t213/uuid-end.law",
+        "pending_path": "lib/parser/laws-pending/uuid-end.law",
+        "source_sha256": "18d8d691a941dc21e03fade9c1e20c64623a37d715cb5b69e9d6e7d896a24128",
+        "target": {
+          "arity": 2,
+          "function": "uuid_end",
+          "module": "ParserRuntime.Scan",
+          "package": "bind-parser",
+          "signature": "(ScanInput, Int) -> Int"
+        }
+      },
+      {
+        "access": "private",
+        "blob": "7da676b94f60935759fb2e34a62b65a95b046ef6",
+        "class_name": "hex",
+        "current_combined_verification": "not_run",
+        "first_reported_limitation": "contextual proof model does not support checked field `ParserRuntime.Cursor.ScanInput.bytes` of type `List<Int>`",
+        "historical_modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "historical_requirement_digest": "163ac40474c85a36fd6f4cecf97e961b5d1cd86c75f18f4f107746b35e7610cf",
+        "observed_path": "lib/parser/law-candidates-t213/hex-end.law",
+        "pending_path": "lib/parser/laws-pending/hex-end.law",
+        "source_sha256": "43a91570edc3f51ffd1312ace42d5da0a48dd00965b69cee2df99ca1509dc69c",
+        "target": {
+          "arity": 3,
+          "function": "hex_end",
+          "module": "ParserRuntime.Scan",
+          "package": "bind-parser",
+          "signature": "(ScanInput, Int, Int) -> Int"
+        }
+      },
+      {
+        "access": "public",
+        "blob": "7ec19b8973e035888f40e19e0e4f51a09c926be1",
+        "class_name": "ip",
+        "current_combined_verification": "not_run",
+        "first_reported_limitation": "contextual proof model does not support checked field `ParserRuntime.Cursor.ScanInput.bytes` of type `List<Int>`",
+        "historical_modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "historical_requirement_digest": "2db354cf5fd7860fbfdcd74e07f1449c05a867f3562424f1022c69ea21da66cc",
+        "observed_path": "lib/parser/law-candidates-t213/ip-end.law",
+        "pending_path": "lib/parser/laws-pending/ip-end.law",
+        "source_sha256": "70e09755b421447ddb8f2c9a4cf80cd1638170657315544b5552851f5a85b717",
+        "target": {
+          "arity": 3,
+          "function": "ip_hole_end",
+          "module": "ParserRuntime.Address",
+          "package": "bind-parser",
+          "signature": "(ScanInput, Int, Int) -> Int"
+        }
+      },
+      {
+        "access": "public",
+        "blob": "4fe24a15421f96ae9ed747606a7ace010a697366",
+        "class_name": "time",
+        "current_combined_verification": "not_run",
+        "first_reported_limitation": "contextual proof model does not support checked field `ParserRuntime.Cursor.ScanInput.bytes` of type `List<Int>`",
+        "historical_modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "historical_requirement_digest": "96db4103214b7048ae5afecd6872729451f7afdac3d1afa2d2446bb86d8c9b27",
+        "observed_path": "lib/parser/law-candidates-t213/time-end.law",
+        "pending_path": "lib/parser/laws-pending/time-end.law",
+        "source_sha256": "19d39b15823d5e344d57a0f0cecd13255bd25c9868ee089ddb0f8061625ef962",
+        "target": {
+          "arity": 2,
+          "function": "time_hole_end",
+          "module": "ParserRuntime.Timestamp",
+          "package": "bind-parser",
+          "signature": "(ScanInput, Int) -> Int"
+        }
+      },
+      {
+        "access": "private",
+        "blob": "7f322fbe3978757ab14aaa92bb79bcae74f3cc55",
+        "class_name": "quoted",
+        "current_combined_verification": "not_run",
+        "first_reported_limitation": "contextual proof model does not support checked field `ParserRuntime.Cursor.ScanInput.bytes` of type `List<Int>`",
+        "historical_modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "historical_requirement_digest": "d664ffad83f02d930e0ba43666b33509666de4cad3c42fe51f88cc95ca43bab7",
+        "observed_path": "lib/parser/law-candidates-t213/quoted-end.law",
+        "pending_path": "lib/parser/laws-pending/quoted-end.law",
+        "source_sha256": "ecf8cda2e7e5f340b0b6a6ea60f1ec0574cfdad4ff3a98da1624f4c7816aed1a",
+        "target": {
+          "arity": 3,
+          "function": "quoted_end",
+          "module": "ParserRuntime.Scan",
+          "package": "bind-parser",
+          "signature": "(ScanInput, Int, Int) -> Int"
+        }
+      },
+      {
+        "access": "private",
+        "blob": "260b10e9f870565105147b770b918a682f7b4b46",
+        "class_name": "quoted",
+        "current_combined_verification": "not_run",
+        "first_reported_limitation": "contextual proof model does not support checked signature type `Result<String, String>`",
+        "historical_modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "historical_requirement_digest": "12d3c8d6cd6d6f066a41eb4e0116281ed1cbb1c913e436d2bc905c2da383d6ac",
+        "observed_path": "lib/parser/law-candidates-t213/quoted-value.law",
+        "pending_path": "lib/parser/laws-pending/quoted-value.law",
+        "source_sha256": "fb2b29aa0563b79e1aeb379364d55fb28be67318e47aa10f036d7b1adad7e268",
+        "target": {
+          "arity": 4,
+          "function": "quoted_value",
+          "module": "ParserRuntime.Scan",
+          "package": "bind-parser",
+          "signature": "(ScanInput, Int, Int, Int) -> Result<String, String>"
+        }
+      },
+      {
+        "access": "private",
+        "blob": "800495ca971bc21efc8ee755866280de52a7e868",
+        "class_name": "json",
+        "current_combined_verification": "not_run",
+        "first_reported_limitation": "contextual proof model does not support checked field `ParserRuntime.Cursor.ScanInput.bytes` of type `List<Int>`",
+        "historical_modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "historical_requirement_digest": "78a2bc2bf2a8446547393456fcb8a2d5fc13899ee03eeb8e4f12a1210d3c6875",
+        "observed_path": "lib/parser/law-candidates-t213/json-end.law",
+        "pending_path": "lib/parser/laws-pending/json-end.law",
+        "source_sha256": "8ba743320708e5a483f7967f63fa26a7bb57bf4215abb8aad99b84170dea563c",
+        "target": {
+          "arity": 3,
+          "function": "json_end",
+          "module": "ParserRuntime.Scan",
+          "package": "bind-parser",
+          "signature": "(ScanInput, Int, Int) -> Int"
+        }
+      },
+      {
+        "access": "public",
+        "blob": "fed3cd5b10c27fa606d89eba87027310d0e2b09c",
+        "class_name": "until",
+        "current_combined_verification": "not_run",
+        "first_reported_limitation": "contextual proof model does not support checked signature type `String`",
+        "historical_modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "historical_requirement_digest": "b1726d6ef7f17075b52d872895918a695007e6851ed0a5db53eb477616bed124",
+        "observed_path": "lib/parser/law-candidates-t213/until-find-literal.law",
+        "pending_path": "lib/parser/laws-pending/until-find-literal.law",
+        "source_sha256": "cb3f1bc426f30badf7672ad92376e5cdad03205732c8ad9c54824e11bb830194",
+        "target": {
+          "arity": 5,
+          "function": "find_literal",
+          "module": "ParserRuntime.Cursor",
+          "package": "bind-parser",
+          "signature": "(ScanInput, Int, String, Int, Int) -> Result<Int, String>"
+        }
+      },
+      {
+        "access": "private",
+        "blob": "e9709853a81d040a00d82b1734c59f517605c0b8",
+        "class_name": "rest",
+        "current_combined_verification": "not_run",
+        "first_reported_limitation": "contextual proof model does not support checked signature type `Result<(Int, ParserCapture), String>`",
+        "historical_modes": {
+          "native-independent": "V0003 unverified",
+          "native-inventory": "bound",
+          "native-ordinary": "V0003 unverified",
+          "reference-independent": "V0003 unverified",
+          "reference-inventory": "bound",
+          "reference-ordinary": "V0003 unverified"
+        },
+        "historical_requirement_digest": "2df680dd7d3e0e4e79bdf6d8b4209628233cabcd5ab3f7e8f65d0227c253660d",
+        "observed_path": "lib/parser/law-candidates-t213/rest-text-capture.law",
+        "pending_path": "lib/parser/laws-pending/rest-text-capture.law",
+        "source_sha256": "afb64ab39c4af4030046e54541adfa5d7d2b758fadeb2eddc3c2ee010748a99a",
+        "target": {
+          "arity": 3,
+          "function": "text_capture",
+          "module": "ParserRuntime.Scan",
+          "package": "bind-parser",
+          "signature": "(ScanInput, Int, Int) -> Result<(Int, ParserCapture), String>"
+        }
+      }
+    ],
+    "qualification": false,
+    "same_subject_files": {
+      "lib/parser/README.md": {
+        "blob": "1efac2352cf646e40599dbbb241aab826325829c",
+        "mode": "100644",
+        "sha256": "498aab0f95424bd2cbf9c50af8002de4f255256cf2ba8ff78f2a5d5db8defc66"
+      },
+      "lib/parser/laws-pending/README.md": {
+        "blob": "83fa9edf463cbf6c3f1077440d15f19d83b4b3d3",
+        "mode": "100644",
+        "sha256": "6f6e11aea6a7ac8c9bbcc7c66188eebb1324b4037fcc00fe3ba44f4a3fcfe9ae"
+      },
+      "lib/parser/laws-pending/number_end.law": {
+        "blob": "9abc74171af2a4821b23c988ef29c45afd036b7e",
+        "mode": "100644",
+        "sha256": "71a8b62935d1398e34b559b0fafb2cf6103f5e5a6a25c595e7671155ccd83ce6"
+      },
+      "lib/parser/laws-pending/seconds_milliseconds.law": {
+        "blob": "8c691a3d37e6e120e35201b26162b730d4e3d942",
+        "mode": "100644",
+        "sha256": "943bf272b587861657fb8819843349fd960dcb1f28389ec4374a9845c7b6cb06"
+      },
+      "lib/parser/laws-pending/unix_integer.law": {
+        "blob": "36b5a4e6c88d45dafeb4deb786b7bef1b8ec505b",
+        "mode": "100644",
+        "sha256": "02bb8e5214e9361b0609e9a5ceee2e69e54cc0e97647f754410691de8881765a"
+      },
+      "lib/parser/laws/README.md": {
+        "blob": "939a49886f0140660e795bb481314c01e44fcf84",
+        "mode": "100644",
+        "sha256": "8b559f002ff486d304bff7b101706dae5ee01a12b9ff69f9a570a43519493458"
+      },
+      "lib/parser/main.mpl": {
+        "blob": "aef3e709a0bdeab93104e1a94d56f100939ff9bd",
+        "mode": "100644",
+        "sha256": "84616128f76dc8093af5d507b1e5335a0852e20a777123c06b563ba439df6ae8"
+      },
+      "lib/parser/mesh.toml": {
+        "blob": "d4bf4553097af5a456fd670e5604a542e6fc7aa5",
+        "mode": "100644",
+        "sha256": "d2558432983164c5efbee014da742fa2ba50a72a449c0f2682cbc8ba63714673"
+      },
+      "lib/parser/parser.mpl": {
+        "blob": "8f0cd5cf1bf8c5b6ae7e9aa0eb0045199cc40895",
+        "mode": "100644",
+        "sha256": "5d8c368b0e2b577cb7e67547e1633e99214e7b5c6fa272434d6208cf1250fd4f"
+      },
+      "lib/parser/parser_runtime/address.mpl": {
+        "blob": "c36ea7e2ff76f7380c5ba01b66f4c490ebf5e0f4",
+        "mode": "100644",
+        "sha256": "f36ec54cffeae6bcd61258e6119d4629b85691ae87484a48302e32967139f65b"
+      },
+      "lib/parser/parser_runtime/cursor.mpl": {
+        "blob": "ae4657ca5c8075523a8f2063d6e9160113d884a7",
+        "mode": "100644",
+        "sha256": "0c0acf789352379bb0af7f9b65e03e4e3c03b7ec2faedbc554fe4780adf82a51"
+      },
+      "lib/parser/parser_runtime/result_json.mpl": {
+        "blob": "c869736863adcfd03074dc45a9adcb54e3aae407",
+        "mode": "100644",
+        "sha256": "441631ae2d0321086a61521a2e0106fd915002f39181496536191bac6bdc3a4c"
+      },
+      "lib/parser/parser_runtime/scan.mpl": {
+        "blob": "9b4ab1e56b567a8af7943a7ff16d2851bb1d192f",
+        "mode": "100644",
+        "sha256": "af9b9c7f277b5ef74032013c821062f474d10f98f22d4be50b22caa2f0f65354"
+      },
+      "lib/parser/parser_runtime/timestamp.mpl": {
+        "blob": "6202d4bc62253e760d419f3836037fda802b41b6",
+        "mode": "100644",
+        "sha256": "fe818e51ec5998e38a1154a5ad52e9c23550bd7662acd891cdd12bb77cfb6c35"
+      },
+      "lib/parser/parser_runtime/transform.mpl": {
+        "blob": "76ef9023bece65e7ed23aa19b7102ac1a2c0bd00",
+        "mode": "100644",
+        "sha256": "10618e8babc4c168c7f0d57e0314803075eeb62350cfe79eb67918d6929f991a"
+      },
+      "lib/parser/parser_runtime/value.mpl": {
+        "blob": "3f1252aab81bcfc3eda0387118063dbbafcb93d3",
+        "mode": "100644",
+        "sha256": "7d9d637b388c25ca1c387fdefc371a17c545c353447f36d88a0627b9f3ea70cd"
+      },
+      "lib/parser/tests/consumer/main.mpl": {
+        "blob": "ad676099aec3c48c13012bdd68f2031d8fd77cba",
+        "mode": "100644",
+        "sha256": "05e2db08236634afd22d91f69067ff39664d7bc5da0ea6fb26ae28f09a04b970"
+      },
+      "lib/parser/tests/consumer/mesh.toml": {
+        "blob": "a76abc932284b9f02d5015f167e009d128f31c3d",
+        "mode": "100644",
+        "sha256": "c1040bcae00b6d50ecced5bfd145fd087653139f919e29530c1a9520c36c124e"
+      },
+      "lib/parser/tests/json_string_cast.test.mpl": {
+        "blob": "dd333f93a948ab5e25cf5b51fb692f78803415d2",
+        "mode": "100644",
+        "sha256": "9fcc169be26e28f13243b5d83904d5aeea75fa9dc2e8fc3e5efaa6825c74b731"
+      },
+      "lib/parser/tests/section5.test.mpl": {
+        "blob": "9891f678b42b5320aa709f30d77f1821182b850a",
+        "mode": "100644",
+        "sha256": "6c1fe18ef438ac7f58d89cbd8a6323c33624b03a4863d16277e737c190bc1874"
+      },
+      "lib/record/mesh.toml": {
+        "blob": "f6f6084ba8cc7eaa746814237ae3cf2788c8dcd7",
+        "mode": "100644",
+        "sha256": "ff5c8ec7f4d67e8c0bafa893e3b5f40e1d85d2abf835b6c35cec2580007842ee"
+      },
+      "lib/record/record.mpl": {
+        "blob": "9eaea3625a52a27b192d644b478f9406a45ba5da",
+        "mode": "100644",
+        "sha256": "c315817816aa0f8a96fc751ae95b673cbdad2425e9fed692a6459df8c3d83f7a"
+      },
+      "lib/record/record_json.mpl": {
+        "blob": "807c95fe3bd503510dfe9157c3fe06bb4fbbb97f",
+        "mode": "100644",
+        "sha256": "69a34d56d7c4fba6b2784c09ca9ae838339f5fe3c8dcf7cbf2ebe8ccbac04386"
+      },
+      "lib/record/tests/raw_record.test.mpl": {
+        "blob": "98e6231768a19a2ee9cd3fb3cbd424e99d61efa7",
+        "mode": "100644",
+        "sha256": "4f8136094c542d07991962bdfff53019bae2322e7e9c81330ebf0c41c7f57310"
+      }
+    },
+    "terminal_audit_sha256": "34fd5259c606b6027eac254d98ca2f7fcc9a05bca2aa72476503ed71d5cd543b",
+    "trusted_base": "2808d0af50f51790d4e0a0f396e3d0a66fbff27a",
+    "trusted_tree": "2afa708641fa40d34fd66f8f90e179fd38fabf14"
+  },
+  "next_gate": {
+    "M17_support_unchecked": true,
+    "T213_unchecked": true,
+    "actual_combined_pending_root": true,
+    "current_regression_and_golden_gate": true,
+    "full_scan_hole_dispatch_contract_unbound": true,
+    "no_new_queue_slot": true,
+    "normal_pending_gate": true,
+    "ordinary_preservation_as_applicable": true,
+    "precedence": "#39 ordinary gate first",
+    "requires_fresh_independent_review": true
+  },
+  "prior_pending_placement_unchanged": true,
+  "qualification": false,
+  "schema": 1
+}

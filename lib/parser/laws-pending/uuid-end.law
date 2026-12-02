@@ -1,0 +1,24 @@
+context from ParserRuntime.Cursor import ScanInput
+from ParserRuntime.Scan import private uuid_end
+
+# Draft, unclassified. scan_input source; 0 <= at <= src.size.
+# Exactly one 36-byte 8-4-4-4-12 hex spelling; no version/variant restriction.
+# Independent of the following literal, including another hex digit.
+law uuid_end(src :: ScanInput, at :: Int) -> Int do
+  if src.size - at < 36 do
+    return at
+  end
+  let text = case Bytes.slice(src.raw, at, 36) do
+    Ok(part) -> Bytes.to_utf8(part)
+    Err(reason) -> Err(reason)
+  end
+  case text do
+    Ok(prefix) ->
+      if Regex.is_match(~r/\A[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\z/, prefix) do
+        at + 36
+      else
+        at
+      end
+    Err(_) -> at
+  end
+end
