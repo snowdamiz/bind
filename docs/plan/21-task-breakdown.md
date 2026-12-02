@@ -27,20 +27,20 @@ Each task names its model after its size, as in `(M, Sol)`. Section 18 gives the
 
 A task tagged with two models is two pull requests, split at the directory boundary. The first model named owns the task's check.
 
-### Run everything that is unblocked
+### Run eligible work within integration capacity
 
-The coordinator starts every task whose inputs exist, at once, each as its own subagent in its own worktree. It does not wait for a phase or an epic to finish, and it does not hold a task because a neighbor is still running. A task marked "one task per kind", "per primitive" or "per tool" fans out into that many subagents. Section 18 lists what limits this and how review is assigned.
+The coordinator starts tasks whose inputs exist within the integration capacity in section 18, each as its own subagent in its own worktree. Phases and epics do not gate unrelated work. A task marked "one task per kind", "per primitive" or "per tool" fans out within that capacity. Drain review, qualification and merge-ready changes first; merge under the standing authority in section 18. Task checks and completion criteria are unchanged.
 
 ## P0. Foundations and Mesh gates
 
 ### E0.1 Repos and toolchain (section 3)
 
-- [x] **T0.1.1** (S, Sol) Create the private `bind` repo and the public `bind-oss` repo with the directory layout from section 3. Check. CI runs a no-op job on both. [Bind](https://github.com/snowdamiz/bind/pull/1) · [Bind-OSS](https://github.com/snowdamiz/bind-oss/pull/1).
+- [x] **T0.1.1** (S, Sol) Create the `bind` repo (private when created; public since 2026-12-02, D10) and the public `bind-oss` repo with the directory layout from section 3. Check. CI runs a no-op job on both. [Bind](https://github.com/snowdamiz/bind/pull/1) · [Bind-OSS](https://github.com/snowdamiz/bind-oss/pull/1).
 - [ ] **T0.1.2** (S, Sol) Add `mesh-lang` as the `vendor/mesh` submodule at the newest `main`, with `branch = main` in `.gitmodules`. Record the policy of D19 in `docs/mesh-pin.md`. Check. `git submodule status` prints the commit that upstream `main` pointed at when the task ran.
 - [ ] **T0.1.3** (M, Sol) Build `meshc` from the submodule in CI with Rust and LLVM 21 for Linux x86_64, and cache the result (M1). Check. The `toolchain` job uploads `meshc` keyed by the commit that `vendor/mesh` records, and the uploaded `meshc --version` runs.
 - [ ] **T0.1.4** (S, Sol) Publish a build image that holds the toolchain. Check. `docker run bind-build meshc --version` works on a clean machine.
 - [ ] **T0.1.5** (S, Sol) Add a Mesh service with `GET /healthz` and one test. Check. CI starts it and `curl` returns 200.
-- [ ] **T0.1.6** (S, Sol) Write `AGENTS.md`: track ownership, the shared-file rule, the Mesh fix procedure, the done rule above, the model for each kind of work, the rule to start every unblocked task at once (section 18), the dogfooding rule that a broken part of Mesh gets fixed in Mesh, the rule that Bind builds on the newest Mesh `main` (D19), and the rule that pure Mesh logic gets laws and keeps its tests (D20). Check. The file exists and CI fails a pull request that edits two tracks' directories without the `shared` label.
+- [ ] **T0.1.6** (S, Sol) Write `AGENTS.md`: track ownership, the shared-file rule, the Mesh fix procedure, the done rule above, the model for each kind of work, the bounded parallel execution and integration queue rules (section 18), the dogfooding rule that a broken part of Mesh gets fixed in Mesh, the rule that Bind builds on the newest Mesh `main` (D19), and the rule that pure Mesh logic gets laws and keeps its tests (D20). Check. The file exists and CI fails a pull request that edits two tracks' directories without the `shared` label.
 - [ ] **T0.1.7** (S, Sol) Add CI gates: `meshc fmt` and `meshc lint`, secret scanning, `cargo audit` for `vendor/mesh`, and a license check. Check. A seeded secret fails the build.
 - [ ] **T0.1.8** (S, Sol) The Mesh bump job (D19, M1). Every hour, CI compares `vendor/mesh` with upstream `main`. When `main` has moved, the job opens a pull request that moves the submodule, builds the toolchain and runs the full suite with the law checks. It merges the pull request when everything passes. A bump changes only the submodule commit, so it needs no model review. A failing bump opens a Mesh track task with the failing output. Check. A bump to a new upstream commit merges with no human step, and a bump to a commit that breaks a test stays open and opens the task.
 - [ ] **T0.1.9** (S, Sol) Law checks in CI (D20, section 17). On every pull request, run `meshc verify . --json` in each Mesh package, and run `--preserve` against a baseline that the trusted compiler builds from the base branch outside the candidate's checkout. Nightly, run `--verdict --emit-proof` and replay the artifacts with `meshc replay --project`. Add the OTLP retry rule of section 6 to `lib/`, for the module that sends Bind's own logs (section 15), with its law and its `meshc test` regression test, as the first pair. Check. A pull request that deletes a law fails. So does one that changes a law without the `law-change` label. A seeded bug in the retry rule fails both `meshc verify` and `meshc test`.
@@ -370,13 +370,13 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 The goal of the first two weeks is one answer and one working path. The answer is whether Mesh carries the gateway and the loader. The path is a log line that travels from an SDK to a ClickHouse row on staging.
 
-Four lanes run in parallel. A lane is a group of related tasks, not a queue. Inside a lane, every task whose inputs exist starts at once as its own subagent. On day one that means the toolchain tasks, the staging infrastructure code and the storage spike all start together. The compression gate starts the moment the toolchain image exists, and the other Mesh gates follow it at once, since three of them decode gzip. The Mesh additions for P1 and P3 also start on day one.
+Four lanes run in parallel within the integration capacity of section 18. A lane is a group of related tasks, not a strict serial queue. On day one, eligible toolchain tasks, staging infrastructure code and the storage spike are prioritized. The compression gate is eligible when the toolchain image exists, and the dependent Mesh gates follow it as capacity permits. Mesh additions for P1 and P3 are also eligible on day one.
 
 ### Founder, first
 
 - [ ] Open the OVHcloud US account and order two Rise servers for staging (T0.4.1). Order on day one, because delivery time is unknown.
 - [ ] Open the Cloudflare account, register the domain, and create the three R2 buckets in the `us` jurisdiction (T0.4.1).
-- [ ] Merge the Mesh pull requests that agents open. Bind takes each one with the next hourly bump (D19).
+- [ ] Decide any upstream Mesh change outside the standing merge authority in section 18. The coordinator merges qualified, independently reviewed in-plan Mesh PRs; Bind takes qualifying upstream commits with the next hourly bump (D19).
 - [ ] Write down the names of five candidate design partners.
 
 ### Lane A. Toolchain and repos

@@ -10,18 +10,25 @@ Operating rules for agents working in the `bind` repository. Every rule here der
 4. **Done rule.** A task is done only when its check has run against the real artifact and the pull request links the evidence: a test run, a log line, a screenshot, or a report file (`docs/gates/<name>.md`). A passing compile is not a check.
 5. **Dogfood Mesh and verify pure logic.** Fix Mesh defects as part of the task that finds them (section 6). Add laws or proofs for new pure decision logic in the same PR, and keep its regression tests (section 8).
 
-## 2. Parallel execution: start every unblocked task at once
+## 2. Parallel execution and integration queue
 
-The coordinator maximizes width and never queues work that can start:
+The coordinator maximizes verified work landed on the default branches, within the integration capacity in section 18:
 
-1. **Start every task whose inputs exist, at once.** Phases and epics are dependency sets, not gates. Never wait for a phase, epic, or neighbor to finish before starting an unblocked task.
+1. **Start eligible tasks as capacity permits.** Phases and epics are dependency sets, not gates. Do not wait for unrelated work, but respect the integration queue.
 2. **One subagent, one task, one worktree.** Every subagent runs in its own isolated worktree and branch. Subagents never share a checkout.
 3. **Fan out explicitly parallel tasks.** Tasks marked "one task per kind", "per primitive", or "per tool" spawn one subagent each (e.g., 10 query kinds, 18 primitives, 10 chat tools in parallel).
 4. **Split two-model tasks at the directory boundary.** A task tagged with two models runs as two parallel subagents and two pull requests against the fixed plan contract. The first model named owns the task's check.
 5. **Build against contracts before the other side exists.** Sections 5, 6, and 7 fix the data shapes. Web tasks start against API stubs; SDK tasks start against a fake gateway.
-6. **Verify in parallel.** Checks, reviews, and verification lanes run as soon as a task finishes while its author starts the next unblocked task.
+6. **Verify and finish first.** Checks, reviews, and verification lanes run as soon as a task finishes. Address findings and qualify the current change before starting more unless the queue has capacity.
 7. **Replace stalled subagents.** If a subagent makes no observable progress for its task size, stop it and launch a replacement with the full brief.
 8. **Never block on founder-only or wall-clock steps.** Request founder steps on day one and start wall-clock measurements as early as inputs allow, without holding unrelated work.
+
+### Queue and merge rule (section 18)
+
+- Count all open in-plan PRs (including drafts, stack layers and automated D19 bumps) across Bind, Bind-OSS and Bind-related Mesh work. Default maximum: 10, with one slot reserved for the hourly bump. At or above the limit, drain existing PRs before publishing new ones. Only explicitly requested governance changes or necessary blockers that unlock the queue may exceed it, with a recorded reason. Keep unpublished work isolated with a handoff. D19 still checks hourly; while draining an inherited backlog, the required single bump candidate is an indispensable-blocker exception. Do not accumulate multiple active bump PRs; keep all qualification and fix-forward checks.
+- Merge eligible in-plan changes in dependency order as soon as fresh independent review and all applicable current qualification and required checks pass. The founder's standing authorization of 2026-12-01 covers necessary ordinary and protected-path merges in the three repositories. Never bypass branch protection, waive a check or weaken a requirement. Record additional integration or founder-only acceptance still pending; do not check off a task until its named check passes.
+- If qualification cannot run, preserve sources and receipts and concentrate on qualifying or draining existing changes. Do not flood CI with doomed retries. Retarget verified descendants after their parent lands; review and qualify actual relevant changes. Close only verified obsolete/superseded PRs with a traceable replacement or preserved source.
+- Separate approval is still required for new policy decisions, changing security or acceptance requirements, branch-protection exceptions, dependency-policy waivers, purchases, credentials, live infrastructure, production deployment and public release, or other actions outside the standing mandate.
 
 ## 3. Model assignment and review (D18)
 
@@ -86,7 +93,7 @@ Rules:
 
 [`.github/workflows/track-ownership.yml`](.github/workflows/track-ownership.yml) runs [`scripts/check-track-ownership.mjs`](scripts/check-track-ownership.mjs) on pull requests (`opened`, `synchronize`, `reopened`, `labeled`, `unlabeled`, `ready_for_review`). Adding or removing the `shared` label automatically reruns the check. The gate also rejects additions or modifications of stale `native/` paths and Envoy implementation/configuration paths (section 6), even with `shared`. It permits removal of those paths and legitimate documentation; review also checks for forbidden implementations embedded in generically named files.
 
-**Protected governance and CI changes.** Changes to `AGENTS.md`, CI workflows/actions, `scripts/ci/` or the ownership checker and its self-tests require a fresh independent Sol review **and founder approval** before merge, including changes that relax ownership or alter the gate itself. The gate runs the candidate's own code, so its passing status is not evidence that it has not weakened its rules. The founder must enforce protected-path review through repository rules or merge approval outside the candidate-controlled workflow; the `shared` label and self-tests do not substitute for that approval. The gitlink-only automated Mesh bump exemption is unchanged.
+**Protected governance and CI changes.** Changes to `AGENTS.md`, CI workflows/actions, `scripts/ci/` or the ownership checker and its self-tests require a fresh independent Sol review and founder authorization before merge. The standing in-plan merge authority in section 2 satisfies the founder authorization for necessary changes that preserve controls; any relaxation of ownership, security or acceptance requirements or exception to the gate needs specific founder approval. The gate runs the candidate's own code, so its passing status is not evidence that it has not weakened its rules. Protected-path review and authorization must be enforced outside the candidate-controlled workflow, through repository rules or merge approval; the `shared` label and self-tests do not substitute for those controls. The gitlink-only automated Mesh bump exemption is unchanged.
 
 Run locally before pushing:
 
@@ -104,7 +111,7 @@ Mesh is the backend language. When a language, compiler, runtime, standard libra
 
 - **No Bind-native packages or front proxy.** No `native/` directory, Rust kernel, Envoy or other front proxy in Bind. gzip/zstd, protobuf, tar, RS256, tree-sitter and HTTP server improvements belong upstream in `mesh-lang` (M21–M32); an upstream Mesh module may wrap existing C or Rust libraries. Cloudflare connects directly to `gateway` and `api`, with TLS terminating in Mesh. Profile and speed up Mesh if the loader misses its throughput target; run on more cores or add gateway nodes as specified in section 18 rather than move the work out of Mesh.
 - **Reproduce first.** The agent that discovers a Mesh defect fixes it as part of the task. Write a minimal reproduction in `vendor/mesh`, then the fix with its Mesh test and laws where the fix touches pure code. Upstream additions also ship with tests, and any C/Rust wrappers get upstream fuzz targets (section 17); Bind keeps integration tests calling the upstream additions.
-- **Fix upstream.** Open a PR to `mesh-lang`; the founder merges it as maintainer. Until it merges, the feature branch may point `vendor/mesh` at the fix commit rebased on the newest upstream `main`. The next successful hourly bump returns it to `main`.
+- **Fix upstream.** Open a PR to `mesh-lang`; the coordinator merges it under section 2’s standing authority after independent review and qualification. Until it merges, the feature branch may point `vendor/mesh` at the fix commit rebased on the newest upstream `main`. The next successful hourly bump returns it to `main`.
 - **Temporary workarounds only for oversized fixes.** If the fix is too large for the task, start a separate Mesh track task immediately, record the gap in section 18, and remove the workaround when its fix lands. Improvements do not block a phase, but are still fixed in Mesh.
 - **Stay current.** `vendor/mesh` follows the newest upstream `main` (with `branch = main` in `.gitmodules`). Build the toolchain from the exact recorded commit for reproducibility. Each hour the bump job checks upstream and opens a gitlink-only PR when it advances; automatically merge it only when the toolchain builds and the full suite, including law checks, passes (T0.1.8). If a bump fails, leave Bind on the last passing commit, make the failure the top Mesh track task, and fix forward in Mesh or Bind, whichever is wrong. Do not hold the pin back to avoid a fix or block unrelated tasks while it is tested.
 
