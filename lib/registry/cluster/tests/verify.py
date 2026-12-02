@@ -611,13 +611,17 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="bind-shape-clusters-") as tmp:
         binary = Path(tmp) / "cluster-gate"
+        postgres = Postgres(tmp)
+        version = postgres.run("postgres", "--version").strip()
+        print(version, flush=True)
         if not args.sql_only:
+            if not re.fullmatch(r"postgres \(PostgreSQL\) 18\.7(?:\s.*)?", version):
+                raise SystemExit("Full cluster qualification requires PostgreSQL 18.7")
             subprocess.run([os.environ.get("MESHC_BIN", "meshc"), "test", HERE.parent],
                            check=True, timeout=120)
             subprocess.run([os.environ.get("MESHC_BIN", "meshc"), "build", HERE / "driver", "--output", binary],
                            check=True, timeout=120)
-        with Postgres(tmp) as postgres:
-            print(postgres.run("postgres", "--version").strip(), flush=True)
+        with postgres:
             gate = Gate(postgres, binary)
             gate.initialize_schema()
             gate.verify_schema()

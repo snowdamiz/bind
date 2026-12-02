@@ -107,13 +107,21 @@ for running this cluster-specific gate.
 
 ## Reproduce the checks
 
-Run from the repository root with PostgreSQL 17 binaries and the pinned compiler. The script starts a disposable PostgreSQL instance and initializes Jobs as `bind_migrator`. It applies the pin's `scripts/fixtures/jobs-role-grants.sql` with producer grants for `bind_loader` and `bind_worker`.
+Run from the repository root with **PostgreSQL 18.7** binaries and the
+exact source-built compiler for the recorded gitlink. The full runner rejects
+any other PostgreSQL version before compiling or starting a database. The
+SQL-only diagnostic may still be run against other versions, but cannot
+qualify T2.3.2. The script starts a disposable PostgreSQL instance and
+initializes Jobs as `bind_migrator`. It applies the pin's
+`scripts/fixtures/jobs-role-grants.sql` with producer grants for
+`bind_loader` and `bind_worker`.
 
 ```sh
 # Focused migration-only check; does not run Mesh or Jobs.
 python3 lib/registry/cluster/tests/verify.py --sql-only
 
 # Full cluster-specific gate, including meshc test for the cluster package.
+export PG_BINDIR=/usr/lib/postgresql/18/bin # Set to the exact 18.7 binary directory.
 MESHC_BIN="$PWD/.build/toolchain/bin/meshc" python3 lib/registry/cluster/tests/verify.py
 "$PWD/.build/toolchain/bin/meshc" verify lib/registry/cluster --json
 ```
@@ -121,6 +129,64 @@ MESHC_BIN="$PWD/.build/toolchain/bin/meshc" python3 lib/registry/cluster/tests/v
 Set `BIND_MESH_SOURCE` if the recorded Mesh source is outside
 `vendor/mesh`. Classify the pending-law files with the exact compiler using
 the repository pending-law gate before claiming D20 qualification.
+
+## December 2 — exact local stack recovery (UNQUALIFIED)
+
+- Original #54 source: `814cb0a459512459ff6b35c51f12797edc3802ac`;
+  old #52 base: `26e0cfaa4a6de0c57f01652cbdeb463bc6cf3bea`. The original
+  task delta is retained verbatim in `4def6ab6375417874cfee6b450c741578a262609`
+  (17 paths). This receipt and the stricter full-run PostgreSQL version
+  preflight are subsequent task-local changes.
+- Combined parent: `d6c4fbcf6219c07743c47b1d2f5abb613f15560b`,
+  merging actual landed main `dddb5cfd97e50f1bdffb2db67dd798db741ace7b`
+  and latest local #52 Drain
+  `4ee47f9f17cef5a497c37d6d24f86e6aade5bcdc`. Main supplies the canonical
+  #53 registry, #49 schema and Mesh gitlink
+  `26acb0a048f590ed79d419cdee3caa04f71e621c`. No parent implementation or
+  pin is changed by #54. All four task migration files match the original
+  #54 blobs and the historical SHA-256 digests above.
+- #52 remains a prerequisite, **not a qualified parent**. The historical
+  284e8485 receipt reports GA .88450 / FGA .209524 (default) and GA
+  .90850 / FGA .227488 (order 3109); both fail FGA ≥ .60. The active
+  whitespace law returned V0003; pending Drain `patterns.law` and
+  `timestamps.law` returned E0069 unknown `Fit` and `Input`,
+  respectively. Preserve the [Drain report](miner-drain.md). These
+  results do not constitute qualification at the newer Mesh pin.
+
+Source inspection only: the recovered implementation still scopes candidate
+lookup, observation receipts, cap charges and cluster identities to the
+project (and service where applicable). Under the project transaction fence,
+it restores candidates in order, maintains the identity while refining the
+pattern, increments the count and uses `greatest` for last-seen time.
+The shared scrubber and UTF-8 sample prefix are used on both write branches.
+The marker and native `Jobs.enqueue_in` remain in the same borrowed
+transaction; the uniqueness and request key bind the exact three cluster
+identity arguments. No custom queue or per-record job admission is introduced.
+These are source properties; concurrent behavior, the new Drain matching
+against historical patterns, and native Jobs transaction/receipt semantics
+still require the actual fixture.
+
+Offline checks: exact union parent and task blob comparison, migration hashes,
+Python AST and package TOML parsing, workflow YAML parsing, whitespace diff
+check, ownership (simulated exact `shared` label) and static law inventory.
+The inventory retains two active targets (`has_shape`, `admission_allowed`)
+and four pending targets (`valid_rec_seq`, `shape_job_spec`, `encode_kind`,
+`decode_kind`). No compiled law binding, proof or pending-law verdict is
+claimed for this checkout. V0101 is a binding failure, **not V0003**;
+inventory/binding failures must be retained and resolved rather than
+classified as unsupported or removed from the requirement set.
+
+The host has less than 12 GiB available (5.9 GiB at the final initial
+source check). The retained exact-pin artifact is Linux x86-64 ELF, not
+a runnable macOS arm64 compiler. No container, compiler build, dependency
+installation, database launch, live service or credentials were used.
+The actual PostgreSQL 18.7 + pinned Mesh compiled tests, concurrent
+one-job-per-cluster gate (including retries, commit rollback, caps, tenant
+isolation, migration/route replay and prune), active law verification and
+strict pending-law classification remain **NOT RUN**. Resume only after
+the disk threshold and coordinator authorization. #52 grouping/law
+qualification is independently blocking; fresh independent Sol review,
+protected-path review and required hosted checks remain after qualification.
 
 ## Package contract
 
