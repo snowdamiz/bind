@@ -1,4 +1,8 @@
-from IngestQuota import ProjectLimits, ProjectState, QuotaTime, QuotaDecision, assess
+context from IngestQuota import ProjectLimits
+context from IngestQuota import ProjectState
+context from IngestQuota import QuotaTime
+context from IngestQuota import QuotaDecision
+from IngestQuota import assess
 
 # Specify the actual actor transition on reachable inputs: validated
 # limits/clock, nonnegative bytes, 0 <= credit <= burst * 10^9, nonnegative
