@@ -1,0 +1,42 @@
+from Slots import private string_columns
+from Slots import private typed_columns
+from Slots import private first_free
+from Slots import private reserve
+
+# Exact ordered DDL families from section 6 (no actor/account in these pools).
+law string_columns() -> List<String> do
+  ["s01", "s02", "s03", "s04", "s05", "s06", "s07", "s08", "s09", "s10", "s11", "s12",
+   "s13", "s14", "s15", "s16", "s17", "s18", "s19", "s20", "s21", "s22", "s23", "s24"]
+end
+
+law typed_columns(field_type :: String) -> List<String> do
+  if List.contains(["string", "enum"], field_type) do
+    ["s01", "s02", "s03", "s04", "s05", "s06", "s07", "s08", "s09", "s10", "s11", "s12",
+     "s13", "s14", "s15", "s16", "s17", "s18", "s19", "s20", "s21", "s22", "s23", "s24"]
+  else
+    case field_type do
+      "int" -> ["i01", "i02", "i03", "i04", "i05", "i06", "i07", "i08", "i09", "i10", "i11", "i12"]
+      "float" -> ["f01", "f02", "f03", "f04", "f05", "f06", "f07", "f08", "f09", "f10", "f11", "f12"]
+      "bool" -> ["b01", "b02", "b03", "b04"]
+      "timestamp" -> ["t01", "t02", "t03", "t04"]
+      _ -> []
+    end
+  end
+end
+
+# Candidate lists never include the overflow sentinel "extra" at call sites.
+law first_free(candidates :: List<String>, occupied :: Set<String>) -> String do
+  let free = List.filter(candidates, fn slot -> !Set.contains(occupied, slot) end)
+  case free do
+    [] -> "extra"
+    slot :: rest -> slot
+  end
+end
+
+law reserve(occupied :: Set<String>, slot :: String) -> Set<String> do
+  if slot != "extra" do
+    Set.add(occupied, slot)
+  else
+    occupied
+  end
+end
