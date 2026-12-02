@@ -60,3 +60,32 @@ All three files still fail isolated inventory with the same errors. In
 isolated experiments, explicit context imports of `ScanInput` and `FieldValue`
 fail with V0101 because only Int, Bool and tuple fields are supported. These
 are failed gates, not unsupported-model verdicts; M17 #41 remains the blocker.
+
+## Candidate pin `26acb0a0` (2026-12-02)
+
+The #78 contextual semantic-admission change permits the actual checked
+`ScanInput` context to bind. An ordinary `from` import did not populate
+the expected result-law environment. A context-only attempt still failed
+E0004 on the production `slice` helper, so `number_end.law` now inlines
+that helper's exact operation (slice the same raw bytes, then decode UTF-8).
+The independently enumerated grammar-prefix reference and its byte bounds
+are unchanged. The isolated inventory now succeeds; the actual native
+verifier reports V0003 for the checked `ScanInput.bytes : List<Int>`
+field. The pending gate qualifies this one obligation as unsupported,
+not verified.
+
+The remaining inventories still fail:
+
+- `seconds_milliseconds.law`: E0004, undefined `decimal_integer` despite
+  its private import. The genuine normalization/arithmetic reference
+  remains unchanged; checked helper binding is not available.
+- `unix_integer.law`: explicitly selecting checked `FieldValue` exposes
+  V0101, inadmissible `FloatValue.0 : Float`. Neither the original
+  integer-conversion reference nor the Unix error normalization is
+  removed. Context binding must also support its full checked layout.
+
+These are failures, not unsupported-model verdicts. No active law was
+demoted or requirement waived. The original 42 compiled parser
+regressions and four JSON source-kind regressions pass normally and
+with `MESH_GC_STRESS=1` on this pin. See the exact raw receipts in
+`.build/pr47-source-kind-d19-26acb0-receipts/` in the local worktree.

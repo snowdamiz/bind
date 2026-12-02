@@ -1,5 +1,138 @@
 # T2.1.6 parser differential qualification
 
+## December 2, 2026 — Exact #67 D19 candidate, Mesh 26acb0a0
+
+**Decision: hold for two pending-law inventory failures, nightly qualification
+and fresh independent protected-path review.** This is unpublished local
+work against the qualifying #67 candidate, not a retarget or merge claim.
+The prior source-kind branch `29c69f6887df66d9cc8b72ad30bcf4aad09ac6b4`
+is preserved.
+
+- Branch: `t3/pr47-source-kind-d19-26acb0`; exact #67 base
+  `0f908f712fede5210f9e9a60aacfa4cdd0a63156` and inherited gitlink
+  `26acb0a048f590ed79d419cdee3caa04f71e621c`. The initial merged source
+  was `38674734e2b4ee097bf79c68b59a4852c780034e`; the law-only delta and
+  tested differential source are
+  `3bba0873ea8ec66867e1a8289f048a28423ab970`.
+  No task-owned gitlink, schema or parser implementation change.
+- Hosted source-built Linux amd64 toolchain artifact ID `15583888519`,
+  verified raw SHA-256
+  `7400ca44dbb69f1a43818fc92adb8b60a43a135a948f483be5f8dc435bc9d973`;
+  all six inner checks pass, and the executable reports that exact pin.
+  Read-only artifact mount; no compiler rebuild. Fresh small Mesh/SQL
+  runners are byte-identical to the source-kind qualification below.
+- Exact merged Bind-OSS #9
+  `f8d3365e17a8e351a13a3b29a2a47741c43fe463`, tree
+  `f16f675104b2f212163bebf2d2aff2d4d11f639e`, identical to reviewed R4.
+  The 66 installed package files exactly match the verified packed runner.
+  777 goldens and all standalone retained probes are unchanged.
+
+### Actual compiled and HTTP qualification
+
+One disposable loopback ClickHouse 26.3.72.6 (cached image digest
+`sha256:19e2bfe7b6509662a1e92d53d6e5bd818525dab1211cb9717f1fd822134d96b7`)
+was used with 2.5 GiB memory, two CPUs, bounded tmpfs, read-only queries,
+one SQL worker and a no-network native runner. The disk watchdog required
+at least 10 GiB before a lane and stopped at below 8 GiB; it did not trip.
+All owned containers stopped and were removed after retaining evidence.
+No new image, live store, or other container/volume was removed.
+
+| Check | Result |
+| --- | --- |
+| Original parser compiled tests, normal / GC stress | **42/42 each** |
+| Source-kind compiled parser tests, normal / GC stress | **4/4 each** |
+| Compiled matcher | 18/18 |
+| Strict public goldens, actual HTTP | **777/777** (749 evaluated, 28 refusals) |
+| Strict retained witnesses | **41/41** evaluated |
+| Strict numeric-chain probes | **16/16** evaluated |
+| Strict source-kind probes | **59/59** (58 evaluated, 1 refusal) |
+| Historical seeds v1/v2/v3 | **200/200, 100/100, 200/200** |
+| Seeded controls | **4/4 caught and replayed**, clean 777-vector baseline |
+| Current seed, 600-second budget | **3,300/3,300**, 2,859 evaluated, 441 refusals, 607.231 seconds |
+| Trusted active law inventory/preservation vs exact #67 base | **54/54**, all preserved |
+| Differential / SQL option / law gate / pending gate unit tests | 24/24, 3/3, 19/19, 24/24 |
+| Track ownership and self-tests | pass with required `shared`; 33/33 |
+| Pending law gate | **FAIL**, 10 qualified unsupported, 2 inventory failures |
+
+Every strict differential result had zero disagreements and zero diagnostic
+code differences. In the timed lane, 1,621 clean constructed cases checked
+4,137 expected fields; the existing oracle exclusions were 70 literal
+collisions, 40 structured numeric JSON and 5 timestamp-domain fields.
+These remain under strict pairwise comparison. No #45 expansion or waiver.
+
+Exact seeded controls (all injected, caught, identically replayed):
+
+| Control | Case | Observed difference |
+| --- | --- | --- |
+| `ts:float_scale_ulp` | `vec_hole_int_to_float_field_016` | qty binary64 `c05f400000000000` vs `c05f400000000001` |
+| `mesh:int64_precision_loss` | `vec_hole_word_before_comma_id_lit_019` | id 43 vs 42 |
+| `sql:status_drop_to_missing` | `vec_tr_int_hole_overflow_string_drop_020` | n dropped vs missing |
+| `sql:sql_unexpected_refusal` | `vec_hole_word_basic_001` | unexpected compile refusal on supported spec |
+
+### Pending-law qualification and negative binding controls
+
+The #77 native loop regression is resolved by the inherited pin. #78
+improves semantic admission, but the original gate still failed
+E0069/E0004/E0069 for the three parser files.
+
+- `number_end`: A context-only import reached E0004 on `slice`. The
+  actual corrected obligation explicitly binds checked `ScanInput` and
+  inlines the **same** Bytes.slice/Bytes.to_utf8 operation formerly
+  supplied by the helper. The independent longest-prefix enumeration,
+  grammar and bounds are preserved. Inventory succeeds. Native
+  verification returns V0003 for checked field `ScanInput.bytes :
+  List<Int>`; the actual pending gate qualifies it unsupported, not
+  verified. No active law is demoted.
+- `seconds_milliseconds`: **inventory FAIL E0004**, undefined private
+  helper `decimal_integer`. The original normalization and arithmetic
+  reference is retained; helper import binding is still absent.
+- `unix_integer`: **inventory FAIL V0101** after the genuine context
+  import, checked `FieldValue.FloatValue.0 : Float` is inadmissible.
+  The full original integer-conversion obligation is retained.
+
+The latter two are genuine failures, not unsupported verifier verdicts.
+The full pending gate remains red. Both failure traces and the context-only
+negative control remain in raw evidence; nothing is filtered or waived.
+
+Remaining: the two binder capabilities, the mandatory 3,600-second nightly
+and full GC-stress vector/consumer conformance (the compiled parser test
+stress lane above passed), full hosted required gates and fresh independent
+review after #67 lands. The complete standalone private SQL fixture pass
+was not rerun in this HTTP lane. No push, remote polling, retargeting,
+new gitlink or golden additions. The stopped historical `bind47-d19-*`
+containers were not created by this qualification (the old runner mounts
+a different worktree); they were preserved rather than deleting another
+owner's disposable state.
+
+Raw evidence: `.build/pr47-source-kind-d19-26acb0-receipts/`. This
+documentation commit changes only receipts/obligation notes.
+
+| Raw report | SHA-256 |
+| --- | --- |
+| `parser-normal.log` | `f2e171321a515f5f3ab76387517ddc8012bedaeecbba588cd4cf307f65795bb1` |
+| `parser-stress.log` | `19f92f956a1b4cc9d66d911033b03f1bdc6d47de779db87e88a56ba040610923` |
+| `matcher-normal.log` | `1a30c8e91e85564eecd7ef009e4f816c97c06e6aa32702540dc9dbeea4a37f65` |
+| `pending-before.jsonl` | `51328465919b0fa912c78adcc0b15f48bf78a42916f16419136e9d89edb34b42` |
+| `pending-after.jsonl` | `cc70ef1cc8418541efc8f902d9a6257a801cacc0063623a8b56311ece7d880a4` |
+| `number-context-list.stderr` | `7afd14c32a73959a6c364809c28d432a60e88e8f1887693b970f6bef29931c9b` |
+| `number-inline-list.stdout` | `90b2cebfda5eaac8102ba9a2efea80820b01b2f5bed5b90178b7b493b594a62c` |
+| `number-inline-verify.stdout` | `2f4af8475ed98632f1c72b7e49628a6c7582a8d809ea892a97b5754236e24ecd` |
+| `unix-context-list.stderr` | `7836e76352200cc4ffab013fd9b8b4b98ddf205a08ee48f1ac1bf10cc0ba41aa` |
+| `active-laws.log` | `9d402c575c2f8f50231032600010889bdd18fc3f1056373ede8a2221fb626f7b` |
+| `goldens/report.json` | `7ff2a2df84cbf8e6906224a5cf727c71cae004d0fdb6d1b42fe82f76fc8ba43a` |
+| `retained41/report.json` | `f83e59815aeeb09fd6e0d2cc2f86a64a6cfe7c5a9baae6c0fd185bd25960e586` |
+| `prior16/report.json` | `8bbf2557316fd7e3b5c1cd49ce94bc9ffa9ef7cd387645b9db4a044cac80ae7e` |
+| `source_kind59/report.json` | `9078dac8cc3958497576fc134b51d9139726dc563e696f9ca1866fcf4d8407d4` |
+| `self_check/report.json` | `b434c8d50554e6cda1850adf79288099daad4a830013815f13187a3c78154a45` |
+| `bind-t216-v1/report.json` | `74c25828f945270cf1abf77102ee7852d712d74915ae6b42f275fb58d8d4936b` |
+| `bind-t216-v2/report.json` | `c172052be3d7d9dc5986643afec30e4ba744d0b5bc5dfcdd848798739e9dd58d` |
+| `bind-t216-v3/report.json` | `df3c60ff1694b3f707377d31315d6c12c678677a50f79c926c21a500f6f009d2` |
+| `current_600s/report.json` | `20cc438b14e82b5dc093c4781e2540954dd0d321c04f8a2168c3e515235581de` |
+| `build-runners.log` | `6ce41ed23b630f15001516103ae70af44c54db86080956948f51303420160992` |
+| `toolchain-verification.log` | `df4eedbb5aac8f2db79e5a1a421bebf32bc5dac5993700a196ce38a8770855b3` |
+| `public-tree-identity.log` | `579d09121d9a2bb4da73d6ea7b7c2088f002d37ec632433f5f579c2ca32314ce` |
+| `resource-monitor.log` | `d0d9f8b56461efe09868ad3c16046b8b33c7e95373c99c92fad7953fa7b37187` |
+
 ## December 2, 2026 — Explicit JSON source-kind serialization and merged public source
 
 **Decision: hold for D19 and full server qualification.** Isolated local
