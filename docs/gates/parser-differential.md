@@ -1,5 +1,68 @@
 # T2.1.6 parser differential qualification
 
+## December 2, 2026 — Retest on the newly landed D19 bump #66
+
+**Decision: hold.** The shared local main tracking ref advanced during the
+qualification below to `57a29987b7f7c0fbeffe8a441c89d424316bdf81`, with the
+landed Mesh pin `284e8485a86bb2f172521bd54f7b6b5b37135090`. Its only
+tree change from the previously tested main is the gitlink.
+
+The two independently identified prior candidates remain unchanged.
+The numeric-chain follow-up was merged with that landed main on a third
+local branch, `t3/pr47-sql-json-numeric-chain-main-284e`, tested source
+`1fb6e7d04105dacfe80e190a214065455ddec455`. The branch has no task-owned
+gitlink or schema diff against main. All parser, oracle and comparator
+sources are unchanged from the follow-up below.
+
+The already-built, checksum-verified `284e8485` compiler and runtime
+archives produced both fresh Linux amd64 opt-level 0 runners; no
+toolchain rebuild. SQL executable SHA-256 is byte-identical to that in
+the earlier follow-up
+(`9166e389199d32c7f46f2ce7af7bc67cc0b84e58e429e05dd790c7ac6e4aeaca`).
+New parser executable SHA-256:
+`97234f08397fddf9676438ae548dbbc4763da0b7e2f8f855d5a5408c66c66c45`.
+The same exact unpublished packed R3 CLI and unchanged public corpus,
+retained cases and isolated probes ran with strict diagnostic codes on a
+fresh, memory-capped, loopback disposable ClickHouse 26.3.72.6 and
+no-network runner.
+
+| Check | Result |
+| --- | --- |
+| Strict R3 goldens | **777/777**, 749 evaluated, 28 documented refusals |
+| Strict retained 41 | **41/41**, all evaluated |
+| Strict isolated R3 probes | **16/16**, all evaluated |
+| Trusted active laws on actual main and candidate | 26/26, all preserved |
+| Matcher | 18/18 |
+| Parser native regression | **FAIL**: T0101 SIGSEGV after 23 named passes (#77) |
+| Pending law gate | **FAIL**: parser inventories E0069 / E0004 / E0069 (#78); seven other files qualified unsupported |
+
+All three strict differential reruns have zero disagreements and zero
+diagnostic-code differences. The private controls passed on the preceding
+same SQL executable; the 600-second lane and seeded controls below were
+run on the original string-only candidate, not newly on this head. No
+new timed or GC-stress/nightly run was attempted on 284e8485: disk free
+fell to approximately 12 GiB and swap remained high. All owned disposable
+containers stopped and removed; no OOM in the final ClickHouse fixture.
+
+Remaining: upstream #77/#78 fixes and exact-pin requalification, published
+Bind-OSS R3 artifact after independent review, current full PR and
+nightly differential lanes and GC stress, independent Sol review and
+required hosted checks. No golden probes were published, no pin rollback,
+no gate exception, and no #45 policy or unrelated diagnostic change.
+
+Raw evidence: `.build/pr47-sql-json-main-284e-receipts/`.
+
+| Raw report | SHA-256 |
+| --- | --- |
+| `probes/report.json` | `7e62b4908a1cbbbe55d63665b8796e51c490b9559326df6d50f7afeae5aec522` |
+| `retained41/report.json` | `b413f7c917c6c96748ac6b9c736f58bef6e13b94a9d4fb7ac9f83c217bab582e` |
+| `goldens/report.json` | `2825410d543a6625710a6eefb9071a694773d3c2e3d68cb8b247044a8d33a2e2` |
+| `active-laws.log` | `91344e2efd6c08ec929e6abe7dd68f948e373e044c2d78a6b72cd334614d5d34` |
+| `pending-laws.jsonl` | `6e4f99b7bc3aa087d8c38f958a4d97c080f60528cf05ee95b7f78566b8545f07` |
+| `matcher-pin.log` | `92844ea1a197e40a7ad92d725ee524f00226f767310d8f1df6baa4a24a2d8c6e` |
+| `parser-pin.log` | `c8717375eade8a90a0c771ccafa7518d01dc81910939ba0082ef9895ea7a8271` |
+| `build-runners.log` | `ea04742a6bd764221248092ca5596f81ea7ef95c886af0d616c6f797f6688bc6` |
+
 ## December 2, 2026 — R3 isolated JSON numeric conversion probes
 
 **Decision: hold for upstream and full qualification.** This follow-up is
