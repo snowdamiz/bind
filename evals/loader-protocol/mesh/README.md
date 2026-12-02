@@ -24,6 +24,7 @@ conditions), not values computed from those functions.
 | `recovery_uncertain` | recovery qualification observation | I4 observed uncertainty is monotonic in a frozen interval; matching later observations alone cannot clear it |
 | `cache_authority_current` | read_cached_result | I2/I6 cached project publication/deletion revisions and recovery incarnation must match the current target |
 | `part_available` | inspect, submit | I1/I2 no probe or admission for an unresolved physical part |
+| `terminal_receipt_current` | settle_write | I1/I2 terminal evidence matches the outstanding attempt ID and entire ticket; a duplicate token is insufficient |
 | `cache_range_current` | read_cached_result | I2/I5 ordinary range revision must match and affected writes must be terminal |
 | `known_hosted_origin` | begin_generation | I2 correction excludes edge and unknown-origin records |
 
@@ -39,7 +40,7 @@ scalar guards cannot prove that the snapshot floor includes the last
 implicit claim, dirty intent was committed before admission, or the
 unresolved-write fact actually describes all affected buckets. The
 [pending structural theorems](laws-pending/README.md) state those
-stronger obligations. The R6 exact-pin compiler qualifies all 21 scalar laws and preserves all 19 R5 requirements. It does not establish the independent inputs to metadata recovery or actual output compliance.
+stronger obligations. The R7 exact-pin compiler qualifies all 22 scalar laws and preserves all 21 R6 requirements. The attempt law does not establish a durable unique allocator or the independent lease and target history. It does not establish the independent inputs to metadata recovery or actual output compliance.
 
 Run from the repository root with the pinned toolchain:
 
@@ -51,9 +52,9 @@ meshc test evals/loader-protocol/mesh
 # Replay emitted proofs using the same pinned meshc and its --project option.
 ```
 
-The checked-in Mesh regression test covers 353 vectors: every combination
+The checked-in Mesh regression test covers 359 vectors: every combination
 of Boolean inputs and sampled integer relations (less, equal, greater) at
 the epoch, revision, TTL, start, snapshot and strict frontier boundaries. Regenerate
 only after intentional transition changes. Vector agreement alone is
 not proof; the independent oracle and full relational schedule checks
-remain necessary. The R4 package passes all 17 compiled regression tests, 17 active laws, preservation of all 16 previous requirements, and 17 project-bound dual-verdict proof replays at the recorded pin. See the [R4 Mesh receipt](../evidence/r4-mesh.txt). The [prior Mesh receipt](../evidence/current-contract-mesh.txt) records the 16-law result. The [restack receipt](../evidence/restack-mesh.txt) records the preceding 12-law result. See the [R6 Mesh receipt](../evidence/r6-mesh.txt) for 21 compiled tests/laws and 21 project-bound independent proof replays. Full hosted qualification remains required.
+remain necessary. The R4 package passes all 17 compiled regression tests, 17 active laws, preservation of all 16 previous requirements, and 17 project-bound dual-verdict proof replays at the recorded pin. See the [R4 Mesh receipt](../evidence/r4-mesh.txt). The [prior Mesh receipt](../evidence/current-contract-mesh.txt) records the 16-law result. The [restack receipt](../evidence/restack-mesh.txt) records the preceding 12-law result. See the [R6 Mesh receipt](../evidence/r6-mesh.txt) for 21 compiled tests/laws and 21 project-bound independent proof replays. See the [R7 final Mesh receipt](../evidence/r7-restack-mesh.txt) for 22 compiled tests/laws and 22 project-bound independent proof replays at the post-#66 pin. Full hosted qualification remains required.

@@ -1,8 +1,153 @@
 # Loader protocol simulator (T1.4.0)
 
-**Gate OPEN. R6 correction focused simulator and exact-pin Mesh checks pass. A fresh independent review, hosted million-schedule campaign, full qualification, and real-loader/store gates remain open.**
+**Gate OPEN. R7 restart focused simulator and exact-pin Mesh checks pass after #66. A fresh independent review, hosted million-schedule campaign, full qualification, and real-loader/store gates remain open.**
 
 [Model and replay instructions](../../evals/loader-protocol/README.md) · [R3 exact focused output and JSON receipts](../../evals/loader-protocol/evidence/r3-focused.txt) · [R2 focused output (superseded)](../../evals/loader-protocol/evidence/r2-focused.txt) · [Earlier focused output (superseded)](../../evals/loader-protocol/evidence/recovery-focused.txt) · [Mesh package and law scope](../../evals/loader-protocol/mesh/README.md)
+
+## R7 independent review failure and fresh implementation restart (2026-12-02)
+
+R6 failed PR #13 head `782875b91e643a1d5d6b48337bbb60ce13f710b3`.
+R7 failed its correction, exact head
+`6d9e1d32f0ae80910a0cde210c143b528c60b02a`. The fresh implementation
+starts from that head, with both failed-review histories retained. It
+merges exact main `7afa32d286d41b74163bf958d8f0d82883bd74e3` as
+`4850537682b78096d0cf559d506221110ef48d44`, with recorded Mesh
+`768c8edf54514d732982a986853ab7a8d55eeb86`. No review finding is a live
+store observation.
+
+The [unchanged R7 head reproduction](../../evals/loader-protocol/evidence/r7-premise.txt)
+records both failures, using the reviewed Python source bytes.
+
+- **P1 I1/I2:** for both base tables, a failed attempt and a later retry
+  with the same epoch, target, unit, partition, and membership compared
+  equal. A repeated terminal failure at checkpoint 15 removed the retry.
+  A probe succeeded at 16, and the old oracle accepted drain at 30.
+- **P2 I1:** the oracle had no independent current lease epoch.
+  The retained `no-admission-fence` control admitted a stale epoch at
+  checkpoint 12 and produced exactly one log row. The old oracle accepted
+  drain at 24. A duplicate row is not a necessary consequence of a stale
+  admission.
+
+### Authority lifecycle
+
+Four identities have different jobs:
+
+| Identity | Role |
+| --- | --- |
+| `PhysicalPart` | Exclusive outstanding admission for one target incarnation, unit, table, chunk, and partition. |
+| `WriteTicket` | Unadmitted proposal with lease epoch, target, part, and exact missing row payloads. Inspection grants no send authority. |
+| `DedupToken` | Deterministic target/part/subset token. Different physical attempts can use the same token. The token window does not establish settlement. |
+| `Attempt` and terminal outcome | Admission allocates a fresh durable monotone ID, commits dirty intent, and grants one modeled send. Terminal evidence must match the ID and the entire ticket of that outstanding attempt. |
+
+A terminal failure removes only that attempt. A subsequent identical
+retry gets a new ID. A duplicate, unknown, or mismatched receipt returns
+an ignored outcome (`None`), not a terminal failure (`False`). Neither
+the receipt nor token eviction can release the current part, change the
+target, or change dirty intent. Matching success evidence may be
+deduplicated without proving that a damaged row is present: marks and
+finish still require exact physical membership.
+
+The independent oracle constructs an `Admission` from its allocator
+and the action input, not the model's lock map or receipt equality. It
+retains all admitted IDs and terminal outcomes, derives a separate
+token window, checks the exact physical delta at each terminal event,
+and verifies ignored events change neither target nor metadata. It
+rejects stale epoch, stale incarnation, unresolved predecessor, or
+physical-part overlap at the admission or probe checkpoint. It also
+independently checks the exact missing membership on accepted probes
+and admissions.
+
+| Transition class | Model and oracle history |
+| --- | --- |
+| Register, explicit lease loss, crash in preparation | Register initializes a shard epoch. Lease turnover increments only that shard. The oracle derives implicit preparation crashes from the selected source records and crash count. |
+| Claim, read, select, prepare | Check the supplied lease where explicit. Claims without an epoch use the current lease. The metadata freeze rejects all authority operations. |
+| Inspect, submit, mark, finish | Check the current lease, target/restore state, and predecessor drain. Inspect and submit exclude the same physical part even if membership differs. Verify exact membership before marks and finish; other same-epoch parts may be outstanding. |
+| Terminal outcome, duplicate, token expiry/eviction | Match the outstanding attempt, not the current lease alone. An old-epoch predecessor can settle its own write. The token controls the physical effect of a valid success, never authorization to settle. |
+| Metadata checkpoint, rollback, recovery | The image includes lease epochs, incarnation, allocator, and pending attempt records. Retained external authority and terminal history do not roll back. During freeze, settle only that retained authority; after exact suffix reconstruction reconcile original terminal outcomes, then increment leases before reopening. |
+| Begin restore, install, replay, reopen | Begin restore increments all shard leases. Install requires drain and advances the target incarnation. Replays allocate new IDs. Old target proposals and terminal receipts cannot affect the replacement target, even after metadata rollback across the install. |
+| Deletion, expiry, privacy, generations, rollups, janitor | Retain previous physical membership, cache, recovery uncertainty, and visibility obligations. Generation fills remain atomic synthetic transitions; real asynchronous backfill attempt drain is not qualified. |
+
+This separates physical exclusion from terminal authority, including
+during a rollback whose installed image contains an old attempt.
+The allocator is in the durably recoverable metadata boundary; no
+admission occurs in the uncertain interval. Recovery without the
+required suffix remains unavailable. The model does not implement
+the actual durable ID, reservation/send protocol, or a production
+terminal-evidence source.
+
+### Regression and focused qualification
+
+All 75 R6 named schedules, 77 controls, 127 required conditions, and 21
+compiled law requirements remain. New named cases cover both base tables,
+the token window, parallel parts and independent shards, stale admission
+with no duplicate, rollback of an older outstanding attempt, target
+restore, and rollback across target installation.
+
+| New control | Expected detection |
+| --- | --- |
+| `terminal-by-ticket` | I1 at 15, terminal receipt lacks exact outstanding attempt authority |
+| `terminal-by-ticket-events` | I2 at 15, same diagnostic |
+| `reuse-attempt-id` | I1 at 14, physical attempt identity reused or not freshly allocated |
+| `terminal-by-id` | I1 at 19, mismatched exact ticket |
+| `accept-duplicate-receipt` | I1 at 21, repeated terminal receipt |
+| `no-admission-epoch-fence` | I1 at 12, stale epoch admitted without any existing write |
+| `terminal-by-ticket-frozen` | I1 at 18, repeated receipt during freeze |
+| `terminal-cross-incarnation` | I1 at 20, old target receipt |
+| `ignore-dedup-token` | I1 at 17, terminal receipt produced different physical effects |
+
+The retained `no-admission-fence` control now fails at admission
+(checkpoint 24) instead of its later duplicate at 25. Two retained
+controls also fail earlier at the independent membership check:
+`expire-batch-owner` at 33 instead of 35, and `repin-on-replay` at 14
+instead of 16. Their previous receipts are unchanged.
+
+| Check | Result on 768c8edf before #66 |
+| --- | --- |
+| Named schedules | PASS 83, 3,487 checkpoints |
+| Controls | PASS 86 exact detections, 60 passing paired baselines |
+| Receipt tests | PASS 10 |
+| Fresh `[24000, 30000)` | PASS 6,000 seeds, 363,594 checkpoints |
+| Fresh `[30000, 36000)` | PASS 6,000 seeds, 364,450 checkpoints |
+| Coverage | Each interval covers all 16 profiles and 139 conditions |
+| Exact-pin Mesh | PASS 359 vectors, 22 compiled tests/laws, 21 reviewed-head requirements preserved, 22 independent project-bound replays |
+
+See [R7 focused output](../../evals/loader-protocol/evidence/r7-focused.txt)
+and [R7 exact-pin output](../../evals/loader-protocol/evidence/r7-mesh.txt).
+The Mesh checks use the existing artifact at
+`/tmp/bind-pin-768c8edf.t7HxLL` read-only. The first law submission omitted
+its target import and received V0101; the corrected package passes.
+
+### Final base and pin after #66
+
+Main advanced during qualification through PR #66 to
+`57a29987b7f7c0fbeffe8a441c89d424316bdf81`. Only the Mesh gitlink changed.
+The nonforce merge checkout
+`95bb55edf3139512ca4b6b031e6cfe0dfbf6cbe8` records pin
+`284e8485a86bb2f172521bd54f7b6b5b37135090`; the simulator sources are
+unchanged from `d241178`. The handoff resolves to
+`/tmp/bind-pin-284e848.5hQW9U` (artifact 15578732981 from run 46828641198).
+Both runs checked the artifact hashes and compiler identity, mounted the
+artifact read-only, and performed no toolchain build.
+
+| Check | Result on final base and recorded pin |
+| --- | --- |
+| Named schedules and controls | PASS 83 / 3,487 checkpoints; 86 exact controls / 60 baselines |
+| Fresh `[36000, 42000)`, four workers | PASS 6,000; 367,830 checkpoints; 4,349 drained, 913 metadata-blocked, 738 privacy-blocked |
+| Fresh `[42000, 48000)`, four workers | PASS 6,000; 367,014 checkpoints; 4,281 drained, 958 metadata-blocked, 761 privacy-blocked |
+| Coverage | Both intervals independently exercise 16 profiles and 139 conditions |
+| Receipt tests and vector artifact | PASS 10 tests, 359 vectors |
+| Exact-pin Mesh | PASS 22 compiled tests, 22 laws, all 21 prior requirements preserved |
+| Independent proofs | PASS 22 native second-checker verdicts and 22 project-bound replays |
+
+See [final focused output](../../evals/loader-protocol/evidence/r7-restack-focused.txt)
+and [final Mesh output](../../evals/loader-protocol/evidence/r7-restack-mesh.txt).
+The scalar `terminal_receipt_current` law checks exact ID and ticket
+agreement. The [structural obligations](../../evals/loader-protocol/mesh/laws-pending/README.md)
+still require a proof over action history and the allocator/recovery
+state. The expanded one-million campaign, actual candidate/trusted law
+gates, fresh independent review, real loader replays, and store gates
+remain mandatory. No production qualification or task completion is
+claimed.
 
 ## R6 independent review failure and correction (2026-12-02)
 

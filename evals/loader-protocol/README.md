@@ -44,7 +44,38 @@ coverage requirements remain with ten new requirements.
 
 ## Verification result
 
-**R6 correction (2026-12-02):** 75 named schedules (3,195 checkpoints),
+**R7 fresh implementation restart (2026-12-02):** 83 named schedules
+(3,487 checkpoints), 86 exact negative controls (60 passing paired
+baselines), and ten receipt tests pass. The exact R7 input
+`6d9e1d32` reproduced both I1/I2 receipt aliasing and stale-epoch
+admission without a duplicate. The [premise receipt](evidence/r7-premise.txt)
+records the original failures. The new model separates proposal, physical
+part exclusion, deterministic token, and unique admitted attempt ID.
+Terminal outcomes bind to the original ID and exact ticket, including
+during rollback and across target restore. The independent oracle derives
+current lease epochs, admitted identities, terminal outcomes, and the
+dedup window from the action history. It detects stale authority at the
+event, not only at drain.
+
+The [first focused run](evidence/r7-focused.txt) and
+[Mesh receipt](evidence/r7-mesh.txt) qualify the original base at
+`768c8edf`. After #66 advanced main to `57a29987`, the final
+[focused run](evidence/r7-restack-focused.txt) passes two fresh 6,000-seed
+intervals, `[36000, 42000)` (367,830 checkpoints) and `[42000, 48000)`
+(367,014 checkpoints). Each covers all 16 profiles and 139 required
+conditions. The [final Mesh receipt](evidence/r7-restack-mesh.txt) passes
+359 vectors in 22 compiled tests, all 22 scalar laws, preservation of
+the 21 prior requirements, and 22 independent project-bound proof
+replays at pin `284e8485`. Profile 15 also samples the eight new
+authority regressions, including deduplicated success, parallel parts,
+duplicates before and after lease/target turnover, and rollback of an
+image with an older outstanding attempt. All prior evidence is retained.
+The [gate report](../../docs/gates/loader-protocol.md#r7-independent-review-failure-and-fresh-implementation-restart-2026-12-02)
+records the two failed reviews, transition audit, exact base/pin, and
+receipts. Fresh independent review, the hosted million-schedule campaign,
+and real-store/loader qualification remain open.
+
+**R6 correction (superseded) (2026-12-02):** 75 named schedules (3,195 checkpoints),
 77 exact negative controls (54 passing paired baselines), ten receipt
 tests, and two fresh adjacent 6,000-seed intervals
 (`[12000, 18000)` and `[18000, 24000)`, 365,950 and 365,769 checkpoints)
@@ -174,7 +205,7 @@ Each negative control changes one safeguard in a named schedule. The runner firs
 
 Expiry/backfill, rollup install fencing and rejected snapshot refreshes now have randomized interleavings, but the random profiles still rely on named schedules for stale admission tickets across an epoch change, successor recovery while a predecessor insert is pending, snapshot publication during a unit, partial partition loss and the R3 unexpected-generation-day and post-mark corruption probes. The scheduler groups inspection and submission and does not enumerate all legal interleavings. Hidden fills settle atomically in the model; corruption injections probe exact membership, not the production asynchronous backfill admission/drain implementation. The oracle uses action receipts as linearization points, so it checks state safety and drain progress for these schedules, not all allowed/rejected actions or arbitrary liveness. It reads the simulated public base view and rollup store, probes hidden chunk contents at fill/mark and checks the full physical generation at cutover; it does not exercise real query/cache paths or prove actual parsing, tenant authorization, physical retention, or replica visibility. Rollup comparison permits dirty buckets until drain; the model uses a single abstract revision, one-minute fixture buckets and exact actor sets, with a per-packet affected-bucket write fence. Events have a fixture's original record payload and parser version/generation, not actual typed extracted fields. There is one template to correct and one abstract event per record.
 
-The Mesh package states laws over the scalar transition decisions actually used by the simulator via `decisions.py` and tests their compiled equivalents against generated vectors. [Pending structural obligations](mesh/laws-pending/README.md) enumerate the stronger theorems over lists, sets, maps, identities and schedule history for I1–I6 under M17 #41. The R6 exact-pin proof receipts cover all 21 scalar decision functions, preserving all 19 R5 requirements. These guards alone do not prove the global invariants.
+The Mesh package states laws over the scalar transition decisions actually used by the simulator via `decisions.py` and tests their compiled equivalents against generated vectors. [Pending structural obligations](mesh/laws-pending/README.md) enumerate the stronger theorems over lists, sets, maps, identities and schedule history for I1–I6 under M17 #41. The final R7 exact-pin receipt covers all 22 scalar decision functions, including terminal receipt authority, and preserves all 21 R6 requirements. These guards alone do not prove the global invariants.
 
 ## Assumptions and open gates
 
