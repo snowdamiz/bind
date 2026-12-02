@@ -1,14 +1,17 @@
-# Staging host configuration — T0.4.3 (offline recovery)
+# Staging host configuration — T0.4.3
 
 **Not staging-ready.** The source is a recovery of Bind #25,
 `02063c2b7da2c0ef62263b44d0f022ccea17995a`, with selected ClickHouse
 corrections from `6459afa605a0cd822415079fd8a4e872e797e668`. The
-authoritative handoff is Bind #48 (`3ddd9f5`), in
+local restack preserves #25's original head and incorporates the landed
+#24 credential contract and #48 network contract from `9987dba3`.
+The authoritative network handoff is Bind #48, in
 [../tofu](../tofu/README.md), not the historical inventory or firewall.
 This implementation has **not** connected to any host, read operational
 keys/credentials, installed packages, mutated networks/disks/accounts, or
 applied an infrastructure plan. It does not mark `host_network_verified` or
-publish DNS and has no new staging smoke receipt.
+publish DNS and has no staging smoke receipt. See the
+[local qualification receipt](../../docs/gates/staging-host-config.md).
 
 ## Staging placement
 
@@ -109,11 +112,24 @@ parallel plaintext slot and obsolete routing configurations were not recovered.
 
 ## T0.4.4 and T0.4.5 contracts
 
-The host role installs only the generated
-`../secrets/systemd/<placed-unit>.d/20-credentials.conf` for the service
-units on that host. This part of #25 depends on the matching T0.4.4
-manifest, delivery script and generated drop-ins from **Bind #24**;
-the #48 network handoff alone does not provide them.
+The host role resolves the service users and systemd unit names for its
+OpenTofu host profile directly from the landed **Bind #24** manifest. It
+installs only the generated
+`../secrets/systemd/<placed-unit>.d/20-credentials.conf` for those units,
+with root:root ownership and mode 0644. The paths in the drop-ins point to
+the corresponding unit's encrypted files under
+`/etc/credstore.encrypted/bind-current/<unit>/`; the sandbox receives
+only its dedicated Postgres credential. No role creates or copies a
+plaintext fallback store, including the base hardening role.
+
+The host role also installs the public manifest and the exact matching
+receiver and validation module under `/opt/bind/secrets/`, as required
+by #24's delivery interface. It refuses an existing non-root-owned,
+writable or linked directory in that path and copies only those three
+nonsecret files as root:root 0644. It does not copy an encrypted source
+document, an age key or a host key, invoke the receiver, or grant sudo.
+The scoped sudo policy, host-profile authentication, drained delivery
+and rollback remain separate authorized operator actions.
 
 Before credential delivery or Bind unit installation, the founder must
 separately provision both fixed paths on the verified `bind-data` LUKS2
@@ -238,11 +254,13 @@ and **the matching generated drop-ins**. `--render` also renders every
 placed Jinja template and compares the Mesh output to the scalar rendering.
 Neither mode applies anything, reads real host state, or generates keys.
 
-CI still needs the full Ansible inventory/syntax/lint/render lane, a
-real Ubuntu 24.04 disposable systemd/network fixture with nftables
+The full Ansible inventory/syntax/lint/render lane passed locally on the
+restack (see receipt). A fresh hosted qualification and review are still
+required, along with a real Ubuntu 24.04 disposable systemd/network fixture with nftables
 syntax/boot persistence and no public SSH/DB/metrics, WireGuard/Tang/mount
 failure controls, effective DB configuration and SCRAM/HTTPS/role gates,
 credential visibility by Unix identity, package versions and pinned signing
 key review, actual Mesh native TLS/health/DB connectivity and the
 T0.4.5 deploy/rollback gate. The final T0.4.3 check remains
 `make smoke ENV=staging` on founder-approved real staging; it was not run.
+The root Makefile in this restack does not yet define that target.

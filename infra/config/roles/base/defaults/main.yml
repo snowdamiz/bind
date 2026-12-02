@@ -25,5 +25,4 @@ base_journald_system_max_use: "2G"
 base_coredump_dir: "{{ disk_encryption_mount_point | default('/srv/bind') }}/coredumps"
 base_coredump_retention_days: 7
 base_config_dir: "{{ bind_config_dir | default('/etc/bind') }}"
-base_credstore_dir: "{{ bind_credstore_dir | default('/etc/credstore.encrypted') }}"
 base_releases_dir: "{{ bind_releases_dir | default('/opt/bind/releases') }}"

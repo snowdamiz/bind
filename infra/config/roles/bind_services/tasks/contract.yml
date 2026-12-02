@@ -1,0 +1,25 @@
+---
+# Controller-side only; no target files or credentials are read here.
+- name: Read the landed T0.4.4 public manifest
+  ansible.builtin.set_fact:
+    bind_services_manifest: "{{ lookup('ansible.builtin.file', role_path + '/../../../secrets/manifest.json') | from_json }}"
+
+- name: Require the staging credential delivery contract
+  ansible.builtin.assert:
+    that:
+      - bind_services_manifest.schema_version == 2
+      - bind_services_manifest.credstore_root == bind_credstore_dir == '/etc/credstore.encrypted'
+      - bind_services_manifest.generation_link == 'bind-current'
+      - bind_services_manifest.dropin_filename == '20-credentials.conf'
+      - bind_services_manifest.delivery_directive == 'LoadCredentialEncrypted'
+      - bind_host_role in ['gateway', 'api']
+      - bind_services_manifest.host_profiles.keys() | sort == ['api', 'gateway']
+
+- name: Choose this host's service identities and unit files from the manifest
+  ansible.builtin.set_fact:
+    bind_services_users: >-
+      {{ bind_services_manifest.host_profiles[bind_host_role]
+         | map('extract', bind_services_manifest.units, 'user') | list }}
+    bind_services_units: >-
+      {{ bind_services_manifest.host_profiles[bind_host_role]
+         | map('extract', bind_services_manifest.units, 'systemd_unit') | list }}
