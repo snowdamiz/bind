@@ -1,0 +1,9 @@
+DROP TABLE public.registry_shape_observations;
+DROP INDEX public.registry_shape_clusters_due_idx;
+DROP INDEX public.registry_shape_clusters_enqueued_idx;
+DROP INDEX public.registry_shape_clusters_drain_idx;
+ALTER TABLE public.registry_shape_clusters
+    DROP CONSTRAINT registry_shape_clusters_drain_pattern,
+    DROP COLUMN enqueued_at,
+    DROP COLUMN drain_token_count,
+    DROP COLUMN drain_branch;

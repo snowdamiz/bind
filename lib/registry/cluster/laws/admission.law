@@ -1,0 +1,25 @@
+from RegistryCluster import admission_allowed, has_shape
+
+# No persisted Drain shape can contain zero tokens.
+law has_shape(token_count :: Int) -> Bool do
+  if token_count <= 0 do
+    false
+  else
+    true
+  end
+end
+
+# One admission adds one charge to BOTH rolling caps. Express the upper
+# bounds by their greatest allowed pre-admission usage, without overflowing
+# a signed Int at the verifier's unrestricted input limits.
+law admission_allowed(record_count :: Int, old_enough :: Bool, hourly :: Int, daily :: Int) -> Bool do
+  if hourly < 0 || daily < 0 || hourly > 59 || daily > 499 do
+    false
+  else if record_count < 2 do
+    false
+  else if record_count <= 4 do
+    old_enough
+  else
+    true
+  end
+end
