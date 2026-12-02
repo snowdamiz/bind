@@ -157,7 +157,7 @@ Slot rules:
 | The agent improves a spec. | A new version with `origin: agent`. The previous version stays for revert. |
 | A spec is reverted. | A new version whose content equals the older one. History is never rewritten. |
 
-Each `events` row stores `template_id`, the `parser_version` that produced it, and a generation. Versions are numbered per template. Two versions of one template can both be live, each for its own releases, and an event type can have several templates. A query therefore never filters on one version number. It hides only what a re-parse replaced: the rows of one template and one old version, from the start of the re-parsed range (section 6).
+Each `events` row stores `template_id`, the `parser_version` that produced it, and a generation. Versions are numbered per template. Two versions of one template can both be live, each for its own releases, and an event type can have several templates. A query therefore never filters on one version number. It hides only the older rows named by the published replacement membership for that template and predecessor version. The requested time range bounds candidate selection; it does not itself authorize supersession. Older visible rows outside the frozen membership remain visible, subject to deletion, retention and privacy restrictions (section 6).
 
 A record selects its spec version in this order: the version whose `valid_from_commit` is an ancestor of the record's release commit, then the newest active version when the release is unknown.
 
@@ -182,7 +182,7 @@ One spec, four executors.
 | TypeScript runtime | TypeScript | `@bind/node` edge mode and `@bind/cli` | Hand-written segment scanner. No dependence on JavaScript regex semantics. |
 | Swift runtime | Swift | `Bind` Swift package edge mode, on devices and Linux | Hand-written segment scanner. Swift source only. |
 
-A shared conformance suite keeps the four in agreement. It is a set of golden vectors, each a spec, an input and the expected output, that covers every hole class, every transform and their boundaries. Each runtime's CI runs the suite. A differential fuzzer generates random specs and lines and fails when two runtimes disagree. The generator, the vectors and the comparer live in the open-source repo. The private repo's CI checks that repo out at a pinned commit and runs the comparison across all four runtimes (section 17).
+A shared conformance suite keeps the four in agreement. It is a set of golden vectors, each a spec, an input and the expected output, that covers every hole class, every transform and their boundaries. Each runtime's CI runs the suite. A differential fuzzer generates random specs and lines and fails when two runtimes disagree. The generator, the vectors and the comparer live in the open-source `bind-oss` repo. The public `bind` service repo's CI checks `bind-oss` out at a pinned commit and runs the comparison across all four runtimes (section 17).
 
 ## How a spec runs at ingest
 
@@ -199,12 +199,12 @@ Edge mode is optional and set per project.
 1. The SDK downloads a signed bundle from `GET /v1/config`, authenticated with its ingest key. The bundle holds only the templates of that key's own `service` (section 14). The bundle is signed with Ed25519 by an online key that lasts 90 days. The SDK pins two offline root keys, checks that a root signed the online key, checks the bundle's signature, and caches the bundle on disk. A leaked online key can therefore be replaced without shipping a new app (section 14).
 2. The SDK matches each record locally, extracts fields, and applies redaction before anything leaves the process.
 3. The SDK sends the record with `template`, `parser_version` and `fields`. In strict mode it drops the body and sends only fields.
-4. The gateway scrubs the field values like any other customer-controlled value, and turns each inner token from the SDK into its final tag (section 14). The loader validates field types against the named spec version and applies the current PII transforms to any field that does not already hold a token. A field that holds a token is stored as it is. The loader does not re-parse the record. A record that names a spec version older than the bundle's minimum is rejected and counted.
+4. The gateway scrubs the field values like any other customer-controlled value, and turns each inner token from the SDK into its final tag (section 14). The loader validates field types against the named spec version and applies the pinned PII transforms to any field that does not already hold a token, subject to the live privacy restrictions of section 14. A field that holds a token is stored as it is. The loader does not re-parse the record. It persists input provenance even when the SDK retained the body or no event row survives (section 6). A record that names a spec version older than the bundle's minimum is rejected and counted.
 5. A record that matches nothing is handled by the project's policy: send it scrubbed, or send only its shape and a count.
 
 ## Review, edit and ownership
 
 - **Review queue.** The web app lists new and provisional specs. Each entry shows the source link at the exact commit, every field with its evidence and confidence, the tests, the live match rate, and ten parsed rows.
-- **Edits.** A developer can rename a field, change its type or meaning, mark it as PII, merge two event types, split one, lock a spec, or reject it with a reason that the agent receives as feedback.
+- **Edits.** A developer can rename a field, change its type or meaning, mark it as PII, merge two event types, split one, lock a spec, or reject it with a reason that the agent receives as feedback. A new or tighter PII rule on an existing field invokes the fail-closed restriction and unresolved historical repair policy of section 14, not an ordinary parser backfill.
 - **Export.** `bind pull` writes every spec to a `log-schemas/` directory as YAML, plus generated `events.d.ts` and `Events.swift` types. The developer commits them like any other file.
 - **Repo as source of truth.** A team that wants specs reviewed in pull requests runs `bind push` in their own CI after merge. The CLI uses a project API token that the team controls, so the GitHub App still needs no write permission.
