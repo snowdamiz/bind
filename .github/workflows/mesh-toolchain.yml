@@ -158,3 +158,987 @@ jobs:
           path: ${{ runner.temp }}/mesh-toolchain-${{ steps.mesh.outputs.pin }}-linux-x86_64${{ inputs.artifact_suffix }}.tar.gz
           if-no-files-found: error
           archive: false
+
+  pr58-r7-laws-diagnostic:
+    # Temporary exact #58 R7 law + compiled diagnostic only; never merge or reuse as a gate.
+    # Actions expression comparisons are case-insensitive. The first step
+    # independently rejects all non-exact identities before using any inputs.
+    needs: toolchain
+    if: >-
+      github.repository == 'snowdamiz/bind' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/diagnostic/pr58-r7-laws-4dc6445-ebd49fe' &&
+      github.workflow_ref == 'snowdamiz/bind/.github/workflows/mesh-toolchain.yml@refs/heads/diagnostic/pr58-r7-laws-4dc6445-ebd49fe' &&
+      needs.toolchain.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read
+    env:
+      DIAGNOSTIC_PARENT: '4dc64452639a07498e9fffc88a76a9e6f551b61c'
+      DIAGNOSTIC_PARENT_TREE: '866d0bee0883fc4dd2b19e24a6e7dba6afa6c2cf'
+      DIAGNOSTIC_PIN: 'ebd49fece6a0d000604eb2c4c7e4b1b20c587469'
+      DIAGNOSTIC_BRANCH: 'diagnostic/pr58-r7-laws-4dc6445-ebd49fe'
+      DIAGNOSTIC_WORKFLOW: '.github/workflows/mesh-toolchain.yml'
+      GIT_NO_REPLACE_OBJECTS: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Require the exact direct dispatch scope
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          e = os.environ
+          branch, workflow = e["DIAGNOSTIC_BRANCH"], e["DIAGNOSTIC_WORKFLOW"]
+          expected = {
+              "GITHUB_REPOSITORY": "snowdamiz/bind",
+              "GITHUB_REPOSITORY_ID": "1473591843",
+              "GITHUB_EVENT_NAME": "workflow_dispatch",
+              "GITHUB_REF_TYPE": "branch",
+              "GITHUB_REF_NAME": branch,
+              "GITHUB_REF": "refs/heads/" + branch,
+              "GITHUB_WORKFLOW": "Mesh toolchain",
+              "GITHUB_WORKFLOW_REF": "snowdamiz/bind/" + workflow + "@refs/heads/" + branch,
+              "GITHUB_RUN_ATTEMPT": "1",
+              "GITHUB_SERVER_URL": "https://github.com",
+              "GITHUB_API_URL": "https://api.github.com",
+              "RUNNER_OS": "Linux",
+              "RUNNER_ARCH": "X64",
+          }
+          assert all(e.get(k) == v for k, v in expected.items()), "non-exact dispatch scope"
+          assert re.fullmatch(r"[0-9a-f]{40}", e["GITHUB_SHA"])
+          assert e["GITHUB_SHA"] == e["GITHUB_WORKFLOW_SHA"]
+          assert re.fullmatch(r"[1-9][0-9]*", e["GITHUB_RUN_ID"])
+          event = json.loads(Path(e["GITHUB_EVENT_PATH"]).read_bytes())
+          assert event["repository"]["full_name"] == "snowdamiz/bind"
+          assert event["repository"]["id"] == 1473591843
+          assert event["ref"] in (branch, "refs/heads/" + branch)
+          assert not event.get("inputs"), "unexpected dispatch inputs"
+          out = Path(e["RUNNER_TEMP"]) / "pr58-r7-laws-receipts"
+          out.mkdir()
+          (out / "dispatch-scope.json").write_text(json.dumps(dict(expected, commit=e["GITHUB_SHA"],
+                    workflow_sha=e["GITHUB_WORKFLOW_SHA"], run_id=e["GITHUB_RUN_ID"]), sort_keys=True) + "\n")
+          PY
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Bind exact commit, tree, workflow registration and same-run artifact
+        id: identity
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pr58-r7-laws-receipts"
+          python3 -B - <<'PY'
+          import hashlib, json, os, re, subprocess
+          from pathlib import Path
+          e = os.environ
+          out = Path(e["RUNNER_TEMP"]) / "pr58-r7-laws-receipts"
+          def git(*args):
+              return subprocess.check_output(["git", "--no-replace-objects", *args], timeout=15)
+          def value(*args):
+              return git(*args).decode().strip()
+          def api(name, endpoint):
+              raw = subprocess.check_output(["gh", "api", "--method", "GET", endpoint], timeout=30)
+              assert len(raw) <= 1024 * 1024
+              (out / (name + ".json")).write_bytes(raw)
+              return json.loads(raw)
+          sha, parent = e["GITHUB_SHA"], e["DIAGNOSTIC_PARENT"]
+          path, branch, pin = e["DIAGNOSTIC_WORKFLOW"], e["DIAGNOSTIC_BRANCH"], e["DIAGNOSTIC_PIN"]
+          assert value("rev-parse", "HEAD^{commit}") == sha == e["GITHUB_WORKFLOW_SHA"]
+          assert value("rev-list", "--parents", "-n", "1", sha).split() == [sha, parent]
+          assert value("rev-parse", parent + "^{tree}") == e["DIAGNOSTIC_PARENT_TREE"]
+          tree = value("rev-parse", sha + "^{tree}")
+          assert re.fullmatch(r"[0-9a-f]{40}", tree)
+          assert git("diff-tree", "--no-commit-id", "--name-status", "-r", parent, sha) == ("M\t" + path + "\n").encode()
+          original, current = git("show", parent + ":" + path), git("show", sha + ":" + path)
+          assert hashlib.sha256(original).hexdigest() == "627cc8621233ffc71828330b26073be7f91f65ebb43608aae26f64327c8a8ba3"
+          assert current.startswith(original) and current[len(original):].startswith(b"\n  pr58-r7-laws-diagnostic:\n")
+          assert Path(path).read_bytes() == current and not git("status", "--porcelain")
+          assert value("ls-tree", sha, "vendor/mesh") == "160000 commit " + pin + "\tvendor/mesh"
+          assert value("rev-parse", sha + ":lib/gatewaybatch") == "df311e7f769e20e61dd3beb6cb335481dbe77fee"
+          assert value("rev-parse", parent + ":lib/gatewaybatch") == "df311e7f769e20e61dd3beb6cb335481dbe77fee"
+          assert value("rev-parse", parent + ":docs/gates/gateway-retry.md") == "6c2cc147c04d5c06a9772d4af989a4ed0563fcc4"
+          assert value("rev-list", "--parents", "-n", "1", parent).split() == [parent, "9ea500c2c477259ec3b1fd4b5e0c5e298067f643", "2808d0af50f51790d4e0a0f396e3d0a66fbff27a"]
+          assert value("rev-parse", "2808d0af50f51790d4e0a0f396e3d0a66fbff27a^{tree}") == "2afa708641fa40d34fd66f8f90e179fd38fabf14"
+          assert value("rev-parse", "9ea500c2c477259ec3b1fd4b5e0c5e298067f643:lib/gatewaybatch") == "df311e7f769e20e61dd3beb6cb335481dbe77fee"
+          assert value("rev-parse", "9ea500c2c477259ec3b1fd4b5e0c5e298067f643:docs/gates/gateway-retry.md") == "6c2cc147c04d5c06a9772d4af989a4ed0563fcc4"
+          rid = int(e["GITHUB_RUN_ID"])
+          root = "repos/snowdamiz/bind/actions/"
+          run = api("run", root + f"runs/{rid}")
+          workflow = api("workflow", root + "workflows/mesh-toolchain.yml")
+          assert run["id"] == rid and run["run_attempt"] == 1
+          assert run["event"] == "workflow_dispatch" and run["head_branch"] == branch
+          assert run["head_sha"] == sha and run["head_commit"]["id"] == sha
+          assert run["head_commit"]["tree_id"] == tree
+          assert run["path"] == path and run["name"] == "Mesh toolchain"
+          assert run["workflow_id"] == workflow["id"] and workflow["path"] == path
+          assert workflow["name"] == "Mesh toolchain" and workflow["state"] == "active"
+          for key in ("repository", "head_repository"):
+              assert run[key]["full_name"] == "snowdamiz/bind" and run[key]["id"] == 1473591843
+          jobs = api("jobs", root + f"runs/{rid}/attempts/1/jobs?per_page=100")
+          assert jobs["total_count"] == len(jobs["jobs"]) <= 10
+          producers = [j for j in jobs["jobs"] if j["name"] == "toolchain"]
+          assert len(producers) == 1
+          producer = producers[0]
+          assert producer["head_sha"] == sha and producer["run_id"] == rid
+          assert producer["status"] == "completed" and producer["conclusion"] == "success"
+          for name in ("Verify the Mesh checkout", "Verify and package the toolchain", "Run the Bind Mesh regression suites"):
+              assert [s["conclusion"] for s in producer["steps"] if s["name"] == name] == ["success"]
+          name = f"mesh-toolchain-{pin}-linux-x86_64.tar.gz"
+          listing = api("artifacts", root + f"runs/{rid}/artifacts?per_page=100")
+          assert listing["total_count"] == len(listing["artifacts"]) <= 10
+          matches = [a for a in listing["artifacts"] if a["name"] == name]
+          assert len(matches) == 1
+          artifact = api("toolchain-artifact", root + f"artifacts/{matches[0]['id']}")
+          assert artifact["id"] == matches[0]["id"] and artifact["name"] == name and not artifact["expired"]
+          assert artifact["digest"] == matches[0]["digest"]
+          assert re.fullmatch(r"sha256:[0-9a-f]{64}", artifact["digest"])
+          assert 0 < artifact["size_in_bytes"] <= 256 * 1024 * 1024
+          origin = artifact["workflow_run"]
+          assert origin["id"] == rid and origin["head_sha"] == sha and origin["head_branch"] == branch
+          assert origin["repository_id"] == origin["head_repository_id"] == 1473591843
+          identity = dict(candidate_commit=sha, candidate_tree=tree, parent=parent, mesh_pin=pin,
+                          source_tree=e["DIAGNOSTIC_PARENT_TREE"],
+                          package_trees={p: value("rev-parse", sha + ":" + p) for p in
+                                         ("lib/gatewaybatch",)},
+                          workflow_blob=value("rev-parse", sha + ":" + path),
+                          workflow_sha256=hashlib.sha256(current).hexdigest(),
+                          original_workflow_sha256=hashlib.sha256(original).hexdigest(),
+                          run_id=rid, run_attempt=1, producer_job=producer["id"],
+                          artifact_id=artifact["id"], artifact_name=name, artifact_digest=artifact["digest"])
+          (out / "identity.json").write_text(json.dumps(identity, indent=2, sort_keys=True) + "\n")
+          print(json.dumps(identity, sort_keys=True))
+          PY
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: download
+        timeout-minutes: 4
+        with:
+          name: mesh-toolchain-ebd49fece6a0d000604eb2c4c7e4b1b20c587469-linux-x86_64.tar.gz
+          path: ${{ runner.temp }}/pr58-r7-laws-toolchain-artifact
+
+      - name: Prepare pinned external reference checkers (reference lane only)
+        id: reference
+        if: steps.identity.outcome == 'success' && steps.download.outcome == 'success'
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/pr58-r7-laws-reference"
+          receipt="$RUNNER_TEMP/pr58-r7-laws-receipts"
+          mkdir "$root"
+          mkdir "$root/reference"
+          cd "$root/reference"
+          z3=z3-4.15.7-x64-glibc-2.39.zip
+          lean=lean-4.36.0-linux.tar.zst
+          curl -fsSL --retry 1 --max-time 180 --max-filesize 104857600 \
+            "https://github.com/Z3Prover/z3/releases/download/z3-4.15.7/$z3" -o "$z3"
+          printf '%s  %s\n' '4436ab6381f0b9c68075a267ab13a5f3ad25f7c25f7626dec959c76805c9f2cb' "$z3" | sha256sum -c -
+          unzip -q "$z3"
+          curl -fsSL --retry 1 --max-time 240 --max-filesize 1073741824 \
+            "https://github.com/leanprover/lean4/releases/download/v4.36.0/$lean" -o "$lean"
+          printf '%s  %s\n' '2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb' "$lean" | sha256sum -c -
+          tar --zstd -xf "$lean"
+          z3_bin="$PWD/${z3%.zip}/bin/z3"
+          lean_bin="$PWD/${lean%.tar.zst}/bin"
+          test -x "$lean_bin/leanexport" && test -x "$lean_bin/con-leche"
+          timeout 15s "$z3_bin" --version > "$receipt/z3-version.txt"
+          timeout 15s "$lean_bin/lean" --version > "$receipt/lean-version.txt"
+          sha256sum "$z3" "$lean" "$z3_bin" "$lean_bin/lean" "$lean_bin/leanexport" "$lean_bin/con-leche" > "$receipt/reference.sha256"
+          python3 -I - "$z3_bin" "$lean_bin/lean" "$root" <<'PYTHON'
+          import json, pathlib, sys
+          pathlib.Path(sys.argv[3], "reference.json").write_text(json.dumps({"z3_path": sys.argv[1], "lean_path": sys.argv[2]}))
+          PYTHON
+
+      - name: Stage bounded diagnostic driver part 1 of 4
+        id: driver_0
+        if: always() && steps.scope.outcome == 'success' && steps.identity.outcome == 'success' && steps.download.outcome == 'success'
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          driver="$RUNNER_TEMP/pr58-r7-laws-driver.py"
+          test ! -e "$driver" && test ! -L "$driver"
+          cat  > "$driver" <<'PR58_DRIVER_0'
+          import hashlib, json, os, re, resource, runpy, selectors, shutil, signal, subprocess, tarfile, time, tomllib
+          from pathlib import Path
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          out, scratch = temp / "pr58-r7-laws-receipts", temp / "pr58-r7-laws-scratch"
+          scratch.mkdir()
+          identity = json.loads((out / "identity.json").read_bytes())
+          pin, commit = identity["mesh_pin"], identity["parent"]
+          cap = 512 * 1024
+          def dump(path, data):
+              path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+          def sha(path):
+              with path.open("rb") as f:
+                  return hashlib.file_digest(f, "sha256").hexdigest()
+          def git(*args):
+              return subprocess.check_output(["git", "--no-replace-objects", *args], timeout=15)
+          def command(label, cwd, argv, seconds, env=None):
+              # Preserve exact output bytes while bounding time and each stream.
+              # Kill the whole process group on deadline or overflow.
+              files = {k: out / (label + "." + k) for k in ("stdout", "stderr")}
+              saved = {k: bytearray() for k in files}
+              def bound_files():
+                  resource.setrlimit(resource.RLIMIT_FSIZE, (16 * 1024 * 1024, 16 * 1024 * 1024))
+              try:
+                  child = subprocess.Popen([str(a) for a in argv], cwd=cwd, env=env,
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                           start_new_session=True, preexec_fn=bound_files)
+              except (OSError, subprocess.SubprocessError) as exc:
+                  for path in files.values():
+                      path.write_bytes(b"")
+                  receipt = dict(argv=list(map(str, argv)), cwd=str(cwd), returncode=None,
+                                 limit="launch-error", launch_error=repr(exc), output_cap_bytes=cap,
+                                 deadline_seconds=seconds, stdout="", stderr="")
+                  for k, path in files.items():
+                      receipt[k + "_sha256"] = sha(path)
+                      receipt[k + "_bytes"] = 0
+                  dump(out / (label + ".json"), {k: v for k, v in receipt.items() if k not in files})
+                  return receipt
+              deadline, stop, io_error = time.monotonic() + seconds, None, None
+              with selectors.DefaultSelector() as sel:
+                  for k in files:
+                      sel.register(getattr(child, k), selectors.EVENT_READ, k)
+                  try:
+                      while sel.get_map():
+                          remaining = deadline - time.monotonic()
+                          if remaining <= 0:
+                              stop = "timeout"
+                              break
+                          for key, _ in sel.select(min(remaining, 0.25)):
+                              buf = os.read(key.fd, 65536)
+                              if not buf:
+                                  sel.unregister(key.fileobj)
+                                  continue
+                              k = key.data
+                              room = cap - len(saved[k])
+                              saved[k].extend(buf[:room])
+                              if len(buf) > room:
+                                  stop = "output-limit"
+                                  break
+                          if stop:
+                              break
+                      if stop is None:
+                          try:
+                              child.wait(timeout=max(0.01, deadline - time.monotonic()))
+                          except subprocess.TimeoutExpired:
+                              stop = "timeout"
+                  except (OSError, ValueError) as exc:
+                      stop, io_error = "io-error", repr(exc)
+                  finally:
+                      if stop is not None or child.poll() is None:
+                          try:
+                              os.killpg(child.pid, signal.SIGKILL)
+                          except ProcessLookupError:
+                              pass
+                      try:
+                          child.wait(timeout=5)
+                      except subprocess.TimeoutExpired:
+                          stop = "unreaped-after-kill"
+                      child.stdout.close()
+                      child.stderr.close()
+              receipt = dict(argv=list(map(str, argv)), cwd=str(cwd), returncode=child.returncode,
+                             limit=stop, io_error=io_error, output_cap_bytes=cap, deadline_seconds=seconds)
+              for k, path in files.items():
+                  path.write_bytes(saved[k])
+                  receipt[k + "_sha256"] = sha(path)
+                  receipt[k + "_bytes"] = len(saved[k])
+                  try:
+                      receipt[k] = saved[k].decode("utf-8")
+                  except UnicodeDecodeError:
+                      receipt["invalid_utf8"] = True
+                      receipt[k] = ""
+              dump(out / (label + ".json"), {k: v for k, v in receipt.items() if k not in files})
+              print(label, receipt["returncode"], receipt["limit"], flush=True)
+              return receipt
+
+          archive_dir = temp / "pr58-r7-laws-toolchain-artifact"
+          archive = archive_dir / identity["artifact_name"]
+          assert list(archive_dir.iterdir()) == [archive] and archive.is_file() and not archive.is_symlink()
+          artifact = json.loads((out / "toolchain-artifact.json").read_bytes())
+          assert archive.stat().st_size == artifact["size_in_bytes"]
+          assert "sha256:" + sha(archive) == identity["artifact_digest"] == artifact["digest"]
+          toolchain = scratch / "toolchain"
+          toolchain.mkdir()
+          expected = {"bin/meshc", "lib/libmesh_rt.a", "lib/libmesh_test_rt.a",
+                      "mesh-pin.txt", "meshc-version.txt", "build-toolchain.txt", "SHA256SUMS"}
+          seen, total = set(), 0
+          with tarfile.open(archive, "r:gz") as tar:
+              for member in tar:
+                  name = member.name
+                  assert name not in seen and len(seen) < 9
+                  seen.add(name)
+                  if member.isdir():
+                      assert name in {"bin", "lib"}
+                      (toolchain / name).mkdir(exist_ok=True)
+                      continue
+                  assert member.isreg() and name in expected and 0 < member.size <= 768 * 1024 * 1024
+                  total += member.size
+                  assert total <= 1024 * 1024 * 1024
+                  dest = toolchain / name
+                  dest.parent.mkdir(exist_ok=True)
+                  with tar.extractfile(member) as src, dest.open("xb") as dst:
+                      shutil.copyfileobj(src, dst, 1024 * 1024)
+                  assert dest.stat().st_size == member.size
+          assert seen == expected | {"bin", "lib"}
+          sums = {}
+          for line in (toolchain / "SHA256SUMS").read_text().splitlines():
+              m = re.fullmatch(r"([0-9a-f]{64})  (.+)", line)
+              assert m and m[2] not in sums
+              sums[m[2]] = m[1]
+          assert set(sums) == expected - {"SHA256SUMS"}
+          assert all(sha(toolchain / p) == value for p, value in sums.items())
+          assert (toolchain / "mesh-pin.txt").read_bytes() == (pin + "\n").encode()
+          meshc = toolchain / "bin/meshc"
+          meshc.chmod(0o755)
+          os.environ["MESH_RT_LIB_PATH"] = str(toolchain / "lib/libmesh_rt.a")
+          os.environ["MESH_TEST_RT_LIB_PATH"] = str(toolchain / "lib/libmesh_test_rt.a")
+          # Use only the authenticated native artifact and the separately
+          # authenticated reference checker paths; no implicit fallback.
+          for k in ("MESH_VERIFY_BUILD_BACKEND", "MESH_VERIFY_Z3", "MESH_VERIFY_LEAN"):
+              os.environ.pop(k, None)
+          dump(out / "toolchain-hashes.json", dict(files=sums, archive_sha256=sha(archive),
+               reference_tools={k: shutil.which(k) for k in ("z3", "lean", "leanexport", "con-leche")}))
+          version = command("meshc-version", scratch, [meshc, "--version"], 15)
+          assert version["returncode"] == 0 and not version["limit"] and not version.get("invalid_utf8")
+          assert (out / "meshc-version.stdout").read_bytes() == (toolchain / "meshc-version.txt").read_bytes()
+          assert version["stdout"].strip().endswith("(git " + pin + ")")
+
+          # A failed reference setup must neither suppress native evidence nor
+          # permit fallback to an unpinned system checker. Run the concrete
+          # reference command anyway, with unavailable paths when necessary.
+          native_env = dict(os.environ)
+          reference_env = dict(native_env)
+          reference_root = temp / "pr58-r7-laws-reference"
+          reference_ok = False
+          reference_error = None
+          if os.environ["REFERENCE_OUTCOME"] == "success":
+              try:
+                  ref = json.loads((reference_root / "reference.json").read_bytes())
+                  reference_dir = reference_root / "reference"
+                  z3 = "z3-4.15.7-x64-glibc-2.39"
+                  lean = "lean-4.36.0-linux"
+                  tools = {"z3_path": reference_dir / z3 / "bin/z3",
+                           "lean_path": reference_dir / lean / "bin/lean"}
+                  hashes = {}
+                  for line in (out / "reference.sha256").read_text().splitlines():
+                      match = re.fullmatch(r"([0-9a-f]{64})  (.+)", line)
+                      assert match and match[2] not in hashes
+                      hashes[match[2]] = match[1]
+                  assert len(hashes) == 6
+                  assert hashes[z3 + ".zip"] == "4436ab6381f0b9c68075a267ab13a5f3ad25f7c25f7626dec959c76805c9f2cb"
+                  assert hashes[lean + ".tar.zst"] == "2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb"
+                  actual_tools = [tools["z3_path"], tools["lean_path"],
+                                  tools["lean_path"].parent / "leanexport", tools["lean_path"].parent / "con-leche"]
+                  assert set(ref) == set(tools) and all(Path(ref[k]) == v for k, v in tools.items())
+                  for tool in actual_tools:
+                      assert tool.is_file() and tool.resolve().is_relative_to(reference_dir.resolve())
+                      assert sha(tool) == hashes[str(tool)]
+                  reference_env.update(MESH_VERIFY_Z3=str(tools["z3_path"]), MESH_VERIFY_LEAN=str(tools["lean_path"]))
+                  reference_ok = True
+              except Exception as exc:
+                  reference_error = repr(exc)
+          if not reference_ok:
+              for variable in ("MESH_VERIFY_Z3", "MESH_VERIFY_LEAN"):
+                  unavailable = scratch / ("unavailable-" + variable)
+                  assert not unavailable.exists()
+                  reference_env[variable] = str(unavailable)
+          dump(out / "reference-lane.json", dict(authenticated=reference_ok,
+               step_outcome=os.environ["REFERENCE_OUTCOME"], validation_error=reference_error,
+               z3=reference_env["MESH_VERIFY_Z3"], lean=reference_env["MESH_VERIFY_LEAN"]))
+
+          # Materialize exact committed production, test, law and receipt bytes.
+          # Only diagnostic copies change the selected pending root.
+          owner = Path("lib/gatewaybatch")
+          packages = ("lib/gatewaybatch",)
+          snapshot = scratch / "committed"
+          snapshot.mkdir()
+          manifest, total = {}, 0
+          receipt_path = "docs/gates/gateway-retry.md"
+          for row in git("ls-tree", "-r", "-z", "--full-tree", commit, *packages, receipt_path).split(b"\0"):
+              if not row:
+                  continue
+              header, raw = row.split(b"\t", 1)
+              mode, kind, oid = header.decode().split()
+              path = raw.decode("utf-8")
+              rel = Path(path)
+              assert (path == receipt_path or path.startswith(tuple(p + "/" for p in packages))) and not rel.is_absolute()
+              assert not any(x in ("", ".", "..", ".git") for x in path.split("/"))
+              assert "\\" not in path and ":" not in path and mode == "100644" and kind == "blob"
+              assert re.fullmatch(r"[0-9a-f]{40}", oid) and path not in manifest and len(manifest) < 9
+              blob = git("cat-file", "blob", oid)
+              total += len(blob)
+              assert total <= 2 * 1024 * 1024
+              dest = snapshot / rel
+              dest.parent.mkdir(parents=True, exist_ok=True)
+              dest.write_bytes(blob)
+              manifest[path] = dict(blob=oid, sha256=hashlib.sha256(blob).hexdigest(), bytes=len(blob))
+          # Exact path, Git blob, byte length and SHA-256 manifest; includes the historical receipt.
+          expected_manifest = {'docs/gates/gateway-retry.md': {'blob': '6c2cc147c04d5c06a9772d4af989a4ed0563fcc4', 'sha256': 'c6a267170c5eca6508758bdaeaefe70b763dfc7bb2dd42c0e7f0606a7b1d85bb', 'bytes': 25224}, 'lib/gatewaybatch/laws-pending/identity.law': {'blob': '3fa99ded1465f2007947544dbc92af1a8fa3af66', 'sha256': '07193ecb9e8c5972425f5ad7bc9bc18a7ca08ce65a5bbfa83d1b8e6d4e6c9af0', 'bytes': 1268}, 'lib/gatewaybatch/laws-pending/recently_confirmed.law': {'blob': 'dbc8466f9a562b192015b3cac3f77cb3d24f97c8', 'sha256': '0b077161508cae44a638130efd6b3d2441264f8606bd96387c14bb30a8ad4f06', 'bytes': 640}, 'lib/gatewaybatch/laws-pending/record_write_result.law': {'blob': '8e6ac542938201f27feaeade5681410fc39d3d2f', 'sha256': '2a8dc0e22bc5d6f722dd94bbc70e01ba03104bcdcab2f659b81e476016465f82', 'bytes': 1526}, 'lib/gatewaybatch/laws-pending/remember_confirmation.law': {'blob': 'd782b5c729e8ecb5929d0898ccce5633f1ba0478', 'sha256': '7c34168d4a5617dcf35a57738e6eb8decce63a36627776b68bcd610f6e626694', 'bytes': 549}, 'lib/gatewaybatch/laws/confirmation.law': {'blob': 'fb02b1375dcff9a4e412562841b08d4cf8bf366c', 'sha256': '268cfae5ff65085edf31eff81f21bf6e77016aa002265a2a8eed8934b9c55be9', 'bytes': 1872}, 'lib/gatewaybatch/mesh.toml': {'blob': '4ce8f656d43737bdc6e8d52dcc69fe4fcf3d382e', 'sha256': '8683c113580b9dcc6e9e567cdc76625cabd28fcdbbdf83e97f7df0de371dd200', 'bytes': 86}, 'lib/gatewaybatch/sdk_retry_cache.mpl': {'blob': '04c7e4c49d8f971bfd2999700779ca14ff03e3b6', 'sha256': 'e1ec44d30304d514fa1c185949f97df17b967c1b624fa715b663e59a0db389d0', 'bytes': 4322}, 'lib/gatewaybatch/tests/sdk_retry_cache.test.mpl': {'blob': '01a0bb73dc8d8d2b4f6c81973d4b15b818d8c9a7', 'sha256': '81639a8ce544a502e26fb088bd2073d8a4316afcfff6afe5c86690a6457395d6', 'bytes': 8747}}
+          assert manifest == expected_manifest
+          dump(out / "source-manifest.json", manifest)
+          shutil.copyfile(snapshot / receipt_path, out / "historical-gateway-retry.md")
+          dependency_specs = {"lib/gatewaybatch": {}}
+          data = tomllib.loads((snapshot / owner / "mesh.toml").read_text())
+          assert data.get("dependencies", {}) == {} and data["verify"] == {"law_roots": ["laws"]}
+          assert data["package"] == {"name": "bind-gatewaybatch", "version": "0.1.0"}
+          dump(out / "dependency-specs.json", dependency_specs)
+          gate_path = "scripts/ci/check-pending-laws.py"
+          assert Path(gate_path).read_bytes() == git("show", commit + ":" + gate_path)
+          gate = runpy.run_path(str(Path(gate_path).resolve()))
+          dump(out / "gate-helper.json", dict(blob=git("rev-parse", commit + ":" + gate_path).decode().strip(),
+                                               sha256=sha(Path(gate_path))))
+
+          # These are the authentic production targets and exact original law locations.
+          # The inventory determines current requirement digests; historical values are
+          # separately compared, never substituted into a current report.
+          def target(function, arity, signature, access, file):
+              return dict(target=dict(package="bind-gatewaybatch", module="SdkRetryCache",
+                          function=function, arity=arity, signature=signature),
+                          access=access, file=file, declaration="sdk_retry_cache.mpl")
+          cases = {
+              "active": {
+                  "bounded_capacity": target("bounded_capacity", 1, "(Int) -> Int", "private", "laws/confirmation.law"),
+                  "valid_project_id": target("valid_project_id", 1, "(Int) -> Bool", "private", "laws/confirmation.law"),
+                  "fresh_confirmation": target("fresh_confirmation", 2, "(Int, Int) -> Bool", "private", "laws/confirmation.law"),
+                  "should_record_confirmation": target("should_record_confirmation", 4, "(Bool, Int, Bool, Int) -> Bool", "private", "laws/confirmation.law"),
+                  "evicts_current": target("evicts_current", 3, "(Bool, Int, Int) -> Bool", "private", "laws/confirmation.law"),
+                  "full": target("full", 2, "(Int, Int) -> Bool", "private", "laws/confirmation.law"),
+              },
+              "identity": {
+                  "valid_retry_key": target("valid_retry_key", 1, "(String) -> Bool", "private", "laws-pending/identity.law"),
+                  "retry_key": target("retry_key", 2, "(Int, String) -> Option<String>", "public", "laws-pending/identity.law"),
+              },
+              "lookup": {
+                  "recently_confirmed": target("recently_confirmed", 3, "(SdkRetryCache, String, Int) -> Bool", "public", "laws-pending/recently_confirmed.law"),
+              },
+              "settlement": {
+                  "record_write_result": target("record_write_result", 4, "(SdkRetryCache, String, Bool, Int) -> SdkRetryCache", "public", "laws-pending/record_write_result.law"),
+              },
+              "delegation": {
+                  "remember_confirmation": target("remember_confirmation", 3, "(SdkRetryCache, String, Int) -> SdkRetryCache", "public", "laws-pending/remember_confirmation.law"),
+              },
+          }
+          assert len(cases["active"]) == 6 and sum(len(v) for k,v in cases.items() if k != "active") == 5
+          pending_files = {p for p in manifest if p.startswith(str(owner / "laws-pending") + "/") and p.endswith(".law")}
+          assert pending_files == {str(owner / next(iter(cases[case].values()))["file"]) for case in cases if case != "active"}
+          assert {p for p in manifest if p.startswith(str(owner / "laws") + "/") and p.endswith(".law")} == {str(owner / "laws/confirmation.law")}
+          dump(out / "expected-targets.json", cases)
+          contextual = {}
+          for case in ("lookup", "settlement", "delegation"):
+              file = next(iter(cases[case].values()))["file"]
+              raw = (snapshot / owner / file).read_text()
+              imports = [line for line in raw.splitlines() if line.startswith(("context from ", "from "))]
+              assert imports[:2] == ["context from SdkRetryCache import Confirmation", "context from SdkRetryCache import SdkRetryCache"]
+              contextual[case] = dict(file=file, imports=imports, source_sha256=sha(snapshot / owner / file))
+          assert "from SdkRetryCache import private valid_retry_key" in contextual["settlement"]["imports"]
+          assert "from SdkRetryCache import record_write_result" in contextual["delegation"]["imports"]
+          dump(out / "authentic-contexts.json", contextual)
+
+          # The prior raw artifacts were read and hash-verified while preparing
+          # this source-only candidate. These are observations, not verdict
+          # expectations to force onto the current landed compiler.
+          PR58_DRIVER_0
+          printf '%s  %s\n' '62fd54b079e9235a5697767088f4ae9ce4601a25689001e54667b1cd5975faac' "$driver" | sha256sum --strict -c -
+
+      - name: Stage bounded diagnostic driver part 2 of 4
+        id: driver_1
+        if: always() && steps.scope.outcome == 'success' && steps.identity.outcome == 'success' && steps.download.outcome == 'success' && steps.driver_0.outcome == 'success'
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          driver="$RUNNER_TEMP/pr58-r7-laws-driver.py"
+          test -f "$driver" && test ! -L "$driver"
+          printf '%s  %s\n' '62fd54b079e9235a5697767088f4ae9ce4601a25689001e54667b1cd5975faac' "$driver" | sha256sum --strict -c -
+          cat  >> "$driver" <<'PR58_DRIVER_1'
+          history = {'qualification': False, 'landed_749fab8e': {'run_id': 46877735573, 'job_id': 143448694032, 'artifact_id': 15602190668, 'artifact_sha256': '418dc63365e272c71cba3202e5d5e1b4096af7e81995178f0e05270c2357f3fa', 'artifact_bytes': 8313, 'source': '776daf62be83ff0732fec0a38b04bdfefa16a794', 'tree': 'c75877142ed5b9fd478c75e5f5c8bf6803db8bfd', 'pin': '749fab8e1137305258015af2b7b7a27632bf06e3', 'pending_targets': {'retry_key': {'identity': {'access': 'public', 'declaration': {'column': 1, 'end': 1494, 'line': 50, 'path': 'sdk_retry_cache.mpl', 'start': 1292}, 'location': {'column': 1, 'end': 1267, 'line': 27, 'path': 'laws-pending/identity.law', 'start': 928}, 'requirement_digest': '2728bb6a4c63892f4ed18a552eac029a62934e79cd41bdbe9637f5b4d96f6938', 'target': {'arity': 2, 'function': 'retry_key', 'module': 'SdkRetryCache', 'package': 'bind-gatewaybatch', 'signature': '(Int, String) -> Option<String>'}}, 'verdict': {'access': 'public', 'backend': 'native', 'declaration': {'column': 1, 'end': 1494, 'line': 50, 'path': 'sdk_retry_cache.mpl', 'start': 1292}, 'location': {'column': 1, 'end': 1267, 'line': 27, 'path': 'laws-pending/identity.law', 'start': 928}, 'reason': 'automatic result laws require Mesh Int or Bool parameters and result; found (Int, String) -> Option<String>', 'requirement_digest': '2728bb6a4c63892f4ed18a552eac029a62934e79cd41bdbe9637f5b4d96f6938', 'status': 'unverified', 'target': {'arity': 2, 'function': 'retry_key', 'module': 'SdkRetryCache', 'package': 'bind-gatewaybatch', 'signature': '(Int, String) -> Option<String>'}}, 'diagnostics': [{'code': 'V0003', 'severity': 'error', 'message': 'Law for `bind-gatewaybatch::SdkRetryCache.retry_key/2 (Int, String) -> Option<String>` did not verify: automatic result laws require Mesh Int or Bool parameters and result; found (Int, String) -> Option<String>', 'file': '/tmp/bind-pending-laws-a6fm09wh/file-0/lib/gatewaybatch/laws-pending/identity.law', 'spans': [{'start': 928, 'end': 1267, 'label': 'Law for `bind-gatewaybatch::SdkRetryCache.retry_key/2 (Int, String) -> Option<String>` did not verify: automatic result laws require Mesh Int or Bool parameters and result; found (Int, String) -> Option<String>', 'file': '/tmp/bind-pending-laws-a6fm09wh/file-0/lib/gatewaybatch/laws-pending/identity.law', 'line': 27, 'col': 1, 'end_line': 34, 'end_col': 4}], 'fix': 'Rewrite the marked expression using the supported verification fragment.', 'line': 27, 'col': 1, 'name': 'law-unsupported', 'category': 'verify', 'notes': [], 'guide': {'explain': 'meshc explain V0003', 'skill': 'references/diagnostics.md#v0003', 'topic': 'verification'}, 'docs_url': 'https://meshlang.dev/docs/errors/#v0003', 'edits': []}], 'source_sha256': '07193ecb9e8c5972425f5ad7bc9bc18a7ca08ce65a5bbfa83d1b8e6d4e6c9af0'}, 'valid_retry_key': {'identity': {'access': 'private', 'declaration': {'column': 1, 'end': 1146, 'line': 32, 'path': 'sdk_retry_cache.mpl', 'start': 665}, 'location': {'column': 1, 'end': 926, 'line': 6, 'path': 'laws-pending/identity.law', 'start': 218}, 'requirement_digest': '9704a2be41d623e65341d8bc5eecd9fed03d7c972d2b1ef755f9b5b6ceb487e3', 'target': {'arity': 1, 'function': 'valid_retry_key', 'module': 'SdkRetryCache', 'package': 'bind-gatewaybatch', 'signature': '(String) -> Bool'}}, 'verdict': {'access': 'private', 'backend': 'native', 'declaration': {'column': 1, 'end': 1146, 'line': 32, 'path': 'sdk_retry_cache.mpl', 'start': 665}, 'location': {'column': 1, 'end': 926, 'line': 6, 'path': 'laws-pending/identity.law', 'start': 218}, 'reason': 'automatic result laws require Mesh Int or Bool parameters and result; found (String) -> Bool', 'requirement_digest': '9704a2be41d623e65341d8bc5eecd9fed03d7c972d2b1ef755f9b5b6ceb487e3', 'status': 'unverified', 'target': {'arity': 1, 'function': 'valid_retry_key', 'module': 'SdkRetryCache', 'package': 'bind-gatewaybatch', 'signature': '(String) -> Bool'}}, 'diagnostics': [{'code': 'V0003', 'severity': 'error', 'message': 'Law for `bind-gatewaybatch::SdkRetryCache.valid_retry_key/1 (String) -> Bool` did not verify: automatic result laws require Mesh Int or Bool parameters and result; found (String) -> Bool', 'file': '/tmp/bind-pending-laws-a6fm09wh/file-0/lib/gatewaybatch/laws-pending/identity.law', 'spans': [{'start': 218, 'end': 926, 'label': 'Law for `bind-gatewaybatch::SdkRetryCache.valid_retry_key/1 (String) -> Bool` did not verify: automatic result laws require Mesh Int or Bool parameters and result; found (String) -> Bool', 'file': '/tmp/bind-pending-laws-a6fm09wh/file-0/lib/gatewaybatch/laws-pending/identity.law', 'line': 6, 'col': 1, 'end_line': 25, 'end_col': 4}], 'fix': 'Rewrite the marked expression using the supported verification fragment.', 'line': 6, 'col': 1, 'name': 'law-unsupported', 'category': 'verify', 'notes': [], 'guide': {'explain': 'meshc explain V0003', 'skill': 'references/diagnostics.md#v0003', 'topic': 'verification'}, 'docs_url': 'https://meshlang.dev/docs/errors/#v0003', 'edits': []}], 'source_sha256': '07193ecb9e8c5972425f5ad7bc9bc18a7ca08ce65a5bbfa83d1b8e6d4e6c9af0'}, 'recently_confirmed': {'identity': {'access': 'public', 'declaration': {'column': 1, 'end': 2681, 'line': 86, 'path': 'sdk_retry_cache.mpl', 'start': 2470}, 'location': {'column': 1, 'end': 639, 'line': 9, 'path': 'laws-pending/recently_confirmed.law', 'start': 343}, 'requirement_digest': '2dd38d16e5a1a353ed5662517902398713108b0ebbecffce420946bdfc0beb99', 'target': {'arity': 3, 'function': 'recently_confirmed', 'module': 'SdkRetryCache', 'package': 'bind-gatewaybatch', 'signature': '(SdkRetryCache, String, Int) -> Bool'}}, 'verdict': {'access': 'public', 'backend': 'native', 'declaration': {'column': 1, 'end': 2681, 'line': 86, 'path': 'sdk_retry_cache.mpl', 'start': 2470}, 'location': {'column': 1, 'end': 639, 'line': 9, 'path': 'laws-pending/recently_confirmed.law', 'start': 343}, 'reason': 'contextual proof model does not support checked signature type `String`', 'requirement_digest': '2dd38d16e5a1a353ed5662517902398713108b0ebbecffce420946bdfc0beb99', 'status': 'unverified', 'target': {'arity': 3, 'function': 'recently_confirmed', 'module': 'SdkRetryCache', 'package': 'bind-gatewaybatch', 'signature': '(SdkRetryCache, String, Int) -> Bool'}, 'unsupported_at': {'column': 1, 'end': 639, 'line': 9, 'path': 'laws-pending/recently_confirmed.law', 'start': 343}}, 'diagnostics': [{'code': 'V0003', 'severity': 'error', 'message': 'Law for `bind-gatewaybatch::SdkRetryCache.recently_confirmed/3 (SdkRetryCache, String, Int) -> Bool` did not verify: contextual proof model does not support checked signature type `String`', 'file': '/tmp/bind-pending-laws-a6fm09wh/file-1/lib/gatewaybatch/laws-pending/recently_confirmed.law', 'spans': [{'start': 343, 'end': 639, 'label': 'Law for `bind-gatewaybatch::SdkRetryCache.recently_confirmed/3 (SdkRetryCache, String, Int) -> Bool` did not verify: contextual proof model does not support checked signature type `String`', 'file': '/tmp/bind-pending-laws-a6fm09wh/file-1/lib/gatewaybatch/laws-pending/recently_confirmed.law', 'line': 9, 'col': 1, 'end_line': 18, 'end_col': 4}], 'fix': 'Rewrite the marked expression using the supported verification fragment.', 'line': 9, 'col': 1, 'name': 'law-unsupported', 'category': 'verify', 'notes': [], 'guide': {'explain': 'meshc explain V0003', 'skill': 'references/diagnostics.md#v0003', 'topic': 'verification'}, 'docs_url': 'https://meshlang.dev/docs/errors/#v0003', 'edits': []}], 'source_sha256': '0b077161508cae44a638130efd6b3d2441264f8606bd96387c14bb30a8ad4f06'}, 'record_write_result': {'identity': {'access': 'public', 'declaration': {'column': 1, 'end': 4027, 'line': 98, 'path': 'sdk_retry_cache.mpl', 'start': 2974}, 'location': {'column': 1, 'end': 1525, 'line': 12, 'path': 'laws-pending/record_write_result.law', 'start': 544}, 'requirement_digest': 'bf66e1c4c749bfea547c073dae5c7168fba5439095b3811def213cd09dcfe9bc', 'target': {'arity': 4, 'function': 'record_write_result', 'module': 'SdkRetryCache', 'package': 'bind-gatewaybatch', 'signature': '(SdkRetryCache, String, Bool, Int) -> SdkRetryCache'}}, 'verdict': {'access': 'public', 'backend': 'native', 'declaration': {'column': 1, 'end': 4027, 'line': 98, 'path': 'sdk_retry_cache.mpl', 'start': 2974}, 'location': {'column': 1, 'end': 1525, 'line': 12, 'path': 'laws-pending/record_write_result.law', 'start': 544}, 'reason': 'Checked private helper admission refused: unselected or unbound expected MIR project call `__queue_pop_Confirmation`', 'requirement_digest': 'bf66e1c4c749bfea547c073dae5c7168fba5439095b3811def213cd09dcfe9bc', 'status': 'unverified', 'target': {'arity': 4, 'function': 'record_write_result', 'module': 'SdkRetryCache', 'package': 'bind-gatewaybatch', 'signature': '(SdkRetryCache, String, Bool, Int) -> SdkRetryCache'}}, 'diagnostics': [{'code': 'V0002', 'severity': 'error', 'message': 'Law for `bind-gatewaybatch::SdkRetryCache.record_write_result/4 (SdkRetryCache, String, Bool, Int) -> SdkRetryCache` did not verify: Checked private helper admission refused: unselected or unbound expected MIR project call `__queue_pop_Confirmation`', 'file': '/tmp/bind-pending-laws-a6fm09wh/file-2/lib/gatewaybatch/laws-pending/record_write_result.law', 'spans': [{'start': 544, 'end': 1525, 'label': 'Law for `bind-gatewaybatch::SdkRetryCache.record_write_result/4 (SdkRetryCache, String, Bool, Int) -> SdkRetryCache` did not verify: Checked private helper admission refused: unselected or unbound expected MIR project call `__queue_pop_Confirmation`', 'file': '/tmp/bind-pending-laws-a6fm09wh/file-2/lib/gatewaybatch/laws-pending/record_write_result.law', 'line': 12, 'col': 1, 'end_line': 41, 'end_col': 4}], 'fix': 'Read the reason and resolve the reported obligation before treating the law as verified.', 'line': 12, 'col': 1, 'name': 'law-unverified', 'category': 'verify', 'notes': [], 'guide': {'explain': 'meshc explain V0002', 'skill': 'references/diagnostics.md#v0002', 'topic': 'verification'}, 'docs_url': 'https://meshlang.dev/docs/errors/#v0002', 'edits': []}], 'source_sha256': '2a8dc0e22bc5d6f722dd94bbc70e01ba03104bcdcab2f659b81e476016465f82'}, 'remember_confirmation': {'identity': None, 'diagnostics': [{'code': 'E0004', 'severity': 'error', 'message': 'Invalid law body for `SdkRetryCache.remember_confirmation`: undefined variable `record_write_result`', 'file': '/tmp/bind-pending-laws-a6fm09wh/file-3/lib/gatewaybatch/laws-pending/remember_confirmation.law', 'spans': [{'start': 502, 'end': 521, 'label': 'Invalid law body for `SdkRetryCache.remember_confirmation`: undefined variable `record_write_result`', 'file': '/tmp/bind-pending-laws-a6fm09wh/file-3/lib/gatewaybatch/laws-pending/remember_confirmation.law', 'line': 11, 'col': 3, 'end_line': 11, 'end_col': 22}], 'fix': 'Define the name before this use, import the module that defines it, or correct the spelling to a name in scope.', 'line': 11, 'col': 3, 'name': 'unbound-variable', 'category': 'semantic', 'notes': [], 'guide': {'explain': 'meshc explain E0004', 'skill': 'references/diagnostics.md#e0004', 'topic': 'syntax'}, 'docs_url': 'https://meshlang.dev/docs/errors/#e0004', 'edits': []}], 'source_sha256': '7c34168d4a5617dcf35a57738e6eb8decce63a36627776b68bcd610f6e626694'}}, 'active_verified': 6, 'project_matched_independent_replay': 6, 'prior_log_sha256': 'fc25ea2dd949d86b6b4073ccf81b0c7a6ebcee194b641c8ac0dd48a49ff43642', 'full_trusted_preservation': False, 'compiled_current_pin': False}, 'mesh_r2': {'run_id': 46917310974, 'job_id': 143588795933, 'artifact_id': 15632930393, 'artifact_sha256': 'cc3515b4be842098c4b00c31bb37d08358e3d05fe0267f36e074634f73165f68', 'artifact_bytes': 156843, 'diagnostic': '1b0e8a61ee1eb5fdff517f281873dad4b9a35c8e', 'run_conclusion': 'failure', 'stages': {'queue': {'source': '65954d397b5ac4c2f893088b7261c2b055728d71', 'tree': '4ef2ae108045223515ee56d486778ce641c17d1a', 'inventory': {'access': 'public', 'declaration': {'column': 1, 'end': 4027, 'line': 98, 'path': 'sdk_retry_cache.mpl', 'start': 2974}, 'location': {'column': 1, 'end': 1525, 'line': 12, 'path': 'laws/record.law', 'start': 544}, 'requirement_digest': 'bf66e1c4c749bfea547c073dae5c7168fba5439095b3811def213cd09dcfe9bc', 'target': {'arity': 4, 'function': 'record_write_result', 'module': 'SdkRetryCache', 'package': 'bind-gatewaybatch', 'signature': '(SdkRetryCache, String, Bool, Int) -> SdkRetryCache'}}, 'inventory_sha256': '983a7553f53f2de5fec292ddab7ce9628638d161fe1cd3965f0791f467a3d9f1', 'fixture_sha256': 'f8e4ba4c0e6e19d51a090709c762be48a1cb4be786852785c494f736107146bc', 'observed': {'actual-native-ordinary': {'returncode': 1, 'proof_emitted': False, 'stdout_sha256': '7795fdb9bd11c84fba001fd572c5a465286acc6d8d967201f73da6cb91271408', 'stderr_sha256': '07e66f175272b3dc120847b73ecff4ea00e52681c04fe86b4ccb355a8d5df520', 'reason': 'Checked private helper admission refused: unbound project function reference in expected helper MIR', 'code': 'V0002'}, 'actual-native-verdict': {'returncode': 1, 'proof_emitted': False, 'stdout_sha256': '7795fdb9bd11c84fba001fd572c5a465286acc6d8d967201f73da6cb91271408', 'stderr_sha256': '07e66f175272b3dc120847b73ecff4ea00e52681c04fe86b4ccb355a8d5df520', 'reason': 'Checked private helper admission refused: unbound project function reference in expected helper MIR', 'code': 'V0002'}, 'actual-reference-ordinary': {'returncode': 1, 'proof_emitted': False, 'stdout_sha256': 'ac433181ef6ffb827a0696b4da8b43f81b49ba778c71904494a60a678b5cd3bc', 'stderr_sha256': '07e66f175272b3dc120847b73ecff4ea00e52681c04fe86b4ccb355a8d5df520', 'reason': 'Checked private helper admission refused: unbound project function reference in expected helper MIR', 'code': 'V0002'}, 'actual-reference-verdict': {'returncode': 1, 'proof_emitted': False, 'stdout_sha256': 'ac433181ef6ffb827a0696b4da8b43f81b49ba778c71904494a60a678b5cd3bc', 'stderr_sha256': '07e66f175272b3dc120847b73ecff4ea00e52681c04fe86b4ccb355a8d5df520', 'reason': 'Checked private helper admission refused: unbound project function reference in expected helper MIR', 'code': 'V0002'}}}, 'lexical': {'source': '6d8d0feae759cb9c95afa1eeb200af98afb6b3c3', 'tree': '97954d534da551df7d9d6abbefabca921e6a62ea', 'inventory': {'access': 'public', 'declaration': {'column': 1, 'end': 4027, 'line': 98, 'path': 'sdk_retry_cache.mpl', 'start': 2974}, 'location': {'column': 1, 'end': 1525, 'line': 12, 'path': 'laws/record.law', 'start': 544}, 'requirement_digest': 'bf66e1c4c749bfea547c073dae5c7168fba5439095b3811def213cd09dcfe9bc', 'target': {'arity': 4, 'function': 'record_write_result', 'module': 'SdkRetryCache', 'package': 'bind-gatewaybatch', 'signature': '(SdkRetryCache, String, Bool, Int) -> SdkRetryCache'}}, 'inventory_sha256': '983a7553f53f2de5fec292ddab7ce9628638d161fe1cd3965f0791f467a3d9f1', 'fixture_sha256': '77d0ab41f8d0f0fde1fe5c18a9b095cc710bbb45e0f5238cfb91d13fa10969ae', 'observed': {'actual-native-ordinary': {'returncode': 1, 'proof_emitted': False, 'stdout_sha256': '7795fdb9bd11c84fba001fd572c5a465286acc6d8d967201f73da6cb91271408', 'stderr_sha256': '5d4b15fffc4b3b1339242cc6df8e44c682ea1e15bee7fb59f0ea7edc09d0abdf', 'reason': 'Checked private helper admission refused: unbound project function reference in expected helper MIR', 'code': 'V0002'}, 'actual-native-verdict': {'returncode': 1, 'proof_emitted': False, 'stdout_sha256': '7795fdb9bd11c84fba001fd572c5a465286acc6d8d967201f73da6cb91271408', 'stderr_sha256': '5d4b15fffc4b3b1339242cc6df8e44c682ea1e15bee7fb59f0ea7edc09d0abdf', 'reason': 'Checked private helper admission refused: unbound project function reference in expected helper MIR', 'code': 'V0002'}, 'actual-reference-ordinary': {'returncode': 1, 'proof_emitted': False, 'stdout_sha256': 'ac433181ef6ffb827a0696b4da8b43f81b49ba778c71904494a60a678b5cd3bc', 'stderr_sha256': '5d4b15fffc4b3b1339242cc6df8e44c682ea1e15bee7fb59f0ea7edc09d0abdf', 'reason': 'Checked private helper admission refused: unbound project function reference in expected helper MIR', 'code': 'V0002'}, 'actual-reference-verdict': {'returncode': 1, 'proof_emitted': False, 'stdout_sha256': 'ac433181ef6ffb827a0696b4da8b43f81b49ba778c71904494a60a678b5cd3bc', 'stderr_sha256': '5d4b15fffc4b3b1339242cc6df8e44c682ea1e15bee7fb59f0ea7edc09d0abdf', 'reason': 'Checked private helper admission refused: unbound project function reference in expected helper MIR', 'code': 'V0002'}}}}, 'disposition': 'Observed expected closure obstruction on branch-only actual Queue and lexical compilers; no inferred current pin behavior or proof acceptance.'}, 'disposition': 'Historical evidence only; do not use these results as ebd49fe compiler receipts.'}
+          dump(out / "historical-observations.json", history)
+          historical_digests = {'retry_key': ('2728bb6a4c63892f4ed18a552eac029a62934e79cd41bdbe9637f5b4d96f6938', 'V0003'), 'valid_retry_key': ('9704a2be41d623e65341d8bc5eecd9fed03d7c972d2b1ef755f9b5b6ceb487e3', 'V0003'), 'recently_confirmed': ('2dd38d16e5a1a353ed5662517902398713108b0ebbecffce420946bdfc0beb99', 'V0003'), 'record_write_result': ('bf66e1c4c749bfea547c073dae5c7168fba5439095b3811def213cd09dcfe9bc', 'V0002'), 'remember_confirmation': (None, 'E0004')}
+
+          def intact(tree, changed, removed):
+              # Refuse new source inputs or changed committed bytes. Compiler
+              # output is not carried from a command into the next project.
+              nodes = list(tree.rglob("*"))
+              assert all(not p.is_symlink() and (p.is_file() or p.is_dir()) for p in nodes)
+              inputs = {p.relative_to(tree).as_posix() for p in nodes
+                        if p.is_file() and (p.suffix in (".mpl", ".law") or p.name == "mesh.toml")}
+              expected_inputs = {p for p in manifest if p.endswith((".mpl", ".law", "/mesh.toml"))}
+              assert inputs == expected_inputs - removed
+              for p, item in manifest.items():
+                  dest = tree / p
+                  if p in removed:
+                      assert not dest.exists() and not dest.is_symlink()
+                  else:
+                      assert dest.is_file() and not dest.is_symlink()
+                      assert sha(dest) == changed.get(p, item["sha256"])
+
+          def project_copy(label, case):
+          PR58_DRIVER_1
+          printf '%s  %s\n' '4cc48c280921cac1bd27dff9b89254b004358b5636ad8f1bdfa83053d4b70e61' "$driver" | sha256sum --strict -c -
+
+      - name: Stage bounded diagnostic driver part 3 of 4
+        id: driver_2
+        if: always() && steps.scope.outcome == 'success' && steps.identity.outcome == 'success' && steps.download.outcome == 'success' && steps.driver_1.outcome == 'success'
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          driver="$RUNNER_TEMP/pr58-r7-laws-driver.py"
+          test -f "$driver" && test ! -L "$driver"
+          printf '%s  %s\n' '4cc48c280921cac1bd27dff9b89254b004358b5636ad8f1bdfa83053d4b70e61' "$driver" | sha256sum --strict -c -
+          cat  >> "$driver" <<'PR58_DRIVER_2'
+              tree = scratch / label
+              shutil.copytree(snapshot, tree)
+              changed, removed = {}, set()
+              project = tree / owner
+              if case != "active":
+                  relative = next(iter(cases[case].values()))["file"]
+                  selected = owner / relative
+                  isolated, name, actual = gate["isolate"](tree, selected)
+                  assert isolated == project and name == "bind-gatewaybatch" and actual == relative
+                  modified = str(owner / "mesh.toml")
+                  before = (snapshot / modified).read_bytes()
+                  after = (tree / modified).read_bytes()
+                  token = b'law_roots = ["laws"]'
+                  assert before.count(token) == 1
+                  assert after == before.replace(token, b'law_roots = ["laws-pending"]')
+                  changed[modified] = hashlib.sha256(after).hexdigest()
+                  removed = pending_files - {str(selected)}
+                  assert list((project / "laws-pending").rglob("*.law")) == [tree / selected]
+                  (out / (label + "-isolated-mesh.toml")).write_bytes(after)
+              intact(tree, changed, removed)
+              dump(out / (label + "-inputs.json"), dict(changed_scratch_manifest=changed,
+                   removed_other_pending_files=sorted(removed), root="laws" if case == "active" else "laws-pending"))
+              return tree, project, changed, removed
+
+          def bounded(receipt):
+              return receipt["limit"] is None and not receipt.get("invalid_utf8") and receipt["returncode"] in (0, 1)
+
+          def entry_identity(entry):
+              return {k: entry.get(k) for k in ("target", "access", "requirement_digest", "location", "declaration", "proof_location")}
+
+          def requirement(entry):
+              return {**entry["target"], "access": entry["access"], "requirement_digest": entry["requirement_digest"]}
+
+          def requirements(value):
+              if "requirement" in value and "requirements" not in value:
+                  return [value["requirement"]]
+              if "requirements" in value and "requirement" not in value:
+                  return [x["requirement"] for x in value["requirements"]]
+              raise ValueError("ambiguous or absent proof requirement")
+
+          def check_location(value, file, function, declaration):
+              at = gate["location"](value)
+              assert at["path"] == file
+              raw = (snapshot / owner / file).read_bytes()
+              assert at["end"] <= len(raw)
+              assert raw[:at["start"]].count(b"\n") + 1 == at["line"]
+              assert len(raw[:at["start"]].rsplit(b"\n", 1)[-1].decode("utf-8")) + 1 == at["column"]
+              part = raw[at["start"]:at["end"]]
+              prefix = rb"(?:pub +)?fn\s+" if declaration else rb"law\s+"
+              assert re.search(prefix + re.escape(function.encode()) + rb"\s*\(", part)
+              return at
+
+          def parse_report(receipt, case, listing):
+              assert bounded(receipt), "incomplete compiler command"
+              data = gate["json_object"](receipt["stdout"])
+              law_root = "laws" if case == "active" else "laws-pending"
+              assert data["schema_version"] == 1 and data["law_roots"] == [law_root] and data["preservation"] is None
+              laws = data["laws"]
+              assert isinstance(laws, list)
+              entries = {law["target"]["function"]: law for law in laws}
+              expected = cases[case]
+              assert len(laws) == len(entries) and set(entries) == set(expected), "target set mismatch"
+              for function, entry in entries.items():
+                  spec = expected[function]
+                  assert entry["target"] == spec["target"] and entry["access"] == spec["access"], "target identity mismatch"
+                  assert re.fullmatch(r"[0-9a-f]{64}", entry["requirement_digest"])
+                  check_location(entry["location"], spec["file"], function, False)
+                  check_location(entry["declaration"], spec["declaration"], function, True)
+                  assert "proof_location" not in entry  # These are the exact unauthored result laws.
+                  if listing:
+                      assert not any(k in entry for k in ("status", "backend", "assurance"))
+              return entries
+
+          def diagnostic_matches(law, diagnostic, project):
+              target = gate["target_display"](law["target"])
+              status, code = law["status"], diagnostic.get("code")
+              if status == "unverified" and code == "V0003":
+                  return gate["unsupported_diagnostic"](law, diagnostic, project)
+              message = (f"Law for `{target}` did not verify: " + law["reason"] if status == "unverified"
+                         else f"Law for `{target}` was falsified")
+              primary = law["location"]
+              path = str(project / primary["path"])
+              span = (diagnostic.get("spans") or [{}])[0]
+              return (diagnostic.get("message") == message and diagnostic.get("file") == path
+                      and span.get("file") == path and span.get("start") == primary["start"]
+                      and span.get("end") == primary["end"])
+
+          def collect_report(label, receipt, case, project, mode, inventory=None):
+              listing = mode.endswith("inventory")
+              result = dict(returncode=receipt["returncode"], limit=receipt["limit"],
+                            entries={}, targets={name: {"status": "unqualified"} for name in cases[case]})
+              problems = []
+              result["problems"] = problems
+              try:
+                  result["diagnostics"] = diagnostics = gate["errors"](receipt)
+                  entries = parse_report(receipt, case, listing)
+                  result["entries"] = entries
+                  if listing:
+                      assert receipt["returncode"] == 0 and not diagnostics
+                      result["targets"] = {name: {"status": "inventoried"} for name in entries}
+                      return result
+                  assert inventory and not inventory["problems"], "inventory not bound"
+                  bound = inventory["entries"]
+                  assert set(bound) == set(entries)
+                  used = set()
+                  expected_exit = 0 if all(entry.get("status") == "verified" for entry in entries.values()) else 1
+                  if receipt["returncode"] != expected_exit:
+                      problems.append("report/exit mismatch")
+                  for name, entry in entries.items():
+                      row = result["targets"][name]
+                      try:
+                          assert entry_identity(entry) == entry_identity(bound[name]), "inventory/verification identity mismatch"
+                          backend = None if mode == "reference" else "native"
+                          assert entry.get("backend") == backend
+                          status = entry["status"]
+                          if status == "verified":
+                              expected_assurance = {"native": "native_checked", "independent": "native_second_checker", "reference": None}[mode]
+                              assert entry.get("assurance") == expected_assurance
+                              row["status"] = "verified" if mode != "reference" or reference_ok else "reference-verified-unauthenticated"
+                          elif status in ("unverified", "falsified"):
+                              assert entry.get("assurance") is None
+                              matches = [i for i, diag in enumerate(diagnostics)
+                                         if diagnostic_matches(entry, diag, project)]
+                              assert len(matches) == 1 and matches[0] not in used, "missing/ambiguous target diagnostic"
+                              used.add(matches[0])
+                              diag = diagnostics[matches[0]]
+                              row["diagnostic"] = diag
+                              code = diag["code"]
+                              if status == "unverified" and code == "V0003" and gate["unsupported_diagnostic"](entry, diag, project):
+                                  row["status"] = "target-v0003"
+                              elif status == "unverified" and code == "V0002":
+                                  row["status"] = "target-v0002"
+                              elif status == "falsified" and code == "V0001":
+                                  row["status"] = "falsified"
+                              else:
+                                  row["status"] = "unqualified-other"
+                                  problems.append(name + ": unexpected target diagnostic " + code)
+                          else:
+                              raise ValueError("unknown actual verdict " + str(status))
+                      except Exception as exc:
+                          row["status"] = "unqualified"
+                          row["validation_error"] = repr(exc)
+                          problems.append(name + ": " + repr(exc))
+                  if len(used) != len(diagnostics):
+                      problems.append("unmatched compiler errors")
+              except Exception as exc:
+                  # Binding errors, invalid reports, crashes and missing
+                  # targets remain unqualified; raw bytes and diagnostics
+                  # are retained even if the expected schema never appeared.
+                  problems.append(repr(exc))
+              return result
+
+          def invoke(label, case, mode, inventory=None, proof_dir=None):
+              tree, project, changed, removed = project_copy(label, case)
+              backend = "reference" if mode.startswith("reference") else "native"
+              argv = [meshc, "verify", project, "--backend", backend, "--json"]
+              if mode.endswith("inventory"):
+                  argv += ["--list"]
+              elif mode == "independent":
+                  argv += ["--verdict", "--emit-proof", proof_dir]
+              receipt = command(label, project, argv, 45 if mode.endswith("inventory") else 120,
+                                reference_env if backend == "reference" else native_env)
+              result = collect_report(label, receipt, case, project, mode, inventory)
+              intact(tree, changed, removed)
+              dump(out / (label + "-targets.json"), result)
+              shutil.rmtree(tree)
+              return result
+
+          def export_and_replay(case, rows, proof_dir):
+              results = {}
+              problems = []
+              files = sorted(proof_dir.iterdir())
+              expected = cases[case]
+              retained = out / (case + "-proofs")
+              retained.mkdir()
+              if len(files) > 8:
+                  dump(out / (case + "-proof-index.json"), dict(count=len(files), status="entry-count-limit"))
+                  return results, ["proof directory entry bound exceeded"]
+              index, total, safe = [], 0, []
+              for artifact in files:
+                  regular = artifact.is_file() and not artifact.is_symlink()
+                  size = artifact.lstat().st_size
+                  row = dict(file=artifact.name, regular=regular, bytes=size, retained=False)
+                  index.append(row)
+                  if regular and total + size <= 16 * 1024 * 1024:
+                      # Retain unexpected but bounded bytes under the same
+                      # diagnostic-only artifact; never treat them as evidence.
+                      shutil.copyfile(artifact, retained / artifact.name)
+                      total += size
+                      row.update(retained=True, sha256=sha(retained / artifact.name))
+                      if artifact.name.endswith(".mesh-proof.json"):
+                          safe.append(artifact)
+                      else:
+                          problems.append("unexpected proof filename " + artifact.name)
+                  else:
+                      problems.append("unsafe or unbounded proof entry " + artifact.name)
+              dump(out / (case + "-proof-index.json"), dict(count=len(files), entries=index))
+              if len(files) > len(expected):
+                  problems.append("more proof artifacts than exact law targets")
+              inventory = rows["native-inventory"]["entries"]
+              files = safe
+              for index, original in enumerate(files):
+                  artifact = retained / original.name
+                  label = case + "-replay-" + str(index)
+                  try:
+                      value = gate["json_object"](artifact.read_text())
+                      reqs = requirements(value)
+                      assert len(reqs) == 1, "expected one result law per artifact"
+                      req = reqs[0]
+                      name = req["function"]
+                      assert name in inventory and name not in results
+                      assert req == requirement(inventory[name])
+                      assert rows["independent"]["targets"][name]["status"] == "verified"
+                      assert not rows["native-inventory"]["problems"]
+                      digest = value["obligation_digest"]
+                      assert re.fullmatch(r"[0-9a-f]{64}", digest)
+                      tree, project, changed, removed = project_copy(label, case)
+                      receipt = command(label, project, [meshc, "replay", artifact, "--project", project,
+                                                        "--verdict", "--json"], 60, native_env)
+                      intact(tree, changed, removed)
+                      shutil.rmtree(tree)
+                      replay = gate["json_object"](receipt["stdout"])
+                      assert bounded(receipt) and receipt["returncode"] == 0 and not gate["errors"](receipt)
+                      assert replay["format"] == "mesh-native-replay-report" and replay["schema_version"] == 1
+                      assert replay["status"] == "verified" and replay["project_match"] == "matched"
+                      assert replay["independent_verdict"] is True and replay["assurance"] == "native_second_checker"
+                      assert replay["preservation"] is None and replay["obligation_digest"] == digest
+                      assert requirements(replay) == reqs
+                      results[name] = dict(status="matched-independent", artifact=artifact.name,
+                                           sha256=sha(artifact), obligation_digest=digest, replay=replay)
+                  except Exception as exc:
+                      problems.append(artifact.name + ": " + repr(exc))
+              for name, row in rows["independent"]["targets"].items():
+                  if row["status"] == "verified" and name not in results:
+                      problems.append(name + ": verified but missing matched independent project replay")
+              return results, problems
+
+          def raw_receipt_complete(label):
+              try:
+                  metadata = gate["json_object"]((out / (label + ".json")).read_text())
+                  if (metadata["limit"] is not None or metadata.get("invalid_utf8")
+                          or metadata["returncode"] not in (0, 1)):
+                      return False
+                  for stream in ("stdout", "stderr"):
+                      raw = out / (label + "." + stream)
+                      if raw.stat().st_size != metadata[stream + "_bytes"] or sha(raw) != metadata[stream + "_sha256"]:
+                          return False
+                  return True
+              except Exception:
+                  return False
+
+          # Validate each of the nine compiled regression names and pass count.
+          # Use a separate fresh source copy, not any verifier's mutated tree.
+          native_env["NO_COLOR"] = "1"
+          test = {}
+          try:
+              tree, project, changed, removed = project_copy("compiled-cache-input", "active")
+              test_path = project / "tests/sdk_retry_cache.test.mpl"
+              names = re.findall(r'^test\("([^"\n]+)"\) do$', test_path.read_text(), re.M)
+              assert len(names) == len(set(names)) == 9
+              receipt = command("compiled-cache", project, [meshc, "test", test_path], 180, native_env)
+              intact(tree, changed, removed)
+              shutil.rmtree(tree)
+              passed = re.findall(r"^\s*✓ (.+)$", receipt["stdout"], re.M)
+              test = dict(expected=names, passed=passed, returncode=receipt["returncode"],
+                          raw_receipt_complete=raw_receipt_complete("compiled-cache"),
+                          all_nine=(receipt["returncode"] == 0 and raw_receipt_complete("compiled-cache")
+                                    and len(passed) == 9 and sorted(passed) == sorted(names)
+                                    and bool(re.search(r"^9 passed in [0-9.]+s$", receipt["stdout"], re.M))
+                                        and bool(re.search(r"^1 test file passed in [0-9.]+s$", receipt["stdout"], re.M))))
+          except Exception as exc:
+              test = dict(all_nine=False, problem=repr(exc))
+          dump(out / "compiled-cache-summary.json", test)
+
+          summary = dict(kind="focused-sdk-retry-cache-law-and-regression-diagnostic-only", qualification=False,
+                         source=commit, diagnostic_head=identity["candidate_commit"], pin=pin,
+                         reference_authenticated=reference_ok,
+                         compiled_cache=test, cases={}, receipt_collection_complete=False,
+                         disposition="No #58 qualification or law classification change; T1.3.6 durable confirmation remains open")
+          dump(out / "summary.json", summary)
+          for case in cases:
+              rows, problems = {}, []
+              record = dict(modes=rows, problems=problems)
+              summary["cases"][case] = record
+              try:
+                  proofs = scratch / (case + "-proofs")
+                  proofs.mkdir()
+                  # Attempt every mode even after a failed earlier verdict or
+                  # inventory. A binding failure can't hide another file.
+                  for mode in ("native-inventory", "reference-inventory", "native", "reference", "independent"):
+                      inventory = rows.get("reference-inventory" if mode == "reference" else "native-inventory")
+                      try:
+                          rows[mode] = invoke(case + "-" + mode, case, mode, inventory, proofs)
+                      except Exception as exc:
+                          rows[mode] = dict(problems=[repr(exc)], entries={},
+                                            targets={name: {"status": "unqualified"} for name in cases[case]})
+                          dump(out / (case + "-" + mode + "-targets.json"), rows[mode])
+                      rows[mode]["raw_receipt_complete"] = raw_receipt_complete(case + "-" + mode)
+                      if not rows[mode]["raw_receipt_complete"]:
+                          rows[mode]["problems"].append("raw command receipt incomplete")
+                      dump(out / (case + "-" + mode + "-targets.json"), rows[mode])
+                      problems.extend(mode + ": " + p for p in rows[mode]["problems"])
+                  n, r = rows["native-inventory"], rows["reference-inventory"]
+                  if not n["problems"] and not r["problems"]:
+                      if {k: entry_identity(v) for k, v in n["entries"].items()} != {k: entry_identity(v) for k, v in r["entries"].items()}:
+                          problems.append("native/reference inventory identities differ")
+                  else:
+                      problems.append("one or both inventories unbound")
+                  replays, replay_problems = export_and_replay(case, rows, proofs)
+                  record["replays"] = replays
+                  problems.extend(replay_problems)
+                  record["target_dispositions"] = {}
+                  record["historical_comparison"] = {}
+                  for name in cases[case]:
+                      statuses = {mode: row["targets"][name]["status"] for mode, row in rows.items()}
+                      matched = replays.get(name, {}).get("status") == "matched-independent"
+                      verified = (statuses["native"] == statuses["reference"] == statuses["independent"] == "verified"
+                                  and matched and not problems and reference_ok)
+                      unsupported = (statuses["native"] == statuses["reference"] == statuses["independent"] == "target-v0003"
+                                     and not matched and not problems and reference_ok)
+                      blocked = (statuses["native"] == statuses["reference"] == statuses["independent"] == "target-v0002"
+                                 and not matched and not problems and reference_ok)
+                      disposition = ("active-dual-verified-replayed" if case == "active" and verified
+          PR58_DRIVER_2
+          printf '%s  %s\n' '65e39513058f154e5ce42a107dabcde564cad9e7f54cf68acad27a4d7c1655b7' "$driver" | sha256sum --strict -c -
+
+      - name: Stage bounded diagnostic driver part 4 of 4
+        id: driver_3
+        if: always() && steps.scope.outcome == 'success' && steps.identity.outcome == 'success' && steps.download.outcome == 'success' && steps.driver_2.outcome == 'success'
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          driver="$RUNNER_TEMP/pr58-r7-laws-driver.py"
+          test -f "$driver" && test ! -L "$driver"
+          printf '%s  %s\n' '65e39513058f154e5ce42a107dabcde564cad9e7f54cf68acad27a4d7c1655b7' "$driver" | sha256sum --strict -c -
+          cat  >> "$driver" <<'PR58_DRIVER_3'
+                                     else "pending-target-v0003-both-backends" if case != "active" and unsupported
+                                     else "pending-verified-replayed-review-required" if case != "active" and verified
+                                     else "target-v0002-blocked" if blocked
+                                     else "unqualified-inspect-raw")
+                      record["target_dispositions"][name] = dict(statuses=statuses, project_replay=matched, disposition=disposition,
+                          current_entries={mode: row["entries"].get(name) for mode, row in rows.items()},
+                          diagnostics={mode: row.get("diagnostics", []) for mode,row in rows.items()})
+                      if name in historical_digests:
+                          digest, code = historical_digests[name]
+                          observations = {mode: dict(current_digest=row["entries"].get(name, {}).get("requirement_digest"),
+                                   current_status=statuses[mode],
+                                   diagnostics=[d["code"] for d in row.get("diagnostics", []) if "code" in d])
+                              for mode,row in rows.items()}
+                          record["historical_comparison"][name] = dict(pin="749fab8e1137305258015af2b7b7a27632bf06e3",
+                              prior_digest=digest, prior_code=code, current_observations=observations)
+              except Exception as exc:
+                  problems.append(repr(exc))
+              dump(out / (case + "-summary.json"), record)
+              dump(out / "summary.json", summary)
+          summary["receipt_collection_complete"] = (test.get("raw_receipt_complete") is True
+              and len(summary["cases"]) == len(cases)
+              and all(len(row["modes"]) == 5 and all(mode["raw_receipt_complete"] for mode in row["modes"].values())
+                      for row in summary["cases"].values())
+              and all(raw_receipt_complete(path.name.removesuffix(".json"))
+                      for path in out.glob("*-replay-*.json")
+                      if re.fullmatch(r".+-replay-[0-9]+\.json", path.name)))
+          summary["evidence_validation_complete"] = (summary["receipt_collection_complete"]
+              and all(not row["problems"] for row in summary["cases"].values()) and reference_ok)
+          summary["all_active_evidence"] = all(row.get("disposition") == "active-dual-verified-replayed"
+                                               for row in summary["cases"]["active"].get("target_dispositions", {}).values()) and len(summary["cases"]["active"].get("target_dispositions", {})) == 6
+          summary["all_pending_genuine_unsupported"] = all(
+              len(summary["cases"][case].get("target_dispositions", {})) == len(cases[case])
+              and all(row.get("disposition") == "pending-target-v0003-both-backends"
+                      for row in summary["cases"][case].get("target_dispositions", {}).values())
+              for case in cases if case != "active")
+          dump(out / "summary.json", summary)
+          print(json.dumps({k: v for k, v in summary.items() if k != "cases"}, sort_keys=True))
+          raise SystemExit(1)  # Always an evidence-only diagnostic, never a qualification gate.
+          PR58_DRIVER_3
+          printf '%s  %s\n' '6e2ed8cabadc1cdb3e59fa1276a253aca974c414e8a586c737f4ff1de4be7bee' "$driver" | sha256sum --strict -c -
+
+      - name: Collect exact cache regressions and native/reference/independent law receipts
+        id: collect
+        if: always() && steps.scope.outcome == 'success' && steps.identity.outcome == 'success' && steps.download.outcome == 'success' && steps.driver_3.outcome == 'success'
+        timeout-minutes: 57
+        shell: bash
+        env:
+          REFERENCE_OUTCOME: ${{ steps.reference.outcome }}
+        run: |
+          set -euo pipefail
+          driver="$RUNNER_TEMP/pr58-r7-laws-driver.py"
+          test -f "$driver" && test ! -L "$driver"
+          test "$(wc -c < "$driver")" -eq 55669
+          printf '%s  %s\n' '6e2ed8cabadc1cdb3e59fa1276a253aca974c414e8a586c737f4ff1de4be7bee' "$driver" | sha256sum --strict -c -
+          python3 -B "$driver"
+
+      - name: Hash bounded source-bound diagnostic receipts
+        id: receipt_hash
+        if: always() && steps.scope.outcome == 'success' && steps.identity.outcome == 'success'
+        timeout-minutes: 2
+        shell: bash
+        env:
+          REFERENCE_OUTCOME: ${{ steps.reference.outcome }}
+          COLLECT_OUTCOME: ${{ steps.collect.outcome }}
+          DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
+          DRIVER_0_OUTCOME: ${{ steps.driver_0.outcome }}
+          DRIVER_1_OUTCOME: ${{ steps.driver_1.outcome }}
+          DRIVER_2_OUTCOME: ${{ steps.driver_2.outcome }}
+          DRIVER_3_OUTCOME: ${{ steps.driver_3.outcome }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/pr58-r7-laws-receipts"
+          test -f identity.json
+          python3 -B - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          Path("step-outcomes.json").write_text(json.dumps({k: os.environ[k] for k in
+              ("DOWNLOAD_OUTCOME", "REFERENCE_OUTCOME", "COLLECT_OUTCOME", "DRIVER_0_OUTCOME", "DRIVER_1_OUTCOME", "DRIVER_2_OUTCOME", "DRIVER_3_OUTCOME")}, sort_keys=True) + "\n")
+          entries = sorted(Path(".").rglob("*"))
+          assert all(not p.is_symlink() and (p.is_file() or p.is_dir()) for p in entries)
+          files = [p for p in entries if p.is_file()]
+          assert len(files) <= 320 and sum(p.stat().st_size for p in files) <= 192 * 1024 * 1024
+          with Path("SHA256SUMS").open("x") as output:
+              for p in files:
+                  with p.open("rb") as stream:
+                      output.write(f"{hashlib.file_digest(stream, 'sha256').hexdigest()}  {p.as_posix()}\n")
+          PY
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.scope.outcome == 'success' && steps.identity.outcome == 'success' && steps.receipt_hash.outcome == 'success'
+        timeout-minutes: 4
+        with:
+          name: pr58-r7-cache-law-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pr58-r7-laws-receipts
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Never present diagnostic as a passing qualification
+        if: always()
+        timeout-minutes: 1
+        run: exit 1
