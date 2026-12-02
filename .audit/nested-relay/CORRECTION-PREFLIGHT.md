@@ -4,10 +4,13 @@
 execution, service or ordinary producer.** #39 retains priority. Only
 the already installed tiny stand-alone Rust fixture was compiled locally.
 
-This is a separate local child of
-`8f70c6be35da21346c9e61fc56489e6161e11f78` (tree
-`8485766373a990c63a99ac6a5db28c5acfe0463d`). Parent independent source
-review PASS (18+21+5 controls, fixed scope), as supplied by coordinator.
+This branch-identity-only successor is a separate local child of
+`d0c0d18b2b372941143fc003a2d8fdafbb8155e1` (tree
+`44356a87a3b76db44eea23201d76a7c4cb06389c`), preserved at its
+original local ref. Its independent protected review found a decisive
+workflow/supervisor branch mismatch. The prior source correction
+`8f70c6be35da21346c9e61fc56489e6161e11f78` independently passed
+18+21+5 controls, fixed scope, as supplied by coordinator.
 The exact earlier refs and receipts remain intact:
 a91cb81b/run46941306428 (23 phases), cca93e5a/run46951212277 (509
 payload + 2, 149 command records, 297 streams, 17,739,154 B, exact
@@ -17,12 +20,22 @@ and all earlier branch refs unchanged.
 
 ## One manual-only local candidate
 
-`diagnostic/nested-relay-outer-linux-v2` temporarily replaces the
+`diagnostic/nested-relay-outer-linux-v3` is the single canonical new
+local ref and temporarily replaces the
 existing registered branch-selectable Mesh toolchain manual slot on
 this descendant only. No push, PR, workflow_call, ordinary producer
 or task/compiler build. Exact repository ID, branch, workflow/checkout
 SHA, expected head input and first attempt, exact prior parent/tree,
-eleven-file delta and executed source hashes. Scope initially creates
+five-file descendant delta and executed source hashes. The actual
+workflow scope emits both exact ref and workflow_ref; hosted
+require_context checks both case-sensitively against this same
+canonical ref. The [actual local cross-boundary guard regression](branch-guard-local.json)
+executes the workflow Python scope and the hosted context guard:
+canonical scope→context accepted (HOLD marker only), each earlier
+incompatible branch spelling and both mixed ref/workflow-ref variants
+refused by both guards, as is case mismatch. Job branch expression
+literal and committed local ref additionally checked statically.
+No GitHub Actions evaluation or actual Linux work occurred. Scope initially creates
 an independently reserved HOLD marker. Checkout/upload are the only
 approved network actions; existing exact pinned action versions.
 Require preinstalled absolute rustc and unshare; tiny std-only

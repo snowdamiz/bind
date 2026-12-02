@@ -24,6 +24,9 @@ MEMBERS = 1024
 ATTEMPT_CAP = 2 * K
 FINALIZER_CAP = 64 * K
 PAGE = 4096
+BRANCH = "diagnostic/nested-relay-outer-linux-v3"
+BASE = "bind-nested-relay-outer-linux-v3"
+WORKFLOW_REF = "snowdamiz/bind/.github/workflows/mesh-toolchain.yml@refs/heads/" + BRANCH
 
 
 def root_identity(path, limit):
@@ -668,19 +671,24 @@ def expected_member_count(cases):
     return total
 
 
-if __name__ == "__main__":
-    require(sys.platform == "linux" and platform.machine() == "x86_64" and os.getuid() == 0, "linux-hosted-only")
-    base, uid, gid = Path(sys.argv[1]).resolve(), int(sys.argv[2]), int(sys.argv[3])
-    require(base.name == "bind-nested-relay-outer-linux-v2" and re.fullmatch(r"/[a-zA-Z0-9_./-]+", str(base))
-            and uid > 0 and gid > 0, "scope")
-    context = strict(bounded_read(base / "context.json", META))
+
+def require_context(context):
+    # Pure exact scope guard, also exercised without a Linux runner.
     require(context["repository"] == "snowdamiz/bind" and context["repository_id"] == "1473591843"
             and context["head"] == context["workflow_sha"] and re.fullmatch(r"[0-9a-f]{40}", context["head"])
             and context["attempt"] == "1" and context["runner"] == "github-hosted"
             and context["runner_os"] == "Linux" and context["runner_arch"] == "X64"
             and context["image_os"] == "ubuntu24" and re.fullmatch(r"[1-9][0-9]{0,19}", context["run_id"])
-            and context["workflow_ref"] == "snowdamiz/bind/.github/workflows/mesh-toolchain.yml@refs/heads/diagnostic/nested-relay-outer-linux-v2",
+            and context["ref"] == "refs/heads/" + BRANCH and context["workflow_ref"] == WORKFLOW_REF,
             "hosted-context")
+
+if __name__ == "__main__":
+    require(sys.platform == "linux" and platform.machine() == "x86_64" and os.getuid() == 0, "linux-hosted-only")
+    base, uid, gid = Path(sys.argv[1]).resolve(), int(sys.argv[2]), int(sys.argv[3])
+    require(base.name == BASE and re.fullmatch(r"/[a-zA-Z0-9_./-]+", str(base))
+            and uid > 0 and gid > 0, "scope")
+    context = strict(bounded_read(base / "context.json", META))
+    require_context(context)
     os.umask(0o077)
     signal.signal(signal.SIGTERM, interrupt); signal.signal(signal.SIGINT, interrupt)
     sys.exit(Correction(base, uid, gid, context).run())
