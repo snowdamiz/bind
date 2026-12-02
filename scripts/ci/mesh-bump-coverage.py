@@ -15,6 +15,7 @@ import sys
 AUTOMATION = "mesh-pin-bump.yml"
 IMAGE = "mesh-build-image.yml"
 LOADER = "loader-protocol.yml"
+DEPLOY = "deploy-qualification.yml"
 LOADER_STARTS = (0, 250_000, 500_000, 750_000)
 UPSTREAM_REF = "${{ needs.prepare.outputs.upstream }}"
 # workflow -> (hourly caller job, installed job IDs). No wildcard exemptions.
@@ -24,6 +25,7 @@ LANES = {
     "clickhouse-replay.yml": ("replay", ("toolchain", "replay")),
     "credential-qualification.yml": ("credentials", ("credentials",)),
     "database-migrations.yml": ("migrations", ("migrations",)),
+    DEPLOY: ("deploy", ("synthetic-rollback",)),
     "index-schema.yml": ("index-schema", ("index-schema",)),
     "jobs-qualification.yml": ("durable-jobs", ("toolchain", "jobs-soak")),
     LOADER: ("loader", ("named-and-controls", "campaign", "aggregate")),
@@ -244,6 +246,38 @@ def validate_loader(document, schema):
             "Loader aggregate receipt verification drifted")
 
 
+def validate_synthetic_deploy(document):
+    # The deployment-controller gate is deliberately just an offline,
+    # disposable unittest lane. Do not inherit any deployment environment,
+    # credentials, live-host action, release job, or unclassified step.
+    job = document["jobs"]["synthetic-rollback"]
+    triggers = document.get("on", document.get("true", {}))
+    require(triggers.get("workflow_call") ==
+            {"inputs": {"checkout_ref": {"type": "string", "default": ""}}},
+            "Synthetic deploy must not receive reusable secrets or other inputs")
+    require(set(document) in ({"name", "on", "permissions", "jobs"},
+                              {"name", "true", "permissions", "jobs"}) and
+            document.get("permissions") == {"contents": "read"} and
+            set(job) == {"runs-on", "timeout-minutes", "steps"} and
+            job["runs-on"] == "ubuntu-24.04" and job["timeout-minutes"] == 12,
+            "Deploy qualification must remain the bounded read-only synthetic job")
+    expected_steps = [
+        {"uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+         "with": {"ref": REF, "persist-credentials": False}},
+        {"name": "Local disposable deployment-controller regressions (no real hosts)",
+         "run": 'set -euo pipefail\n'
+                'mkdir "$RUNNER_TEMP/deploy-receipt"\n'
+                'python3 -B -m unittest discover -s infra/deploy/tests -v 2>&1 |\n'
+                '  tee "$RUNNER_TEMP/deploy-receipt/synthetic.log"\n'},
+        {"uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+         "if": "always()", "with": {"name": "synthetic-deploy-receipt",
+                                    "path": "${{ runner.temp }}/deploy-receipt/",
+                                    "if-no-files-found": "error"}},
+    ]
+    require(job.get("steps") == expected_steps,
+            "Deploy qualification drifted from the landed synthetic regression and receipt contract")
+
+
 def inventory(root):
     workflows = load_workflows(root)
     read_only(workflows[AUTOMATION].get("permissions"), AUTOMATION)
@@ -266,6 +300,8 @@ def inventory(root):
             validate_checkout(filename, job_id, job)
         if filename == LOADER:
             validate_loader(document, schema)
+        if filename == DEPLOY:
+            validate_synthetic_deploy(document)
         if filename == "mesh-laws.yml":
             require(document["jobs"]["laws"]["env"].get("BASE_SHA") ==
                     "${{ inputs.baseline_ref || github.event.pull_request.base.sha }}",

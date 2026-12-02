@@ -345,6 +345,16 @@ else:
                                             capture_output=True, text=True)
                     self.assertEqual(result.returncode == 0, expected, result.stderr)
 
+    def test_report_rejects_skipped_synthetic_deploy_even_when_caller_green(self):
+        head = self.candidate(self.new)
+        needs, run, jobs = self.report_fixture(head)
+        next(entry for entry in jobs["jobs"] if entry["name"] == "deploy / synthetic-rollback")["conclusion"] = "skipped"
+        result = self.qualify(head, needs=needs, run=run, jobs=jobs)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("deploy / synthetic-rollback", result.stderr)
+        self.assertEqual(self.output.read_text(), "")
+        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.base)
+
     def test_report_rejects_missing_loader_shard_even_when_caller_and_aggregate_are_green(self):
         head = self.candidate(self.new)
         needs, run, jobs = self.report_fixture(head)

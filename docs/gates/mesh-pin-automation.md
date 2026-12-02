@@ -239,3 +239,69 @@ caller IDs are `loader` and `staging-config`; the only new job IDs are
 the six loader jobs and `staging-config / config`. Every previous identity
 is preserved. Unknown future workflow/job/matrix definitions still fail
 closed before preparation.
+
+## Synthetic deployment-controller extension after #67 and #61 landed
+
+Preserved local repair `9262c46ca1da4bef9bb542b9e4048cc00c2008d1`.
+Integrated actual main `dddb5cfd97e50f1bdffb2db67dd798db741ace7b`
+(#61) in local merge `6f5d29428040b03f2a73ca06615d334d8812c593`,
+including landed #67 and the exact recorded and checked-out Mesh pin
+`26acb0a048f590ed79d419cdee3caa04f71e621c`.
+
+Historical [#67](https://github.com/snowdamiz/bind/pull/67) qualified its
+exact gitlink-only candidate `0f908f712fede5210f9e9a60aacfa4cdd0a63156`
+on base `78ce31802bad97280b537a3c0ca20b655a88e86a`, synthetic merge
+`6d120d46f2813d14ab6a15430c9802334b2ebd3f` with the identical candidate
+tree. All 23 applicable PR jobs and eleven separately dispatched installed
+path-filtered workflows passed, including the
+[full loader campaign](https://github.com/snowdamiz/bind/actions/runs/46838997154/artifacts/15584102950)
+with 1,000,000 schedules and 60,293,337 checkpoints and the
+[staging-config gate](https://github.com/snowdamiz/bind/actions/runs/46839001578).
+The [Jobs soak](https://github.com/snowdamiz/bind/actions/runs/46838905209/artifacts/15584287955)
+reported 100,000 completed jobs and zero incomplete jobs, leases or
+invariant violations. The source-built
+[compiler artifact](https://github.com/snowdamiz/bind/actions/runs/46838905209/artifacts/15583888519)
+had verified archive SHA-256
+`7400ca44dbb69f1a43818fc92adb8b60a43a135a948f483be5f8dc435bc9d973`.
+These are preserved historical landed-pin receipts, not a qualification of
+the modified hourly workflow or its next candidate.
+
+Landed [#61](https://github.com/snowdamiz/bind/pull/61), head
+`baf9ef8d799e710f0d0ef0b4f60594df84fa8a84`, installs
+`deploy-qualification.yml`. The
+[exact synthetic gate](https://github.com/snowdamiz/bind/actions/runs/46843090389)
+tested synthetic merge `673301a90fe294e33fc1d662125a9fe77dabd367`
+and passed 35/35 disposable controller tests. The
+[receipt archive](https://github.com/snowdamiz/bind/actions/runs/46843090389/artifacts/15586075831)
+SHA-256 was
+`838099d0c38b463de313558380fc767bb72f5ca25246c6d00fc7346c97f3242b`.
+This is not actual staging rollback acceptance.
+
+The hourly workflow calls this installed bounded read-only job using
+`checkout_ref` bound to the exact candidate head. The original synthetic
+unittest, timeout, checkout credentials policy and artifact receipt are
+unchanged. The coverage validator refuses any other step, command,
+environment, credential/secret input or non-read-only qualification job
+shape, and requires `deploy / synthetic-rollback` to complete in the exact
+same run and attempt. No live deployment, host, credential or release path
+is called.
+
+Final inventory: **25 qualification lanes, 26 required caller dependencies
+including preparation, and 43 required actual job identities including
+preparation and self-tests**. Relative to `9262c46`, the only added caller
+and job identities are `deploy` and `deploy / synthetic-rollback`.
+All previous 42 identities and fail-closed controls are preserved.
+
+Lightweight qualification only:
+
+- Disposable orchestration harness: 19 passed (prior 18 plus a skipped
+  synthetic-deploy job under an otherwise green caller).
+- Coverage/receipt checks: 26 passed (prior 23 plus exact checkout, synthetic
+  boundary, and missing/skipped deploy receipt controls).
+- Ownership self-tests: 33/33 passed. Actionlint with shellcheck and diff
+  checks passed locally.
+
+No new synthetic deployment gate execution, compiler/service build,
+live service, dispatch, new bump, PR, remote push or merge was performed.
+#47 still blocks publication and retargeting of #39; its M17 and SQL R1
+holds remain outside this automation task.

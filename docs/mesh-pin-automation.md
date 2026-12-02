@@ -26,9 +26,13 @@ same-run receipt separately requires all four matrix leaves, the named/control
 job and aggregate, not merely the reusable caller's result. It also runs the
 otherwise path-filtered gates: database migrations, index schema, registry
 migrations, tenant identity, staging OpenTofu, staging host configuration,
-web, credentials, storage spike and local backup/restore. Staging configuration
-qualification uses its existing synthetic inventory, render/lint and disposable
-PostgreSQL gate, not actual staging hosts. Repository layout and ownership run against
+web, credentials, storage spike, local backup/restore and synthetic
+deployment-controller rollback. Staging configuration qualification uses its
+existing synthetic inventory, render/lint and disposable PostgreSQL gate,
+not actual staging hosts. Deploy qualification runs only the installed
+bounded disposable unittest and artifact receipt, with no deployment
+environment, inherited secrets, host access or release. Its exact read-only
+job contract is checked before preparation. Repository layout and ownership run against
 the same candidate. The offline build-image gate consumes the exact
 source-built artifact from the reused toolchain call; the coverage checker
 compares its steps against the installed image-verification job. The

@@ -38,6 +38,27 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("differential / differential", jobs)
         self.assertFalse(any("publish-image" in name for name in jobs))
 
+    def test_landed_synthetic_deploy_uses_exact_candidate_and_is_required(self):
+        callers, jobs = coverage.inventory(self.root)
+        self.assertIn("deploy", callers)
+        self.assertIn("deploy / synthetic-rollback", jobs)
+        self.replace(coverage.DEPLOY, coverage.REF, "${{ github.sha }}")
+        with self.assertRaisesRegex(ValueError, "Unbound candidate checkout"):
+            coverage.inventory(self.root)
+
+    def test_deploy_refuses_non_synthetic_steps_or_environment(self):
+        path = self.workflows / coverage.DEPLOY
+        original = path.read_text()
+        path.write_text(original.replace("python3 -B -m unittest discover -s infra/deploy/tests -v", "true"))
+        with self.assertRaisesRegex(ValueError, "synthetic regression and receipt contract"):
+            coverage.inventory(self.root)
+        path.write_text(original.replace("    timeout-minutes: 12", "    timeout-minutes: 12\n    environment: staging"))
+        with self.assertRaisesRegex(ValueError, "bounded read-only synthetic job"):
+            coverage.inventory(self.root)
+        path.write_text(original.replace("    inputs:", "    secrets:\n      optional-key:\n        required: false\n    inputs:"))
+        with self.assertRaisesRegex(ValueError, "must not receive reusable secrets"):
+            coverage.inventory(self.root)
+
     def test_landed_staging_config_uses_exact_candidate_and_is_required(self):
         callers, jobs = coverage.inventory(self.root)
         self.assertIn("staging-config", callers)
@@ -195,6 +216,17 @@ class ReceiptTests(unittest.TestCase):
             self.verify(jobs=jobs)
         jobs["jobs"].append(dict(missing, conclusion="skipped"))
         jobs["total_count"] += 1
+        with self.assertRaisesRegex(ValueError, "did not complete successfully"):
+            self.verify(jobs=jobs)
+
+    def test_deploy_requires_actual_success_even_with_green_caller(self):
+        jobs = copy.deepcopy(self.jobs)
+        jobs["jobs"] = [entry for entry in jobs["jobs"] if entry["name"] != "deploy / synthetic-rollback"]
+        jobs["total_count"] -= 1
+        with self.assertRaisesRegex(ValueError, "Actions job inventory mismatch"):
+            self.verify(jobs=jobs)
+        jobs = copy.deepcopy(self.jobs)
+        next(entry for entry in jobs["jobs"] if entry["name"] == "deploy / synthetic-rollback")["conclusion"] = "skipped"
         with self.assertRaisesRegex(ValueError, "did not complete successfully"):
             self.verify(jobs=jobs)
 
