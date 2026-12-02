@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Hosted T0.2.1 gate: disposable Compose project, real make targets and pinned Mesh stubs."""
 
+import errno
 import hashlib
 import ipaddress
 import os
@@ -16,6 +17,9 @@ ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ["docker", "compose", "--project-directory", str(ROOT / "infra/local"),
            "-f", str(ROOT / "infra/local/compose.yml")]
 SERVICES = ROOT / "scripts/dev-services"
+SERVICE_PORTS = tuple(int(os.environ.get(name + "_PORT", default)) for name, default in (
+    ("GATEWAY", "8081"), ("API", "8082"), ("LOADER", "8083"), ("WORKER", "8084"),
+))
 
 
 def run(args, timeout=30, **kwargs):
@@ -28,12 +32,22 @@ def output(args, timeout=30):
 
 def expect_occupied():
     # A TCP listener need not answer HTTP or impersonate a Bind service.
-    with socket.socket() as occupied:
-        occupied.bind(("127.0.0.1", 8081))
-        occupied.listen()
-        result = subprocess.run([SERVICES, "start"], capture_output=True, text=True, timeout=5)
-        assert result.returncode != 0 and "port 8081" in result.stderr, result
-    print("PASS occupied native service port rejected before startup", flush=True)
+    port = SERVICE_PORTS[0]
+    for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(family) as occupied:
+                occupied.bind((address, port))
+                occupied.listen()
+                result = subprocess.run([SERVICES, "start"], capture_output=True, text=True, timeout=5)
+                assert result.returncode != 0 and f"port {port}" in result.stderr, result
+        except OSError as error:
+            if family == socket.AF_INET6 and error.errno in (
+                errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT, errno.EADDRNOTAVAIL
+            ):
+                print("IPv6 loopback unavailable; skipped IPv6 occupied-port check", flush=True)
+                continue
+            raise
+        print(f"PASS occupied native service port {address}:{port} rejected before startup", flush=True)
 
 
 def wait_for_health(dev):
@@ -86,7 +100,7 @@ def compose_bindings():
 def native_bindings():
     # The direct HTTP health check does not prove the server bound only
     # loopback. Inspect the actual sockets on the hosted Linux runner.
-    listeners = {port: [] for port in ("8081", "8082", "8083", "8084")}
+    listeners = {str(port): [] for port in SERVICE_PORTS}
     for line in output(["ss", "-H", "-ltn"]).splitlines():
         host, port = line.split()[3].rsplit(":", 1)
         if port in listeners:
@@ -174,7 +188,7 @@ def main():
             # Try to launch another supervisor while the real services occupy
             # their ports; it must not start a second set of processes.
             collision = subprocess.run([SERVICES, "start"], capture_output=True, text=True, timeout=5)
-            assert collision.returncode != 0 and "port 8081" in collision.stderr, collision
+            assert collision.returncode != 0 and f"port {SERVICE_PORTS[0]}" in collision.stderr, collision
             run([SERVICES, "check"])
         finally:
             stop(dev)
