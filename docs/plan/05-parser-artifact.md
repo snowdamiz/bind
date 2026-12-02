@@ -182,7 +182,7 @@ One spec, four executors.
 | TypeScript runtime | TypeScript | `@bind/node` edge mode and `@bind/cli` | Hand-written segment scanner. No dependence on JavaScript regex semantics. |
 | Swift runtime | Swift | `Bind` Swift package edge mode, on devices and Linux | Hand-written segment scanner. Swift source only. |
 
-A shared conformance suite keeps the four in agreement. It is a set of golden vectors, each a spec, an input and the expected output, that covers every hole class, every transform and their boundaries. Each runtime's CI runs the suite. A differential fuzzer generates random specs and lines and fails when two runtimes disagree. The generator, the vectors and the comparer live in the open-source repo. The private repo's CI checks that repo out at a pinned commit and runs the comparison across all four runtimes (section 17).
+A shared conformance suite keeps the four in agreement. It is a set of golden vectors, each a spec, an input and the expected output, that covers every hole class, every transform and their boundaries. Each runtime's CI runs the suite. A differential fuzzer generates random specs and lines and fails when two runtimes disagree. The generator, the vectors and the comparer live in the open-source `bind-oss` repo. The public `bind` service repo's CI checks `bind-oss` out at a pinned commit and runs the comparison across all four runtimes (section 17).
 
 ## How a spec runs at ingest
 

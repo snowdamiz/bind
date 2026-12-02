@@ -250,13 +250,13 @@ No secret manager runs at launch. Secrets live as encrypted files in the infrast
 
 | Component | Control |
 | --- | --- |
-| Mesh toolchain | The `vendor/mesh` submodule follows upstream `main` (D19), and each Bind commit records the exact Mesh commit. Only the founder merges to `mesh-lang`, so the hourly bump takes in only code the founder merged. CI builds `meshc` from source with pinned Rust and LLVM 21 and caches the toolchain by commit hash (research: mesh-lang.md). |
+| Mesh toolchain | The `vendor/mesh` submodule follows upstream `main` (D19), and each Bind commit records the exact Mesh commit. The founder delegates necessary independently reviewed and qualified in-plan Mesh merges to the coordinator (section 18); the hourly bump still accepts only the qualified upstream commit. CI builds `meshc` from source with pinned Rust and LLVM 21 and caches the toolchain by commit hash (research: mesh-lang.md). |
 | C and Rust code inside Mesh | The libraries that Mesh's own modules wrap, such as zstd and tree-sitter, come in through `vendor/mesh` with its committed `Cargo.lock`. CI runs `cargo audit` on `vendor/mesh`. Each Mesh module that wraps one catches panics and returns an error, because a native fault kills the whole process. Bind ships no native code of its own (D21). |
 | tree-sitter grammars | The grammar packages in `mesh-lang` pin each grammar by commit. The Swift grammar does not check in `parser.c`, so the package build generates it with a pinned tree-sitter CLI (research: swift.md). |
 | `@bind/node`, `@bind/cli` | The SDK has no runtime dependency and no install script, because it runs inside customer processes and its supply chain becomes the customer's. The CLI keeps a lockfile and the smallest dependency set. CI publishes both with npm provenance, which links a package to its source and build (https://docs.npmjs.com/generating-provenance-statements). |
 | `Bind` Swift package | Source only (D1a). The core target imports no third-party package. Only the swift-log bridge target imports `swift-log`. |
 | Web app | A lockfile, `npm ci --ignore-scripts`, and a content security policy that allows scripts from the app's origin only. |
-| CI and agents | Coding agents open pull requests and cannot push to the main branch. Merging needs CI and a review by a different model. Changes under protected paths need the founder: `llm`, `query`, auth, redaction, infrastructure, CI workflows and the `mesh.toml` hashes. Agent credentials do not reach production secrets. |
+| CI and agents | Coding agents open pull requests and cannot push to the main branch. Merging needs applicable current qualification, required CI and an independent review under D18. Protected paths (`llm`, `query`, auth, redaction, infrastructure, CI workflows, governance and `mesh.toml` hashes) also require founder authorization: section 18 records standing approval for necessary in-plan changes preserving controls. Changes to security or acceptance requirements and any exception need specific approval. No branch-protection bypass is authorized. Agent credentials do not reach production secrets. |
 
 ## Deletion and subject requests
 
@@ -299,7 +299,7 @@ Each control below produces evidence as a side effect of normal work. A nightly 
 
 | Control | How it is built | Evidence | Criteria |
 | --- | --- | --- | --- |
-| Change management | Every change is a pull request with CI, an independent review, and founder approval on protected paths. Deploys come from release tags only. | Pull request history, CI logs, the deploy log with artifact hashes | CC8.1 |
+| Change management | Every change is a pull request with CI and independent review, with founder authorization on protected paths (standing in-plan authority or explicit approval as defined in section 18). Deploys come from release tags only and still need the applicable operational authorization. | Pull request history, CI logs, the deploy log with artifact hashes | CC8.1 |
 | Logical access | Short-lived SSH certificates, no shared accounts, forced commands for the operations agent (section 15) | A quarterly access review export, the certificate log | CC6.1 to CC6.3 |
 | Audit logging | The hash-chained audit log | A daily export of the chain head | CC7.2 |
 | Encryption | The table above, expressed as configuration in the repo | A nightly configuration check | CC6.1, CC6.7 |
