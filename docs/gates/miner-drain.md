@@ -1,5 +1,7 @@
 # T2.3.1 — native Drain recovery
 
+**Latest qualification:** [local exact-pin receipt (2026-12-02)](#local-exact-pin-receipt-2026-12-02). The earlier R1 recovery receipt is retained below.
+
 **Status: R1 source and projection tests; not a green grouping gate.**
 The standalone targets from [section 17](../plan/17-testing-evaluation.md#the-miner-comparison-decides-between-drain-and-brain)
 are GA ≥ 0.85 and FGA ≥ 0.60 on the `mined` condition. There is no measured
@@ -218,3 +220,219 @@ projection integration tests, and a current-corpus native metric run.
 Record the observed scores and compiler evidence before marking T2.3.1
 done. T2.3.2 (durable samples/jobs), T2.6.4 (Brain and its comparison), and
 the production loader are separate tasks.
+
+
+## Local exact-pin receipt (2026-12-02)
+
+**FAIL — T2.3.1 remains open.** The compiled candidate reaches the
+standalone GA target on all three mined profiles, not the FGA target.
+The active law and executable pending-law gates also remain red.
+
+### Integration and compiler identity
+
+- Original PR #52 head: `26e0cfaa4a6de0c57f01652cbdeb463bc6cf3bea`.
+- Local integration: `3cb586fc2659c2554cc7b9a44373ac369c773221`,
+  with the original PR head and landed main
+  `50405c24ca072d88ed21a1c09cfc2124dce06d62` as its two parents.
+- Qualified implementation source:
+  `418b237bf8fb2e2884f6dc3d6bf288022e33de00`.
+  This receipt is a subsequent documentation-only change.
+- Recorded Mesh gitlink and actual `meshc --version` identify
+  `768c8edf54514d732982a986853ab7a8d55eeb86` (0.1.13).
+  Verified every entry in the shared artifact
+  `/tmp/bind-pin-768c8edf.t7HxLL/SHA256SUMS` before use.
+  Compiler SHA-256:
+  `ec07710cfa47e1049e86e6238bba3ba2193cc1b4623d77e7d963faf4e91fd33b`.
+  Normal and test runtime SHA-256:
+  `c13cd0a4e2e01e3139eeaaaaa929dfc6988d1ec1e33f160e48cd56de207f8dcb`,
+  `95d890984f0fb19ad26a5192fc272038dea24fbb78cb52984ecfc00df80bd95f`.
+  Scored executable SHA-256:
+  `92a42a257c127f1c55a7b3baac76c14de42d6ec643b524dbc343af332baf7ed6`.
+- Local Linux/amd64 disposable container, existing
+  `bind-pr15-combined-runner:768c8edf` image, Python 3.12.3,
+  no network, two CPUs/4 GiB; no duplicate toolchain source build or
+  live service. Build and checks ran sequentially.
+
+The integrated redaction package, current main law workflow, pending-law
+gate and self-tests, Makefile, and authoritative #40 generator/scorer are
+unchanged relative to landed main. The original Drain workflow and all
+historical receipts remain. The local track check passes with simulated
+`shared` (structuring plus evaluation); the protected workflow path still
+requires independent review. No forge publication, merge or CI run was made.
+
+The initial integrated runtime passed 20 Mesh tests but had a raw Pino
+expected-token mismatch (the canonical scorer includes the leading brace).
+It scored GA 0.58775, FGA 0.1141141141, PA 0.791, FTA 0.1081081081,
+305 produced and 19 exact groups per profile. The two implementation
+fixes permit a two-word label and explicit terminal delimiter to anchor a
+free-text span, and split a colon-joined decimal candidate after an
+ASCII letter or underscore before ordinary numeric/unit masking.
+The latter must not split malformed bracketed timestamps at their numeric
+clock colons. They preserve the one-span representation, existing
+assignment/route/cap constraints, original byte provenance, and mask-off
+lexical boundaries. New compiled tests cover both fixes and exact
+token identity. Pino's erroneous assertion now expects the actual
+raw scorer token; no scorer change. Formatting was applied with the
+same pinned compiler.
+
+### Measured default canonical corpus
+
+The initial and final runs use the actual production
+`Miner.observe_traced` with class masking on, no registry input, and a
+fresh miner per profile. Seed 1729, default arrival order; 4,000 records
+per profile, 28 templates, 30/30 emitting CallSites, 5,029 hole values,
+101/101 injected and observed next-literal collisions (731 eligible).
+All eight generated variants, CallSites, manifest and truth are
+byte-identical to generation in a separate archive of merged #40
+`a58fd8cd30318edcd73df8a514fc3721a6f81c73`; the canonical generators,
+fixtures, tokenization, metric implementation, reference implementation
+and tests are identical Git blobs. Full distribution retained.
+
+| Profile | GA (≥ .85) | FGA (≥ .60) | PA | FTA | Produced / exact groups | Exact templates |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| mined/bare | 0.8605 | 0.1944444444 | 0.8595 | 0.1851851852 | 188 / 21 | 20 |
+| mined/pino | 0.8605 | 0.1944444444 | 0.8595 | 0.1851851852 | 188 / 21 | 20 |
+| mined/prefix | 0.8605 | 0.1944444444 | 0.8595 | 0.1851851852 | 188 / 21 | 20 |
+
+Each profile: 3,442 correct grouping lines, 3,438 correct parsing lines.
+The named gate exited 1 on both repeats, with byte-identical prediction
+and score output directories. The independent `native_drain` replay of the
+emitted #40 files has the identical 4,000 JSON prediction objects in the
+same order per profile (JSON whitespace differs), and the unchanged
+`evals.grouping score` independently returns the same complete metric
+record. Input rows contain only `id` and `body`; unique predicted IDs,
+input IDs, and truth IDs agree exactly. No missing, duplicate, unexpected
+or failed native records. All native regressions ran (no skips).
+
+Canonical file SHA-256 values:
+
+| File | SHA-256 |
+| --- | --- |
+| manifest.json | 362aaf06691dda3e71873c3888c8328cbbfd067225206842aee8b3b745308f85 |
+| truth.jsonl | c8a3a06baba91ad46bdaab0c19a7407299a75dd67be6b33df5f1db401fbfee08 |
+| mined-bare.jsonl | 6a9c032e9fd5c0730ed3b0e908e5dfc227b6ead8a71c25b5f06b88dbaa1e8769 |
+| mined-pino.jsonl | 3945c8dbcd0da5b0e1f66df36209ea5b817c5c598847cee0058fbfb39384a910 |
+| mined-prefix.jsonl | b65f073c924a5661accc4277000d4fe375556ac8b1de21fffd4e5f9a1feff986 |
+
+This is a deterministic accuracy qualification, not a throughput,
+latency or five-shuffle Drain/Brain comparison. No performance claim.
+
+**FGA failure analysis (truth used only after prediction):**
+the 145 all-variable opaque lines split into 104 pure predicted groups.
+The 127 stopped-worker and 40 started-worker lines split into 20 and 18
+groups, respectively, with cross-template merges. The 93 embedded-value
+lines split into 25 groups; 57 failed-order lines split into 17.
+The 53 paid and 43 refunded order lines merge into one group.
+Even if all other 27 groups were made exactly correct while the 104
+opaque groups remain, FGA would be only (54 / (131 + 28) approx 0.340).
+This is not an intrinsic upper bound for a different miner, but shows
+why incremental fixes to the non-opaque anchors alone cannot meet the
+target. The fully opaque shape has no static anchor; collapsing all
+arbitrary literal text into one group would lack evidence and risk
+merging unrelated logs. Further miner algorithm work is needed, not a
+narrower distribution or an altered acceptance threshold.
+
+### Actual compiled tests and laws
+
+| Check | Outcome |
+| --- | --- |
+| `meshc fmt --check lib/miner`, replay package formatting | PASS |
+| `meshc test lib/miner` | 23 passed |
+| `meshc build evals/grouping/drain --opt-level 2` | PASS |
+| Canonical and native replay Python suites, compiled binary supplied | 51 passed; no skips |
+| `meshc verify` on landed redaction package | PASS |
+| `meshc verify . --list --json` in miner | PASS; active `whitespace_width/3` |
+| `meshc verify . --json` in miner | FAIL, V0003: implementation in `whitespace_width`: unsupported explicit return |
+| Unchanged pending-law gate self-tests on Linux | 24 passed |
+| Unchanged pending-law gate reading committed source | FAIL, 8/10 files qualify as unsupported; 2 inventory errors |
+| Full default native score gate | FAIL, all profiles miss FGA |
+
+An initial macOS direct run of the pending gate's self-tests failed its
+temporary-root spelling comparison; the actual Linux CI-style retry
+passed all 24. No gate code was modified.
+
+The original active scalar law is retained byte-for-byte; the implementation
+was not rewritten merely to satisfy the verifier. The pending gate
+independently binds and examines each committed file:
+
+- `sample.law`: target-specific V0003, automatic result laws require
+  Int/Bool, found `(String) -> String`.
+- `token-identity.law`: named `same_token_fields/6`, bound to the actual
+  `same_token` predicate and both outcomes for all Token field values.
+  Target-specific V0003: helper `same_token` missing checked source
+  owner for kernel model type `String`. No proof established.
+- `patterns.law`: E0069, unknown `Fit` in the first remaining result law.
+  Isolating every prior result-law body unchanged in disposable copies
+  found E0069 for `first_route`, `fit`, `apply_fit`, `routes_for`,
+  `tokenize_with_masking` (unknown `Token`), and `prefer`
+  (unknown `Fit`). These are binding failures, not unsupported verdicts.
+- `timestamps.law`: E0069, unknown `Input` in the private
+  `bracketed_apache_end` contract. Same classification.
+- All six landed redaction/registry-slots pending files qualify with
+  their own actual V0003 diagnostics.
+
+The two invalid binding files remain visible to the strict failing gate;
+they are not classified as qualified unsupported, omitted, or relabeled
+as successful proof. The nominal-context and collection-model gaps
+remain under M17 (upstream stage #78 pending); the current contextual
+result-law binder only admits limited target-local scalar nominal layouts,
+not these imported String/List/Bytes-bearing types. No upstream PR was
+opened, modified, or polled.
+
+### Reproduction and retained raw evidence
+
+From the local implementation commit above, extract an isolated source
+archive. Run in Linux/amd64 with the shared exact-pin toolchain (mounted
+read-only as `/pin`) and a writable receipt directory:
+
+```sh
+(cd /pin && sha256sum -c SHA256SUMS)
+export MESH_RT_LIB_PATH=/pin/lib/libmesh_rt.a
+export MESH_TEST_RT_LIB_PATH=/pin/lib/libmesh_test_rt.a
+/pin/bin/meshc --version
+/pin/bin/meshc fmt --check lib/miner
+/pin/bin/meshc fmt --check evals/grouping/drain
+/pin/bin/meshc test lib/miner
+(cd lib/miner && /pin/bin/meshc verify . --list --json)
+(cd lib/miner && /pin/bin/meshc verify . --json) # exit 1 retained
+(cd lib/redact && /pin/bin/meshc verify . --json)
+/pin/bin/meshc build evals/grouping/drain --opt-level 2 --output /receipt/final-drain
+BIND_DRAIN_BINARY=/receipt/final-drain python3 -B -m unittest \
+  evals.grouping.test_native_drain evals.grouping.test_grouping -v
+python3 -B -m evals.grouping.native_gate --binary /receipt/final-drain \
+  --check-targets --out /receipt/final-scores # exit 1 retained
+python3 -B -m evals.grouping generate --out /receipt/candidate-corpus
+for profile in bare pino prefix; do
+  python3 -B -m evals.grouping.native_drain --binary /receipt/final-drain \
+    --profile "$profile" --input "/receipt/candidate-corpus/mined-$profile.jsonl" \
+    > "/receipt/external-replay-$profile.jsonl"
+  python3 -B -m evals.grouping score --variant "mined/$profile" \
+    --truth /receipt/candidate-corpus/truth.jsonl \
+    --predictions "/receipt/final-scores/drain-$profile-shuffle-None-mask-True.predictions.jsonl"
+done
+```
+
+Run the unmodified committed-source pending gate from a real Git
+checkout of the implementation commit, not the source archive:
+
+```sh
+python3 -B scripts/ci/test-pending-laws.py
+python3 -B scripts/ci/check-pending-laws.py --root . --meshc /pin/bin/meshc
+# Expected exit 1; two invalid inventories, all other files V0003.
+```
+
+Local raw receipt directory (host): `/tmp/bind-pr52-drain.6AKskd`.
+`final-run.log`, `final-pending.jsonl`, `work-and-score-identity.log`,
+`canonical-corpus-sha256.txt`, `final-scores/`, and initial
+`run.log` preserve actual diagnostics, all predictions, independent
+scores and pre-fix observations. SHA-256:
+
+- `final-run.log`: `5e29ccb91e3e0bc2413958ee9f48a47dc2a795d8e1870d8fe98d6ce9f4dfcb5e`
+- `final-pending.jsonl`: `358366f75748cbbb70df432072a002fe0ee3c5348e9ba6a86266ea200716f7e4`
+- `work-and-score-identity.log`: `f362ccbc082ceaab0bad8fc76468ddbf1ed13e43090f93ce04d02aaf96fb173e`
+- `final-scores/scores.jsonl`: `09dcfe70c779af4deda195c2f0f45c37e4acc45809f01d10c5eceec0fd71fa31`
+
+This is local unpublished evidence only. No Brain or durable cluster/job
+changes; no real customer logs or live services. Retain the original
+T2.3.1 targets and require qualified laws and independent review before
+publication or merge. No task checkbox changed.
