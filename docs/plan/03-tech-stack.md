@@ -58,7 +58,7 @@ This section lists every technology choice, the decision or evidence behind it, 
 
 | Repo | Visibility | Contents |
 | --- | --- | --- |
-| `bind` | Private | `services/` (the four Mesh programs), `lib/` (Mesh modules), `web/`, `infra/`, `evals/`, `docs/`, and `vendor/mesh` as a submodule |
+| `bind` | Public (D10) | `services/` (the four Mesh programs), `lib/` (Mesh modules), `web/`, `infra/`, `evals/`, `docs/`, and `vendor/mesh` as a submodule |
 | `bind-oss` | Public | `sdk-node/`, `sdk-swift/`, `cli/`, `spec/` (JSON Schema and conformance vectors), `runtime-ts/`, `examples/` |
 | `mesh-lang` | Public, existing | Fixes go here by pull request from the submodule. `bind` picks each one up with the next hourly bump. |
 
