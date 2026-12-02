@@ -44,6 +44,7 @@ def vectors():
     yield d.cache_authority_current, flatten(product(REL, REL, REL))
     yield d.part_available, product(BOOL, repeat=1)
     yield d.cache_range_current, flatten(product(REL, BOOL))
+    yield d.terminal_receipt_current, flatten(product(REL, BOOL))
 
 
 def literal(value):

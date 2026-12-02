@@ -92,3 +92,7 @@ def part_available(unresolved):
 
 def cache_range_current(revision, current_revision, unresolved):
     return revision == current_revision and not unresolved
+
+
+def terminal_receipt_current(receipt_id, admitted_id, exact_ticket):
+    return receipt_id == admitted_id and exact_ticket

@@ -1,5 +1,6 @@
 from Transition import part_available
 from Transition import cache_range_current
+from Transition import terminal_receipt_current
 from Transition import stream_can_end
 from Transition import writer_fenced
 from Transition import finish_allowed
@@ -235,5 +236,16 @@ law cache_range_current(revision :: Int, current_revision :: Int, unresolved :: 
     false
   else
     true
+  end
+end
+
+
+# I1/I2: terminal evidence authorizes only its outstanding admitted attempt
+# and exact target, epoch, physical part and membership (not its dedup token).
+law terminal_receipt_current(receipt_id :: Int, admitted_id :: Int, exact_ticket :: Bool) -> Bool do
+  if receipt_id != admitted_id do
+    false
+  else
+    exact_ticket
   end
 end

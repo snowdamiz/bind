@@ -98,3 +98,8 @@ end
 pub fn cache_range_current(revision :: Int, current_revision :: Int, unresolved :: Bool) -> Bool do
   revision == current_revision && !unresolved
 end
+
+
+pub fn terminal_receipt_current(receipt_id :: Int, admitted_id :: Int, exact_ticket :: Bool) -> Bool do
+  receipt_id == admitted_id && exact_ticket
+end

@@ -13,6 +13,18 @@ from scenarios import BLOCKED_CASES, CASES, CONTROLS, Run, random_schedule
 
 
 CRITICAL_COVERAGE = frozenset({
+    "distinct-attempt-same-token",
+    "dedup-suppressed-terminal-effect",
+    "same-epoch-distinct-part-admitted",
+    "duplicate-terminal-receipt-rejected",
+    "stale-terminal-rejected-during-identical-retry",
+    "mismatched-terminal-receipt-rejected",
+    "stale-epoch-admission-rejected-without-predecessor",
+    "stale-epoch-probe-rejected",
+    "predecessor-terminal-receipt-accepted",
+    "frozen-stale-terminal-receipt-rejected",
+    "stale-incarnation-admission-rejected",
+    "old-incarnation-terminal-receipt-rejected",
     "cache-rejected-after-late-admission",
     "cache-rejected-after-write-settlement",
     "cache-rejected-after-rollup-install",

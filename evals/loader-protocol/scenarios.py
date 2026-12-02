@@ -1,7 +1,7 @@
 """Replayable interleavings against the model and its independent oracle."""
 import random
 
-from model import Batch, DAY, Model, Record, TOKEN_AGE, WEEK, Write
+from model import Batch, DAY, Model, Record, TOKEN_AGE, WEEK, WriteTicket
 from oracle import Oracle
 
 
@@ -113,7 +113,8 @@ class Run:
 
     def write(self, unit, part, *, settle=True):
         write = self.call("inspect", unit.id, part, self.m.epochs[unit.shard])
-        assert self.call("submit", write)
+        write = self.call("submit", write)
+        assert write
         if settle:
             self.call("settle_write", write)
         return write
@@ -242,8 +243,8 @@ def stale_writer(r):
     r.call("lose_lease")
     r.load()
     r.call("advance", TOKEN_AGE + 1)
-    if r.call("submit", stale):
-        r.call("settle_write", stale)
+    if attempt := r.call("submit", stale):
+        r.call("settle_write", attempt)
     assert not r.call("mark", unit.id, ("logs", 0), 1)
     assert not r.call("finish", unit.id, 1)
 
@@ -881,7 +882,7 @@ def metadata_admitted(r, *, complete=False):
     image = r.call("checkpoint_metadata")
     write = r.write(unit, part, settle=False)
     fail_metadata(r, image, complete=complete)
-    assert not r.call("submit", write)
+    assert not r.call("submit", write.ticket)
     assert not r.call("mark", unit.id, (part.table, part.chunk), 1)
     assert not r.call("recover_metadata")
     # The already admitted attempt can still land after promotion.
@@ -1110,7 +1111,7 @@ def privacy_restore_replay(r):
     assert r.call("inspect", unit.id, part, r.m.epochs[0]) is None
     # Even a replay request with current target/epoch and exact old
     # prepared bytes cannot supersede the independent policy restriction.
-    replay = Write(r.m.epochs[0], unit.id, part, r.m.incarnation, unit.plan[part])
+    replay = WriteTicket(r.m.epochs[0], unit.id, part, r.m.incarnation, unit.plan[part])
     assert not r.call("submit", replay)
     assert not r.call("finish", unit.id, r.m.epochs[0])
     assert not r.call("reopen")
@@ -1179,7 +1180,7 @@ def metadata_load_interleaving(r):
         assert not r.call("recover_metadata")
     for name in tuple(m.recovery["puts"]):
         r.call("settle_put", name, bool(rng.randrange(2)))
-    for write in sorted(m.recovery["writes"]):
+    for write in sorted(m.externally_pending_writes):
         r.call("settle_write", write, bool(rng.randrange(2)))
     if complete:
         assert r.call("recover_metadata")
@@ -1574,9 +1575,9 @@ def unresolved_part_authority(r):
     assert r.call("inspect", unit.id, part, old.epoch) is None
     # Independently try a different-subset ticket even though the probe was
     # refused. Submit must enforce the physical-part lock itself as well.
-    proposed = old._replace(rows=old.rows[1:])
+    proposed = old.ticket._replace(rows=old.rows[1:])
     assert not r.call("submit", proposed)
-    assert not r.call("submit", old)
+    assert not r.call("submit", old.ticket)
     if rng is None or rng.randrange(2):
         epoch = r.call("lose_lease")
         assert r.call("inspect", unit.id, part, epoch) is None
@@ -1594,10 +1595,184 @@ def unresolved_part_authority(r):
     r.call("remove_part_row", unit.id, part)
     repair = r.call("inspect", unit.id, part, r.m.epochs[unit.shard])
     assert repair is not None and repair.rows == old.rows[1:]
-    assert r.call("submit", repair)
-    r.call("settle_write", repair)
+    attempt = r.call("submit", repair)
+    assert attempt
+    r.call("settle_write", attempt)
     r.load()
     assert len(r.m.visible("logs")) == len(r.m.visible("events")) == 2
+
+
+def unique_admission(r, *, table="logs"):
+    r.call("register", "a")
+    r.put("a", r.batch("retry"))
+    unit = r.ready()
+    part = next(p for p in unit.plan if p.table == table)
+    first = r.write(unit, part, settle=False)
+    assert r.call("settle_write", first, False) is False
+    second = r.write(unit, part, settle=False)
+    # Same epoch, target, physical part, membership and deterministic token.
+    # Neither the failed receipt nor a conflicting duplicate authorizes it.
+    assert first.ticket == second.ticket and first.attempt_id != second.attempt_id
+    assert r.call("settle_write", first, False) is None
+    assert r.call("inspect", unit.id, part, first.epoch) is None
+    assert not r.call("submit", first.ticket)
+    assert r.call("settle_write", first, True) is None
+    assert r.call("settle_write", second._replace(epoch=second.epoch + 1), True) is None
+    assert r.call("settle_write", second) is True
+    assert r.call("settle_write", second) is None
+    r.call("token_eviction")
+    assert r.call("settle_write", second) is None
+    r.load()
+
+
+def unique_event_admission(r):
+    unique_admission(r, table="events")
+
+
+def stale_epoch_without_duplicate(r):
+    r.call("register", "a")
+    r.put("a", r.batch("new"))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    stale = r.call("inspect", unit.id, part, 1)
+    current = r.call("lose_lease")
+    # No other admission or existing row. Accepting this would be unsafe
+    # even though settling that one request could leave a perfectly exact part.
+    assert not r.call("submit", stale)
+    assert r.call("inspect", unit.id, part, 1) is None
+    assert not r.call("mark", unit.id, (part.table, part.chunk), 1)
+    assert not r.call("finish", unit.id, 1)
+    ticket = r.call("inspect", unit.id, part, current)
+    attempt = r.call("submit", ticket)
+    assert attempt and r.call("settle_write", attempt)
+    r.load()
+
+
+def attempt_dedup_window(r):
+    r.call("register", "a")
+    r.put("a", r.batch("token-window-repair"))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    first = r.write(unit, part)
+    # A lost physical row isn't proof its previous token disappeared.
+    r.call("remove_part_row", unit.id, part)
+    second = r.write(unit, part, settle=False)
+    assert first.ticket.token == second.ticket.token
+    assert r.call("settle_write", first) is None
+    assert r.call("settle_write", second)
+    assert not r.call("mark", unit.id, (part.table, part.chunk), second.epoch)
+    r.call("advance", TOKEN_AGE + 1)
+    third = r.write(unit, part, settle=False)
+    assert third.ticket.token == first.ticket.token
+    # Neither a retained successful response nor a superseded failed
+    # response conveys authority to the outstanding retry after eviction.
+    assert r.call("settle_write", first) is None
+    assert r.call("settle_write", second, False) is None
+    assert r.call("settle_write", third._replace(rows=()), True) is None
+    assert r.call("settle_write", third._replace(attempt_id=third.attempt_id + 100), False) is None
+    assert r.call("settle_write", third)
+    r.load()
+
+
+def attempt_parallel_parts(r):
+    r.call("register", "a")
+    r.call("register", "b", 1)
+    r.put("a", r.batch("a"))
+    r.put("b", r.batch("b", project=2))
+    u0 = r.ready()
+    r.call("discover", 1)
+    u1 = r.call("claim", 1)
+    for phase in ("read", "select", "prepare"):
+        assert r.call(phase, 1, 1)
+    logs, events = u0.plan
+    first = r.write(u0, logs, settle=False)
+    second = r.write(u0, events, settle=False)
+    other = r.write(u1, next(iter(u1.plan)), settle=False)
+    assert r.call("lose_lease", 0) == 2
+    assert r.call("settle_write", second)
+    assert r.call("settle_write", second) is None
+    assert r.call("inspect", u0.id, events, 2) is None  # other predecessor still unresolved
+    assert r.call("settle_write", other)  # unrelated shard's lease is unchanged
+    assert r.call("settle_write", first)
+    r.load(0)
+    r.load(1)
+
+
+def attempt_across_recovery(r):
+    r.call("register", "a")
+    r.put("a", r.batch("recovered"))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    first = r.write(unit, part, settle=False)
+    image = r.call("checkpoint_metadata")
+    assert r.call("settle_write", first, False) is False
+    second = r.write(unit, part, settle=False)
+    r.call("lose_lease")
+    fail_metadata(r, image, complete=True)
+    # Restored image has first still admitted, independently retained
+    # external authority has only second. Old terminal evidence must not drain it.
+    assert r.call("settle_write", first, False) is None
+    assert not r.call("recover_metadata")
+    assert r.call("settle_write", second, False) is False
+    assert r.call("settle_write", second, True) is None
+    assert r.call("recover_metadata")
+    assert not r.call("submit", second.ticket)
+    third = r.write(r.m.units[unit.id], part, settle=False)
+    assert len({a.attempt_id for a in (first, second, third)}) == 3
+    assert r.call("settle_write", first, True) is None
+    assert r.call("settle_write", second, False) is None
+    assert r.call("settle_write", third)
+    r.load()
+
+
+def attempt_across_restore(r):
+    r.call("register", "a")
+    backup = r.call("backup")
+    r.put("a", r.batch("restored"))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    first = r.write(unit, part, settle=False)
+    r.call("begin_restore", backup)
+    assert not r.call("install_restore")
+    assert r.call("settle_write", first)
+    assert r.call("install_restore")
+    # Isolate target incarnation from epoch: even a current epoch cannot
+    # authorize a proposal for the retired physical target.
+    assert not r.call("submit", first.ticket._replace(epoch=r.m.epochs[0]))
+    second = r.write(unit, part, settle=False)
+    assert second.incarnation != first.incarnation and second.attempt_id != first.attempt_id
+    assert r.call("settle_write", first, False) is None
+    assert r.call("settle_write", first, True) is None
+    assert r.call("settle_write", second)
+    r.load()
+    assert r.call("restore_generations")
+    assert r.call("reopen")
+    assert r.call("settle_write", first) is None
+
+
+def attempt_across_restore_recovery(r):
+    r.call("register", "a")
+    backup = r.call("backup")
+    r.put("a", r.batch("restored-recovered"))
+    unit = r.ready()
+    part = next(iter(unit.plan))
+    first = r.write(unit, part, settle=False)
+    image = r.call("checkpoint_metadata")
+    r.call("begin_restore", backup)
+    assert r.call("settle_write", first)
+    assert r.call("install_restore")
+    second = r.write(unit, part, settle=False)
+    fail_metadata(r, image, complete=True)
+    # PG has rolled back to the old target and attempt, but the actual
+    # external write remains on the installed replacement target.
+    assert r.call("settle_write", first) is None
+    assert not r.call("recover_metadata")
+    assert r.call("settle_write", second)
+    assert r.call("settle_write", second, False) is None
+    assert r.call("recover_metadata")
+    r.load()
+    assert r.call("restore_generations")
+    assert r.call("reopen")
 
 
 def randomized_authority(r):
@@ -1808,6 +1983,14 @@ def organization_hard_cap(r):
 
 
 CASES = {
+    "unique-admission-logs": (unique_admission, 8),
+    "unique-admission-events": (unique_event_admission, 8),
+    "attempt-identity-independent-of-dedup-window": (attempt_dedup_window, 8),
+    "attempt-exclusion-per-physical-part-and-lease-per-shard": (attempt_parallel_parts, 8),
+    "stale-epoch-without-duplicate": (stale_epoch_without_duplicate, 8),
+    "attempt-authority-across-metadata-recovery": (attempt_across_recovery, 8),
+    "attempt-authority-across-target-restore": (attempt_across_restore, 8),
+    "attempt-authority-across-target-restore-and-metadata-rollback": (attempt_across_restore_recovery, 8),
     "cache-late-closed-bucket-authority": (cache_late_range_authority, 8),
     "physical-part-authority-over-repair-subsets": (unresolved_part_authority, 8),
     "metadata-mismatch-during-freeze-is-monotone": (metadata_frozen_damage, 8),
@@ -1918,6 +2101,15 @@ BLOCKED_CASES = {
 # The tuple is (case, invariant, diagnostic prefix, exact checkpoint).
 # All four identify the intended violation rather than an unrelated failure.
 CONTROLS = {
+    "ignore-dedup-token": ("attempt-identity-independent-of-dedup-window", 1, "terminal receipt produced different physical effects", 17),
+    "terminal-by-ticket-frozen": ("attempt-authority-across-metadata-recovery", 1, "terminal receipt lacks exact outstanding attempt authority", 18),
+    "terminal-cross-incarnation": ("attempt-authority-across-target-restore", 1, "terminal receipt lacks exact outstanding attempt authority", 20),
+    "terminal-by-ticket": ("unique-admission-logs", 1, "terminal receipt lacks exact outstanding attempt authority", 15),
+    "terminal-by-ticket-events": ("unique-admission-events", 2, "terminal receipt lacks exact outstanding attempt authority", 15),
+    "reuse-attempt-id": ("unique-admission-logs", 1, "physical attempt identity reused or not freshly allocated", 14),
+    "accept-duplicate-receipt": ("unique-admission-logs", 1, "terminal receipt lacks exact outstanding attempt authority", 21),
+    "terminal-by-id": ("unique-admission-logs", 1, "terminal receipt lacks exact outstanding attempt authority", 19),
+    "no-admission-epoch-fence": ("stale-epoch-without-duplicate", 1, "stale epoch admitted", 12),
     "reuse-cache-after-dirty-range": ("cache-late-closed-bucket-authority", 2, "invalidated cached result authority reused", 50),
     "cache-capture-over-unresolved": ("cache-late-closed-bucket-authority", 5, "cache captured with unresolved write", 48),
     "probe-unresolved-part": ("physical-part-authority-over-repair-subsets", 1, "physical part probed before terminal settlement", 13),
@@ -1966,11 +2158,11 @@ CONTROLS = {
     "privacy-no-invalidation": ("privacy-cutover", 5, "privacy restriction did not invalidate clean rollup", 52),
     "select-unknown-origin": ("privacy-cutover", 2, "hidden generation fill differs from pinned membership", 50),
     "idle-means-ended": ("out-of-order-stream-and-late-put-after-idle", 4, "watermark overshot in-flight PUT", 24),
-    "expire-batch-owner": ("retry-discovered-after-batch-owner-expiry", 1, "duplicate log record", 35),
-    "no-admission-fence": ("paused-holder-resumes-after-token-expiry", 1, "duplicate log record", 25),
+    "expire-batch-owner": ("retry-discovered-after-batch-owner-expiry", 1, "write ticket differs from exact missing membership", 33),
+    "no-admission-fence": ("paused-holder-resumes-after-token-expiry", 1, "stale epoch admitted", 24),
     "no-predecessor-drain": ("old-server-write-completes-during-takeover", 1, "shard probed before predecessor settlement", 14),
     "any-row-is-part": ("partition-probe-must-check-membership", 1, "base mark lacks exact physical membership", 16),
-    "repin-on-replay": ("crash-then-new-snapshot-and-skipped-version", 1, "unexpected or changed visible log", 16),
+    "repin-on-replay": ("crash-then-new-snapshot-and-skipped-version", 1, "write ticket differs from exact missing membership", 14),
     "bill-skipped": ("delete-during-in-flight-insert", 3, "meter differs from first eligible finish", 22),
     "delete-only-physical": ("delete-during-in-flight-insert", 6, "deleted row visible", 14),
     "append-backfill-retry": ("backfill-live-late-strict-and-expired-source", 2, "hidden generation fill differs from pinned membership", 64),
@@ -2002,7 +2194,13 @@ def random_schedule(r):
     rng, m = r.rng, r.m
     profile = rng.randrange(16)
     if profile == 15:
-        choice = rng.randrange(6)
+        choice = rng.randrange(12)
+        if choice >= 6:
+            rng.choice((unique_admission, unique_event_admission, attempt_dedup_window,
+                        attempt_parallel_parts, stale_epoch_without_duplicate,
+                        attempt_across_recovery, attempt_across_restore, attempt_across_restore_recovery))(r)
+            r.done()
+            return profile
         if choice == 0:
             rng.choice((metadata_frozen_generation_damage, metadata_slot_payload_mismatch))(r)
         elif choice == 1:

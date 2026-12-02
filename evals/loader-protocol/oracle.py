@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
+from typing import NamedTuple
 
 
 # Contract constants deliberately independent of the transition implementation.
@@ -31,6 +32,17 @@ class InputSegment:
     batches: tuple
     corrupt: bool
     closed: bool
+
+
+class Admission(NamedTuple):
+    # Independent journal record constructed from action input and the
+    # oracle's allocator, not a model-owned attempt or lock-map entry.
+    attempt_id: int
+    epoch: int
+    unit: int
+    part: tuple
+    incarnation: int
+    rows: tuple
 
 
 class Oracle:
@@ -74,6 +86,15 @@ class Oracle:
         self.event_ttl_cut = 0
         self.restoring = False
         self.target_incarnation = 0
+        self.lease_epochs = {}
+        self.unit_crashes = Counter()
+        self.next_attempt_id = 1
+        # Historical admission IDs survive both a terminal outcome and a
+        # restored metadata image. Tokens are a separate target-side window.
+        self.attempt_history = {}
+        self.terminal_history = {}
+        self.dedup_tokens = {}
+        self.ever_admitted_tokens = set()
         self.restore_installed = False
         self.restored_generation_evidence = False
         self.observed = 0
@@ -257,6 +278,14 @@ class Oracle:
     def before(self, model, action):
         self.physical_probe = None
         self.inspect_probe = None
+        self.admission_probe = None
+        self.terminal_probe = None
+        if action == "settle_write":
+            self.before_terminal_parts = model.parts.copy()
+            self.before_terminal_position = model.metadata_position
+            self.before_terminal_tokens = dict(self.dedup_tokens)
+            self.before_terminal_dirty = set(model.dirty)
+            self.before_terminal_revision = model.revision
         self.observed_action = action
         if action == "recover_metadata":
             self.current_recovery_target_exact = self.recovery_target_matches(model)
@@ -324,6 +353,8 @@ class Oracle:
                             for owner, (_, ordinal, position) in self.selected_owners.items()},
                  "ledger": deepcopy(self.ledger), "hard_cap": self.hard_cap, "journal": set(self.journal),
                  "watermarks": dict(self.watermarks), "writes": set(self.pending_writes),
+                 "epochs": dict(self.lease_epochs), "next_attempt_id": self.next_attempt_id,
+                 "incarnation": self.target_incarnation,
                  "next_ordinal": self.next_ordinal, "corrections": dict(self.corrections),
                  "restrictions": set(self.restrictions), "frontiers": dict(self.frontiers),
                  "log_ttl_cut": self.log_ttl_cut, "event_ttl_cut": self.event_ttl_cut}
@@ -376,6 +407,7 @@ class Oracle:
                 self.recovered_metadata = True
                 self.invalidate_caches(self.cache_captures, "metadata-recovery")
                 self.metadata_effects += 1
+                self.raise_all_epochs()
                 self.coverage.add("metadata-exact-recovery")
             else:
                 if not drained:
@@ -399,13 +431,13 @@ class Oracle:
                 require(result is None, invariant, f"metadata-unqualified consumer {action}")
                 self.coverage.add(f"metadata-fenced-{action}")
                 return True
-            if action in ("settle_put", "settle_write"):
+            if action == "settle_put" or action == "settle_write" and result is not None:
                 self.coverage.add(f"metadata-late-{action}")
         elif action in self.AUTHORITATIVE - self.READ_ONLY and kwargs.get("commit", True):
             self.metadata_effects += 1
             if result is not False and not (action in ("claim", "begin_generation") and result is None):
                 self.last_commit = action
-        elif action in ("settle_put", "settle_write"):
+        elif action == "settle_put" or action == "settle_write" and result is not None:
             self.metadata_effects += 1
             self.last_commit = action
         return False
@@ -470,6 +502,70 @@ class Oracle:
         if bounds:
             self.watermarks[shard] = max(self.watermarks[shard], min(bounds))
 
+    def unit_shard(self, unit_id):
+        return self.landed[self.unit_segments[unit_id][0]].shard
+
+    def raise_all_epochs(self):
+        for shard in self.lease_epochs:
+            self.lease_epochs[shard] += 1
+
+    def active_unit(self, shard):
+        return next((uid for uid in self.unit_segments if self.unit_shard(uid) == shard
+                     and (uid not in self.finished or uid in self.replaying_units)), None)
+
+    def predecessor_pending(self, shard):
+        return any(self.unit_shard(w.unit) == shard and w.epoch != self.lease_epochs[shard]
+                   for w in self.pending_writes)
+
+    def lease_transition(self, action, args, kwargs, result):
+        # In particular, prepare can lose the lease internally when a
+        # selected poison record crashes; derive that from original inputs.
+        # Never accept an epoch just because a model receipt names it.
+        if action == "lose_lease":
+            shard = args[0] if args else kwargs.get("shard", 0)
+            self.lease_epochs[shard] += 1
+            require(result == self.lease_epochs[shard], 1, "incorrect lease turnover receipt")
+            uid = self.active_unit(shard)
+            if uid is not None and kwargs.get("crash", False):
+                self.unit_crashes[uid] += 1
+        elif action == "begin_restore":
+            self.raise_all_epochs()
+        elif action in ("read", "select", "prepare"):
+            shard, epoch = args
+            if epoch != self.lease_epochs[shard]:
+                require(result is False, 1, f"stale epoch accepted at {action}")
+                return
+            if action == "prepare":
+                uid = self.active_unit(shard)
+                if uid is not None and self.unit_crashes[uid] < 3:
+                    crash_expected = any(
+                        r.fault == "crash"
+                        for ordinal, key in enumerate(self.unit_segments[uid], uid)
+                        if not self.landed[key].corrupt
+                        for pos, batch in enumerate(self.landed[key].batches)
+                        if self.selected_owners[(batch.project, batch.id)] == (key, ordinal, pos)
+                        for r in batch.records
+                    )
+                    if crash_expected:
+                        require(result is False, 1, "crashing preparation returned success")
+                        self.lease_epochs[shard] += 1
+                        self.unit_crashes[uid] += 1
+        elif action == "claim":
+            shard = args[0] if args else kwargs.get("shard", 0)
+            epoch = args[2] if len(args) > 2 else kwargs.get("epoch")
+            if epoch is not None and epoch != self.lease_epochs[shard]:
+                require(result is None, 1, "stale epoch accepted at claim")
+        elif action in ("mark", "finish"):
+            shard = self.unit_shard(args[0])
+            epoch = args[-1]
+            if (epoch != self.lease_epochs[shard] or self.predecessor_pending(shard)
+                    or self.restoring and not self.restore_installed):
+                require(result is False, 1, f"unqualified lease accepted at {action}")
+
+    @staticmethod
+    def token_for(write):
+        return write.incarnation, write.unit, tuple(write.part), tuple(row[0] for row in write.rows)
+
     def observe(self, action, args, kwargs, result):
         # Only action inputs and success receipts cross this boundary. A claim
         # receipt is checked against independently assigned ordinals and pins;
@@ -487,10 +583,15 @@ class Oracle:
         self.expiry_keys.clear()
         self.generation_probe = None
         self.cutover_probe = None
+        self.lease_transition(action, args, kwargs, result)
         fresh_rollup_packet = self.fresh_rollup_packet
         self.fresh_rollup_packet = None
         if action == "advance":
             self.now += args[0]
+            self.dedup_tokens = {token: at for token, at in self.dedup_tokens.items()
+                                 if self.now - at < 8 * MINUTES_PER_DAY}
+        elif action == "token_eviction":
+            self.dedup_tokens.clear()
         elif action == "set_hard_cap":
             self.hard_cap = args[0]
         elif action == "change_retention":
@@ -515,6 +616,7 @@ class Oracle:
             name = args[0]
             shard = args[1] if len(args) > 1 else kwargs.get("shard", 0)
             self.stream_shards[name] = shard
+            self.lease_epochs.setdefault(shard, 1)
             self.watermarks.setdefault(shard, 0)
             self.stream_loaded[name] = max(self.now, self.watermarks[shard])
         elif action == "begin_put":
@@ -619,8 +721,7 @@ class Oracle:
             self.unit_manifests[unit_id] = self.prepared_manifest(unit_id)
         elif action == "inspect":
             unit_id, part, epoch = args
-            # Do not derive the ownership conflict from the model's ticket
-            # equality, lock map or physical inspection result.
+            shard = self.unit_shard(unit_id)
             overlapping = [w for w in self.pending_writes
                            if w.incarnation == self.target_incarnation and w.unit == unit_id
                            and tuple(w.part) == tuple(part)]
@@ -630,36 +731,66 @@ class Oracle:
                 self.coverage.add("unresolved-part-probe-rejected")
                 if any(w.epoch == epoch for w in overlapping):
                     self.coverage.add("same-epoch-part-probe-rejected")
-            shard = self.landed[self.unit_segments[unit_id][0]].shard
-            predecessor = any(self.landed[self.unit_segments[w.unit][0]].shard == shard
-                              and w.epoch != epoch for w in self.pending_writes)
-            if predecessor:
+            if epoch != self.lease_epochs[shard]:
+                require(result is None, 1, "stale epoch allowed at inspection")
+                self.coverage.add("stale-epoch-probe-rejected")
+            if self.predecessor_pending(shard):
                 require(result is None, 1, "shard probed before predecessor settlement")
+            if self.restoring and not self.restore_installed:
+                require(result is None, 1, "old target probed while restore uninstalled")
             if result is not None:
+                require((result.epoch, result.unit, tuple(result.part), result.incarnation)
+                        == (epoch, unit_id, tuple(part), self.target_incarnation), 1,
+                        "inspection receipt differs from current write authority")
                 self.inspect_probe = unit_id, part[:2]
+                self.admission_probe = result
         elif action == "submit":
-            write = args[0]
+            ticket = args[0]
             overlapping = [w for w in self.pending_writes
-                           if w.incarnation == self.target_incarnation and w.unit == write.unit
-                           and tuple(w.part) == tuple(write.part)]
+                           if w.incarnation == ticket.incarnation and w.unit == ticket.unit
+                           and tuple(w.part) == tuple(ticket.part)]
             if overlapping:
-                require(not result, 1 if write.part[0] == "logs" else 2,
+                require(not result, 1 if ticket.part[0] == "logs" else 2,
                         "physical part admitted before terminal settlement")
                 self.coverage.add("unresolved-part-admission-rejected")
-                if any(w.rows != write.rows for w in overlapping):
+                if any(w.rows != ticket.rows for w in overlapping):
                     self.coverage.add("changed-subset-admission-rejected")
+            shard = self.unit_shard(ticket.unit)
+            if ticket.epoch != self.lease_epochs[shard]:
+                require(not result, 1, "stale epoch admitted")
+                if not self.pending_writes:
+                    self.coverage.add("stale-epoch-admission-rejected-without-predecessor")
+            if ticket.incarnation != self.target_incarnation:
+                require(not result, 1, "write admitted to stale target incarnation")
+                self.coverage.add("stale-incarnation-admission-rejected")
+            if self.predecessor_pending(shard):
+                require(not result, 1, "shard admitted before predecessor settlement")
+            if self.restoring and not self.restore_installed:
+                require(not result, 1, "write admitted before restore target installation")
             if not result:
                 return
-            require(write.incarnation == self.target_incarnation, 1, "write admitted to stale target incarnation")
-            shard = self.landed[self.unit_segments[write.unit][0]].shard
-            require(not any(self.landed[self.unit_segments[w.unit][0]].shard == shard
-                            and w.epoch != write.epoch for w in self.pending_writes),
-                    1, "shard admitted before predecessor settlement")
-            self.admissions.add(write)
-            # The submitted ticket is the action input, not a post-hoc
-            # model write set. Derive its affected buckets independently.
-            keys = {self.rollup_key(write.part.table, row) for row in write.rows}
-            self.pending_writes[write] = keys
+            require(ticket.unit not in self.finished or ticket.unit in self.replaying_units,
+                    1, "write admitted to completed unit")
+            expected = Admission(self.next_attempt_id, ticket.epoch, ticket.unit,
+                                 ticket.part, ticket.incarnation, tuple(ticket.rows))
+            require(tuple(result)[1:] == tuple(expected)[1:], 1, "admission changed the proposed write")
+            require(result.attempt_id == expected.attempt_id and result.attempt_id not in self.attempt_history,
+                    1, "physical attempt identity reused or not freshly allocated")
+            self.next_attempt_id += 1
+            token = self.token_for(ticket)
+            if token in self.ever_admitted_tokens:
+                self.coverage.add("distinct-attempt-same-token")
+            self.ever_admitted_tokens.add(token)
+            if any(self.unit_shard(w.unit) == shard and w.epoch == ticket.epoch
+                   and w.part != ticket.part for w in self.pending_writes):
+                self.coverage.add("same-epoch-distinct-part-admitted")
+            self.attempt_history[expected.attempt_id] = expected
+            self.admissions.add(expected)
+            self.admission_probe = ticket
+            # The admitted attempt, exact input tuple and deterministic token
+            # have different roles. Keep original receipt and dirty buckets.
+            keys = {self.rollup_key(ticket.part.table, row) for row in ticket.rows}
+            self.pending_writes[expected] = keys
             mature_projects = {key[1] for key in keys
                                if key[-1] + ROLLUP_DELAY < self.watermarks[self.project_shards[key[1]]]}
             self.invalidate_range({key[1] for key in keys}, "write-admission")
@@ -668,19 +799,41 @@ class Oracle:
                    for key in keys):
                 self.coverage.add("mature-write-admitted")
         elif action == "settle_write":
-            write = args[0]
-            if result:
-                key = write.unit, tuple(write.part)
-                # Derive the allowed row values from the source manifest,
-                # not an observed ClickHouse snapshot.
-                manifest = self.unit_manifests.get(write.unit, {}).get(tuple(write.part), ())
-                values = {tuple(row) for row in write.rows}
-                authorized = values.intersection(manifest)
+            receipt = args[0]
+            landed = args[1] if len(args) > 1 else kwargs.get("landed", True)
+            original = self.attempt_history.get(receipt.attempt_id)
+            valid = original is not None and tuple(original) == tuple(receipt) and original in self.pending_writes
+            require(result is (landed if valid else None), 1 if receipt.part[0] == "logs" else 2,
+                    "terminal receipt lacks exact outstanding attempt authority")
+            self.terminal_probe = (original if valid else None, landed)
+            if not valid:
+                if original is not None and tuple(original) == tuple(receipt) and receipt.attempt_id in self.terminal_history:
+                    self.coverage.add("duplicate-terminal-receipt-rejected")
+                    if any(self.token_for(w) == self.token_for(receipt) for w in self.pending_writes):
+                        self.coverage.add("stale-terminal-rejected-during-identical-retry")
+                if original is not None and tuple(original) != tuple(receipt):
+                    self.coverage.add("mismatched-terminal-receipt-rejected")
+                if receipt.incarnation != self.target_incarnation:
+                    self.coverage.add("old-incarnation-terminal-receipt-rejected")
+                if self.metadata_fault:
+                    self.coverage.add("frozen-stale-terminal-receipt-rejected")
+                return
+            self.terminal_history[original.attempt_id] = landed
+            if original.epoch != self.lease_epochs[self.unit_shard(original.unit)]:
+                self.coverage.add("predecessor-terminal-receipt-accepted")
+            token = self.token_for(original)
+            if landed and token in self.dedup_tokens:
+                self.coverage.add("dedup-suppressed-terminal-effect")
+            if landed and token not in self.dedup_tokens:
+                self.dedup_tokens[token] = self.now
+                key = original.unit, tuple(original.part)
+                manifest = self.unit_manifests.get(original.unit, {}).get(tuple(original.part), ())
+                authorized = {tuple(row) for row in original.rows}.intersection(manifest)
                 self.base_effects[key] = tuple(sorted(set(self.base_effects.get(key, ())) | authorized))
-            if any(row.project in self.restrictions for row in args[0].rows) and result:
+            if landed and any(row.project in self.restrictions for row in original.rows):
                 self.coverage.add("privacy-late-write-hidden")
-            keys = self.pending_writes.pop(args[0])
-            if result:
+            keys = self.pending_writes.pop(original)
+            if landed:
                 self.invalidate_range({key[1] for key in keys}, "write-settlement")
         elif action == "read_rollups":
             self.fresh_rollup_packet = result
@@ -1007,6 +1160,21 @@ class Oracle:
 
     def check(self, m, *, settled=False, blocked=None):
         self.observed += 1
+        require(m.externally_pending_writes == self.pending_writes.keys(), 1,
+                "outstanding attempt authority differs from history")
+        require(m.tokens == self.dedup_tokens, 1, "dedup tokens differ from terminal effect history")
+        if self.terminal_probe:
+            attempt, landed = self.terminal_probe
+            physical = self.before_terminal_parts.copy()
+            if attempt is None:
+                require(m.metadata_position == self.before_terminal_position
+                        and m.dirty == self.before_terminal_dirty and m.revision == self.before_terminal_revision,
+                        1, "ignored terminal receipt changed metadata")
+            elif landed and self.token_for(attempt) not in self.before_terminal_tokens:
+                key = attempt.unit, attempt.part
+                physical[key] = physical.get(key, ()) + attempt.rows
+            require(self.row_multiset(m.parts) == self.row_multiset(physical), 1,
+                    "terminal receipt produced different physical effects")
         if self.metadata_fault:
             if self.rollback_checkpoint:
                 # Assert a genuine atomic image rollback, while external
@@ -1024,6 +1192,9 @@ class Oracle:
                         and m.journal == expected["journal"]
                         and m.watermarks == expected["watermarks"]
                         and m.writes == expected["writes"]
+                        and m.epochs == expected["epochs"]
+                        and m.next_attempt_id == expected["next_attempt_id"]
+                        and m.incarnation == expected["incarnation"]
                         and m.next_ordinal == expected["next_ordinal"]
                         and m.restrictions == expected["restrictions"]
                         and m.frontiers == expected["frontiers"]
@@ -1121,6 +1292,16 @@ class Oracle:
                     if record.ts >= self.event_ttl_cut:
                         require(seq in event_by_seq, 2, f"missing committed event {seq}")
 
+        if self.admission_probe:
+            ticket = self.admission_probe
+            group = ticket.part[:2]
+            actual, expected = self.physical_base_group(m, ticket.unit, group)
+            inv = 1 if ticket.part[0] == "logs" else 2
+            require(not actual - expected, inv, "base repair admitted with misplaced or extra physical rows")
+            missing = Counter(row for (key, row), count in (expected - actual).items()
+                              if key == (ticket.unit, ticket.part) for _ in range(count))
+            require(missing and Counter(map(tuple, ticket.rows)) == missing,
+                    inv, "write ticket differs from exact missing membership")
         if self.inspect_probe:
             unit_id, group = self.inspect_probe
             actual, expected = self.physical_base_group(m, unit_id, group)
@@ -1175,8 +1356,9 @@ class Oracle:
             require(m.journal == {tuple(entry) for entry in self.journal},
                     6, "recovered deletion journal changed")
             require(m.next_ordinal == self.next_ordinal, 1, "recovered ordinal changed")
+        require(m.epochs == self.lease_epochs, 1, "lease epochs differ from transition history")
+        require(m.next_attempt_id == self.next_attempt_id, 1, "attempt allocator differs from admission history")
         require(m.incarnation == self.target_incarnation, 1, "write target incarnation differs from history")
-        require(m.writes == self.pending_writes.keys(), 1, "outstanding attempt authority differs from history")
         if blocked == "privacy":
             require(bool(self.restrictions and self.privacy_probes)
                     and (self.restoring or self.pending_corrections

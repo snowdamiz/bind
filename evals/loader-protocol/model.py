@@ -96,12 +96,39 @@ class Unit:
         return self.segments[0].ordinal
 
 
-class Write(NamedTuple):
+class DedupToken(NamedTuple):
+    incarnation: int
+    unit: int
+    part: Part
+    identities: tuple[int, ...]
+
+
+class WriteTicket(NamedTuple):
     epoch: int
     unit: int
     part: Part
     incarnation: int
     rows: tuple[Row, ...]
+
+    @property
+    def token(self):
+        return DedupToken(self.incarnation, self.unit, self.part, tuple(row.seq for row in self.rows))
+
+
+class Attempt(NamedTuple):
+    # IDs are allocated only at admission, never when probing or deriving
+    # the deterministic deduplication token. A retry can have the same
+    # proposal and token, but must never have the same physical attempt ID.
+    attempt_id: int
+    epoch: int
+    unit: int
+    part: Part
+    incarnation: int
+    rows: tuple[Row, ...]
+
+    @property
+    def ticket(self):
+        return WriteTicket(self.epoch, self.unit, self.part, self.incarnation, self.rows)
 
 
 class PhysicalPart(NamedTuple):
@@ -220,7 +247,8 @@ class Model:
         self.journal = set()
         # A physical part owns admission until terminal settlement. Epoch and
         # the exact missing subset belong to the attempt, not the lock key.
-        self._writes_by_part: dict[PhysicalPart, Write] = {}
+        self._writes_by_part: dict[PhysicalPart, Attempt] = {}
+        self.next_attempt_id = 1
         self.parts = {}
         # Independently retained effect evidence, not a copy of a probed
         # target. Only admitted terminal writes and qualified removals/rebuilds
@@ -258,7 +286,7 @@ class Model:
     METADATA = ("streams", "discovery", "project_shards", "units", "active",
                 "epochs", "next_ordinal", "snapshot", "loader_snapshot", "last_pin",
                 "retention", "watermarks", "frontiers", "owners", "quarantine",
-                "ledger", "hard_cap", "journal", "_writes_by_part", "generations", "dirty", "revision",
+                "ledger", "hard_cap", "journal", "_writes_by_part", "next_attempt_id", "generations", "dirty", "revision",
                 "log_ttl_cut", "event_ttl_cut", "policies", "restrictions", "incarnation", "restore",
                 "publication_revision", "deletion_revision", "range_revision",
                 "installed", "restored_generations", "restore_journal", "restore_ttl")
@@ -266,6 +294,12 @@ class Model:
     @property
     def writes(self):
         return frozenset(self._writes_by_part.values())
+
+    @property
+    def externally_pending_writes(self):
+        if self.metadata_frozen:
+            return frozenset(self.recovery["writes"].values())
+        return self.writes
 
     @staticmethod
     def physical_part(write):
@@ -373,7 +407,7 @@ class Model:
             "qualification": qualification,
             "puts": {name: stream.pending for name, stream in self.streams.items()
                      if stream.pending is not None},
-            "writes": set(self.writes), "put_outcomes": [], "write_outcomes": [],
+            "writes": self._writes_by_part.copy(), "put_outcomes": [], "write_outcomes": [],
         }
         self._install_metadata(image)
         self.metadata_frozen = True
@@ -812,16 +846,17 @@ class Model:
         if rows == wanted or (rows and self.defect == "any-row-is-part"):
             return None
         present = set(rows)
-        return Write(epoch, unit.id, part, self.incarnation, tuple(row for row in wanted if row not in present))
+        return WriteTicket(epoch, unit.id, part, self.incarnation, tuple(row for row in wanted if row not in present))
 
     @metadata_operation
-    def submit(self, write):
+    def submit(self, write: WriteTicket):
         unit = self.units[write.unit]
         if (self.defect not in ("privacy-stale-admission", "privacy-unsafe-replay", "privacy-unsafe-replay-admission")
                 and not self._unit_privacy_allowed(unit)):
             return False
+        checked_epoch = self.epochs[unit.shard] if self.defect == "no-admission-epoch-fence" else write.epoch
         if self.defect != "no-admission-fence" and (
-            self.fenced(unit, write.epoch) or unit.done or write.incarnation != self.incarnation
+            self.fenced(unit, checked_epoch) or unit.done or write.incarnation != self.incarnation
         ):
             return False
         key = self.physical_part(write)
@@ -831,9 +866,7 @@ class Model:
         if (self.defect != "no-admission-fence"
                 and not (self.defect == "admit-unresolved-part" and overlapping)
                 and not (self.defect == "privacy-stale-admission" and not self._unit_privacy_allowed(unit))
-                and self.inspect(unit.id, write.part, write.epoch) != write):
-            return False
-        if self._writes_by_part.get(key) == write:
+                and self.inspect(unit.id, write.part, checked_epoch) != write._replace(epoch=checked_epoch)):
             return False
         # Admission and dirty intent share a linearization point. A rebuild
         # must not clear these ranges while the external write is unresolved.
@@ -842,19 +875,43 @@ class Model:
             intent_rows = tuple(row for row in write.rows
                                 if not self.mature(self.bucket(write.part.table, row)))
         self.touch(write.part.table, intent_rows)
-        self._writes_by_part[key] = write
-        return True
+        identity = self.next_attempt_id
+        if self.defect == "reuse-attempt-id" and identity > 1:
+            identity -= 1
+        self.next_attempt_id += 1
+        attempt = Attempt(identity, *write)
+        self._writes_by_part[key] = attempt
+        return attempt
 
-    def settle_write(self, write, landed=True):
+    def settle_write(self, receipt: Attempt, landed=True):
+        # The physical part is an exclusion scope, not terminal authority.
+        # Match the exact admitted attempt, even in a frozen interval when
+        # the installed metadata image can contain older admissions.
         self.observe_recovery()
+        outstanding = self.recovery["writes"] if self.metadata_frozen else self._writes_by_part
+        key = self.physical_part(receipt)
+        if self.defect == "terminal-cross-incarnation":
+            key = PhysicalPart(self.incarnation, receipt.unit, receipt.part)
+        write = outstanding.get(key)
+        if write is None:
+            return landed if self.defect == "accept-duplicate-receipt" else None
+        if not d.terminal_receipt_current(
+                receipt.attempt_id, write.attempt_id, receipt.ticket == write.ticket):
+            if not ((self.defect in ("terminal-by-ticket", "terminal-by-ticket-events")
+                     and receipt.ticket == write.ticket)
+                    or (self.defect == "terminal-by-ticket-frozen" and self.metadata_frozen
+                        and receipt.ticket == write.ticket)
+                    or (self.defect == "terminal-cross-incarnation" and receipt.incarnation != write.incarnation)
+                    or (self.defect == "terminal-by-id" and receipt.attempt_id == write.attempt_id)):
+                return None
         if self.metadata_frozen:
-            self.recovery["writes"].remove(write)
+            del outstanding[key]
             self.recovery["write_outcomes"].append((write, landed))
         else:
             self.release_write(write)
             self.metadata_position += 1
-        token = write.incarnation, write.unit, write.part, tuple(row.seq for row in write.rows)
-        if landed and token not in self.tokens:
+        token = write.ticket.token
+        if landed and (token not in self.tokens or self.defect == "ignore-dedup-token"):
             key = write.unit, write.part
             current = self.parts.get(key, ())
             self.parts[key] = tuple(sorted(current + write.rows))
