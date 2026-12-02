@@ -503,6 +503,58 @@ def fixture_vectors():
             ], payload(raw), {"matched": True, "fields": {
                 "explicit": wanted, "implicit": error("type_mismatch"),
             }})
+    # The JSON scalar can re-enter the existing exact integer, binary64, and
+    # boolean conversion lanes without making containers or JSON strings numeric.
+    for matcher, match, binding, payload in (
+        ("object", object_match, {"path": "x"},
+         lambda raw: {"kind": "object", "body_json": '{"x":' + raw + '}'}),
+        ("args", args_match, source,
+         lambda raw: {"kind": "args", "strings": ["", ""], "args_json": '[' + raw + ']'}),
+    ):
+        for label, raw, integer, bits, boolean in (
+            ("wide", "9007199254740993", "9007199254740993", "4340000000000000", None),
+            ("max", "9223372036854775807", "9223372036854775807", "43e0000000000000", None),
+            ("above", "9223372036854775808", "int_overflow", "43e0000000000000", None),
+            ("below", "-9223372036854776000", "int_overflow", "c3e0000000000000", None),
+            ("fraction", "1.000000000000000000001", None, "3ff0000000000000", None),
+            ("negative_zero", "-0.0", "0", "8000000000000000", False),
+            ("one", "1.00", "1", "3ff0000000000000", True),
+            ("json_whitespace", encode(" \t1.0\r\n"), "1", "3ff0000000000000", True),
+            ("boolean", "true", None, None, None),
+            ("object", '{"x":1}', None, None, None),
+            ("array", "[1]", None, None, None),
+            ("json_string", encode('"1"'), None, None, None),
+            ("json_null", encode("null"), None, None, None),
+        ):
+            def int_result(explicit):
+                if integer == "int_overflow":
+                    return error("int_overflow")
+                if integer is None:
+                    return error("cast_failed" if explicit else "type_mismatch")
+                return ok("int", integer)
+
+            def scalar_result(kind, value, explicit):
+                if value is None:
+                    return error("cast_failed" if explicit else "type_mismatch")
+                return ok(kind, value)
+
+            int_explicit = int_result(True)
+            yield vector(f"json_numeric_conversion_{matcher}_{label}", match, [
+                field("int_explicit", "int", binding, cast_json, cast_int),
+                field("int_implicit", "int", binding, cast_json),
+                field("float_explicit", "float", binding, cast_json, cast_float),
+                field("float_implicit", "float", binding, cast_json),
+                field("bool_explicit", "bool", binding, cast_json, cast_bool),
+                field("bool_implicit", "bool", binding, cast_json),
+                field("drop_after_int", "string", binding, cast_json, cast_int, drop),
+            ], payload(raw), {"matched": True, "fields": {
+                "int_explicit": int_explicit, "int_implicit": int_result(False),
+                "float_explicit": scalar_result("float", bits, True),
+                "float_implicit": scalar_result("float", bits, False),
+                "bool_explicit": scalar_result("bool", boolean, True),
+                "bool_implicit": scalar_result("bool", boolean, False),
+                "drop_after_int": dropped if int_explicit["status"] == "ok" else int_explicit,
+            }})
     for name, match, data in (
         ("object", object_match, {"kind": "object", "body_json": '{"x": 1 . 2}'}),
         ("args", args_match, {"kind": "args", "strings": ["", ""], "args_json": '[1e + 2]'}),

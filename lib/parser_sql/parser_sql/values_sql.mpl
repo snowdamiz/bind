@@ -29,6 +29,9 @@ pub fn values_sql() -> String do
   ((bps_arg0,bps_arg1,bps_arg2,bps_arg3) -> arrayMap((sign_,digits,shift_,truncate_) -> bps_build_int(sign_, digits, toInt64(length(digits)) + shift_, shift_, truncate_), [bps_arg0],[bps_arg1],[bps_arg2],[bps_arg3])[1]) AS bps_shift_int,
   ((bps_arg0,bps_arg1,bps_arg2) -> arrayMap((parts,shift_,truncate_) -> bps_shift_int(parts[1], bps_strip_zeros(concat(parts[2], parts[3])),
       shift_ + if(empty(parts[4]), 0, bps_clamp_exp(parts[4])) - toInt64(length(parts[3])), truncate_), [bps_arg0],[bps_arg1],[bps_arg2])[1]) AS bps_decimal_int,
+  (bps_arg0 -> arrayMap((v,number_) -> if(v.1 = 'json' AND NOT empty(number_),
+      bps_value('number',number_), v), [bps_arg0],
+      [extract(bps_arg0.2, '\\\\A[ \\t\\r\\n]*(-?(?:0|[1-9][0-9]*)(?:[.][0-9]+)?(?:[eE][+-]?[0-9]+)?)[ \\t\\r\\n]*\\\\z')])[1]) AS bps_json_number_value,
   (bps_arg0 -> arrayMap(n -> multiIf(isNull(n) OR NOT isFinite(n), bps_error('float_overflow'),
       bps_value('float', ifNull(reinterpretAsFixedString(n), ''))), [bps_arg0])[1]) AS bps_float_value,
   ((bps_arg0,bps_arg1) -> arrayMap((v,explicit_) -> multiIf(
@@ -55,15 +58,15 @@ pub fn values_sql() -> String do
       explicit_ AND v.1 IN ('number','int','float'), bps_bool_text(bps_to_int(v, false).2),
       v.1 = 'text' OR (v.1 = 'string' AND explicit_), bps_bool_text(v.2),
       bps_error('type_mismatch')), [bps_arg0],[bps_arg1])[1]) AS bps_to_bool,
+  ((bps_arg0,bps_arg1) -> arrayMap((v,explicit_) -> bps_to_bool(bps_json_number_value(v),
+      explicit_ OR v.1 = 'json'), [bps_arg0],[bps_arg1])[1]) AS bps_convert_bool,
   ((bps_arg0,bps_arg1) -> arrayMap((v,explicit_) -> multiIf(
       v.1 = 'hashed', v,
       bps_is_text(v), bps_value('string',v.2),
       explicit_ AND v.1 IN ('number','int','bool','timestamp'), bps_value('string',v.2),
       explicit_ AND v.1 = 'float', bps_value('string',toString(reinterpretAsFloat64(v.2))),
       bps_error('type_mismatch')), [bps_arg0],[bps_arg1])[1]) AS bps_to_string,
-  (bps_arg0 -> arrayMap((v,number_) -> if(v.1 = 'json' AND NOT empty(number_),
-      bps_value('string',number_), bps_to_string(v,true)), [bps_arg0],
-      [extract(bps_arg0.2, '\\\\A[ \\t\\r\\n]*(-?(?:0|[1-9][0-9]*)(?:[.][0-9]+)?(?:[eE][+-]?[0-9]+)?)[ \\t\\r\\n]*\\\\z')])[1]) AS bps_cast_string,
+  (v -> bps_to_string(bps_json_number_value(v),true)) AS bps_cast_string,
   ((bps_arg0,bps_arg1) -> arrayMap((v,explicit_) -> multiIf(
       v.1 IN ('json','number','int','bool'), bps_value('json', v.2),
       v.1 = 'float', bps_value('json', toString(reinterpretAsFloat64(v.2))),

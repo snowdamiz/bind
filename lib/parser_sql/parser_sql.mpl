@@ -375,12 +375,12 @@ fn convert(kind :: String,
       end
     "int" ->
       if explicit == "true" do
-        Ok("bps_cast_int(#{value})")
+        Ok("bps_cast_int(bps_json_number_value(#{value}))")
       else
-        Ok("bps_to_int(#{value},false)")
+        Ok("bps_to_int(bps_json_number_value(#{value}),false)")
       end
-    "float" -> Ok("bps_to_float(#{value},#{explicit})")
-    "bool" -> Ok("bps_to_bool(#{value},#{explicit})")
+    "float" -> Ok("bps_to_float(bps_json_number_value(#{value}),#{explicit})")
+    "bool" -> Ok("bps_convert_bool(#{value},#{explicit})")
     "json" -> Ok("bps_to_json(#{value},#{explicit})")
     "enum" -> Ok("bps_to_enum(#{value})")
     "timestamp" -> Ok("bps_to_time(#{value},parser_year,#{text_match})")
