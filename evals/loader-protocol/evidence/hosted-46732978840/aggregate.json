@@ -1,0 +1,74 @@
+{
+  "bind_commit": "c8efd43ad6fbca958882d6c89a4293e1dd98083c",
+  "checkpoints": 71301711,
+  "controls": 30,
+  "coverage": {
+    "committed-log-expiry": 154438,
+    "delete-pinned-generation-input": 28175,
+    "expired-before-generation-open": 110771,
+    "expired-pinned-input-published": 108152,
+    "generation-chunk-refilled": 208395,
+    "invalid-generation-membership-rejected": 74942,
+    "live-finish-while-generation-pending": 110771,
+    "mature-write-admitted": 233003,
+    "nonempty-generation": 320521,
+    "pinned-expiry-after-fill": 55371,
+    "pinned-expiry-after-mark": 27865,
+    "pinned-expiry-before-first-fill": 55400,
+    "pinned-input-expires-while-pending": 110771,
+    "restore-with-pending-generation": 55094,
+    "rollup-install-fenced-unsettled-write": 111311,
+    "snapshot-downgrade-after-implicit-pin-rejected": 110952,
+    "snapshot-downgrade-rejected": 110952,
+    "successive-correction-of-same-record": 55382,
+    "unfinished-log-expiry": 74359,
+    "unfinished-log-expiry-after-clean-rollup": 74359,
+    "unpublished-snapshot-rejected": 110952
+  },
+  "mesh_commit": "f8050490b4c5729505fa6028deaa2dd2607fb789",
+  "named_schedules": 32,
+  "profiles": {
+    "0": 111311,
+    "1": 111295,
+    "2": 110588,
+    "3": 111222,
+    "4": 111880,
+    "5": 110952,
+    "6": 110957,
+    "7": 111024,
+    "8": 110771
+  },
+  "python": "3.12.3",
+  "schedules": 1000000,
+  "schema_version": 1,
+  "shards": [
+    {
+      "checkpoints": 17836894,
+      "start": 0,
+      "stop": 250000
+    },
+    {
+      "checkpoints": 17828279,
+      "start": 250000,
+      "stop": 500000
+    },
+    {
+      "checkpoints": 17809263,
+      "start": 500000,
+      "stop": 750000
+    },
+    {
+      "checkpoints": 17827275,
+      "start": 750000,
+      "stop": 1000000
+    }
+  ],
+  "source_sha256": {
+    "decisions.py": "271909db19b1e5e81a55d3d8fee6527dfba24a624b885e0ecfcbcf434b403e17",
+    "model.py": "cabf19bfcb5a7294afed9ae6c0aec6d9167793232d2055331380bf3d62bf0c6e",
+    "oracle.py": "820fd6a542a82bf1cc7d112c3d5ef7a6462d350db3f6fb95046f2c29556270ff",
+    "scenarios.py": "b0aa6e100c8da29dd2fd277b9d54106872ee206832514aa776fb01f9efa0279c",
+    "verify.py": "b61457111ad3bc4057baf19966fd5d4c431ed53e40cf837afa9addd44408e9c8"
+  },
+  "status": "pass"
+}

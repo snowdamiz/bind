@@ -41,7 +41,7 @@ Run from the repository root with the pinned toolchain:
 python3 -B evals/loader-protocol/mesh_vectors.py --check
 meshc test evals/loader-protocol/mesh
 (cd evals/loader-protocol/mesh && meshc verify . --json)
-(cd evals/loader-protocol/mesh && meshc verify . --verdict --emit-proof)
+(cd evals/loader-protocol/mesh && meshc verify . --verdict --emit-proof /tmp/loader-protocol-proofs)
 # Replay emitted proofs using the same pinned meshc and its --project option.
 ```
 
@@ -50,6 +50,9 @@ of Boolean inputs and sampled integer relations (less, equal, greater) at
 the epoch, revision, TTL, start, snapshot and strict frontier boundaries. Regenerate
 only after intentional transition changes. Vector agreement alone is
 not proof; the independent oracle and full relational schedule checks
-remain necessary. In this recovery checkout only the Python artifact
-consistency check ran; `meshc test`, `meshc verify` and proof replay
-are all **NOT RUN** (no compiler/runtime or populated submodule).
+remain necessary. During the restack, the exact-pin compiler and runtime passed all 12
+compiled regression tests, all 12 active laws, and all 12 project-bound
+dual-verdict proof replays. See the [Mesh receipt](../evidence/restack-mesh.txt)
+for the full checks and pin. Hosted qualification on the final checkout remains
+required. These laws do not cover the new metadata-rollback and superseded-PII
+obligations in current §6.

@@ -1,8 +1,50 @@
 # Loader protocol simulator (T1.4.0)
 
-**Gate OPEN — historical pass, R3-focused checks PASS, changed million-schedule and Mesh theorem qualification NOT RUN.** The task requires a million schedules with no invariant violation, proven applicable Mesh theorems, and regressions for the actual defects found in the three historical review rounds. Neither a sample nor the historical receipt alone qualifies the changed model.
+**Gate OPEN — corrected-head hosted campaign receipts PASS; restack focused and scalar Mesh checks PASS. Fresh hosted qualification of the restack, the strengthened §6 model contract, and real-loader/store qualification remain open.**
 
 [Model and replay instructions](../../evals/loader-protocol/README.md) · [R3 exact focused output and JSON receipts](../../evals/loader-protocol/evidence/r3-focused.txt) · [R2 focused output (superseded)](../../evals/loader-protocol/evidence/r2-focused.txt) · [Earlier focused output (superseded)](../../evals/loader-protocol/evidence/recovery-focused.txt) · [Mesh package and law scope](../../evals/loader-protocol/mesh/README.md)
+
+## Restack on main (2026-12-02)
+
+PR #13's previous head was `d8e203b8c50eaeed6455dd7a544b5d240aec363b`, based on the now-merged `bind/mesh-law-gate` branch. The integration commit `51e0480709b8b3e5ae122c1d68f67963ed4d1caf` merges exact main `aab712f180573ddeb6b3069c210e7307252b2c0d` (including protocol-contract PR #55). The entire `docs/plan/` tree is identical to main; the old §6 edits are not carried forward. No executable simulator, oracle, control, vector, law, aggregator, or workflow source changed. The exact recorded Mesh pin remains `f8050490b4c5729505fa6028deaa2dd2607fb789`.
+
+### Previous corrected-head campaign
+
+[Hosted run 46732978840](https://github.com/snowdamiz/bind/actions/runs/46732978840) reported success for all four quarter-million seed jobs and the named/control job. Their receipts identify the actual checkout `c8efd43ad6fbca958882d6c89a4293e1dd98083c`, the merge of the previous base `9f051c7f3f0c0e2a1e34d6203831ec7ba1d1a533` and head `d8e203b8c50eaeed6455dd7a544b5d240aec363b`. The aggregate job did not complete qualification due to the pre-public GitHub Actions billing failure.
+
+We downloaded the five unchanged [execution receipts](../../evals/loader-protocol/evidence/hosted-46732978840/) and fetched the exact checkout. Its executable evaluation and workflow tree matched the integrated tree before evidence-only changes. The unchanged aggregator, invoked against the recorded merge SHA, pin, and exact source hashes, produced the [aggregate JSON](../../evals/loader-protocol/evidence/hosted-46732978840/aggregate.json):
+
+| Result | Value |
+| --- | ---: |
+| Non-overlapping schedules | 1,000,000 |
+| Invariant checkpoints | 71,301,711 |
+| Random profiles covered | 9 |
+| Critical coverage conditions met in every shard | 21 |
+| Named schedules | 32 |
+| Negative controls | 30 |
+
+This is evidence for the same executable sources, **not** a hosted run of the retargeted PR. The CI aggregator must still require the new checkout's exact identity and all of its execution jobs. No local million-schedule rerun was necessary for this comparison.
+
+### Restack checks
+
+The [focused receipt](../../evals/loader-protocol/evidence/restack-focused.txt) records the integration checkout and actual executed Python source hashes.
+
+| Check | Result |
+| --- | --- |
+| Named schedules | PASS 32; 1,553 checkpoints |
+| Controls | PASS 30; 20 distinct passing paired baselines |
+| Receipt mutation tests | PASS 9 |
+| Generated vector consistency | PASS 211 vectors |
+| Exact-pin `meshc test .` (loader package) | PASS 12 compiled tests |
+| Exact-pin `meshc verify . --json` (loader package) | PASS all 12 active laws |
+| Exact-pin `meshc verify . --verdict --emit-proof /proofs --json` | PASS all 12, native second checker |
+| Exact-pin project-bound `meshc replay <artifact> --project . --verdict --json` | PASS 12 artifacts, matched project and independent verdict |
+
+The [Mesh receipt](../../evals/loader-protocol/evidence/restack-mesh.txt) records the compiler and runtime archive checksums, package tree, inventory, native verdicts, compiled tests, and proof replays. The compiler and runtime came from an existing exact-pin Linux x86-64 artifact mounted read-only. The package ran in a private Ubuntu 24.04 scratch container, without rebuilding the compiler. The restack adds a new law package and changes no existing base policy or trusted gate file. Full repository-wide hosted law preservation and conformance checks remain required; the focused commands do not replace them.
+
+### Current contract gaps
+
+Main's protocol-contract changes add explicit requirements beyond this recovered simulator. The model's restore assumes current Postgres metadata and a current deletion journal; it does not model a valid but rolled-back Postgres image, missing committed registrations before any slot, loss of durable owners after retirement, loss of admission/finish or visibility metadata, and the trusted completeness boundary and fail-closed behavior needed in those cases. It also does not model PII-policy provenance and restrictions on replay of superseded pinned bytes, including the required negative controls. Those are outstanding T1.4.0 model and test obligations, not covered by the 1,000,000 preceding schedules or the 12 scalar laws. The broader §17 real-loader schedule replay, live-store failover and R2/ClickHouse qualification, and exact mapping to the original three review rounds remain open. Do not mark T1.4.0 complete or claim production durability qualification.
 
 ## Historical evidence (retained, not rerun at full scale)
 
@@ -12,7 +54,7 @@ Source: `git show 6459afa:evals/loader-protocol/README.md`, full commit `6459afa
 - **26 named schedules** passed; **16 negative controls** detected at expected invariants.
 - `logs-expire-during-pending-backfill` failed I2 at cutover before the oracle correction (event `16777217`), and passed in 46 checkpoints with the correction.
 
-The original README receipt is also retained in the recovered model README, labeled historical, and in the [verbatim receipt with source blob identities](../../evals/loader-protocol/evidence/historical-6459afa.txt). Its SHA-256 remains `fada7d841b5fb964e56a5994df85ba0340c60c09b69f42d5d56a6f44dde9b7f3`, identical to the blob in PR #13's reviewed commit. Before strengthening, the recovered five-file version locally passed the 26 named and 16 control cases on Python 3.13.16. There is no new million-schedule receipt for the expanded model.
+The original README receipt is also retained in the recovered model README, labeled historical, and in the [verbatim receipt with source blob identities](../../evals/loader-protocol/evidence/historical-6459afa.txt). Its SHA-256 remains `fada7d841b5fb964e56a5994df85ba0340c60c09b69f42d5d56a6f44dde9b7f3`, identical to the blob in PR #13's reviewed commit. Before strengthening, the recovered five-file version locally passed the 26 named and 16 control cases on Python 3.13.16. This historical receipt is separate from the later corrected-head hosted receipts above.
 
 ## Source and previous focused evidence
 
@@ -123,14 +165,14 @@ The [loader-protocol workflow](../../.github/workflows/loader-protocol.yml) runs
 
 ## Mesh D20 theorem obligations
 
-[Package](../../evals/loader-protocol/mesh/) has `[verify] law_roots = ["laws"]`, 12 active Int/Bool transition laws and 12 compiled-regression test definitions (211 vectors) against the same decision functions executed in the Python model. The R2 change adds the monotonic/available snapshot-refresh decision and law and extends the rollup install decision, law and vectors to reject unresolved affected writes. The laws also concern actual stream closure, fencing, finish, first charge, watermark publication, generation membership and cutover, generation selection, TTL and deletion/restore visibility. They do not prove the entire simulator or the six global invariants. R3 leaves the scalar decision functions unchanged and extends the [structural theorem specifications](../../evals/loader-protocol/mesh/laws-pending/README.md) so that publication requires exact generation-wide physical membership, including rows verified before a later deletion, not just marks. These specifications retain the stronger obligations over identity sets, manifests, ledgers, stream history and rollup aggregation under [M17 #41](https://github.com/snowdamiz/bind/issues/41). None of the active laws is claimed unsupported, verified, or falsified without a real checker run.
+[Package](../../evals/loader-protocol/mesh/) has `[verify] law_roots = ["laws"]`, 12 active Int/Bool transition laws and 12 compiled-regression test definitions (211 vectors) against the same decision functions executed in the Python model. The R2 change adds the monotonic/available snapshot-refresh decision and law and extends the rollup install decision, law and vectors to reject unresolved affected writes. The laws also concern actual stream closure, fencing, finish, first charge, watermark publication, generation membership and cutover, generation selection, TTL and deletion/restore visibility. They do not prove the entire simulator or the six global invariants. R3 leaves the scalar decision functions unchanged and extends the [structural theorem specifications](../../evals/loader-protocol/mesh/laws-pending/README.md) so that publication requires exact generation-wide physical membership, including rows verified before a later deletion, not just marks. These specifications retain the stronger obligations over identity sets, manifests, ledgers, stream history and rollup aggregation under [M17 #41](https://github.com/snowdamiz/bind/issues/41). At this R3 stage, the active laws had not yet been run against the exact-pin compiler; see the restack results above.
 
-**Not run:** `meshc test evals/loader-protocol/mesh`, `meshc verify . --json`, `--verdict --emit-proof`, and proof replay on the exact D19 toolchain. In R2, `command -v meshc` exited 1 and the Mesh submodule was uninitialized (status `-61f423a8a32eff8ab929df84c10411b17e5ff088 vendor/mesh`). The generic recursive Mesh test runner already discovers the package's tests; candidate/trusted workflow and toolchain evidence still need qualification. No workflow files were changed in the focused R3 work.
+**Not run in R3:** `meshc test evals/loader-protocol/mesh`, `meshc verify . --json`, `--verdict --emit-proof`, and proof replay on the exact D19 toolchain. In R2, `command -v meshc` exited 1 and the Mesh submodule was uninitialized (status `-61f423a8a32eff8ab929df84c10411b17e5ff088 vendor/mesh`). The generic recursive Mesh test runner already discovers the package's tests; candidate/trusted workflow and toolchain evidence still need qualification. No workflow files were changed in the focused R3 work.
 
 ## Remaining integration needs
 
 - Qualify the full expanded seed interval using the CI workflow and aggregate result above, not a historical campaign or the focused sample. R2 attempted `t3 fork-exec -- python3 -B evals/loader-protocol/verify.py --schedules 1000000 --start 0 --jobs 4`; exit 75: “No copy of this machine could start: t3_fork_run requires an E2B or Modal chat with a forkable disk. Namespace and AWS ECS Fargate chats do not support forks.” **No full schedules executed by this invocation; no local fallback.** R3 did not attempt another full campaign.
-- Build/use the final recorded Mesh compiler and runtime; run the actual Mesh tests, active laws, verification/baseline preservation and nightly dual-checker verdict/proof replay. Record real checker reasons for any genuinely unsupported new law; route unresolved structural encoding and checker work through M17. Keep regressions.
+- Run the full candidate/trusted hosted toolchain, law preservation and conformance checks on the final revision. The focused package tests, active laws, and dual-checker proof replay passed during the restack. Record real checker reasons for any genuinely unsupported new law; route unresolved structural encoding and checker work through M17. Keep regressions.
 - Preserve the historical receipt and task gate status when consolidating the changes; do not check off T1.4.0 on the basis of this focused result. Obtain the original three review transcripts/reproducers and map them to named regressions and removed fixes if available.
 - Qualify closure and payload retirement on live R2, not only MinIO; qualify ClickHouse admission/drain, authoritative partition membership under lost responses/replica lag/token eviction, and pinned generations/ledger under actual restore. Prove or measure owner index retention and backup-chain source availability. Exercise actual read/cache deletion, TTL, dirty rollup invalidation and restore visibility with real storage, including the unresolved production rollup-retention contract in §6.
 - Replay the simulator's schedules against the real loader on the `make dev` stack nightly (1,000 at a time per §17), with retained regression cases and exact gate evidence. Real latency/throughput, watchdog, alerting, release-aware parsing and transport faults have separate integration gates.
