@@ -147,7 +147,7 @@ def start(ports):
         for name, port in ports.items():
             if stopping is not None:
                 break
-            env = {**os.environ, "HTTP_PORT": str(port)}
+            env = {**os.environ, "HTTP_PORT": str(port), "HTTP_BIND_ADDRESS": "127.0.0.1"}
             env.setdefault("MESH_SCHEDULER_WORKERS", "2")
             # The supervisor handles terminal signals and forwards SIGTERM, so
             # Ctrl-C cannot prematurely interrupt Mesh's graceful shutdown.

@@ -35,11 +35,12 @@ processes in the foreground. The direct host health endpoints are:
 - `http://127.0.0.1:8083/healthz` (loader)
 - `http://127.0.0.1:8084/healthz` (worker)
 
-The published **container** ports are loopback-only. Native listener binding
-is supplied by the pinned Mesh runtime, not by the supervisor. Historical
-Mesh `HTTP.serve(port)` bound all interfaces; a loopback URL alone is not
-proof of a loopback-only listener. Use a trusted, isolated development host
-until the native loopback check is qualified on the current pin.
+Both the published container ports and the native service listeners use
+`127.0.0.1`. The supervisor sets `HTTP_BIND_ADDRESS=127.0.0.1` for every
+child, even if the parent environment supplies a different address. The
+pinned Mesh runtime binds that address directly; no proxy is involved.
+The local-stack gate inspects the actual listener addresses as well as
+checking the health responses.
 
 In another terminal, run:
 
