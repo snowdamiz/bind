@@ -1,5 +1,6 @@
 from RecordJson import (
   JsonValue,
+  encode_json_value,
   parse_json_value
 )
 from ParserRuntime.Address import mask_ip
@@ -319,6 +320,7 @@ fn string_cast(value :: FieldValue) -> String!String do
     BoolValue(b) -> Ok(Json.encode_bool(b))
     TimestampValue(n) -> Ok(Int.to_string(n))
     JsonField(JsonNumber(text)) -> Ok(text)
+    JsonField(raw) -> encode_json_value(raw)
     _ -> text_value(value)
   end
 end
@@ -356,15 +358,24 @@ fn unix_seconds(value :: FieldValue) -> Int!String do
   end
 end
 
+# Explicit integer-unit parse_time reports timestamp errors, not integer
+# conversion errors. Check the input's Int64 range before dividing.
+fn unix_integer(value :: FieldValue) -> Int!String do
+  case int_value(value) do
+    Ok(n) -> Ok(n)
+    Err(_) -> Err("invalid_time")
+  end
+end
+
 fn timestamp(value :: FieldValue, format :: String, context :: ParserContext) -> Int!String do
   case format do
     "unix_s" -> unix_seconds(value)
-    "unix_ms" -> int_value(value)
+    "unix_ms" -> unix_integer(value)
     "unix_us" ->
-      let n = int_value(value)?
+      let n = unix_integer(value)?
       Ok(n / 1000)
     "unix_ns" ->
-      let n = int_value(value)?
+      let n = unix_integer(value)?
       Ok(n / 1000000)
     _ ->
       let text = text_value(value)?
@@ -557,8 +568,11 @@ fn apply_transform(value :: FieldValue,
       let result = finite(converted)?
       Ok(FloatValue(result))
     ParseTime(format) ->
-      let n = timestamp(value, format, context)?
-      Ok(TimestampValue(n))
+      case (value, timestamp(value, format, context)) do
+        (JsonField(_), Err("type_mismatch")) -> Err("invalid_time")
+        (_, Ok(n)) -> Ok(TimestampValue(n))
+        (_, Err(reason)) -> Err(reason)
+      end
     Lower ->
       let text = text_value(value)?
       Ok(StringValue(String.to_lower(text)))
@@ -573,10 +587,14 @@ fn apply_transform(value :: FieldValue,
           Ok(EnumValue(label))
       end
     MaskIp ->
-      let text = text_value(value)?
-      case mask_ip(text) do
-        Ok(masked) -> Ok(StringValue(masked))
-        Err(_) -> Err("invalid_ip")
+      case value do
+        JsonField(_) -> Err("invalid_ip")
+        _ ->
+          let text = text_value(value)?
+          case mask_ip(text) do
+            Ok(masked) -> Ok(StringValue(masked))
+            Err(_) -> Err("invalid_ip")
+          end
       end
     _ -> Err("type_mismatch")
   end

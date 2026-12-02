@@ -74,15 +74,17 @@ meshc build lib/parser/tests/consumer --opt-level 0 --output .build/parser-consu
 
 ## Run a conformance suite
 
-Build the vector runner and pass it a suite JSON file from
-`bind-oss/spec/vectors`.
+Use the absolute Bind-OSS checkout root at the exact revision in
+[public-pin.json](../../evals/parser-diff/public-pin.json). The shared
+strict comparator checks lossless typed values from that same checkout.
 
 ```sh
+export BIND_OSS_CHECKOUT=/absolute/path/to/bind-oss
+python3 -B evals/parser-diff/public_checkout.py --suite-root "$BIND_OSS_CHECKOUT/spec/vectors/suites"
+suite="$BIND_OSS_CHECKOUT/spec/vectors/suites/01-holes-word-int-float.json"
 meshc build lib/parser --opt-level 0 --output .build/bind-parser-vectors
 .build/bind-parser-vectors "$suite" .build/parser-results.json
-diff -u \
-  <(jq -S '{schema_version, suite, results: [.vectors[] | {id, result: .expected}]}' "$suite") \
-  <(jq -S . .build/parser-results.json)
+python3 -B evals/parser-diff/mesh_conformance.py "$suite" .build/parser-results.json
 ```
 
 The runner writes decimal strings for integers, 16 hexadecimal digits for
