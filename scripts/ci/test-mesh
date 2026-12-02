@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Run every checked-in Bind Mesh test file against the selected compiler."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", default=".", type=Path)
+    parser.add_argument("--meshc", required=True, type=Path)
+    args = parser.parse_args()
+    root, compiler = args.root.resolve(), args.meshc.resolve()
+    discovered = []
+    for directory, names, files in os.walk(root):
+        names[:] = sorted(name for name in names if not name.startswith(".")
+            and name not in {"vendor", "node_modules", "target"})
+        parent = Path(directory)
+        discovered.extend(parent / name for name in sorted(files) if name.endswith(".test.mpl"))
+    if not discovered:
+        print("No Bind Mesh regression suites found", file=sys.stderr)
+        return 1
+    for test in discovered:
+        print(f"+ meshc test {test.relative_to(root)}", flush=True)
+        subprocess.run([str(compiler), "test", str(test)], cwd=root, check=True)
+
+    # The parser's consumer catches dependency-layout bugs that unit tests do not.
+    consumer = root / "lib/parser/tests/consumer"
+    if (consumer / "mesh.toml").is_file():
+        with tempfile.TemporaryDirectory(prefix="bind-parser-check-") as temp:
+            binary = Path(temp) / "consumer"
+            subprocess.run([str(compiler), "build", str(consumer), "--output", str(binary)], cwd=root, check=True)
+            subprocess.run([str(binary)], cwd=root, check=True)
+    print(f"Completed {len(discovered)} Mesh regression suite(s).")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

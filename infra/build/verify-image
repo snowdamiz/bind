@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Executed inside the final image, including after docker build completes.
+set -euo pipefail
+pin=${1:?Pass the exact Bind vendor/mesh gitlink.}
+[[ $pin =~ ^[0-9a-f]{40}$ ]]
+prefix=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+meshc="$prefix/bin/meshc"
+
+echo "Verifying Linux x86_64 Mesh toolchain at git $pin"
+test "$(uname -m)" = x86_64
+rust=$(rustc -vV)
+printf '%s\n' "$rust"
+test "$(sed -n 's/^release: //p' <<< "$rust")" = 1.99.0
+test "$(sed -n 's/^host: //p' <<< "$rust")" = x86_64-unknown-linux-gnu
+llvm=$("$LLVM_SYS_211_PREFIX/bin/llvm-config" --version)
+echo "LLVM version: $llvm"
+test "$llvm" = 21.1.8
+
+# Require the expected manifest, not just any non-empty set of checksums.
+(
+  cd -- "$prefix"
+  sha256sum --strict -c SHA256SUMS
+  sha256sum bin/meshc lib/libmesh_rt.a lib/libmesh_test_rt.a \
+    mesh-pin.txt meshc-version.txt build-toolchain.txt | cmp - SHA256SUMS
+  test "$(cat mesh-pin.txt)" = "$pin"
+  grep -Fx 'Mesh LLVM version: 21.1.8' build-toolchain.txt
+  grep -Fx 'release: 1.99.0' build-toolchain.txt
+  grep -Fx 'host: x86_64-unknown-linux-gnu' build-toolchain.txt
+  version=$("$meshc" --version)
+  printf '%s\n' "$version"
+  test "$version" = "$(cat meshc-version.txt)"
+  [[ $version == *" (git $pin)" ]]
+)
+
+# Exercise both installed runtime archives via the real compiler/linker.
+# Do not permit external runtime paths or an incidental workspace fallback.
+unset MESH_RT_LIB_PATH MESH_TEST_RT_LIB_PATH
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+cd -- "$tmp"
+mkdir -p program test-project/tests
+cat > program/main.mpl <<'MESH'
+fn main() do
+  println("Hello, World!")
+end
+MESH
+"$meshc" build program/main.mpl --output "$tmp/hello"
+output=$("$tmp/hello")
+echo "$output"
+test "$output" = 'Hello, World!'
+
+cat > test-project/mesh.toml <<'TOML'
+[package]
+name = "bind-image-smoke"
+version = "0.1.0"
+TOML
+cat > test-project/tests/runtime.test.mpl <<'MESH'
+test("installed test runtime") do
+  assert_eq(2 + 2, 4)
+end
+MESH
+"$meshc" test test-project/tests/runtime.test.mpl | tee "$tmp/test.log"
+grep -F '1 test file passed' "$tmp/test.log"
+echo 'PASS: compiler version, linked executable and installed test runtime'
