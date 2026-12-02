@@ -38,20 +38,81 @@ pub fn char_start(source :: ScanInput, at :: Int) -> Bool do
   c < 128 || c >= 192
 end
 
-fn starts_token(source :: ScanInput, at :: Int) -> Bool do
-  char_start(source, at)
-    && separator_width(source, at) == 0
-    && (at == 0
-      || separator_width(source, at - 1) == 1
-      || separator_width(source, at - 2) == 2
-      || separator_width(source, at - 3) == 3)
-end
-
-fn token_stop(source :: ScanInput, at :: Int) -> Int do
-  if at == source.size || separator_width(source, at) > 0 do
+# The cursor enters at a UTF-8 scalar boundary (zero or just after a
+# complete separator). Skip only adjacent separators, never token bytes.
+fn skip_separators(source :: ScanInput, at :: Int) -> Int do
+  if at == source.size do
+    return at
+  end
+  let width = separator_width(source, at)
+  if width == 0 do
     at
   else
-    token_stop(source, at + 1)
+    skip_separators(source, at + width)
+  end
+end
+
+# Inside a nonempty token, continuation bytes are ordinary nonseparators.
+# Return both the exclusive token end and the cursor after its delimiter.
+fn scan_end(source :: ScanInput, at :: Int) -> (Int, Int) do
+  if at == source.size do
+    return (at, at)
+  end
+  let width = separator_width(source, at)
+  if width > 0 do
+    (at, at + width)
+  else
+    scan_end(source, at + 1)
+  end
+end
+
+fn next_token(source :: ScanInput, at :: Int) -> Option<(Token, Int)> do
+  let start = skip_separators(source, at)
+  if start == source.size do
+    return None
+  end
+  let (stop, resume) = scan_end(source, start + 1)
+  Some((Token { start: start, stop: stop }, resume))
+end
+
+# Append only to a small fixed-size block, never the growing result.
+fn collect_block(source :: ScanInput,
+  at :: Int,
+  remaining :: Int,
+  tokens :: List<Token>) -> (List<Token>, Int) do
+  if remaining == 0 || at == source.size do
+    return (tokens, at)
+  end
+  case next_token(source, at) do
+    None -> (tokens, source.size)
+    Some((token, resume)) -> collect_block(source,
+      resume,
+      remaining - 1,
+      List.append(tokens, token))
+  end
+end
+
+# Each token consumes at least one source byte, so size is a sufficient
+# initial budget. Split that budget before materializing lists; each
+# token participates in at most one bounded leaf and one join per level.
+# EOF short-circuits unused subtrees, including a separator-only suffix.
+fn collect_tokens(source :: ScanInput, at :: Int, budget :: Int) -> (List<Token>, Int) do
+  if budget == 0 || at == source.size do
+    return ([], at)
+  end
+  if budget <= 32 do
+    return collect_block(source, at, budget, [])
+  end
+  let half = budget / 2
+  let (left, resume) = collect_tokens(source, at, half)
+  if resume == source.size do
+    return (left, resume)
+  end
+  let (right, stop) = collect_tokens(source, resume, budget - half)
+  if List.length(right) == 0 do
+    (left, stop)
+  else
+    (left ++ right, stop)
   end
 end
 
@@ -69,9 +130,7 @@ pub fn tokenize(body :: String) -> TextBody!String do
     return Err("matcher body exceeds 65536 bytes")
   end
   let source = ScanInput { raw: raw, bytes: Bytes.to_list(raw), size: size }
-  let tokens = for start in 0..source.size when starts_token(source, start) do
-    Token { start: start, stop: token_stop(source, start + 1) }
-  end
+  let (tokens, _) = collect_tokens(source, 0, size)
   Ok(TextBody { source: source, tokens: tokens, count: List.length(tokens) })
 end
 
