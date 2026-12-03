@@ -16,8 +16,10 @@ import styles from "./chat.module.css";
 const BOX = { w: 520, h: 150, pad: 4 };
 const MARK_X = pointX(SLOWDOWN.released, SLOWDOWN.p95.length, BOX);
 const QUERY = `p95(${MS.name})`;
-const ANSWER = `rose from ${SLOWDOWN.before} ms to ${SLOWDOWN.now} ms at ${SLOWDOWN.at}, the minute release ${SLOWDOWN.release} went out.`;
-const ALERT = `${QUERY} is ${SLOWDOWN.now} ms, above ${SLOW_ALERT.above} ms for ${SLOW_ALERT.minutes} minutes.`;
+// A value keeps its unit on its line.
+const ms = (value: number) => `${value}\u00a0ms`;
+const ANSWER = `rose from ${ms(SLOWDOWN.before)} to ${ms(SLOWDOWN.now)} at ${SLOWDOWN.at}, the minute release ${SLOWDOWN.release} went out.`;
+const ALERT = `${QUERY} is ${ms(SLOWDOWN.now)}, above ${ms(SLOW_ALERT.above)} for ${SLOW_ALERT.minutes} minutes.`;
 
 export function Chat() {
   return (

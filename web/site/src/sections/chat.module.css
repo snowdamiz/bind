@@ -269,11 +269,9 @@
     box-shadow: none;
   }
 
-  .answerBody > p:first-child,
   .queries,
   .actions,
-  .compose,
-  .alert {
+  .compose {
     display: none;
   }
 
@@ -287,7 +285,17 @@
 
   .answer {
     gap: var(--space-3);
-    margin-top: var(--space-4);
+    margin-top: var(--space-6);
+  }
+
+  .answerBody {
+    gap: var(--space-6);
+    font-size: 16px;
+  }
+
+  .answerBody code {
+    font-size: 14px;
+    white-space: nowrap;
   }
 
   .chart {
@@ -296,10 +304,8 @@
     box-shadow: none;
   }
 
-  .chartHead {
-    display: grid;
-    gap: var(--space-1);
-    font-size: 13px;
+  .chartHead > span {
+    display: none;
   }
 
   .chartHead b {
@@ -322,5 +328,29 @@
   .axis {
     margin-top: var(--space-2);
     font-size: 12px;
+  }
+
+  .alert {
+    position: relative;
+    right: auto;
+    width: auto;
+    margin-top: var(--space-12);
+  }
+
+  .alertBody {
+    padding: 16px;
+  }
+
+  .alertTitle {
+    font-size: 16px;
+  }
+
+  .alertText {
+    font-size: 14px;
+  }
+
+  .alertFoot {
+    padding: 10px 16px;
+    font-size: 13px;
   }
 }

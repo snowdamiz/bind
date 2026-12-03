@@ -43,42 +43,52 @@ test("a registry row with no lines yet shows no event type: it is dormant, or it
   for (const row of rows.filter((row) => row.lines)) expect(row, "a row with lines shows its event, unmarked").toMatchObject({ event: expect.any(String), staged: false, dormant: false });
 });
 
-test("the hero's p95 tile, the chat's chart and answer, and the Slack alert show one p95", async ({ page }) => {
-  await page.goto("/");
-  const p95 = /(\d+) ms/.exec(await flat(hero(page).locator("div[data-f=ms]")))?.[1];
-  expect(p95).toBeTruthy();
-  const chat = page.locator("#chat [data-mock]");
-  await expect(chat.getByText(`${p95} ms`, { exact: true }), "the chart's headline").toBeVisible();
-  await expect(chat.getByText(new RegExp(`rose from \\d+ ms to ${p95} ms`)), "the answer").toBeVisible();
-  await expect(chat.getByText(new RegExp(`is ${p95} ms`)), "the alert").toBeVisible();
-});
+const CHAT_SIZES = [{ width: 1280, height: 720 }, PHONE, { width: 320, height: 568 }];
 
-test("the chat chart's release line marks the minute the answer names, at the point where p95 jumps", async ({ page }) => {
-  await page.goto("/");
-  const named = /at (\d\d:\d\d), the minute release/.exec(await flat(page.locator("#chat")))?.[1];
-  expect(named, "the answer's minute").toBeTruthy();
-  const axis = page.locator("#chat svg + p");
-  await expect(axis).toHaveCount(1);
-  const { mark, points, from, to } = await axis.evaluate((p) => {
-    const svg = p.previousElementSibling!;
-    const line = [...svg.querySelectorAll("line")].find((l) => l.getAttribute("x1") === l.getAttribute("x2"))!;
-    const stroke = [...svg.querySelectorAll("path")].find((path) => !path.getAttribute("d")!.includes("Z"))!;
-    const ends = [...p.querySelectorAll("span")].map((s) => s.textContent!);
-    return {
-      mark: Number(line.getAttribute("x1")),
-      points: [...stroke.getAttribute("d")!.matchAll(/[ML]([\d.]+) ([\d.]+)/g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]) })),
-      from: ends[0]!,
-      to: ends.at(-1)!,
-    };
+for (const { width, height } of CHAT_SIZES) {
+  test(`the hero's p95 tile, the chat's chart and answer, and the Slack alert show one p95, at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    const p95 = /(\d+) ms/.exec(await flat(hero(page).locator("div[data-f=ms]")))?.[1];
+    expect(p95).toBeTruthy();
+    const chat = page.locator("#chat [data-mock]");
+    await expect(chat.getByText(`${p95} ms`, { exact: true }), "the chart's headline").toBeVisible();
+    await expect(chat.getByText(new RegExp(`rose from \\d+\\s+ms to ${p95}\\s+ms`)), "the answer").toBeVisible();
+    await expect(chat.getByText(new RegExp(`is ${p95}\\s+ms`)), "the alert").toBeVisible();
   });
-  const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
-  const [first, last] = [points[0]!, points.at(-1)!];
-  const at = minutes(from) + ((mark - first.x) / (last.x - first.x)) * (minutes(to) - minutes(from));
-  expect(Math.round(at), `the line's minute on the axis from ${from} to ${to}`).toBe(minutes(named!));
-  const rises = points.slice(1).map((point, i) => points[i]!.y - point.y);
-  const jump = points[rises.indexOf(Math.max(...rises)) + 1]!;
-  expect(Math.abs(mark - jump.x), "the line's distance from the point that ends the biggest rise").toBeLessThan(1);
-});
+}
+
+for (const { width, height } of CHAT_SIZES) {
+  test(`the chat chart's release line marks the minute the answer names, at the point where p95 jumps, at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await expect(page.locator("#chat [data-mock]").getByText(/at \d\d:\d\d, the minute release/), "the answer").toBeVisible();
+    const named = /at (\d\d:\d\d), the minute release/.exec(await flat(page.locator("#chat")))?.[1];
+    expect(named, "the answer's minute").toBeTruthy();
+    const axis = page.locator("#chat svg + p");
+    await expect(axis).toHaveCount(1);
+    await expect(axis, "the chart's axis").toBeVisible();
+    const { mark, points, from, to } = await axis.evaluate((p) => {
+      const svg = p.previousElementSibling!;
+      const line = [...svg.querySelectorAll("line")].find((l) => l.getAttribute("x1") === l.getAttribute("x2"))!;
+      const stroke = [...svg.querySelectorAll("path")].find((path) => !path.getAttribute("d")!.includes("Z"))!;
+      const ends = [...p.querySelectorAll("span")].map((s) => s.textContent!);
+      return {
+        mark: Number(line.getAttribute("x1")),
+        points: [...stroke.getAttribute("d")!.matchAll(/[ML]([\d.]+) ([\d.]+)/g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]) })),
+        from: ends[0]!,
+        to: ends.at(-1)!,
+      };
+    });
+    const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
+    const [first, last] = [points[0]!, points.at(-1)!];
+    const at = minutes(from) + ((mark - first.x) / (last.x - first.x)) * (minutes(to) - minutes(from));
+    expect(Math.round(at), `the line's minute on the axis from ${from} to ${to}`).toBe(minutes(named!));
+    const rises = points.slice(1).map((point, i) => points[i]!.y - point.y);
+    const jump = points[rises.indexOf(Math.max(...rises)) + 1]!;
+    expect(Math.abs(mark - jump.x), "the line's distance from the point that ends the biggest rise").toBeLessThan(1);
+  });
+}
 
 for (const { width, height } of [{ width: 1440, height: 900 }, PHONE, { width: 360, height: 640 }, { width: 320, height: 568 }]) {
   test(`the hero's metric tiles set their values on one line wherever tiles share a row, at ${width}x${height}`, async ({ page }) => {
@@ -108,8 +118,14 @@ for (const { width, height } of [{ width: 1440, height: 900 }, PHONE, { width: 3
     await page.goto("/");
     const head = page.locator("#chat p").filter({ has: page.locator("b") }).filter({ hasText: /\d+ ms$/ });
     const [label, value] = await Promise.all([head.locator("span").first().boundingBox(), head.locator("b").boundingBox()]);
-    const sameLine = label!.y + label!.height > value!.y;
-    if (sameLine) expect(value!.x - (label!.x + label!.width), "space between the label and the value").toBeGreaterThanOrEqual(8);
+    if (!label) {
+      // A phone sets the value under the answer, which names its query and event.
+      const [query, event] = (await head.locator("span").first().textContent())!.split(", ");
+      await expect(page.locator("#chat [data-mock]").getByText(`${query} for ${event} rose from`)).toBeVisible();
+      return;
+    }
+    const sameLine = label.y + label.height > value!.y;
+    if (sameLine) expect(value!.x - (label.x + label.width), "space between the label and the value").toBeGreaterThanOrEqual(8);
   });
 }
 
