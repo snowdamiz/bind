@@ -180,6 +180,35 @@ test("every section after the hero shows a picture on a phone", async ({ page })
   }
 });
 
+// Each picture drawn for one layout only, marked by the shared phoneOnly or wideOnly class, and whether it
+// shows. One inside a part its layout hides, such as the straight strands of the narrower wide layouts at
+// 1440, is left out.
+const variants = (page: Page) =>
+  page.locator("main").evaluate((main) =>
+    [...main.querySelectorAll('[class*="_phoneOnly_"], [class*="_wideOnly_"]')].filter((el) => el.parentElement!.checkVisibility()).map((el) => {
+      const box = el.getBoundingClientRect();
+      return {
+        phone: /(^|\s)_phoneOnly_/.test(el.getAttribute("class")!),
+        shown: el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && (box.width > 0 || box.height > 0),
+        name: `<${el.tagName.toLowerCase()}> "${(el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 30)}" in #${el.closest("section")!.getAttribute("aria-labelledby")}`,
+      };
+    }),
+  );
+
+for (const { width, height } of [PHONE, { width: 768, height: 1024 }, { width: 1440, height: 900 }]) {
+  const [shown, hidden] = width < 768 ? ["phone", "wide"] : ["wide", "phone"];
+  test(`every ${shown}-only picture shows and every ${hidden}-only one is hidden, at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await settled(page);
+    const pictures = await variants(page);
+    expect(pictures.filter((p) => p.phone).length, "phone-only pictures").toBeGreaterThan(0);
+    expect(pictures.filter((p) => !p.phone).length, "wide-only pictures").toBeGreaterThan(0);
+    expect(pictures.filter((p) => p.phone === (shown === "phone") && !p.shown).map((p) => p.name), `${shown}-only pictures not shown`).toEqual([]);
+    expect(pictures.filter((p) => p.phone === (hidden === "phone") && p.shown).map((p) => p.name), `${hidden}-only pictures shown`).toEqual([]);
+  });
+}
+
 test("no mock shows a count over a target as a fraction", async ({ page }) => {
   await page.goto("/");
   const fractions = await page.locator("main [data-mock]").evaluateAll((els) => els.flatMap((el) => el.textContent?.match(/\d[\d,]*\s*\/\s*\d[\d,]*/g) ?? []));
