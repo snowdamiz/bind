@@ -177,6 +177,74 @@ class DeliveryGuardTest(unittest.TestCase):
         decision["action"] |= dict(recovery="unrelated")
         self.rejects(decision, "identify recovery")
 
+    def test_infrastructure_retry_cannot_be_evaded_by_changed_root(self):
+        previous = dict(gate="qualification", root="head/base A", evidence="runner acquisition failure",
+                        outcome="infrastructure_failure")
+        decision = snapshot({"r": unit(state="active", attempts=[previous])}, "gate", "r")
+        decision["action"] |= dict(gate="qualification", root="head/base B", evidence="source fix")
+        self.rejects(decision, "targeted retry")
+        decision["action"] |= dict(retry="infrastructure")
+        self.rejects(decision, "missing recovery")
+        decision["action"] |= dict(evidence=previous["evidence"], recovery=previous["evidence"])
+        self.rejects(decision, "new recovery evidence")
+        decision["action"] |= dict(evidence="runner recovery receipt", recovery="runner recovery receipt")
+        check(decision)
+        previous["outcome"] = "fail"
+        decision["action"] = dict(kind="gate", unit="r", gate="qualification", root="head/base B",
+                                  evidence=previous["evidence"])
+        check(decision)  # A genuine corrected source retry is still valid.
+
+    def test_renamed_stage_cannot_reuse_old_dependency_and_evidence(self):
+        previous = dict(gate="qualification", root="head/base A", evidence="failure receipt", outcome="fail")
+        units = {"r": unit(state="active", attempts=[previous]), "child": unit()}
+        dependency = edge("r", "child")
+        decision = snapshot(units, "gate", "r", [dependency])
+        decision["action"] |= dict(gate="extra proof", root=previous["root"], evidence=previous["evidence"],
+                                  dependency="child")
+        self.rejects(decision, "new stage")
+        decision["action"]["dependency_evidence"] = dependency["evidence"]
+        self.rejects(decision, "new stage")
+        del decision["action"]["dependency_evidence"]
+        decision["action"]["evidence"] = "new required proof receipt"
+        self.rejects(decision, "new stage")
+        decision["action"]["dependency_evidence"] = dependency["evidence"]
+        check(decision)
+        units["r"]["attempts"].append(dict(decision["action"], outcome="fail"))
+        decision["action"] |= dict(gate="another renamed proof", root="head/base B", evidence="different receipt")
+        self.rejects(decision, "new stage")
+        units["other_child"] = unit()
+        new_dependency = dict(edge("r", "other_child"), evidence="different required interface")
+        decision["dependencies"].append(new_dependency)
+        decision["action"] |= dict(dependency="other_child", dependency_evidence=new_dependency["evidence"])
+        check(decision)
+
+    def test_nonindependent_unit_needs_a_concrete_dependency(self):
+        units = {"held": ready(state="held", blocker=blocker()),
+                 "descendant": unit(independent_scope=False)}
+        self.rejects(snapshot(units, "start", "descendant"), "real dependency")
+        check(snapshot(units, "start", "descendant", [edge("held", "descendant")]))
+        units["descendant"]["independent_scope"] = True
+        check(snapshot(units, "start", "descendant"))
+
+    def test_wait_requires_execution_not_merely_pending_qualification(self):
+        units = {"held": ready(state="held", blocker=blocker()),
+                 "pending": ready(ordinary_qualified=False)}
+        decision = snapshot(units, "wait")
+        self.rejects(decision, "pending qualification")
+        units["pending"]["running_gate"] = dict(gate="qualification", handle="live job 42",
+                                                  candidate=units["pending"]["candidate"], base=units["pending"]["base"])
+        check(decision)
+        units["pending"]["running_gate"]["candidate"] = "stale head"
+        self.rejects(decision, "pending qualification")
+        del units["pending"]["running_gate"]["handle"]
+        self.rejects(decision, "missing handle")
+        units["pending"]["running_gate"] = None
+        units["pending"] |= dict(ordinary_qualified=True, pr_open=True, pr="#pending")
+        decision["queue"]["open"] = 1
+        self.rejects(decision, "pending qualification")
+        units["pending"] |= dict(state="held", blocker=blocker())
+        check(decision)
+
     def test_no_more_gates_when_publication_ready(self):
         decision = snapshot({"r": ready()}, "gate", "r")
         decision["action"] |= dict(gate="qualification", root="head/base", evidence="new receipt")

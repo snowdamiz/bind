@@ -13,7 +13,11 @@ See test_delivery_guard.py for complete snapshots. Supply facts, not predictions
   and supporting evidence; "d19" means the verified automated gitlink-only bump.
 - "base_unit": actual stack parent, or null for a direct main-based unit.
   An edge identifies the necessary input and its evidence. Gate history holds
-  prior attempts in chronological order, including exact root and receipt.
+  prior attempts in chronological order, including logical gate, exact root,
+  receipt, and any dependency/finding cited to justify a new stage. Record
+  "dependency_evidence" from the edge, not just the downstream unit name.
+- "running_gate", if present, identifies an actually live named gate by
+  gate, handle, candidate, and base. A pending check is not a live handle.
 The caller retains and updates the snapshot. This tool does not verify receipts.
 """
 
@@ -113,6 +117,8 @@ def check(snapshot):
         for attempt in unit["attempts"]:
             fields(attempt, "gate root evidence outcome")
             require(attempt["outcome"] in ("pass", "fail", "infrastructure_failure"), "unknown gate outcome")
+        if unit.get("running_gate") is not None:
+            fields(unit["running_gate"], "gate handle candidate base")
     require(sum(unit["pr_open"] for unit in units.values()) <= count, "queue omits open PRs")
     require(sum(unit["pr_open"] and unit["kind"] == "d19" for unit in units.values()) <= bumps,
             "queue omits active D19 candidate")
@@ -182,8 +188,23 @@ def check(snapshot):
 
     def can_start(name):
         unit = units[name]
+        attached = incoming[name] or any(edge["before"] == name for edge in edges)
         return (unit["state"] == "planned" and unit["blocker"] is None and capacity(unit)
+                and (unit["independent_scope"] or attached)
                 and inputs_ready(name) and not any(publishable(parent) for parent in ancestors(name)))
+
+    def qualification_pending(name):
+        unit = units[name]
+        if not (unit["state"] == "active" and unit["blocker"] is None
+                and unit["source_ready"] and unit["base_current"] and inputs_ready(name)):
+            return False
+        pending = (not reviewed(unit) or not unit["ordinary_qualified"]
+                   or (unit["pr_open"] and (not unit["exact_pr_checks"] or not unit["merge_scope_qualified"])))
+        live = unit.get("running_gate")
+        running = (live is not None and live["candidate"] == unit["candidate"] and live["base"] == unit["base"]
+                   and (live["gate"] in unit["gates"] or any(attempt["gate"] == live["gate"]
+                                                           for attempt in unit["attempts"])))
+        return pending and not running
 
     fields(action, "kind")
     kind = action["kind"]
@@ -191,6 +212,8 @@ def check(snapshot):
     if kind == "wait":
         require(not ready and not any(can_start(name) for name in units),
                 "unrelated eligible work exists; do not wait globally")
+        require(not any(qualification_pending(name) for name in units),
+                "pending qualification has no current live execution; do not wait globally")
         require(any(unit["state"] == "held" for unit in units.values()), "wait needs a named hold")
         return
 
@@ -217,28 +240,39 @@ def check(snapshot):
         history = unit["attempts"]
         require(not any(all(attempt[key] == action[key] for key in ("gate", "root", "evidence"))
                         for attempt in history), "identical attempt without new root or evidence")
-        same_gate = [attempt for attempt in history
-                     if attempt["gate"] == action["gate"] and attempt["root"] == action["root"]]
+        same_gate = [attempt for attempt in history if attempt["gate"] == action["gate"]]
         if same_gate and same_gate[-1]["outcome"] == "infrastructure_failure":
             require(action.get("retry") == "infrastructure", "infrastructure failure requires a targeted retry")
         if action.get("retry") == "infrastructure":
             fields(action, "recovery")
             require(same_gate and same_gate[-1]["outcome"] == "infrastructure_failure"
-                    and same_gate[-1]["evidence"] != action["evidence"],
+                    and all(attempt["evidence"] != action["evidence"] for attempt in same_gate),
                     "targeted retry needs prior infrastructure failure and new recovery evidence")
             require(action["recovery"] == action["evidence"], "identify recovery evidence as the new evidence")
         else:
             require(action.get("retry") in (None, "normal"), "unknown retry kind")
         if action["gate"] not in unit["gates"]:
-            # A new stage must cite a real outgoing dependency or a finding
-            # from a prior failed stage plus new evidence of the need.
+            # A different name cannot turn the same attempt or used
+            # dependency/finding into another necessary stage.
+            if not same_gate:
+                require(not any(attempt["root"] == action["root"] and attempt["evidence"] == action["evidence"]
+                                for attempt in history), "new stage repeats an old root and evidence")
             dependency = action.get("dependency")
+            dependency_evidence = action.get("dependency_evidence")
             finding = action.get("finding")
-            require(any(edge["before"] == name and edge["after"] == dependency for edge in edges)
-                    or (named(finding) and any(attempt["outcome"] == "fail" and attempt["evidence"] == finding
-                                               for attempt in history)
-                        and all(attempt["evidence"] != action["evidence"] for attempt in history)),
-                    "new stage needs a declared gate, real dependency, or new evidence from a finding")
+            other_stages = [attempt for attempt in history if attempt["gate"] != action["gate"]]
+            new_dependency = (named(dependency_evidence)
+                              and any(edge["before"] == name and edge["after"] == dependency
+                                      and edge["evidence"] == dependency_evidence for edge in edges)
+                              and not any(attempt.get("dependency") == dependency
+                                          and attempt.get("dependency_evidence", dependency_evidence) == dependency_evidence
+                                          for attempt in other_stages))
+            new_finding = (named(finding) and any(attempt["outcome"] == "fail" and attempt["evidence"] == finding
+                                                  for attempt in history)
+                           and all(attempt["evidence"] != action["evidence"] for attempt in history)
+                           and not any(attempt.get("finding") == finding for attempt in other_stages))
+            require(new_dependency or new_finding,
+                    "new stage needs a declared gate, distinct necessary dependency evidence, or new evidence from a finding")
         require(not can_publish(name) and not can_merge(name), "deliver ready scope instead of another gate or fix")
     else:
         raise InvalidDecision(f"unknown action: {kind}")
