@@ -55,9 +55,9 @@
   }
 }
 
-/* Beside the cards the copy has under half the width, so the claim steps down a display size to
-   keep it from crowding them. */
-@media (64rem <= width < 83rem) {
+/* Beside the cards the copy has under half the width, so the claim steps down a display size. At
+   its largest that size still sets "Your source code" on one line of the wide layout's copy. */
+@media (width >= 64rem) {
   .hero .title {
     font-size: var(--text-display-lg);
   }

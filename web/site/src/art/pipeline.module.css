@@ -41,7 +41,8 @@
   display: grid;
   justify-items: start;
   gap: 26px;
-  width: 580px;
+  /* Room for the claim's first line at 76px, with some to spare for fonts that set it wider. */
+  width: 600px;
 }
 
 .wires {
