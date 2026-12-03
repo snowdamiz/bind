@@ -111,7 +111,7 @@ export function Keep() {
 
 export function Pricing() {
   return (
-    <Section id="pricing" split eyebrow="Pricing" title="One price per GB ingested." lede="AI included. Unlimited seats.">
+    <Section id="pricing" split eyebrow="Planned pricing" title="One price per GB ingested." lede="AI included. Unlimited seats.">
       <article class={styles.cell}>
         <div class={[styles.fig, styles.price]} data-mock="" aria-hidden="true">
           <div class={styles.meter}>

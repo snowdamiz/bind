@@ -4,9 +4,9 @@ import { hero, PHONE } from "./helpers.ts";
 
 const dist = new URL("../dist/", import.meta.url);
 
-test("the hero says agents turn log shapes, not every line, into typed events", async ({ page }) => {
+test("the hero says dipper is coming soon, and that agents turn log shapes, not every line, into typed events", async ({ page }) => {
   await page.goto("/");
-  await expect(hero(page).getByText("dipper reads your repo, then agents turn log shapes into typed events and build dashboards.", { exact: true })).toBeVisible();
+  await expect(hero(page).getByText("Coming soon. dipper reads your repo, then agents turn log shapes into typed events and build dashboards.", { exact: true })).toBeVisible();
 });
 
 test("the dashboards copy says the agent repairs a chart whose field went away", async ({ page }) => {

@@ -3,13 +3,13 @@ import check from "lucide-static/icons/check.svg?raw";
 import lock from "lucide-static/icons/lock.svg?raw";
 import { Mark } from "../art/marks.tsx";
 import { listText, Slot, Template } from "../art/template.tsx";
-import { appSignIn } from "../domain.ts";
 import { FIRST_ORDER, ORDER_PAID, PERMISSIONS, PROJECT, REPO } from "../sample.ts";
 import art from "./art.module.css";
-import { ctaClass, drawLinkClass } from "./links.ts";
+import { drawLinkClass } from "./links.ts";
 import { NAV } from "./nav.ts";
 import section from "./section.module.css";
 import styles from "./closing.module.css";
+import { WaitlistForm, waitlistIntro } from "./waitlist.tsx";
 
 const BUILD_YEAR = new Date().getFullYear();
 
@@ -76,19 +76,13 @@ export function Closing() {
               </div>
             </li>
           </ol>
-          <div class={styles.copy}>
+          {/* On a phone the three steps stack above the copy, so the anchor lands on the copy. */}
+          <div id="waitlist" class={styles.copy}>
             <h2 id="closing-title" class={[displayClass("lg"), styles.title]}>
-              Connect a repo, then send your first line.
+              Be first to connect a repo.
             </h2>
-            <div class={styles.ctas}>
-              <a class={[ctaClass({ variant: "secondary", size: "lg" }), styles.primary]} href={appSignIn}>
-                Get started
-              </a>
-              <a class={[ctaClass({ variant: "ghost", size: "lg" }), styles.signIn]} href={appSignIn}>
-                Sign in
-              </a>
-            </div>
-            <p class={styles.note}>The GitHub install can only read. Signing in creates your account.</p>
+            <p class={styles.lede}>{waitlistIntro}</p>
+            <WaitlistForm />
           </div>
         </div>
       </div>

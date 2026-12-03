@@ -1,6 +1,6 @@
 import { Logo } from "#design";
 import type { JSX } from "@solidjs/web";
-import { appSignIn } from "../domain.ts";
+import { WAITLIST_HREF } from "../waitlist.ts";
 import { ctaClass, drawLinkClass } from "./links.ts";
 import { NAV } from "./nav.ts";
 import section from "./section.module.css";
@@ -27,11 +27,8 @@ export function SiteHeader(props: { children?: JSX.Element }) {
         </nav>
         <div class={styles.actions}>
           <ThemeToggle class={styles.wide} />
-          <a class={[ctaClass({ variant: "ghost", size: "md" }), styles.wide]} href={appSignIn}>
-            Sign in
-          </a>
-          <a class={ctaClass({ variant: "primary", size: "md" })} href={appSignIn}>
-            Get started
+          <a class={ctaClass({ variant: "primary", size: "md" })} href={WAITLIST_HREF}>
+            Waitlist
           </a>
           {props.children}
         </div>

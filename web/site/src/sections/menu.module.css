@@ -3,6 +3,7 @@
   place-items: center;
   width: var(--control-height-touch);
   height: var(--control-height-touch);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: var(--color-control);
   box-shadow: var(--shadow-sm);
@@ -66,7 +67,7 @@
   cursor: pointer;
 }
 
-.account {
+.waitlist {
   margin-top: var(--space-1);
   padding-top: var(--space-1);
   border-top: 1px solid var(--site-frame-line);

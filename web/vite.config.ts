@@ -44,7 +44,7 @@ export default defineConfig(({ mode }) => {
     preview: { proxy, headers },
     test: {
       environment: "node",
-      include: ["src/**/*.test.ts", "design/**/*.test.ts"],
+      include: ["src/**/*.test.ts", "design/**/*.test.ts", "site/src/**/*.test.ts"],
     },
   };
 });

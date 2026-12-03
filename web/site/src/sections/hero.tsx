@@ -1,11 +1,12 @@
 import { displayClass } from "#design";
 import { InstallPlate, Pipeline } from "../art/pipeline.tsx";
 import { listText } from "../art/template.tsx";
-import { appSignIn } from "../domain.ts";
 import { PERMISSIONS } from "../sample.ts";
+import { WAITLIST_HREF } from "../waitlist.ts";
 import { ctaClass } from "./links.ts";
 import section from "./section.module.css";
 import styles from "./hero.module.css";
+import { waitlistCta } from "./waitlist.tsx";
 
 export function Hero() {
   return (
@@ -19,11 +20,11 @@ export function Hero() {
                 Your source code is the schema.
               </h1>
               <p class={styles.lede}>
-                dipper reads your repo, then agents turn log shapes into typed events and build dashboards.
+                <strong>Coming soon.</strong> dipper reads your repo, then agents turn log shapes into typed events and build dashboards.
               </p>
               <div class={styles.ctas}>
-                <a class={ctaClass({ variant: "primary", size: "lg" })} href={appSignIn}>
-                  Get started
+                <a class={ctaClass({ variant: "primary", size: "lg" })} href={WAITLIST_HREF}>
+                  {waitlistCta}
                 </a>
                 <a class={ctaClass({ variant: "secondary", size: "lg" })} href="#source">
                   See how it works
