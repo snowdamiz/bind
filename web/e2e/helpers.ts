@@ -75,6 +75,20 @@ export async function stopsWithoutFocusIndicator(page: Page, browserName: string
   const problems: string[] = [];
   for (let i = 0; i < controls + 5; i++) {
     await page.keyboard.press(key);
+    // WebKit on Linux can scroll the focused control into view a frame or two after focus moves, so
+    // each stop is measured once it has held still for two frames.
+    await page.evaluate(async () => {
+      const where = () => {
+        const r = document.activeElement?.getBoundingClientRect();
+        return r ? `${r.left} ${r.top}` : "";
+      };
+      for (let last = where(), still = 0, frame = 0; still < 2 && frame < 30; frame++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        const now = where();
+        still = now === last ? still + 1 : 0;
+        last = now;
+      }
+    });
     const stop = await page.evaluate(() => {
       const walk = window.walk;
       const el = document.activeElement;

@@ -452,27 +452,63 @@ test.describe("phone", () => {
         await Promise.allSettled(el.getAnimations().map((animation) => animation.finished));
         return el.getBoundingClientRect().left;
       });
+    // Catches the sheet's transitions as it opens or starts closing, before any frame is drawn, and
+    // measures the sheet halfway through them, so a slow frame rate cannot skip past the motion.
+    const catchTransitions = (page: Page) =>
+      page.evaluate(() => {
+        const sheet = document.querySelector("dialog")!;
+        window.sheetHalfways = [];
+        // The sheet moves and its backdrop fades: WebKit does not say which transition is the
+        // backdrop's, so each is told by its property.
+        new MutationObserver(() => {
+          // Reading the style starts the transitions the change calls for, now rather than at the next frame.
+          void getComputedStyle(sheet).translate;
+          void getComputedStyle(sheet, "::backdrop").opacity;
+          const transitions = document.getAnimations().filter((a): a is CSSTransition => a instanceof CSSTransition && (a.effect as KeyframeEffect | null)?.target === sheet);
+          if (!transitions.length) return;
+          const timings = transitions.map((t) => ({ property: t.transitionProperty, ms: Number(t.effect!.getComputedTiming().duration), at: t.currentTime }));
+          for (const [i, t] of transitions.entries()) {
+            t.pause();
+            t.currentTime = timings[i]!.ms / 2;
+          }
+          window.sheetHalfways.push({
+            transitions: timings.map(({ property, ms }) => ({ property, ms })),
+            shown: sheet.checkVisibility(),
+            left: sheet.getBoundingClientRect().left,
+            backdrop: Number(getComputedStyle(sheet, "::backdrop").opacity),
+          });
+          for (const [i, t] of transitions.entries()) {
+            t.currentTime = timings[i]!.at ?? 0;
+            t.play();
+          }
+        }).observe(sheet, { attributeFilter: ["open", "data-closing"] });
+      });
+    const halfways = (page: Page) => page.evaluate(() => window.sheetHalfways.splice(0));
 
     test("the sheet slides in and out and its backdrop fades, each in a quarter second or less", async ({ page }) => {
       await signInWithGitHub(page, "/acme/storefront/logs");
-      await record(page);
+      await catchTransitions(page);
       await menuButton(page).click();
       const openLeft = await settledLeft(page);
-      const opening = (await recorded(page)).filter((frame) => frame.shown);
-      expect(opening.some((frame) => frame.left > openLeft && frame.left < page.viewportSize()!.width), "the sheet slides in").toBe(true);
-      expect(opening.some((frame) => frame.backdrop > 0 && frame.backdrop < 1), "the backdrop fades in").toBe(true);
-      expect(opening.flatMap((frame) => frame.endsMs).filter((ms) => ms > 250), "opening takes a quarter second or less").toEqual([]);
+      const width = page.viewportSize()!.width;
+      const [opening] = await halfways(page);
+      expect(opening?.transitions.map((t) => t.property).sort(), "opening moves the sheet and fades its backdrop").toEqual(["opacity", "translate"]);
+      expect(opening!.left, "halfway in, the sheet is still sliding in").toBeGreaterThan(openLeft);
+      expect(opening!.left, "halfway in, the sheet is on screen").toBeLessThan(width);
+      expect(opening!.backdrop, "halfway in, the backdrop is fading in").toBeGreaterThan(0);
+      expect(opening!.backdrop, "halfway in, the backdrop is fading in").toBeLessThan(1);
+      expect(opening!.transitions.filter((t) => t.ms > 250), "opening takes a quarter second or less").toEqual([]);
 
-      await record(page);
       await page.keyboard.press("Escape");
       await expect(menuSheet(page)).toBeHidden();
-      const closing = await recorded(page);
-      const hidden = closing.findIndex((frame) => !frame.shown);
-      expect(hidden, "the sheet hides").toBeGreaterThan(-1);
-      const leaving = closing.slice(0, hidden).filter((frame) => frame.left > openLeft);
-      expect(leaving.length, "the sheet slides out before it hides").toBeGreaterThan(0);
-      expect(leaving.some((frame) => frame.backdrop > 0 && frame.backdrop < 1), "the backdrop fades out").toBe(true);
-      expect(leaving.flatMap((frame) => frame.endsMs).filter((ms) => ms > 250), "closing takes a quarter second or less").toEqual([]);
+      const [closing] = await halfways(page);
+      expect(closing?.transitions.map((t) => t.property).sort(), "closing moves the sheet and fades its backdrop").toEqual(["opacity", "translate"]);
+      expect(closing!.shown, "the sheet slides out before it hides").toBe(true);
+      expect(closing!.left, "halfway out, the sheet is sliding away").toBeGreaterThan(openLeft);
+      expect(closing!.left, "halfway out, the sheet is on screen").toBeLessThan(width);
+      expect(closing!.backdrop, "halfway out, the backdrop is fading out").toBeGreaterThan(0);
+      expect(closing!.backdrop, "halfway out, the backdrop is fading out").toBeLessThan(1);
+      expect(closing!.transitions.filter((t) => t.ms > 250), "closing takes a quarter second or less").toEqual([]);
       await expect(menuButton(page)).toBeFocused();
     });
 
@@ -500,10 +536,12 @@ test.describe("phone", () => {
 });
 
 type SheetFrame = { left: number; shown: boolean; backdrop: number; endsMs: number[] };
+type SheetHalfway = { transitions: { property: string; ms: number }[]; shown: boolean; left: number; backdrop: number };
 
 declare global {
   interface Window {
     sheetFrames: SheetFrame[];
+    sheetHalfways: SheetHalfway[];
   }
 }
 

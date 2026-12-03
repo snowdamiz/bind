@@ -15,6 +15,12 @@
   height: 1.25rem;
 }
 
+/* A press lands on the button, not its icon. WebKit on Linux starts Tab from the node pressed, and
+   only from the button itself does Tab enter the open menu. */
+.toggle > * {
+  pointer-events: none;
+}
+
 /* A popover sits in the top layer, so it is placed against the viewport, under the fixed header.
    On a short screen it scrolls inside, and a scroll at its end stays in it rather than moving the page,
    which theme.js would take as a reason to close it. Tab scrolls a row clear of the edge, ring and all. */

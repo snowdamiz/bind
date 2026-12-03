@@ -128,14 +128,16 @@
 
 .map {
   display: grid;
-  gap: 6px;
+  grid-template-columns: max-content 14px minmax(0, 1fr) auto;
+  gap: 6px 8px;
   margin-top: 4px;
 }
 
+/* The rows share the map's columns, so every expression fits whole and the arrows line up. */
 .mapRow {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 14px minmax(0, 1fr) auto;
-  gap: 8px;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
   padding: 8px 10px;
   border-radius: 8px;
