@@ -334,6 +334,7 @@ test("every section after the hero is as tall as its content, even on a tall scr
 
 for (const [width, height] of [
   [1440, 900],
+  [1280, 720],
   [390, 844],
 ] as const) {
   test(`the h1 and every h2 are set at a display step, and each h3 is smaller than its section's h2, at ${width}x${height}`, async ({ page }) => {

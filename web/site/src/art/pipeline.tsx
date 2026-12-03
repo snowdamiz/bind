@@ -283,22 +283,31 @@ function Dashboard() {
 
 // The straight strands below the wide layout. Into the event, each leaves its hole's column, as the
 // wide line or the phone's broken line has it, and lands on its cell's third. Out of it, each drops
-// from its cell to the tile under it.
+// from its cell to the tile under it. Ports mark where they meet a card, as in the wide layout.
 function Drops(props: { drop: "into" | "out" }) {
   return (
     <svg class={[styles.drops, styles[props.drop]]} aria-hidden="true">
-      {FIELDS.map((f, i) => (
-        <g class={[styles.strand, tone(f)]} data-f={f.name}>
-          {props.drop === "into" ? (
-            <>
-              <line class={[styles.wire, styles.wide]} data-drop="into" x1={`${WIDE.get(f.name)}ch`} y1="0" x2={third(i)} y2="100%" pathLength="1" />
-              <line class={[styles.wire, styles.phone]} data-drop="into" x1={`${PHONE.get(f.name)}ch`} y1="0" x2={third(PHONE_RANK.get(f.name) ?? i)} y2="100%" pathLength="1" />
-            </>
-          ) : (
-            <line class={[styles.wire, styles.late]} data-drop="out" x1={third(i)} y1="0" x2={third(i)} y2="100%" pathLength="1" />
-          )}
-        </g>
-      ))}
+      {FIELDS.map((f, i) => {
+        const phone = third(PHONE_RANK.get(f.name) ?? i);
+        return (
+          <g class={[styles.strand, tone(f)]} data-f={f.name}>
+            {props.drop === "into" ? (
+              <>
+                <line class={[styles.wire, styles.wide]} data-drop="into" x1={`${WIDE.get(f.name)}ch`} y1="0" x2={third(i)} y2="100%" pathLength="1" />
+                <line class={[styles.wire, styles.phone]} data-drop="into" x1={`${PHONE.get(f.name)}ch`} y1="0" x2={phone} y2="100%" pathLength="1" />
+                <circle class={[styles.port, styles.wide]} cx={third(i)} cy="100%" r="3.5" />
+                <circle class={[styles.port, styles.phone]} cx={phone} cy="100%" r="3.5" />
+              </>
+            ) : (
+              <>
+                <line class={[styles.wire, styles.late]} data-drop="out" x1={third(i)} y1="0" x2={third(i)} y2="100%" pathLength="1" />
+                <circle class={styles.port} cx={third(i)} cy="0" r="3.5" />
+                <circle class={[styles.port, styles.late]} cx={third(i)} cy="100%" r="4" />
+              </>
+            )}
+          </g>
+        );
+      })}
     </svg>
   );
 }

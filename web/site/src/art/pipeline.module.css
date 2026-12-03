@@ -295,6 +295,8 @@
 /* Below the wide layout the strands are straight lines between the cards: from a hole's column in
    the code, in ch, to its cell's third of the event card, and from a cell to the tile under it. */
 .drops {
+  position: relative;
+  z-index: 3;
   display: none;
   overflow: visible;
   pointer-events: none;
@@ -512,7 +514,7 @@
       "copy code" auto
       "copy into" auto
       "copy event" auto
-      "copy out" 1fr
+      "copy out" minmax(var(--space-12), 1fr)
       "frame frame" auto
       / minmax(0, 0.85fr) minmax(0, 1.15fr);
     column-gap: clamp(var(--space-8), 4vw, var(--space-12));
@@ -533,7 +535,7 @@
     grid-area: copy;
     align-self: start;
     gap: var(--space-6);
-    margin-bottom: var(--space-10);
+    margin-bottom: clamp(var(--space-10), 6vw, var(--space-16));
   }
 
   .code {
@@ -562,22 +564,6 @@
 
   .phone {
     display: none;
-  }
-
-  .cells {
-    gap: 8px;
-    height: auto;
-    padding: 10px codePad;
-  }
-
-  .cell {
-    padding: 6px 10px 9px;
-    border-radius: 6px;
-    background: var(--wash);
-  }
-
-  .cell + .cell {
-    border-left: 0;
   }
 }
 
@@ -660,6 +646,15 @@
 
   .rank2 {
     order: 2;
+  }
+
+  /* The dividers follow that order too. */
+  .cell {
+    border-left: 1px solid var(--site-frame-line);
+  }
+
+  .cell.rank0 {
+    border-left: 0;
   }
 
   .tab {
