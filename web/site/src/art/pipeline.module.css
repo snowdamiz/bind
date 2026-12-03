@@ -596,8 +596,19 @@
 
 @media (width < 48rem) {
   .stage {
-    --code-phone: min(20px, 100cqi / 19.4);
+    --code-max: 24px;
+    --code-phone: min(var(--code-max), 100cqi / 19.4);
     container-type: inline-size;
+  }
+
+  /* Past the width where the code stops growing, the cards stop with it, so each strand keeps the
+     slope it has on a phone instead of running across the card. */
+  .code,
+  .into,
+  .event,
+  .out,
+  .frame {
+    max-width: calc(19.4 * var(--code-max));
   }
 
   .code {
@@ -652,7 +663,7 @@
   }
 
   .into {
-    height: var(--space-16);
+    height: max(var(--space-16), 3.5 * var(--code-phone));
     font-size: var(--code-phone);
   }
 

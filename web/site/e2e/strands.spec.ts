@@ -69,6 +69,8 @@ test.describe("hero strands", () => {
     [1280, 720],
     [1024, 768],
     [768, 1024],
+    [740, 1024],
+    [600, 960],
     [390, 844],
     [320, 568],
   ] as const) {
@@ -81,6 +83,22 @@ test.describe("hero strands", () => {
       expect(drawn.flatMap((s) => misses(s, holes, cells, tiles))).toEqual([]);
     });
   }
+
+  // Each strand's sideways run for every pixel it drops, by field.
+  const slopes = async (page: Page, width: number) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    await settled(page);
+    return Object.fromEntries((await strands(page)).filter((s) => s.drop === "into").map((s) => [s.f, Math.abs(s.to.x - s.from.x) / (s.to.y - s.from.y)]));
+  };
+
+  test("on a wider phone each strand into the event runs no further sideways for its drop than on a 390px phone", async ({ page }) => {
+    const phone = await slopes(page, 390);
+    for (const width of [480, 600, 740, 767]) {
+      const wider = await slopes(page, width);
+      for (const [f, slope] of Object.entries(wider)) expect(slope, `${f}'s slope at ${width}px against ${phone[f]!.toFixed(2)} at 390px`).toBeLessThanOrEqual(phone[f]! + 0.05);
+    }
+  });
 });
 
 for (const [width, height] of [
