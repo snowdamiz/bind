@@ -1,6 +1,7 @@
 # Pre-launch waitlist
 
-**2026-12-03: local web checks pass. Live email collection is not configured.**
+**2026-12-03: local web checks pass. The production form ID is configured;
+the waitlist implementation has not been deployed.**
 The tested implementation is `26d02f297b5ccc4c637d90928979e5903ff8eaf7`.
 
 The marketing site says dipper is coming soon. Its public sign-in links now
@@ -34,6 +35,13 @@ blocking problems. Hosted Linux web qualification has not run.
 
 ## Remaining acceptance
 
-Configure a real Formspree form ID in the site's build environment, deploy the
-site, and confirm that an opted-in test address reaches the form's private
-submission list. No live account or production configuration has changed.
+The Cloudflare Pages project `dipper-landing` builds `snowdamiz/bind` directly
+from the `release` branch. The production build variable
+`PUBLIC_WAITLIST_FORM_ID` was set and verified by reading the project config
+back. All other production, preview, build, and source settings were preserved.
+The current production deployment remains at
+`3d064c86a3d1481ada0f80862b28d2790fa79617`, which predates the waitlist.
+
+Deploy the reviewed implementation to `release` through the integration and
+release process. Then confirm that an opted-in test address reaches the form's
+private submission list. No real submission has been sent yet.
