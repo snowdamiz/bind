@@ -1,14 +1,22 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
 const fixturePort = Number(process.env.BIND_E2E_BASE_PORT ?? "4173");
-if (!Number.isInteger(fixturePort) || fixturePort < 1 || fixturePort >= 65533) {
-  throw new Error("BIND_E2E_BASE_PORT must be an integer from 1 to 65532.");
+if (!Number.isInteger(fixturePort) || fixturePort < 1 || fixturePort >= 65532) {
+  throw new Error("BIND_E2E_BASE_PORT must be an integer from 1 to 65531.");
 }
 const noApiPort = fixturePort + 1;
 const sitePort = fixturePort + 2;
+const waitlistPort = fixturePort + 3;
 export const FIXTURE_URL = `http://127.0.0.1:${fixturePort}`;
 export const REAL_API_URL = `http://127.0.0.1:${noApiPort}`;
 export const SITE_URL = `http://127.0.0.1:${sitePort}`;
+export const WAITLIST_SITE_URL = `http://127.0.0.1:${waitlistPort}`;
+// No Formspree form has this ID. The tests answer its POST themselves, so nothing reaches Formspree.
+export const WAITLIST_FORM_ID = "e2eFixtureForm";
+// The site built with that ID, outside the checkout so that nothing deploys it or reads it as source.
+export const WAITLIST_DIST = join(tmpdir(), `dipper-site-waitlist-${fixturePort}`);
 
 const browsers = [
   ["chromium", devices["Desktop Chrome"]],
@@ -40,6 +48,13 @@ export default defineConfig({
       // Under an AI agent, astro preview moves itself to the background and exits unless told not to.
       command: `astro preview --root site --ignore-lock --host 127.0.0.1 --port ${sitePort}`,
       url: SITE_URL,
+      reuseExistingServer: false,
+    },
+    {
+      // The site again, built with a waitlist form. site/dist stays the default build.
+      command: `astro build --root site --outDir ${JSON.stringify(WAITLIST_DIST)} && astro preview --root site --outDir ${JSON.stringify(WAITLIST_DIST)} --ignore-lock --host 127.0.0.1 --port ${waitlistPort}`,
+      env: { PUBLIC_WAITLIST_FORM_ID: WAITLIST_FORM_ID },
+      url: WAITLIST_SITE_URL,
       reuseExistingServer: false,
     },
   ],

@@ -3,7 +3,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { stopsWithoutFocusIndicator } from "../../e2e/helpers.ts";
-import { appSignIn, siteUrl } from "../src/domain.ts";
+import { appHost, siteUrl } from "../src/domain.ts";
+import { WAITLIST_HREF } from "../src/waitlist.ts";
 
 declare global {
   interface Window {
@@ -16,6 +17,8 @@ const CHROME_ON_A_1440X900_LAPTOP = [1440, 789] as const;
 const CHROME_ON_A_1366X768_LAPTOP = [1366, 657] as const;
 const SAFARI_ON_A_390X844_IPHONE = [390, 664] as const;
 const H1 = "Your source code is the schema.";
+// The default build has no form ID, so the hero's call to action says the waitlist opens soon.
+const HERO_CTA = "Waitlist opens soon";
 
 async function watchCsp(page: Page) {
   await page.addInitScript(() => {
@@ -33,7 +36,7 @@ async function settled(page: Page) {
 }
 
 const hero = (page: Page) => page.locator("main > section").first();
-const closing = (page: Page) => page.getByRole("region", { name: "Connect a repo, then send your first line." });
+const closing = (page: Page) => page.getByRole("region", { name: "Be first to connect a repo." });
 const plate = (page: Page) => hero(page).locator("[data-mock]").filter({ hasText: "dipper GitHub App" });
 const codeCard = (page: Page) => hero(page).locator("[data-mock]").filter({ hasText: "logging statements indexed" });
 const dashboard = (page: Page) => hero(page).locator("[data-mock]").filter({ hasText: "Built by the dashboard agent" });
@@ -211,7 +214,7 @@ for (const [width, height] of [
     for (const part of [
       section.getByRole("heading", { level: 1 }),
       section.getByText("dipper reads your repo"),
-      section.getByRole("link", { name: "Get started" }),
+      section.getByRole("link", { name: HERO_CTA }),
       section.getByRole("link", { name: "See how it works" }),
       plate(page),
     ]) {
@@ -230,10 +233,10 @@ for (const [width, height] of [SAFARI_ON_A_390X844_IPHONE, [360, 640]] as const)
     await page.goto("/");
     await settled(page);
     const section = hero(page);
-    for (const part of [section.getByRole("heading", { level: 1 }), section.getByRole("link", { name: "Get started" }), section.getByRole("link", { name: "See how it works" }), plate(page)]) {
+    for (const part of [section.getByRole("heading", { level: 1 }), section.getByRole("link", { name: HERO_CTA }), section.getByRole("link", { name: "See how it works" }), plate(page)]) {
       expect(await bottomOf(part), `${await part.textContent()} ends on the first screen`).toBeLessThanOrEqual(height);
     }
-    await expect(page.getByRole("banner").getByRole("link", { name: "Get started" })).toBeVisible();
+    await expect(page.getByRole("banner").getByRole("link", { name: "Waitlist" })).toBeVisible();
   });
 }
 
@@ -384,19 +387,19 @@ test("an in-page link stops below the fixed header", async ({ page }) => {
   expect(title!.y, "the skip link leaves the hero's title in view").toBeGreaterThanOrEqual(header!.y + header!.height);
 });
 
-test("every call to action goes to the app's sign-in, Get started is in the header, the hero and the close, and the page names the four read permissions", async ({ page }) => {
+test("the hero says dipper is coming soon, the header and the hero call the waitlist, and nothing offers a sign-in or links to the app", async ({ page }) => {
   await page.goto("/");
-  for (const name of ["Get started", "Sign in"]) {
-    const links = page.getByRole("link", { name, exact: true });
-    expect(await links.count(), name).toBeGreaterThanOrEqual(2);
-    for (const link of await links.all()) await expect(link).toHaveAttribute("href", appSignIn);
-  }
-  for (const place of [page.getByRole("banner"), hero(page), closing(page)]) {
-    await expect(place.getByRole("link", { name: "Get started", exact: true })).toBeVisible();
-  }
+  await expect(hero(page).getByRole("paragraph").filter({ hasText: /^Coming soon\. dipper reads your repo/ })).toBeVisible();
+  await expect(page.getByRole("banner").getByRole("link", { name: "Waitlist", exact: true })).toHaveAttribute("href", WAITLIST_HREF);
+  await expect(hero(page).getByRole("link", { name: HERO_CTA, exact: true })).toHaveAttribute("href", WAITLIST_HREF);
+  await expect(closing(page).getByText("dipper is in development and not open yet.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Menu", includeHidden: true }).getByRole("link", { name: "Waitlist", exact: true, includeHidden: true })).toHaveAttribute("href", WAITLIST_HREF);
+  await expect(page.getByRole("link", { name: /sign in|get started|log in|sign up/i, includeHidden: true })).toHaveCount(0);
+  await expect(page.locator(`a[href*="${appHost}"]`)).toHaveCount(0);
   await expect(page.getByRole("link", { name: /docs/i })).toHaveCount(0);
   await expect(hero(page).getByText("The dipper GitHub App is read-only. It sees Contents, Pull requests, Metadata and Deployments.")).toBeAttached();
   const pricing = page.getByRole("region", { name: "One price per GB ingested." });
+  await expect(pricing.getByText("Planned pricing", { exact: true }), "the price is labelled as a plan").toBeVisible();
   await expect(pricing.getByText("AI included. Unlimited seats.", { exact: true })).toBeVisible();
 });
 
@@ -411,13 +414,15 @@ test("the closing leads with three steps: the repo connected read-only, its stat
   expect((await steps.nth(2).boundingBox())!.y, "the strip sits above the heading").toBeLessThan(title.y);
 });
 
-test("the closing call to action is its own section, and the footer holds only section links, the copyright and a link to the credits", async ({ page }) => {
+test("the waitlist is its own section, without a form until a form ID is set, and the footer holds only section links, the copyright and a link to the credits", async ({ page }) => {
   await page.goto("/");
-  await expect(closing(page).getByRole("link", { name: "Get started" })).toHaveCount(1);
-  await expect(closing(page).getByRole("link", { name: "Sign in" })).toHaveCount(1);
+  await expect(closing(page).getByText("The waitlist opens soon.", { exact: true })).toBeVisible();
+  await expect(page.locator("form")).toHaveCount(0);
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expect(closing(page).getByRole("link")).toHaveCount(0);
   const footer = page.getByRole("contentinfo");
   await expect(footer.getByRole("heading")).toHaveCount(0);
-  await expect(footer.getByRole("link", { name: /Get started|Sign in/ })).toHaveCount(0);
+  await expect(footer.getByRole("link", { name: /waitlist|Get started|Sign in/i })).toHaveCount(0);
   await expect(footer.getByRole("navigation", { name: "Sections" }).getByRole("link")).toHaveCount(3);
   await expect(footer.getByText(`© ${new Date().getFullYear()} dipper`)).toBeVisible();
   await expect(footer.getByRole("link", { name: "Credits" })).toHaveAttribute("href", "/credits/");
@@ -428,17 +433,15 @@ for (const colorScheme of ["light", "dark"] as const) {
   test.describe(`${colorScheme} theme calls to action`, () => {
     test.use({ colorScheme });
 
-    test("every Get started is a filled button and every Sign in is not", async ({ page }) => {
+    test("every call to the waitlist is a filled button", async ({ page }) => {
       await page.goto("/");
       await settled(page);
       await page.mouse.move(0, 0);
-      const fills = (name: string) =>
-        page
-          .getByRole("link", { name, exact: true })
-          .evaluateAll((els) => els.filter((el) => el.checkVisibility()).map((el) => getComputedStyle(el).backgroundColor));
-      const clear = ["rgba(0, 0, 0, 0)", "transparent"];
-      expect((await fills("Get started")).filter((fill) => clear.includes(fill))).toEqual([]);
-      expect((await fills("Sign in")).filter((fill) => !clear.includes(fill))).toEqual([]);
+      const fills = await page
+        .locator(`a[href="${WAITLIST_HREF}"]`)
+        .evaluateAll((els) => els.filter((el) => el.checkVisibility()).map((el) => getComputedStyle(el).backgroundColor));
+      expect(fills).toHaveLength(2);
+      expect(fills.filter((fill) => ["rgba(0, 0, 0, 0)", "transparent"].includes(fill))).toEqual([]);
     });
   });
 }
@@ -556,10 +559,10 @@ test("the built page names its canonical URL and a share card from its own title
   expect(share).toEqual({ "og:type": "website", "og:title": title, "og:description": description, "og:url": url, "twitter:card": "summary" });
 });
 
-test("the built site ships no Vite manifest and requests nothing from another origin", () => {
+test("the built site ships no Vite manifest and requests, links or posts to nothing on another origin", () => {
   expect(existsSync(new URL("index.html", dist))).toBe(true);
   expect(existsSync(new URL(".vite/", dist))).toBe(false);
   const html = readFileSync(new URL("index.html", dist), "utf8").replace(/<link rel="canonical"[^>]*>/g, "");
-  const external = [...html.matchAll(/\b(?:src|href|srcset)="(https?:[^"]+)"/g)].map((m) => m[1]).filter((url) => url !== appSignIn);
+  const external = [...html.matchAll(/\b(?:src|href|srcset|action)="(https?:[^"]+)"/g)].map((m) => m[1]);
   expect(external).toEqual([]);
 });

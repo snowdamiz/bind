@@ -1,0 +1,80 @@
+/* The form sits on the closing's inverse panel. */
+.form {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.label {
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.input {
+  flex: 1 1 16rem;
+  min-width: 0;
+  height: var(--control-height-lg);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-inverse-muted);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-inverse-text);
+  font: inherit;
+  font-size: var(--text-md);
+}
+
+.input::placeholder {
+  color: var(--color-inverse-muted);
+}
+
+.join {
+  background: var(--color-inverse-text);
+  box-shadow: none;
+  color: var(--color-inverse-bg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .join:hover {
+    background: oklch(100% 0 0);
+  }
+}
+
+.note,
+.soon {
+  color: var(--color-inverse-muted);
+  font-size: var(--text-md);
+}
+
+.note {
+  margin-top: var(--space-2);
+}
+
+/* 16px text keeps iOS from zooming into the field. */
+@media (width < 48rem), (pointer: coarse) {
+  .input {
+    height: var(--control-height-touch);
+    font-size: var(--text-lg);
+  }
+}
+
+@media (width < 48rem) {
+  .row {
+    flex-direction: column;
+  }
+
+  .input {
+    flex: none;
+  }
+
+  .label,
+  .note,
+  .soon {
+    font-size: 1rem;
+  }
+}

@@ -1,6 +1,6 @@
 import { Icon } from "#design";
 import menuIcon from "lucide-static/icons/menu.svg?raw";
-import { appSignIn } from "../domain.ts";
+import { WAITLIST_HREF } from "../waitlist.ts";
 import { NAV } from "./nav.ts";
 import { ThemeSwitch } from "./theme-toggle.tsx";
 import styles from "./menu.module.css";
@@ -24,9 +24,9 @@ export function Menu() {
               </a>
             </li>
           ))}
-          <li class={styles.account}>
-            <a class={styles.item} href={appSignIn}>
-              Sign in
+          <li class={styles.waitlist}>
+            <a class={styles.item} href={WAITLIST_HREF}>
+              Waitlist
             </a>
           </li>
           <li>
