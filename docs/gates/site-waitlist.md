@@ -27,6 +27,11 @@ the exact POST body, and the content security policy. The configured test form
 uses a fixture ID. Playwright intercepts the submission, so no address is sent
 to Formspree. The track ownership check passed for `query-and-web`.
 
+Fresh independent web review passed for the implementation commit. The reviewer
+built the base and both waitlist states and checked that the form is visible
+below the fixed header on desktop, tablet, and phone. The review found no
+blocking problems. Hosted Linux web qualification has not run.
+
 ## Remaining acceptance
 
 Configure a real Formspree form ID in the site's build environment, deploy the

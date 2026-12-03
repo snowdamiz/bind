@@ -42,11 +42,11 @@ The site reads one build variable, `PUBLIC_WAITLIST_FORM_ID`, from the build's p
 To open the waitlist:
 
 1. Create a form in Formspree. Its endpoint looks like `https://formspree.io/f/xyzabcde`. The ID is the part after `/f/`.
-2. In the Cloudflare Pages project that builds the site, open **Settings** and add the build variable `PUBLIC_WAITLIST_FORM_ID` with that ID for the Production environment. Preview builds without it keep saying the waitlist opens soon.
+2. Set the build variable `PUBLIC_WAITLIST_FORM_ID` to that ID in the production build environment. If Cloudflare Pages runs the build, use the project's **Settings**. If GitHub Actions builds the site before uploading it to Pages, pass the variable to the GitHub Actions build step instead. Preview builds without the variable keep saying the waitlist opens soon.
 3. Start a new deployment. A variable reaches the site only through a build.
 4. After the deployment, submit one real address that you own. Check that it shows up in the form's submissions in Formspree.
 
-To build the form locally, run `PUBLIC_WAITLIST_FORM_ID=<id> npm run build`. `npm run test:e2e` builds a second copy of the site with the fixture ID in `playwright.config.ts`, into a temporary directory. Its tests answer the form's POST themselves and abort any request that leaves the machine, so they never send an address to Formspree.
+To build the form locally, run `PUBLIC_WAITLIST_FORM_ID=<id> npm run build`. Leave the variable unset when you run `npm run test:e2e`. The tests build a second copy of the site with the fixture ID in `playwright.config.ts`, into a temporary directory. They answer the form's POST themselves and abort any request that leaves the machine, so they never send an address to Formspree.
 
 ## The app never chooses the fixture
 
