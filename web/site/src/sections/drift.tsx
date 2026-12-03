@@ -31,6 +31,48 @@ function Line(props: { a?: number; b?: number; kind?: "del" | "add"; children: J
   );
 }
 
+// The phone's diagram: the breaking finding, and the chart and the alert it would break.
+function Breaks() {
+  return (
+    <div class={styles.breaks} data-mock="" aria-hidden="true">
+      <div class={styles.breaking}>
+        <p class={styles.breakingHead}>
+          <Icon svg={pr} />
+          PR #{DRIFT_PR.number}
+          <code>{job(FAILED.job)}</code>
+        </p>
+        <span class={[art.pill, art.hot]}>
+          <Icon svg={x} />
+          breaking
+        </span>
+        <code class={styles.removed}>
+          <span class={styles.gone}>{DRIFT_PR.removed.name}</span>
+        </code>
+        <code class={styles.why}>{DRIFT_PR.finding}</code>
+      </div>
+      <svg class={styles.fork} viewBox="0 0 100 40" preserveAspectRatio="none">
+        <path d="M50 0 V20 M25 40 V20 H75 V40" />
+      </svg>
+      <div class={styles.hits}>
+        <p>
+          <Icon svg={chart} />
+          <b>{CHART}</b>
+          {DASHBOARD.name}
+        </p>
+        <p>
+          <Icon svg={bell} />
+          <b>{SLOW_ALERT.name}</b>
+          Alert
+        </p>
+      </div>
+      <p class={styles.staged}>
+        <Icon svg={check} />
+        <code>{ORDER_PAID.event}</code> parser v{PARSER.version + 1} staged
+      </p>
+    </div>
+  );
+}
+
 export function Drift() {
   return (
     <Section
@@ -172,6 +214,7 @@ export function Drift() {
             Writes nothing to the pull request
           </p>
         </div>
+        <Breaks />
       </div>
     </Section>
   );
