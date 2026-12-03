@@ -6,7 +6,7 @@ Checked tasks have landed with evidence for their stated check. An open implemen
 
 ## How to run a task
 
-1. Take one task. A task is one pull request unless it says otherwise.
+1. Take one task. A task is one pull request unless it says otherwise. Before starting a work unit, name its acceptance check, merge scope, real dependencies, and terminal stop conditions, and check the decision under section 18.
 2. Read the plan section named in the epic heading before you write code.
 3. Stay inside the directories your track owns (section 18). A task marked **shared** adds to a schema directory or changes `RawRecord`. Each migration and each DDL change is its own new file with a timestamp in its name, so shared tasks run together. The coordinator orders two shared tasks only when both change the same table or both change `RawRecord`.
 4. A task is done when its check ran against the real artifact and the pull request links the evidence: a test run, a log line, a screenshot, a report file. A passing compile is not a check.
@@ -29,7 +29,7 @@ A task tagged with two models is two pull requests, split at the directory bound
 
 ### Run eligible work within integration capacity
 
-The coordinator starts tasks whose inputs exist within the integration capacity in section 18, each as its own subagent in its own worktree. Phases and epics do not gate unrelated work. A task marked "one task per kind", "per primitive" or "per tool" fans out within that capacity. Drain review, qualification and merge-ready changes first; merge under the standing authority in section 18. Task checks and completion criteria are unchanged.
+The coordinator starts tasks whose inputs exist within the integration capacity in section 18, each as its own subagent in its own worktree. Phases and epics do not gate unrelated work. A task marked "one task per kind", "per primitive" or "per tool" fans out within that capacity. Drain review, qualification and merge-ready changes first. Publish independently useful ready scope and merge under section 18. Record local holds and keep unrelated eligible roots moving. Task checks and completion criteria are unchanged.
 
 ## P0. Foundations and Mesh gates
 
