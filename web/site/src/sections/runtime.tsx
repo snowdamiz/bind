@@ -32,6 +32,29 @@ function Json() {
   );
 }
 
+// Where each line of the phone's funnel starts along its top edge, out of 100.
+const SHEAF = [2, 14, 26, 38, 50, 62, 74, 86, 98];
+
+function Funnel() {
+  return (
+    <div class={styles.drop} data-mock="" aria-hidden="true">
+      <p class={styles.many}>
+        <b>{SHAPE_LINES.toLocaleString("en-US")}</b> lines
+      </p>
+      <svg class={styles.sheaf} viewBox="0 0 100 100" preserveAspectRatio="none">
+        {SHEAF.map((x) => (
+          <path d={`M${x} 0 C${x} 55 50 45 50 100`} />
+        ))}
+      </svg>
+      <p class={styles.node}>1 shape</p>
+      <span class={styles.stem} />
+      <p class={[styles.node, styles.call]}>
+        <Icon svg={sparkles} />1 model call
+      </p>
+    </div>
+  );
+}
+
 const WAKES = [
   [shapes, "New log shape"],
   [gitPush, "Code push"],
@@ -112,6 +135,7 @@ export function Runtime() {
               <Icon svg={sparkles} />1 model call
             </span>
           </div>
+          <Funnel />
           <h3>One shape, one model call.</h3>
           <p>However many lines arrive.</p>
         </article>
