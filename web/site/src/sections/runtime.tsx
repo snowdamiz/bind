@@ -8,12 +8,18 @@ import plus from "lucide-static/icons/plus.svg?raw";
 import { bars } from "../art/chart.ts";
 import { Frame, Panel, Side } from "../art/frame.tsx";
 import { Slot, Template } from "../art/template.tsx";
-import { fieldsOf, LINES_PER_MINUTE, ORDER_PAID, PARSER, render, REPARSE, SHAPE_LINES, TAIL, type LogLine } from "../sample.ts";
+import { fieldsOf, LINES_PER_MINUTE, PARSER, render, REPARSE, SHAPE_LINES, TAIL, type LogLine } from "../sample.ts";
 import { Section } from "./section.tsx";
 import art from "./art.module.css";
 import styles from "./runtime.module.css";
 
 const OPENED: LogLine = TAIL[0];
+// The spec that parses the opened line, as the log viewer and the phone funnel name it.
+const Spec = () => (
+  <>
+    spec {OPENED.statement.event} v{PARSER.version}
+  </>
+);
 const DAYS = { w: 300, h: 72 };
 
 function Json() {
@@ -51,12 +57,14 @@ function Funnel() {
         <Icon svg={sparkles} />1 model call
       </p>
       <span class={styles.stem} />
+      <p class={styles.node}>
+        <Spec />
+      </p>
+      <span class={styles.stem} />
       <p class={styles.line}>
         <Template statement={OPENED.statement} hole={(f) => <Slot field={f}>{OPENED.values[f.name]}</Slot>} />
       </p>
-      <p class={styles.spec}>
-        spec {OPENED.statement.event} v{PARSER.version} · no model call
-      </p>
+      <p class={styles.caption}>Parsed by code, no model call</p>
     </div>
   );
 }
@@ -114,7 +122,7 @@ export function Runtime() {
                   <div class={styles.parsed}>
                     <Json />
                     <span class={styles.by}>
-                      spec {ORDER_PAID.event} v{PARSER.version} · no model call
+                      <Spec /> · no model call
                     </span>
                   </div>
                 )}

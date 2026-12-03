@@ -91,16 +91,18 @@ for (const { width, height } of CHAT_SIZES) {
 }
 
 for (const { width, height } of [PHONE, { width: 320, height: 568 }]) {
-  test(`the Runtime funnel's parsed line is one the log viewer shows, under the spec of that line's event, at ${width}x${height}`, async ({ page }) => {
+  test(`the Runtime funnel's one model call writes a spec, and code parses a line the log viewer shows with that spec, at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.goto("/");
-    const caption = page.locator("#runtime [data-mock] p").filter({ hasText: /no model call$/, visible: true });
-    await expect(caption).toHaveCount(1);
-    const spec = /^spec (\S+) v\d+ · no model call$/.exec(await flat(caption))?.[1];
-    expect(spec, "the spec the caption names").toBeTruthy();
-    const line = caption.locator("xpath=preceding-sibling::p[1]");
-    await expect(line).toBeVisible();
-    const text = await flat(line);
+    const funnel = page.locator("#runtime [data-mock]").filter({ hasText: "model call", visible: true });
+    await expect(funnel).toHaveCount(1);
+    const steps = await funnel.locator(":scope > p").evaluateAll((ps) => ps.filter((p) => p.checkVisibility()).map((p) => (p.textContent ?? "").replace(/\s+/g, " ").trim()));
+    const call = steps.indexOf("1 model call");
+    expect(call, `the model call among ${JSON.stringify(steps)}`).toBeGreaterThan(-1);
+    const spec = /^spec (\S+) v\d+$/.exec(steps[call + 1] ?? "")?.[1];
+    expect(spec, `the spec the model call writes, after it in ${JSON.stringify(steps)}`).toBeTruthy();
+    const text = steps[call + 2] ?? "";
+    expect(steps[call + 3], "the caption under the parsed line").toMatch(/\bcode\b.*\bno model call$/i);
     const rows = await page.locator("#runtime [data-mock] p").evaluateAll((ps) =>
       ps
         .filter((p) => /^\d\d:\d\d:\d\d\.\d+$/.test(p.firstElementChild?.textContent ?? ""))
