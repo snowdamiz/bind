@@ -139,15 +139,30 @@ for (const { width, height } of [{ width: 1440, height: 900 }, PHONE, { width: 3
     await page.setViewportSize({ width, height });
     await page.goto("/");
     const head = page.locator("#chat p").filter({ has: page.locator("b") }).filter({ hasText: /\d+ ms$/ });
-    const [label, value] = await Promise.all([head.locator("span").first().boundingBox(), head.locator("b").boundingBox()]);
-    if (!label) {
-      // A phone sets the value under the answer, which names its query and event.
-      const [query, event] = (await head.locator("span").first().textContent())!.split(", ");
-      await expect(page.locator("#chat [data-mock]").getByText(`${query} for ${event} rose from`)).toBeVisible();
+    const label = head.locator("span").first();
+    const value = head.locator("b");
+    if (width >= 768) {
+      const [labelBox, valueBox] = await Promise.all([label.boundingBox(), value.boundingBox()]);
+      expect(labelBox, "the chart's label").not.toBeNull();
+      const sameLine = labelBox!.y + labelBox!.height > valueBox!.y;
+      if (sameLine) expect(valueBox!.x - (labelBox!.x + labelBox!.width), "space between the label and the value").toBeGreaterThanOrEqual(8);
       return;
     }
-    const sameLine = label.y + label.height > value!.y;
-    if (sameLine) expect(value!.x - (label.x + label.width), "space between the label and the value").toBeGreaterThanOrEqual(8);
+    // A phone drops the label and sets the value under the answer, which names the label's query and event.
+    await expect(label, "the chart's label").toBeHidden();
+    const [query, event] = (await label.textContent())!.split(", ");
+    const answer = page.locator("#chat [data-mock]").getByText(`${query} for ${event} rose from`);
+    await expect(answer).toBeVisible();
+    const rows = await value.evaluate((b) => {
+      const range = document.createRange();
+      range.selectNodeContents(b);
+      return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+    });
+    expect(rows, `rows "${await value.textContent()}" sets on`).toBe(1);
+    const [valueBox, answerBox, chartBox] = await Promise.all([value.boundingBox(), answer.boundingBox(), page.locator("#chat svg:has(+ p)").boundingBox()]);
+    const apart = (a: typeof valueBox, b: typeof valueBox) => a!.x + a!.width <= b!.x || b!.x + b!.width <= a!.x || a!.y + a!.height <= b!.y || b!.y + b!.height <= a!.y;
+    expect(apart(valueBox, answerBox), "the value clear of the answer").toBe(true);
+    expect(apart(valueBox, chartBox), "the value clear of the chart").toBe(true);
   });
 }
 
