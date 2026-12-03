@@ -406,7 +406,7 @@
 @media (forced-colors: active) {
   /* Forced colors keep a border image in its authored colours. */
   .step:nth-last-child(2)::before {
-    border-image: none;
+    border-image-source: none;
   }
 
   .liveDot {
