@@ -4,6 +4,7 @@
 
 .panel {
   --pad-x: clamp(var(--space-6), 6vw, 5.5rem);
+  --glow: 70% 120%;
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -11,7 +12,7 @@
   border-radius: 28px;
   background:
     repeating-linear-gradient(104deg, oklch(100% 0 0 / 5%) 0 1px, transparent 1px 12px),
-    radial-gradient(70% 120% at 100% 100%, var(--site-ribbon-2), transparent 70%),
+    radial-gradient(var(--glow) at 100% 100%, var(--site-ribbon-2), transparent 70%),
     radial-gradient(50% 80% at 85% 0%, oklch(45% 0.14 30 / 70%), transparent 70%),
     var(--color-inverse-bg);
   color: var(--color-inverse-text);
@@ -266,8 +267,9 @@
 @media (width < 48rem) {
   .panel {
     --band-good: oklch(76% 0.12 155);
+    --glow: 90% 8rem;
     margin-inline: calc(-1 * var(--gutter));
-    padding: var(--space-12) var(--gutter);
+    padding: var(--space-12) var(--gutter) var(--space-16);
     border-radius: 0;
   }
 
