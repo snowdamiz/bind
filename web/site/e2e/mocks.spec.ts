@@ -168,6 +168,18 @@ for (const { width, height } of [{ width: 1440, height: 900 }, PHONE, { width: 3
   });
 }
 
+test("every section after the hero shows a picture on a phone", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.goto("/");
+  await settled(page);
+  const sections = await page.locator("main > section").all();
+  expect(sections.length).toBeGreaterThan(1);
+  for (const section of sections.slice(1)) {
+    const name = (await section.getAttribute("id")) ?? (await section.getAttribute("aria-labelledby"));
+    await expect(section.locator("[data-mock]").filter({ visible: true }).first(), `a picture in ${name}`).toBeVisible();
+  }
+});
+
 test("no mock shows a count over a target as a fraction", async ({ page }) => {
   await page.goto("/");
   const fractions = await page.locator("main [data-mock]").evaluateAll((els) => els.flatMap((el) => el.textContent?.match(/\d[\d,]*\s*\/\s*\d[\d,]*/g) ?? []));

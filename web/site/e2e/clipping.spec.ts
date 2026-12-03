@@ -18,7 +18,8 @@ async function hiddenText(page: Page) {
         const el = node.parentElement!;
         const text = node.textContent!.trim();
         if (!text || el.closest(".sr-only") || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
-        const where = `"${text.slice(0, 40)}" in #${el.closest("section")?.id}`;
+        const section = el.closest("section");
+        const where = `"${text.slice(0, 40)}" in ${section?.id ? `#${section.id}` : `the section labelled by #${section?.getAttribute("aria-labelledby")}`}`;
         let view = { left: -Infinity, right: Infinity, top: header, bottom: innerHeight };
         const boxes: { box: typeof view; meant: boolean; tag: string }[] = [];
         let meant = false;
@@ -69,18 +70,20 @@ async function hiddenText(page: Page) {
 }
 
 // Monospace text that sets on more rows than the lines its own text breaks into, such as a log line,
-// a template, code or a terminal line that wraps. Text nodes count together by the box that lays them
-// out, so a line split across spans still counts as one line.
+// a template, code or a terminal line that wraps. Text nodes count together up to the outermost
+// monospace element that holds them inline, so a line split across spans still counts as one line,
+// while each <code> in a paragraph of prose counts on its own.
 async function wrappedMonospace(page: Page) {
   return page.locator("main").evaluate((main) => {
+    const mono = (el: Element) => /mono/i.test(getComputedStyle(el).fontFamily.split(",")[0]!);
     const boxes = new Map<Element, DOMRect[]>();
     const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const el = node.parentElement!;
       if (!node.textContent!.trim() || el.closest(".sr-only") || !el.checkVisibility()) continue;
-      if (!/mono/i.test(getComputedStyle(el).fontFamily.split(",")[0]!)) continue;
+      if (!mono(el)) continue;
       let box: Element = el;
-      while (getComputedStyle(box).display.startsWith("inline") && !getComputedStyle(box).display.startsWith("inline-") && box.parentElement) box = box.parentElement;
+      while (getComputedStyle(box).display === "inline" && box.parentElement && mono(box.parentElement)) box = box.parentElement;
       const range = document.createRange();
       range.selectNodeContents(node);
       boxes.set(box, [...(boxes.get(box) ?? []), ...[...range.getClientRects()].filter((r) => r.width > 1)]);
@@ -88,15 +91,32 @@ async function wrappedMonospace(page: Page) {
     return [...boxes].flatMap(([box, rects]) => {
       const rows = rects.sort((a, b) => a.top - b.top).reduce<DOMRect[]>((found, r) => (found.length && r.top < found.at(-1)!.bottom - 2 ? found : [...found, r]), []).length;
       const lines = (box as HTMLElement).innerText.trim().split("\n").length;
-      return rows > lines ? [`"${(box.textContent ?? "").trim().slice(0, 40)}" in #${box.closest("section")?.id} sets on ${rows} rows for ${lines} lines`] : [];
+      const section = box.closest("section");
+      const where = section?.id ? `#${section.id}` : `the section labelled by #${section?.getAttribute("aria-labelledby")}`;
+      return rows > lines ? [`"${(box.textContent ?? "").trim().slice(0, 40)}" in ${where} sets on ${rows} rows for ${lines} lines`] : [];
     });
   });
 }
+
+test("the monospace check counts each run of monospace in prose on its own", async ({ page }) => {
+  await page.setContent(`
+    <main>
+      <section aria-labelledby="fixture-title">
+        <h2 id="fixture-title">Fixture</h2>
+        <p style="width: 14ch; font: 16px/1.5 sans-serif"><code style="font-family: monospace">one</code> and words to wrap onto rows <code style="font-family: monospace">two</code></p>
+        <p style="width: 14ch; font: 16px/1.5 sans-serif">first<br /><code style="font-family: monospace">a_long_name another_name</code></p>
+      </section>
+    </main>
+  `);
+  expect(await wrappedMonospace(page)).toEqual(['"a_long_name another_name" in the section labelled by #fixture-title sets on 2 rows for 1 lines']);
+});
 
 test.describe("monospace on a phone", () => {
   test.use({ reducedMotion: "reduce" });
 
   for (const [width, height] of [
+    [767, 1024],
+    [600, 960],
     [390, 844],
     [360, 640],
     [320, 568],
@@ -118,6 +138,8 @@ test.describe("overlap and clipping", () => {
       [1440, 900],
       [1024, 768],
       [768, 1024],
+      [767, 1024],
+      [600, 960],
       [390, 844],
       [360, 640],
       [320, 568],
