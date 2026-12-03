@@ -78,19 +78,19 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .primary:hover:not(:disabled) {
+  .primary:hover:not(:disabled, [aria-disabled="true"]) {
     background: var(--color-primary-hover);
   }
 
-  .accent:hover:not(:disabled) {
+  .accent:hover:not(:disabled, [aria-disabled="true"]) {
     background: var(--color-accent-hover);
   }
 
-  .secondary:hover:not(:disabled) {
+  .secondary:hover:not(:disabled, [aria-disabled="true"]) {
     background: var(--color-control-hover);
   }
 
-  .ghost:hover:not(:disabled) {
+  .ghost:hover:not(:disabled, [aria-disabled="true"]) {
     background: var(--color-surface-selected);
     color: var(--color-text);
   }

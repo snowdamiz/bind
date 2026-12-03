@@ -26,6 +26,8 @@
 
   --color-primary: light-dark(oklch(22.5% 0.006 270), oklch(93.6% 0.009 85));
   --color-primary-hover: light-dark(oklch(27.9% 0.006 270), oklch(88.3% 0.009 85));
+  /* The brand guide's ink and inverse white, exactly (docs/brand.md). */
+  --color-logo: light-dark(#1c1d20, #fff);
   --color-on-primary: light-dark(oklch(99.5% 0.003 85), oklch(18.5% 0.007 62));
 
   --color-accent: light-dark(oklch(55.5% 0.198 35), oklch(71% 0.158 40));
@@ -61,9 +63,8 @@
 
   --color-header-bg: light-dark(oklch(98.3% 0.004 85 / 90%), oklch(16.6% 0.007 62 / 90%));
 
-  --font-sans: "Instrument Sans Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --stretch-display: 82%;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
   --text-2xs: 0.6875rem;
   --text-xs: 0.75rem;
@@ -161,9 +162,19 @@
   --control-height-lg: 2.625rem;
   --control-height-touch: 2.75rem;
   --sidebar-width: 15.5rem;
+  --bar-height: 3rem;
 
   --z-header: 10;
   --z-skip-link: 20;
+}
+
+/* Set by the site's theme script before first paint. Without it, the page follows the system. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 @media (width < 48rem) {

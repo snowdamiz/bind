@@ -1,6 +1,5 @@
 @layer components {
 .display {
-  font-stretch: var(--stretch-display);
   font-weight: var(--weight-medium);
   letter-spacing: var(--tracking-display);
 }

@@ -1,18 +1,27 @@
 @layer components {
 .logo {
   display: flex;
+  color: var(--color-logo);
 }
 
-.logo img {
+.logo :global(svg) {
   display: block;
   width: auto;
 }
 
-.md img {
+.logo :global(g) {
+  fill: currentColor;
+}
+
+.sm :global(svg) {
+  height: 1.25rem;
+}
+
+.md :global(svg) {
   height: 1.5rem;
 }
 
-.lg img {
+.lg :global(svg) {
   height: 2rem;
 }
 }
