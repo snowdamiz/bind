@@ -294,19 +294,19 @@ function Drops(props: { drop: "into" | "out" }) {
           <g class={[styles.strand, tone(f)]} data-f={f.name}>
             {props.drop === "into" ? (
               <>
-                <line class={[styles.wire, styles.wide]} data-drop="into" x1={`${WIDE.get(f.name)}ch`} y1="0" x2={third(i)} y2="100%" pathLength="1" />
-                <line class={[styles.wire, styles.phone]} data-drop="into" x1={`${PHONE.get(f.name)}ch`} y1="0" x2={phone} y2="100%" pathLength="1" />
-                <circle class={[styles.port, styles.wide]} cx={third(i)} cy="100%" r="3.5" />
-                <circle class={[styles.port, styles.phone]} cx={phone} cy="100%" r="3.5" />
+                <line class={[styles.wire, art.wideOnly]} data-drop="into" x1={`${WIDE.get(f.name)}ch`} y1="0" x2={third(i)} y2="100%" pathLength="1" />
+                <line class={[styles.wire, art.phoneOnly]} data-drop="into" x1={`${PHONE.get(f.name)}ch`} y1="0" x2={phone} y2="100%" pathLength="1" />
+                <circle class={[styles.port, art.wideOnly]} cx={third(i)} cy="100%" r="3.5" />
+                <circle class={[styles.port, art.phoneOnly]} cx={phone} cy="100%" r="3.5" />
               </>
             ) : (
               <>
-                <line class={[styles.wire, styles.late, styles.wide]} data-drop="out" x1={third(i)} y1="0" x2={third(i)} y2="100%" pathLength="1" />
-                <line class={[styles.wire, styles.late, styles.phone]} data-drop="out" x1={phone} y1="0" x2={phone} y2="100%" pathLength="1" />
-                <circle class={[styles.port, styles.wide]} cx={third(i)} cy="0" r="3.5" />
-                <circle class={[styles.port, styles.phone]} cx={phone} cy="0" r="3.5" />
-                <circle class={[styles.port, styles.late, styles.wide]} cx={third(i)} cy="100%" r="4" />
-                <circle class={[styles.port, styles.late, styles.phone]} cx={phone} cy="100%" r="4" />
+                <line class={[styles.wire, styles.late, art.wideOnly]} data-drop="out" x1={third(i)} y1="0" x2={third(i)} y2="100%" pathLength="1" />
+                <line class={[styles.wire, styles.late, art.phoneOnly]} data-drop="out" x1={phone} y1="0" x2={phone} y2="100%" pathLength="1" />
+                <circle class={[styles.port, art.wideOnly]} cx={third(i)} cy="0" r="3.5" />
+                <circle class={[styles.port, art.phoneOnly]} cx={phone} cy="0" r="3.5" />
+                <circle class={[styles.port, styles.late, art.wideOnly]} cx={third(i)} cy="100%" r="4" />
+                <circle class={[styles.port, styles.late, art.phoneOnly]} cx={phone} cy="100%" r="4" />
               </>
             )}
           </g>

@@ -313,18 +313,7 @@
   }
 }
 
-.drop {
-  display: none;
-}
-
 @media (width < 48rem) {
-  /* As specific as it needs to be to beat the frame's own display, which modules that import the
-     frame's values repeat later in the cascade. */
-  .frame[data-mock],
-  .fig:not(.daysFig) {
-    display: none;
-  }
-
   .bento {
     gap: var(--space-12);
     margin-top: 0;

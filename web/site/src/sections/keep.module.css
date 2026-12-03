@@ -248,15 +248,7 @@
   white-space: nowrap;
 }
 
-.pulled {
-  display: none;
-}
-
 @media (width < 48rem) {
-  .bare {
-    display: none;
-  }
-
   .bento {
     margin-top: var(--space-12);
   }

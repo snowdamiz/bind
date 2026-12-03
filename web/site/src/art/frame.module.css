@@ -321,6 +321,7 @@
   }
 
   .frame .panel {
+    gap: 0;
     padding: 0;
     background: none;
   }

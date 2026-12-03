@@ -561,10 +561,6 @@
     height: 2.5rem;
     margin-inline: codePad;
   }
-
-  .phone {
-    display: none;
-  }
 }
 
 @media (width < 64rem) {
@@ -664,14 +660,6 @@
   .into {
     height: max(var(--space-16), 3.5 * var(--code-phone));
     font-size: var(--code-phone);
-  }
-
-  .wide {
-    display: none;
-  }
-
-  .phone {
-    display: inline;
   }
 
   .shape {

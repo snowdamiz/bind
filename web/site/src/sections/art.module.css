@@ -123,3 +123,17 @@
     text-underline-offset: 3px;
   }
 }
+
+/* A picture drawn for one layout only. The doubled class outranks a section's own display rule for
+   the same element, wherever the bundle puts that section's module. */
+@media (width < 48rem) {
+  .wideOnly.wideOnly {
+    display: none;
+  }
+}
+
+@media (width >= 48rem) {
+  .phoneOnly.phoneOnly {
+    display: none;
+  }
+}

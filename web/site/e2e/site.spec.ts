@@ -455,6 +455,20 @@ test("the hero's pipeline is one described picture: its drawing is hidden from s
   for (const title of ["Orders", "Revenue", "p95 duration"]) await expect(dashboard(page).getByText(title, { exact: true }).first(), title).toBeVisible();
 });
 
+for (const { width, height } of [{ width: 1440, height: 900 }, PHONE]) {
+  test(`every section's description of its pictures stays in the accessibility tree, at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    const descriptions = (await page.locator("main .sr-only").allTextContents()).map((text) => text.replace(/\s+/g, " ").trim());
+    expect(descriptions.length, "descriptions on the page").toBeGreaterThan(0);
+    const said = (await page.locator("main").ariaSnapshot()).split("\n").flatMap((line) => {
+      const text = /^\s*- paragraph: (.+)$/.exec(line)?.[1];
+      return text ? [text.startsWith('"') ? (JSON.parse(text) as string) : text] : [];
+    });
+    for (const description of descriptions) expect(said, `"${description.slice(0, 40)}…"`).toContain(description);
+  });
+}
+
 test("the page's motion is the hero entrance, settled by 3s, plus one scroll-linked moment in Drift", async ({ page }) => {
   await page.goto("/");
   const { animated, scrollLinked } = await page.evaluate(() => {

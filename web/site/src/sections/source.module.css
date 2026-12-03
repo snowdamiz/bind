@@ -249,15 +249,7 @@
   }
 }
 
-.poster {
-  display: none;
-}
-
 @media (width < 48rem) {
-  .stage > :not(.poster) {
-    display: none;
-  }
-
   .poster {
     display: grid;
     gap: var(--space-4);

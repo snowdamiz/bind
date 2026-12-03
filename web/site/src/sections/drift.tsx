@@ -33,7 +33,7 @@ function Line(props: { a?: number; b?: number; kind?: "del" | "add"; children: J
 
 function Breaks() {
   return (
-    <div class={styles.breaks} data-mock="" aria-hidden="true">
+    <div class={[styles.breaks, art.phoneOnly]} data-mock="" aria-hidden="true">
       <div class={styles.breaking}>
         <p class={styles.breakingHead}>
           <Icon svg={pr} />
@@ -88,7 +88,7 @@ export function Drift() {
           {DRIFT_PR.command} and fails with one breaking finding, because {DRIFT_PR.removed.name} feeds the {CHART} chart on{" "}
           {DASHBOARD.name} and the {SLOW_ALERT.name} alert. dipper staged version {PARSER.version + 1} of the parser, and it writes nothing to the pull request.
         </p>
-        <div class={styles.pr} data-mock="" aria-hidden="true">
+        <div class={[styles.pr, art.wideOnly]} data-mock="" aria-hidden="true">
           <div class={styles.prHead}>
             <p class={styles.repo}>
               <Mark name="github" class={styles.mark} />
@@ -171,7 +171,7 @@ export function Drift() {
           </ul>
         </div>
 
-        <div class={[art.card, styles.inbox]} data-mock="" aria-hidden="true">
+        <div class={[art.card, styles.inbox, art.wideOnly]} data-mock="" aria-hidden="true">
           <p class={art.cardHead}>
             <Icon svg={compare} />
             Drift <span class={styles.inboxPr}>PR #{DRIFT_PR.number}</span>

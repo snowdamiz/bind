@@ -285,7 +285,7 @@
 
   .answer {
     gap: var(--space-3);
-    margin-top: var(--space-6);
+    margin-top: var(--space-10);
   }
 
   .answerBody {

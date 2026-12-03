@@ -23,7 +23,7 @@ function Index() {
 
 function Poster() {
   return (
-    <div class={styles.poster} data-mock="" aria-hidden="true">
+    <div class={[styles.poster, art.phoneOnly]} data-mock="" aria-hidden="true">
       <p class={styles.count}>
         <b>{REPO.statements}</b>
         <span>logging statements indexed</span>
@@ -80,7 +80,7 @@ export function Source() {
           have not sent a line yet are already listed with their fields: one has a parser staged under a proposed
           event name, and one is dormant, with no parser yet. The field order_id comes from the expression order.id.
         </p>
-        <Frame path="registry">
+        <Frame path="registry" class={art.wideOnly}>
           <Side active="registry" />
           <Panel
             area="registry"
@@ -146,7 +146,7 @@ export function Source() {
             </div>
           </Panel>
         </Frame>
-        <div class={[art.card, styles.float]} data-mock="" aria-hidden="true">
+        <div class={[art.card, styles.float, art.wideOnly]} data-mock="" aria-hidden="true">
           <p class={art.cardHead}>Name from the expression</p>
           {RENAMED.map((f) => (
             <p class={styles.rename}>

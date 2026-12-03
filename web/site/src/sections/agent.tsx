@@ -79,7 +79,7 @@ const ENTRIES = [
 
 function Built() {
   return (
-    <div class={styles.built} data-mock="" aria-hidden="true">
+    <div class={[styles.built, art.phoneOnly]} data-mock="" aria-hidden="true">
       <span class={styles.stem} />
       <span class={styles.who}>
         <Icon svg={sparkles} />
@@ -110,7 +110,7 @@ export function Agent() {
           The changelog shows the dashboard agent building the Checkout dashboard, adding a chart, repairing a chart after a
           field was renamed, and running its weekly review.
         </p>
-        <Frame path="changelog" class={styles.frame}>
+        <Frame path="changelog" class={[styles.frame, art.wideOnly]}>
           <Side active="changelog" />
           <Panel area="changelog">
             <ol class={styles.log}>
@@ -152,7 +152,7 @@ export function Agent() {
               </div>
             ))}
           </div>
-          <p class={styles.ready}>
+          <p class={[styles.ready, art.wideOnly]}>
             <Icon svg={check} />
             Built from event types, fields and statistics, never from log text.
           </p>

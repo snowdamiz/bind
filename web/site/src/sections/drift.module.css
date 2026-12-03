@@ -381,16 +381,7 @@
   }
 }
 
-.breaks {
-  display: none;
-}
-
 @media (width < 48rem) {
-  .pr,
-  .inbox {
-    display: none;
-  }
-
   .breaks {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

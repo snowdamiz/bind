@@ -232,21 +232,12 @@
   }
 }
 
-.built {
-  display: none;
-}
-
 @media (width < 48rem) {
   .ground {
     padding: 0;
     overflow: visible;
     border-radius: 0;
     background: none;
-  }
-
-  .ground > .frame,
-  .ready {
-    display: none;
   }
 
   .trigger {
