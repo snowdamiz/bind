@@ -20,6 +20,21 @@ const job = (name: string) => `${DRIFT_PR.workflow} / ${name}`;
 const FAILED = DRIFT_PR.checks.find((c) => !c.passed)!;
 const FINDING = `${DRIFT_PR.finding} is breaking. ${DRIFT_PR.removed.name} feeds ${CHART} on ${DASHBOARD.name} and the alert ${SLOW_ALERT.name}.`;
 
+function Breaking(props: { class?: string | undefined }) {
+  return (
+    <span class={[art.pill, art.hot, props.class]}>
+      <Icon svg={x} />
+      breaking
+    </span>
+  );
+}
+
+const NextParser = () => (
+  <>
+    <code>{ORDER_PAID.event}</code> parser v{PARSER.version + 1}
+  </>
+);
+
 function Line(props: { a?: number; b?: number; kind?: "del" | "add"; children: JSX.Element }) {
   return (
     <p class={[styles.line, props.kind && styles[props.kind]]}>
@@ -40,10 +55,7 @@ function Breaks() {
           PR #{DRIFT_PR.number}
           <code>{job(FAILED.job)}</code>
         </p>
-        <span class={[art.pill, art.hot, styles.verdict]}>
-          <Icon svg={x} />
-          breaking
-        </span>
+        <Breaking class={styles.verdict} />
         <code class={styles.removed}>
           <span class={styles.gone}>{DRIFT_PR.removed.name}</span>
         </code>
@@ -66,7 +78,7 @@ function Breaks() {
       </div>
       <p class={styles.staged}>
         <Icon svg={check} />
-        <code>{ORDER_PAID.event}</code> parser v{PARSER.version + 1} staged
+        <NextParser /> staged
       </p>
     </div>
   );
@@ -178,10 +190,7 @@ export function Drift() {
           </p>
           <div class={styles.finding}>
             <p class={styles.findingHead}>
-              <span class={[art.pill, art.hot]}>
-                <Icon svg={x} />
-                breaking
-              </span>
+              <Breaking />
               <code>{DRIFT_PR.finding}</code>
               <code>
                 <Slot field={DRIFT_PR.removed}>{DRIFT_PR.removed.name}</Slot>
@@ -204,7 +213,7 @@ export function Drift() {
                 <Icon svg={check} />
                 staged
               </span>
-              <code>{ORDER_PAID.event}</code> parser v{PARSER.version + 1}
+              <NextParser />
             </p>
             <p class={styles.hitNote}>Goes live when the commit lands.</p>
           </div>

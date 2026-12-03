@@ -38,6 +38,8 @@ const METERS = [
   { label: "Events", had: FIRST_DASHBOARD.had.events, need: FIRST_DASHBOARD.need.events, chart: "events" },
 ];
 
+const FROM_EVENTS = "Built from event types, fields and statistics, never from log text.";
+
 const BUILT = {
   time: CHANGELOG.built,
   title: `Built the ${DASHBOARD.name} dashboard`,
@@ -90,8 +92,8 @@ function Built() {
           <b>{BUILT.title}</b>
           <span class={styles.time}>{BUILT.time}</span>
         </p>
-        <Thumbs />
-        <p class={styles.note}>Built from event types, fields and statistics, never from log text.</p>
+        {BUILT.extra()}
+        <p class={styles.note}>{FROM_EVENTS}</p>
       </div>
     </div>
   );
@@ -154,7 +156,7 @@ export function Agent() {
           </div>
           <p class={[styles.ready, art.wideOnly]}>
             <Icon svg={check} />
-            Built from event types, fields and statistics, never from log text.
+            {FROM_EVENTS}
           </p>
         </div>
         <Built />

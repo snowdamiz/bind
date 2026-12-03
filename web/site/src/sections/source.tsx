@@ -21,6 +21,22 @@ function Index() {
   );
 }
 
+// The fields named after their expressions, as the wide card and the phone poster list them.
+function Renamed(props: { head: string | undefined; row?: string | undefined }) {
+  return (
+    <>
+      <p class={props.head}>Name from the expression</p>
+      {RENAMED.map((f) => (
+        <p class={props.row}>
+          <code>{f.expr}</code>
+          <Icon svg={arrow} class={styles.arrow} />
+          <code>{f.name}</code>
+        </p>
+      ))}
+    </>
+  );
+}
+
 function Poster() {
   return (
     <div class={[styles.poster, art.phoneOnly]} data-mock="" aria-hidden="true">
@@ -34,14 +50,7 @@ function Poster() {
         <span>{REPO.statements - REPO.sending} have sent none yet</span>
       </p>
       <div class={styles.names}>
-        <p class={styles.namesHead}>Name from the expression</p>
-        {RENAMED.map((f) => (
-          <p>
-            <code>{f.expr}</code>
-            <Icon svg={arrow} class={styles.arrow} />
-            <code>{f.name}</code>
-          </p>
-        ))}
+        <Renamed head={styles.namesHead} />
       </div>
     </div>
   );
@@ -147,14 +156,7 @@ export function Source() {
           </Panel>
         </Frame>
         <div class={[art.card, styles.float, art.wideOnly]} data-mock="" aria-hidden="true">
-          <p class={art.cardHead}>Name from the expression</p>
-          {RENAMED.map((f) => (
-            <p class={styles.rename}>
-              <code>{f.expr}</code>
-              <Icon svg={arrow} class={styles.arrow} />
-              <code>{f.name}</code>
-            </p>
-          ))}
+          <Renamed head={art.cardHead} row={styles.rename} />
         </div>
         <Poster />
       </div>
