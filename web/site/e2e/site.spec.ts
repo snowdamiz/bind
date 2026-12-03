@@ -417,6 +417,7 @@ test("the closing leads with three steps: the repo connected read-only, its stat
 test("the waitlist is its own section, without a form until a form ID is set, and the footer holds only section links, the copyright and a link to the credits", async ({ page }) => {
   await page.goto("/");
   await expect(closing(page).getByText("The waitlist opens soon.", { exact: true })).toBeVisible();
+  await expect(closing(page).getByText(/Leave your email|Formspree/)).toHaveCount(0);
   await expect(page.locator("form")).toHaveCount(0);
   await expect(page.getByRole("textbox")).toHaveCount(0);
   await expect(closing(page).getByRole("link")).toHaveCount(0);

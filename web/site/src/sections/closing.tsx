@@ -9,7 +9,7 @@ import { drawLinkClass } from "./links.ts";
 import { NAV } from "./nav.ts";
 import section from "./section.module.css";
 import styles from "./closing.module.css";
-import { WaitlistForm } from "./waitlist.tsx";
+import { WaitlistForm, waitlistIntro } from "./waitlist.tsx";
 
 const BUILD_YEAR = new Date().getFullYear();
 
@@ -81,7 +81,7 @@ export function Closing() {
             <h2 id="closing-title" class={[displayClass("lg"), styles.title]}>
               Be first to connect a repo.
             </h2>
-            <p class={styles.lede}>dipper is in development and not open yet.</p>
+            <p class={styles.lede}>{waitlistIntro}</p>
             <WaitlistForm />
           </div>
         </div>

@@ -5,6 +5,10 @@ const WAITLIST = __WAITLIST__;
 
 export const waitlistCta = WAITLIST.open ? "Join the waitlist" : "Waitlist opens soon";
 
+export const waitlistIntro = WAITLIST.open
+  ? "dipper is in development. Leave your email and we'll tell you when it opens."
+  : "dipper is in development and not open yet.";
+
 // A plain form that the browser posts to Formspree, which stores the address and shows its own
 // thank-you page. It needs no script.
 export function WaitlistForm() {
@@ -30,7 +34,7 @@ export function WaitlistForm() {
         </button>
       </div>
       <p id="waitlist-note" class={styles.note}>
-        We only email you about the launch. Formspree collects the address for us.
+        Launch updates only. You'll finish on Formspree, which stores your email.
       </p>
     </form>
   );

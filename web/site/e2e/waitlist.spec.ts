@@ -20,7 +20,8 @@ const built = (build: keyof typeof builds, page: string) => readFileSync(joinPat
 const waitlist = (page: Page) => page.getByRole("region", { name: "Be first to connect a repo." });
 const email = (page: Page) => waitlist(page).getByRole("textbox", { name: "Email" });
 const join = (page: Page) => waitlist(page).getByRole("button", { name: "Join the waitlist" });
-const NOTE = "We only email you about the launch. Formspree collects the address for us.";
+const NOTE = "Launch updates only. You'll finish on Formspree, which stores your email.";
+const INTRO = { open: "dipper is in development. Leave your email and we'll tell you when it opens.", closed: "dipper is in development and not open yet." };
 
 function csp(html: string): Record<string, string> {
   const policy = /http-equiv="content-security-policy" content="([^"]+)"/.exec(html)?.[1] ?? "";
@@ -92,6 +93,8 @@ test("with a form ID every call to action, on both pages, leads to the one email
     await expect(email(page), name).toHaveAttribute(name, value);
   }
   await expect(email(page)).toHaveAccessibleDescription(NOTE);
+  await expect(waitlist(page).getByText(INTRO.open, { exact: true })).toBeVisible();
+  await expect(page.getByText(INTRO.closed)).toHaveCount(0);
   await expect(page.getByText("The waitlist opens soon.")).toHaveCount(0);
   await expect(page.getByRole("banner").getByRole("link", { name: "Waitlist", exact: true })).toBeVisible();
   await expect(hero(page).getByRole("link", { name: "Join the waitlist", exact: true })).toBeVisible();
