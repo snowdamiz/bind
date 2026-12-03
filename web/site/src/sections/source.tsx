@@ -8,6 +8,46 @@ import { Section } from "./section.tsx";
 import art from "./art.module.css";
 import styles from "./source.module.css";
 
+const COLUMNS = 22;
+const PITCH = 10;
+
+// Every indexed statement as a dot, the ones sending lines filled first.
+function Index() {
+  return (
+    <svg class={styles.dots} viewBox={`0 0 ${COLUMNS * PITCH} ${Math.ceil(REPO.statements / COLUMNS) * PITCH}`}>
+      {Array.from({ length: REPO.statements }, (_, i) => (
+        <circle class={i < REPO.sending ? styles.sending : undefined} cx={(i % COLUMNS) * PITCH + PITCH / 2} cy={Math.floor(i / COLUMNS) * PITCH + PITCH / 2} r="3" />
+      ))}
+    </svg>
+  );
+}
+
+function Poster() {
+  return (
+    <div class={styles.poster} data-mock="" aria-hidden="true">
+      <p class={styles.count}>
+        <b>{REPO.statements}</b>
+        <span>logging statements indexed</span>
+      </p>
+      <Index />
+      <p class={styles.legend}>
+        <span class={styles.sending}>{REPO.sending} send lines</span>
+        <span>{REPO.statements - REPO.sending} have sent none yet</span>
+      </p>
+      <div class={styles.names}>
+        <p class={styles.namesHead}>Name from the expression</p>
+        {RENAMED.map((f) => (
+          <p>
+            <code>{f.expr}</code>
+            <Icon svg={arrow} class={styles.arrow} />
+            <code>{f.name}</code>
+          </p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 const rate = (perHour: number) => (perHour >= 1000 ? `${(perHour / 1000).toFixed(1)}k/h` : `${perHour}/h`);
 
 function Event(props: { entry: RegistryEntry }) {
@@ -117,6 +157,7 @@ export function Source() {
             </p>
           ))}
         </div>
+        <Poster />
       </div>
     </Section>
   );

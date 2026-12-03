@@ -284,3 +284,116 @@
     margin-inline: var(--space-3);
   }
 }
+
+.poster {
+  display: none;
+}
+
+@media (width < 48rem) {
+  .stage > :not(.poster) {
+    display: none;
+  }
+
+  .poster {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .count {
+    display: grid;
+    line-height: 1.1;
+  }
+
+  .count b {
+    font-size: 4rem;
+    font-weight: var(--weight-medium);
+    letter-spacing: -0.04em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .count span {
+    color: var(--color-text-muted);
+    font-size: 15px;
+  }
+
+  .dots {
+    width: 100%;
+    height: auto;
+  }
+
+  .dots circle {
+    fill: none;
+    stroke: var(--color-border-strong);
+    stroke-width: 1.25;
+  }
+
+  .dots .sending {
+    fill: var(--color-text);
+    stroke: none;
+  }
+
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-5);
+    color: var(--color-text-muted);
+    font-size: 13px;
+  }
+
+  .legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .legend span::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1.25px var(--color-border-strong);
+  }
+
+  .legend .sending::before {
+    background: var(--color-text);
+    box-shadow: none;
+  }
+
+  .names {
+    display: grid;
+    grid-template-columns: max-content 20px max-content;
+    gap: var(--space-4) var(--space-4);
+    margin-top: var(--space-4);
+    padding-top: var(--space-6);
+    border-top: 1px solid var(--color-border);
+    font-family: var(--font-mono);
+    font-size: clamp(14px, 4.4vw, 17px);
+  }
+
+  .names p {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+  }
+
+  .names .namesHead {
+    display: block;
+    color: var(--color-text-muted);
+    font-family: var(--font-sans);
+    font-size: 13px;
+  }
+
+  .names code:first-child {
+    color: var(--color-text-muted);
+  }
+
+  .names code:last-child {
+    font-weight: 600;
+  }
+
+  .names .arrow {
+    width: 20px;
+    height: 20px;
+  }
+}
