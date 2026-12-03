@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { SITE_URL } from "../playwright.config.ts";
-import { signInWithGitHub, switcher } from "./helpers.ts";
+import { openMenu, signInWithGitHub, switcher } from "./helpers.ts";
 
 test.use({ forcedColors: "active" });
 
@@ -90,7 +90,6 @@ for (const colorScheme of ["light", "dark"] as const) {
       const areaLabel = await measureReadability(page, area);
       expect(readable(areaLabel), `the current area's label reads on its fill: ${JSON.stringify(areaLabel)}`).toBe(true);
       const ink = await system(page, "HighlightText");
-      expect(await area.evaluate((el) => getComputedStyle(el, "::before").backgroundColor), "the current area's bar").toBe(ink);
 
       await trigger.click();
       const panel = page.getByRole("region", { name: "Switch project" });
@@ -106,65 +105,71 @@ for (const colorScheme of ["light", "dark"] as const) {
       expect(await check.evaluate((el) => getComputedStyle(el).color), "the check paints in HighlightText").toBe(ink);
     });
 
+    test.describe("on a phone", () => {
+      test.use({ viewport: { width: 390, height: 844 } });
+
+      test("the bar and the sheet keep their edges, and the current area in the sheet is marked in Highlight", async ({ page }) => {
+        await signInWithGitHub(page, "/acme/storefront/logs");
+        const rule = (el: Locator, side: "Bottom" | "Left") => el.evaluate((node, side) => getComputedStyle(node)[`border${side}Style`] === "solid" && parseFloat(getComputedStyle(node)[`border${side}Width`]) > 0, side);
+        expect(await rule(page.getByRole("banner"), "Bottom"), "the bar's lower edge").toBe(true);
+        const sheet = await openMenu(page);
+        expect(await rule(sheet, "Left"), "the sheet's inner edge").toBe(true);
+
+        const mark = await highlight(page);
+        const nav = sheet.getByRole("navigation", { name: "Project" });
+        const links = await fills(nav.getByRole("link"));
+        expect(links.filter((link) => link.current).map((link) => link.fill), "the current area").toEqual([mark]);
+        expect(links.filter((link) => !link.current && link.fill === mark), "other areas").toEqual([]);
+        const area = nav.getByRole("link", { name: "Logs" });
+        const label = await measureReadability(page, area);
+        expect(readable(label), `the current area's label reads on its fill: ${JSON.stringify(label)}`).toBe(true);
+      });
+    });
+
     test.describe("on the site", () => {
       test.use({ reducedMotion: "reduce" });
 
-      test("a pinned field and its holes and chips are marked in Highlight, and every hole, chip, card and toggle keeps an edge", async ({ page }) => {
+      test("the hero drops its gradient band, every product frame, card and dashboard tile keeps an edge, field holes keep an underline, and the header stays opaque", async ({ page }) => {
         await page.goto(`${SITE_URL}/`);
-        await expect(page.locator("astro-island")).not.toHaveAttribute("ssr");
-        const mark = await highlight(page);
-        const figure = page.getByRole("figure", { name: "One logging statement, from source to dashboard" });
-        const cents = figure.getByRole("button", { name: /^cents/ });
-        await cents.click();
-        await page.mouse.move(0, 0);
-        await expect(cents).toHaveAttribute("aria-pressed", "true");
+        await page.evaluate(() => document.fonts.ready);
 
-        const toggles = await figure.getByRole("button", { pressed: true }).or(figure.getByRole("button", { pressed: false })).evaluateAll((els) =>
-          els.map((el) => {
-            const style = getComputedStyle(el);
-            return { pressed: el.getAttribute("aria-pressed") === "true", fill: style.backgroundColor, edge: `${style.borderTopStyle} ${style.borderTopWidth}`, rule: getComputedStyle(el, "::before").backgroundColor };
-          }),
-        );
-        expect(toggles).toHaveLength(3);
-        expect(toggles.filter((t) => t.pressed).map((t) => t.fill), "the pinned toggle").toEqual([mark]);
-        expect(toggles.filter((t) => !t.pressed && t.fill === mark), "the other toggles").toEqual([]);
-        expect(toggles.map((t) => t.edge), "every toggle's edge").toEqual(["solid 1px", "solid 1px", "solid 1px"]);
-        expect(toggles.filter((t) => t.rule === "rgba(0, 0, 0, 0)"), "every toggle's rule to its hole").toEqual([]);
-        const pinned = await measureReadability(page, cents);
-        expect(readable(pinned), `the pinned toggle's label reads on its fill: ${JSON.stringify(pinned)}`).toBe(true);
-        const inks = await cents.evaluate((el) => [getComputedStyle(el, "::before").backgroundColor, ...[...el.querySelectorAll("*")].filter((c) => c.checkVisibility()).map((c) => getComputedStyle(c).color)]);
-        expect(new Set(inks), "the pinned toggle's text and rule paint in HighlightText").toEqual(new Set([await system(page, "HighlightText")]));
+        const band = page.locator("section:has(#hero-title) > [aria-hidden=true]");
+        await expect(band, "the hero band").toHaveCount(1);
+        await expect(band, "the hero band").toBeHidden();
 
-        const marks = await figure.locator("span[data-f]").evaluateAll((els) =>
-          els.map((el) => {
-            const style = getComputedStyle(el);
-            const underline = style.textDecorationLine.includes("underline") && style.textDecorationStyle !== "none";
-            const outline = style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0;
-            return { field: el.getAttribute("data-f"), fill: style.backgroundColor, shadow: style.boxShadow, edge: underline || outline || parseFloat(style.borderTopWidth) > 0 };
-          }),
-        );
-        expect(marks).toHaveLength(6);
-        expect(marks.filter((m) => m.fill === mark).map((m) => m.field), "the lit holes and chips").toEqual(["cents", "cents"]);
-        expect(marks.filter((m) => m.fill === mark).map((m) => m.shadow), "the lit holes' and chips' accent shadows").toEqual(["none", "none"]);
-        expect(marks.filter((m) => !m.edge).map((m) => m.field), "holes and chips without an edge or underline").toEqual([]);
-        const chip = await measureReadability(page, figure.locator("span[data-f=cents]").nth(1));
-        expect(readable(chip), `the lit chip reads on its fill: ${JSON.stringify(chip)}`).toBe(true);
+        const frames = page.locator("[data-mock]");
+        expect(await frames.count(), "the product mocks").toBeGreaterThanOrEqual(7);
+        for (const frame of await frames.all()) expect(await edge(frame), await frame.evaluate((el) => el.className)).toBe("solid 1px");
 
-        const stages = figure.getByText(/^[A-D]$/);
-        await expect(stages).toHaveCount(4);
-        for (const stage of await stages.all()) expect(await edge(stage), `stage ${await stage.textContent()}`).toBe("solid 1px");
-        const tiles = figure.locator("div:has(> svg)");
-        await expect(tiles).toHaveCount(3);
-        expect(await Promise.all((await tiles.all()).map(edge)), "every tile's edge, the pinned one wider").toEqual(["solid 1px", "solid 2px", "solid 1px"]);
-        expect(await figure.locator("div[data-f=cents]").evaluate((el) => getComputedStyle(el).outlineColor), "the pinned field's tile").toBe(mark);
-
-        const plate = page.locator("p", { has: page.getByText("The GitHub install can only read.", { exact: true }) });
-        const shape = page.locator("#how").getByText("One shape", { exact: true }).locator("../..");
-        const report = page.locator("#drift").getByText("Drift report", { exact: false }).locator("..");
-        for (const [name, card] of [["the figure", figure], ["the read-only plate", plate], ["the shape card", shape], ["the drift report", report]] as const) {
-          expect(await edge(card), name).toBe("solid 1px");
+        const dashboard = frames.filter({ hasText: "Built by the dashboard agent" });
+        for (const title of ["Orders", "Revenue", "p95 duration", "Revenue by hour", "Latest orders"]) {
+          const tile = dashboard.locator("div", { has: page.getByText(title, { exact: true }) }).last();
+          expect(await edge(tile), `the ${title} tile`).toBe("solid 1px");
         }
-        await figure.screenshot({ path: `test-results/screens/${test.info().project.name}-${colorScheme}-forced-figure-pinned.png` });
+
+        const holes = page.locator("#hero-title").locator("xpath=ancestor::section").locator("span[data-f]");
+        await expect(holes).toHaveCount(3);
+        const underlines = await holes.evaluateAll((els) =>
+          els.map((el) => {
+            const style = getComputedStyle(el);
+            return style.textDecorationLine.includes("underline") && style.textDecorationStyle !== "none";
+          }),
+        );
+        expect(underlines, "each hole in the logging call").toEqual([true, true, true]);
+
+        const header = page.locator("header").first();
+        const canvas = await page.evaluate(() => {
+          const probe = document.body.appendChild(document.createElement("i"));
+          probe.style.backgroundColor = "Canvas";
+          const color = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          return color;
+        });
+        expect(await header.evaluate((el) => getComputedStyle(el).backgroundColor), "the sticky header").toBe(canvas);
+        expect(await header.evaluate((el) => `${getComputedStyle(el).borderBottomStyle} ${getComputedStyle(el).borderBottomWidth}`), "the header's rule").toBe("solid 1px");
+
+        await page.locator("#source").scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `test-results/screens/${test.info().project.name}-${colorScheme}-forced-site.png` });
       });
     });
   });

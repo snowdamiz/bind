@@ -10,18 +10,7 @@
 }
 
 @media (width < 48rem) {
-  .wrap {
-    display: contents;
-  }
-
-  .button {
-    grid-column: 3;
-    grid-row: 1;
-  }
-
   .error {
-    grid-column: 1 / -1;
-    grid-row: 2;
     font-size: var(--text-touch);
   }
 }

@@ -1,3 +1,5 @@
+@value barShown from "./breakpoint.module.css";
+
 .frame {
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
@@ -14,6 +16,7 @@
   height: 100dvh;
   padding: var(--space-4) var(--space-3);
   overflow-y: auto;
+  scroll-padding-block: var(--space-2);
 }
 
 .brand {
@@ -32,7 +35,6 @@
 }
 
 .navLink {
-  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -70,16 +72,7 @@
 .navLink[data-active] {
   background: var(--color-row-current);
   color: var(--color-text);
-}
-
-.navLink[data-active]::before {
-  content: "";
-  position: absolute;
-  inset-block: var(--space-2);
-  inset-inline-start: 0;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--color-text);
+  font-weight: var(--weight-semibold);
 }
 
 .navLink[data-active] > span {
@@ -104,10 +97,6 @@
 
   .navLink[data-active] > span {
     color: HighlightText;
-  }
-
-  .navLink[data-active]::before {
-    background: HighlightText;
   }
 }
 
@@ -186,80 +175,24 @@
   font-family: var(--font-mono);
 }
 
-@media (width < 48rem) {
+@media barShown {
   .frame {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1fr;
   }
 
   .sidebar {
-    position: static;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: var(--space-3) var(--space-2);
-    height: auto;
-    padding: var(--space-3) var(--space-5) var(--space-2);
-    overflow: visible;
-  }
-
-  .sidebar > * {
-    grid-column: 1 / -1;
-  }
-
-  .brand {
-    grid-column: 1;
-    height: var(--control-height-touch);
-    padding: 0;
-  }
-
-  .nav {
-    --focus-ring-room: var(--space-1);
-    margin: calc(-1 * var(--focus-ring-room)) calc(-1 * var(--space-5));
-    padding: var(--focus-ring-room) var(--space-5);
-    overflow-x: auto;
-    scroll-padding-inline: var(--space-6);
-    scrollbar-width: none;
-    mask-image: linear-gradient(to right, black calc(100% - var(--space-5)), transparent);
-  }
-
-  .nav:has(:focus-visible) {
-    mask-image: none;
-  }
-
-  .nav ul {
-    display: flex;
-    width: max-content;
-    gap: var(--space-1);
+    display: none;
   }
 
   .navLink {
     height: var(--control-height-touch);
-    padding: 0 var(--space-3);
     font-size: var(--text-touch);
-    white-space: nowrap;
-  }
-
-  .account {
-    display: contents;
-  }
-
-  .user {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  .userText {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 
   .main {
     margin: 0;
-    padding: var(--space-6) var(--space-5);
+    padding: var(--space-4) var(--space-5) var(--space-6);
     border-radius: 0;
     box-shadow: none;
   }

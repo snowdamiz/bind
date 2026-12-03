@@ -1,5 +1,6 @@
 .switcher {
   position: relative;
+  anchor-scope: --project-switcher;
 }
 
 /* Forced colors draw the transparent border. */

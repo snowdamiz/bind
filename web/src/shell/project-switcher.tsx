@@ -1,8 +1,9 @@
-import { createMemo, createSignal, createUniqueId, For } from "solid-js";
+import { createSignal, createUniqueId, For } from "solid-js";
 import { useLocation } from "@solidjs/router";
 import checkIcon from "lucide-static/icons/check.svg?raw";
 import chevronsIcon from "lucide-static/icons/chevrons-up-down.svg?raw";
 import type { Project, Session } from "../api/session.ts";
+import { focusVisibleAfter } from "../lib/focus.ts";
 import { switchProjectPath } from "../lib/paths.ts";
 import { Icon } from "#design";
 import styles from "./project-switcher.module.css";
@@ -13,9 +14,24 @@ export function ProjectSwitcher(props: { session: Session; current: Project | un
   const panelId = createUniqueId();
   const location = useLocation();
   const [open, setOpen] = createSignal(false);
-  let panel: HTMLDivElement | undefined;
+  let trigger!: HTMLButtonElement;
+  let panel!: HTMLDivElement;
 
-  const items = () => (panel ? Array.from(panel.querySelectorAll<HTMLAnchorElement>(ITEM_SELECTOR)) : []);
+  const items = () => Array.from(panel.querySelectorAll<HTMLAnchorElement>(ITEM_SELECTOR));
+
+  // Toggled here because WebKit rings popovertarget's autofocus even after a tap. The attribute
+  // stays so a press here does not light-dismiss the panel first.
+  function toggle(event: MouseEvent) {
+    event.preventDefault();
+    const focusVisible = focusVisibleAfter(event);
+    // A tap focuses no button in WebKit. The panel gives focus back on closing to what had it on
+    // opening.
+    trigger.focus({ focusVisible });
+    panel.togglePopover({ source: trigger });
+    if (!panel.matches(":popover-open")) return;
+    const list = items();
+    (list.find((item) => item.hasAttribute("aria-current")) ?? list[0])?.focus({ focusVisible });
+  }
 
   function onToggle(event: ToggleEvent) {
     setOpen(event.newState === "open");
@@ -34,19 +50,16 @@ export function ProjectSwitcher(props: { session: Session; current: Project | un
   const isCurrent = (project: Project) =>
     props.current?.org.slug === project.org.slug && props.current.slug === project.slug;
 
-  const firstFocus = createMemo(() => {
-    const projects = props.session.orgs.flatMap((org) => org.projects);
-    return projects.find(isCurrent) ?? projects[0];
-  });
-
   return (
     <div class={styles.switcher}>
       <button
+        ref={(el) => (trigger = el)}
         type="button"
         class={styles.trigger}
         popovertarget={panelId}
         aria-expanded={open() ? "true" : "false"}
         aria-controls={panelId}
+        onClick={toggle}
       >
         <span class={styles.triggerText}>
           <span class={styles.orgName}>{props.current?.org.name ?? "No project selected"}</span>
@@ -82,8 +95,12 @@ export function ProjectSwitcher(props: { session: Session; current: Project | un
                           class={styles.item}
                           href={switchProjectPath(location.pathname, project)}
                           aria-current={isCurrent(project) ? "true" : undefined}
-                          autofocus={project === firstFocus()}
-                          onClick={() => panel?.hidePopover()}
+                          onClick={(event) => {
+                            // Before hidePopover(), which would give focus back with the ring of the link it
+                            // leaves, or not at all in WebKit, where a tap or click focuses no link.
+                            trigger.focus({ focusVisible: focusVisibleAfter(event) });
+                            panel.hidePopover();
+                          }}
                         >
                           <span class={styles.itemName}>{project.name}</span>
                           <Icon svg={checkIcon} class={styles.check} />

@@ -12,6 +12,7 @@ export function SignOutButton() {
   const [status, setStatus] = createSignal<"idle" | "pending" | "failed">("idle");
 
   async function run() {
+    if (status() === "pending") return;
     setStatus("pending");
     try {
       await signOut();
@@ -25,7 +26,8 @@ export function SignOutButton() {
 
   return (
     <div class={styles.wrap}>
-      <Button variant="ghost" size="sm" class={styles.button} onClick={run} disabled={status() === "pending"}>
+      {/* Disabling the focused button would drop focus to the body. */}
+      <Button variant="ghost" size="sm" onClick={run} aria-disabled={status() === "pending" ? "true" : undefined}>
         <Icon svg={logOutIcon} />
         Sign out
       </Button>

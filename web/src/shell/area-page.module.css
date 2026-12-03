@@ -1,3 +1,5 @@
+@value barShown from "./breakpoint.module.css";
+
 .area {
   display: grid;
   gap: var(--space-6);
@@ -12,6 +14,13 @@
 .eyebrow {
   color: var(--color-text-muted);
   font-size: var(--text-sm);
+}
+
+/* The bar shows the org and project instead. */
+@media barShown {
+  .eyebrow {
+    display: none;
+  }
 }
 
 .empty {
@@ -46,12 +55,8 @@
     line-height: 2rem;
   }
 
-  .eyebrow,
-  .empty {
-    font-size: var(--text-touch);
-  }
-
   .empty {
     padding: var(--space-10) var(--space-5);
+    font-size: var(--text-touch);
   }
 }
