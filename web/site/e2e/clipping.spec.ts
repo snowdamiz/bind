@@ -68,6 +68,48 @@ async function hiddenText(page: Page) {
   return [...hidden];
 }
 
+// Monospace text that sets on more rows than the lines its own text breaks into, such as a log line,
+// a template, code or a terminal line that wraps. Text nodes count together by the box that lays them
+// out, so a line split across spans still counts as one line.
+async function wrappedMonospace(page: Page) {
+  return page.locator("main").evaluate((main) => {
+    const boxes = new Map<Element, DOMRect[]>();
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const el = node.parentElement!;
+      if (!node.textContent!.trim() || el.closest(".sr-only") || !el.checkVisibility()) continue;
+      if (!/mono/i.test(getComputedStyle(el).fontFamily.split(",")[0]!)) continue;
+      let box: Element = el;
+      while (getComputedStyle(box).display.startsWith("inline") && !getComputedStyle(box).display.startsWith("inline-") && box.parentElement) box = box.parentElement;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      boxes.set(box, [...(boxes.get(box) ?? []), ...[...range.getClientRects()].filter((r) => r.width > 1)]);
+    }
+    return [...boxes].flatMap(([box, rects]) => {
+      const rows = rects.sort((a, b) => a.top - b.top).reduce<DOMRect[]>((found, r) => (found.length && r.top < found.at(-1)!.bottom - 2 ? found : [...found, r]), []).length;
+      const lines = (box as HTMLElement).innerText.trim().split("\n").length;
+      return rows > lines ? [`"${(box.textContent ?? "").trim().slice(0, 40)}" in #${box.closest("section")?.id} sets on ${rows} rows for ${lines} lines`] : [];
+    });
+  });
+}
+
+test.describe("monospace on a phone", () => {
+  test.use({ reducedMotion: "reduce" });
+
+  for (const [width, height] of [
+    [390, 844],
+    [360, 640],
+    [320, 568],
+  ] as const) {
+    test(`no log line, template, code or terminal line wraps onto a second row, at ${width}x${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.goto("/");
+      await settled(page);
+      expect(await wrappedMonospace(page)).toEqual([]);
+    });
+  }
+});
+
 test.describe("overlap and clipping", () => {
   test.use({ reducedMotion: "reduce" });
 
