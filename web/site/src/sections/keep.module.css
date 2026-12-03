@@ -1,0 +1,278 @@
+/* The spec spans both rows, and the terminal's cell takes the room the stack leaves. The terminal keeps
+   its own height, so room its lines do not fill shows as ground in that cell. */
+.bento {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  gap: var(--space-4);
+}
+
+.spec {
+  grid-row: span 2;
+}
+
+.cell {
+  display: grid;
+  align-content: start;
+  padding: var(--space-2) var(--space-2) var(--space-6);
+  border-radius: 18px;
+  background: var(--site-panel);
+  box-shadow: inset 0 0 0 1px var(--site-panel-line);
+}
+
+/* A cell with no caption under its figure. */
+.bare {
+  padding-bottom: var(--space-2);
+}
+
+.cell > h3,
+.cell > p {
+  padding-inline: var(--space-4);
+}
+
+.cell > h3 {
+  margin-top: var(--space-5);
+  font-size: 1.125rem;
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.015em;
+}
+
+.cell > p {
+  max-width: 34rem;
+  margin-top: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.fig {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  outline: 1px solid transparent;
+  background: var(--color-surface);
+  box-shadow: 0 0 0 1px var(--site-panel-line);
+  font-size: 12.5px;
+}
+
+.files {
+  /* How far the events.d.ts card rises over the yaml card, whose code leaves that much room below it. */
+  --overlap: 56px;
+  display: flex;
+  flex-direction: column;
+  padding: 28px 24px 24px 28px;
+  background:
+    repeating-linear-gradient(104deg, oklch(100% 0 0 / 6%) 0 1px, transparent 1px 12px),
+    linear-gradient(150deg, var(--site-ribbon-1), var(--site-ribbon-2) 60%, var(--site-ribbon-3));
+}
+
+.yaml {
+  margin-right: 40px;
+}
+
+.yaml .code {
+  padding-bottom: calc(var(--overlap) + 16px);
+  mask-image: linear-gradient(to left, transparent, #000 2.5rem);
+}
+
+.ts {
+  align-self: flex-end;
+  width: 260px;
+  margin-top: calc(-1 * var(--overlap));
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--site-frame-line);
+  background: var(--site-frame-side);
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.tabs span {
+  padding: 3px 9px;
+  border-radius: 6px;
+}
+
+.tabs .on {
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+  color: var(--color-text);
+}
+
+.gen {
+  margin-left: auto;
+  color: var(--color-text-faint);
+}
+
+.code {
+  margin: 0;
+  padding: 12px 14px 14px;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.key {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.stack {
+  display: grid;
+  margin: 0;
+  padding: 4px 16px;
+  list-style: none;
+  font-size: 13px;
+}
+
+.stack li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  padding-block: 11px;
+}
+
+.stack li + li {
+  border-top: 1px solid var(--site-frame-line);
+}
+
+.stack b {
+  font-weight: var(--weight-medium);
+}
+
+.stack span {
+  color: var(--color-text-muted);
+}
+
+.price {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+}
+
+.meter p {
+  display: flex;
+  justify-content: space-between;
+  color: var(--color-text-muted);
+}
+
+.meter b {
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.daily {
+  display: block;
+  width: 100%;
+  height: 48px;
+  margin-top: 12px;
+  fill: var(--site-ember);
+}
+
+.dailyAxis {
+  margin-top: 6px;
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+@media (forced-colors: active) {
+  .daily {
+    fill: CanvasText;
+  }
+}
+
+.terms {
+  display: grid;
+  margin: 0;
+}
+
+.terms div {
+  display: flex;
+  justify-content: space-between;
+  padding-block: 7px;
+  border-top: 1px solid var(--site-frame-line);
+}
+
+.terms dt {
+  color: var(--color-text-muted);
+}
+
+.terms dd {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-weight: var(--weight-medium);
+}
+
+.terms dd > span {
+  width: 14px;
+  height: 14px;
+  color: var(--site-good);
+}
+
+@media (width < 64rem) {
+  .bento {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+  }
+
+  .spec {
+    grid-row: auto;
+  }
+}
+
+@media (width < 36rem) {
+  .files {
+    padding: 16px;
+  }
+
+  .yaml {
+    margin-right: 0;
+  }
+
+  .code {
+    font-size: 11px;
+    white-space: pre;
+  }
+
+  .ts {
+    width: 220px;
+  }
+
+  .tabs span:nth-child(3) {
+    display: none;
+  }
+}
+
+.cell .fig {
+  transition:
+    translate var(--duration-normal) var(--ease-out),
+    box-shadow var(--duration-normal) var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cell:hover .fig {
+    box-shadow:
+      0 0 0 1px var(--site-panel-line),
+      var(--site-shadow-float);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .cell:hover .fig {
+    translate: 0 -3px;
+  }
+}
+
+/* A hyphenated word that should not break at its hyphen. */
+.word {
+  white-space: nowrap;
+}

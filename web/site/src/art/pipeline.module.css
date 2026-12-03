@@ -1,0 +1,888 @@
+@value sideWidth, panelInset, panelPadInline from "./frame.module.css";
+
+/* The hero's measures. pipeline.tsx reads them too, to draw the wires between the cards. */
+@value stageWidth: 1216px;
+@value codeLeft: 640px;
+@value tabHeight: 36px;
+@value linePad: 12px;
+@value codePad: 16px;
+@value lineHeight: 22px;
+@value codeSize: 13px;
+@value codeSizePhone: 12px;
+@value lnWidth: 2ch;
+@value lnGap: 2ch;
+@value eventTop: 240px;
+@value eventLeft: 780px;
+@value eventWidth: 380px;
+@value eventHeadHeight: 42px;
+@value shapeHeight: 36px;
+@value cellsHeight: 64px;
+@value frameTop: 470px;
+@value frameHeight: 540px;
+@value tileGap: 12px;
+
+.stage {
+  position: relative;
+  height: calc(frameTop + frameHeight);
+}
+
+.copy,
+.wires,
+.code,
+.event,
+.frame {
+  position: absolute;
+}
+
+.copy {
+  top: 6px;
+  left: 0;
+  z-index: 4;
+  display: grid;
+  justify-items: start;
+  gap: 26px;
+  width: 580px;
+}
+
+.wires {
+  top: 0;
+  left: 0;
+  z-index: 3;
+  width: stageWidth;
+  height: frameTop;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.wire {
+  fill: none;
+  stroke: var(--tone);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.port {
+  transform-box: fill-box;
+  transform-origin: center;
+  fill: var(--color-surface);
+  stroke: var(--tone);
+  stroke-width: 2;
+}
+
+.pulse {
+  fill: none;
+  stroke: var(--tone);
+  stroke-width: 6;
+  stroke-linecap: round;
+  stroke-dasharray: 0.05 2;
+  stroke-dashoffset: 0.05;
+  opacity: 0;
+}
+
+.card {
+  z-index: 2;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.4;
+  border-radius: var(--radius-card);
+  outline: 1px solid transparent;
+  background: var(--color-surface);
+  box-shadow: var(--site-shadow-float);
+}
+
+.mark {
+  width: 14px;
+  height: 14px;
+  color: var(--color-text);
+}
+
+.code {
+  top: 0;
+  left: codeLeft;
+  width: calc(stageWidth - codeLeft);
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: tabHeight;
+  padding-inline: 14px;
+  border-bottom: 1px solid var(--site-frame-line);
+  background: var(--site-frame-side);
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.lines {
+  padding: linePad codePad;
+  font-family: var(--font-mono);
+  font-size: codeSize;
+  font-variant-ligatures: none;
+  line-height: lineHeight;
+}
+
+/* Lines break only where the code does, so a hole sits at a known column. */
+.lines > p {
+  white-space: pre;
+}
+
+.ctx {
+  color: var(--color-text-muted);
+}
+
+.focus {
+  margin-inline: calc(-1 * codePad);
+  padding-inline: codePad;
+  background: var(--color-accent-surface);
+  color: var(--color-text);
+}
+
+.ln {
+  display: inline-block;
+  width: lnWidth;
+  margin-right: lnGap;
+  color: var(--color-text-faint);
+  text-align: right;
+}
+
+.fn {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.brk {
+  display: none;
+}
+
+.hole {
+  border-radius: 3px;
+  background: var(--wash);
+  box-shadow: inset 0 -2px 0 var(--tone);
+}
+
+.event {
+  top: eventTop;
+  left: eventLeft;
+  width: eventWidth;
+}
+
+.eventHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: eventHeadHeight;
+  padding-inline: 14px;
+  border-bottom: 1px solid var(--site-frame-line);
+}
+
+.eventIcon {
+  color: var(--color-text-muted);
+}
+
+.eventName {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.tag {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background: var(--site-good-wash);
+  color: var(--color-text);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+}
+
+.shape {
+  display: flex;
+  align-items: center;
+  height: shapeHeight;
+  padding-inline: 14px;
+  border-bottom: 1px solid var(--site-frame-line);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre;
+}
+
+
+.cells {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  height: cellsHeight;
+}
+
+.cell {
+  position: relative;
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  padding-inline: 14px;
+}
+
+.cell + .cell {
+  border-left: 1px solid var(--site-frame-line);
+}
+
+.cellName {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cellType {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.indexed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--color-text-muted);
+}
+
+.indexed > span {
+  width: 13px;
+  height: 13px;
+  color: var(--site-good);
+}
+
+.plate {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  height: 34px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--radius-full);
+  outline: 1px solid transparent;
+  background: var(--color-surface);
+  box-shadow:
+    0 0 0 1px var(--site-frame-line),
+    var(--shadow-sm);
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.plateMark {
+  width: 18px;
+  height: 18px;
+}
+
+.readOnly {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 2px;
+  padding: 3px 9px 3px 7px;
+  border-radius: var(--radius-full);
+  background: var(--site-good-wash);
+  font-size: 12px;
+}
+
+.readOnly > span {
+  width: 12px;
+  height: 12px;
+  color: var(--site-good);
+}
+
+/* Below the wide layout the strands are straight lines between the cards: from a hole's column in
+   the code, in ch, to its cell's third of the event card, and from a cell to the tile under it. */
+.drops {
+  display: none;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.into {
+  grid-area: into;
+  font-family: var(--font-mono);
+  font-size: codeSize;
+}
+
+.out {
+  grid-area: out;
+}
+
+.frame {
+  top: frameTop;
+  left: 0;
+  z-index: 1;
+  width: stageWidth;
+  height: frameHeight;
+}
+
+.built {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent-surface);
+  color: var(--color-accent-text);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+}
+
+.built > span {
+  width: 13px;
+  height: 13px;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: tileGap;
+}
+
+/* Tiles in a row share its title, value and chart rows, so a title that wraps keeps the values level. */
+.tiles > .tile {
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+}
+
+.tiles .tileHead {
+  align-self: start;
+}
+
+.tile {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  outline: 1px solid transparent;
+  background: var(--color-surface);
+  box-shadow: 0 0 0 1px var(--site-frame-line);
+}
+
+.tileHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  font-weight: var(--weight-medium);
+}
+
+.change {
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  color: var(--color-text);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.better {
+  background: var(--site-good-wash);
+}
+
+.worse {
+  background: var(--color-danger-surface);
+  color: var(--color-danger-text);
+}
+
+.range {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 10px;
+  border-radius: var(--radius-md);
+  background: var(--color-control);
+  box-shadow: 0 0 0 1px var(--site-frame-line);
+  font-size: 12px;
+}
+
+.range > span {
+  width: 13px;
+  height: 13px;
+  color: var(--color-text-muted);
+}
+
+.axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.kpi {
+  font-size: 22px;
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.mini {
+  width: 100%;
+  height: 44px;
+  margin-top: 4px;
+  overflow: visible;
+}
+
+/* The chart takes whatever height the table beside it leaves, so both titles sit level. */
+.wide {
+  grid-template-rows: auto minmax(104px, 1fr) auto;
+  align-content: stretch;
+}
+
+.big {
+  width: 100%;
+  height: calc(100% - 8px);
+  margin-top: 8px;
+  overflow: visible;
+  contain: size;
+}
+
+.bar {
+  fill: var(--tone);
+  transform-box: fill-box;
+  transform-origin: bottom;
+}
+
+.area {
+  fill: var(--wash);
+}
+
+.stroke {
+  fill: none;
+  stroke: var(--tone);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.grid {
+  stroke: var(--site-frame-line);
+  stroke-dasharray: 3 4;
+  vector-effect: non-scaling-stroke;
+}
+
+.row2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.table th {
+  padding: 6px 0 5px;
+  border-bottom: 1px solid var(--site-frame-line);
+  color: var(--color-text-muted);
+  font-family: var(--font-sans);
+  font-weight: var(--weight-medium);
+  text-align: left;
+}
+
+.table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.table td {
+  padding: 5px 0;
+  border-bottom: 1px solid var(--site-frame-line);
+  color: var(--color-text-muted);
+}
+
+.table tr:last-child td {
+  border-bottom: 0;
+}
+
+@media (width < 83rem) {
+  .stage {
+    display: grid;
+    grid-template:
+      "copy code" auto
+      "copy into" auto
+      "copy event" auto
+      "copy out" 1fr
+      "frame frame" auto
+      / minmax(0, 0.85fr) minmax(0, 1.15fr);
+    column-gap: clamp(var(--space-8), 4vw, var(--space-12));
+    height: auto;
+  }
+
+  .copy,
+  .code,
+  .event,
+  .frame {
+    position: relative;
+    inset: auto;
+    width: auto;
+  }
+
+  /* The copy can outgrow the cards beside it, and the dashboard starts under the taller one. */
+  .copy {
+    grid-area: copy;
+    align-self: start;
+    gap: var(--space-6);
+    margin-bottom: var(--space-10);
+  }
+
+  .code {
+    grid-area: code;
+  }
+
+  .event {
+    grid-area: event;
+  }
+
+  .frame {
+    grid-area: frame;
+    height: 34rem;
+  }
+
+  .wires {
+    display: none;
+  }
+
+  .into {
+    display: block;
+    width: calc(100% - 2 * codePad);
+    height: 2.5rem;
+    margin-inline: codePad;
+  }
+
+  .phone {
+    display: none;
+  }
+
+  .cells {
+    gap: 8px;
+    height: auto;
+    padding: 10px codePad;
+  }
+
+  .cell {
+    padding: 6px 10px 9px;
+    border-radius: 6px;
+    background: var(--wash);
+  }
+
+  .cell + .cell {
+    border-left: 0;
+  }
+}
+
+@media (width < 64rem) {
+  .stage {
+    grid-template: "copy" "code" "into" "event" "out" "frame" / minmax(0, 1fr);
+  }
+
+  /* Cells and tiles share thirds of one column here, so each cell drops straight onto its tile. */
+  .out {
+    display: block;
+    width: calc(100% - 2 * codePad);
+    height: 2.5rem;
+    margin-inline: codePad;
+  }
+
+  .copy {
+    gap: var(--space-5);
+  }
+
+  .indexed {
+    display: none;
+  }
+
+  .frame {
+    height: auto;
+  }
+}
+
+@media (width < 36rem) {
+  .range {
+    display: none;
+  }
+
+  /* A phone shows the logging line alone, broken before its second hole so it fits at 320px. */
+  .ctx,
+  .ln {
+    display: none;
+  }
+
+  .brk {
+    display: inline;
+  }
+
+  .lines {
+    padding-block: 10px;
+    font-size: codeSizePhone;
+    line-height: 20px;
+  }
+
+  .into {
+    font-size: codeSizePhone;
+  }
+
+  .wide {
+    display: none;
+  }
+
+  .phone {
+    display: inline;
+  }
+
+  /* The tiles wrap to two columns, so no strand runs on to them. */
+  .out {
+    display: none;
+  }
+
+  .frame {
+    margin-top: var(--space-6);
+  }
+
+  /* The cells take the order of their holes on the broken line, so no strand crosses another. */
+  .rank0 {
+    order: 0;
+  }
+
+  .rank1 {
+    order: 1;
+  }
+
+  .rank2 {
+    order: 2;
+  }
+
+  .tab {
+    font-size: 11px;
+  }
+
+  /* On a narrow phone the shape wraps between words rather than losing its end. */
+  .shape {
+    display: block;
+    height: auto;
+    padding-block: 9px;
+    font-size: 11px;
+    line-height: 18px;
+    white-space: pre-wrap;
+  }
+
+  .kpi {
+    font-size: 17px;
+  }
+
+  .tileHead {
+    font-size: 11.5px;
+  }
+
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tiles > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .mini {
+    height: 32px;
+  }
+
+  .row2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .table {
+    display: none;
+  }
+
+  .built {
+    display: none;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .wire,
+  .tile,
+  .cell {
+    transition:
+      opacity var(--duration-normal) var(--ease-out),
+      stroke-width var(--duration-normal) var(--ease-out),
+      background-color var(--duration-normal) var(--ease-out);
+  }
+
+  .stage:has([data-f="order_id"]:hover) .strand:not([data-f="order_id"]) .wire,
+  .stage:has([data-f="cents"]:hover) .strand:not([data-f="cents"]) .wire,
+  .stage:has([data-f="ms"]:hover) .strand:not([data-f="ms"]) .wire {
+    opacity: 0.25;
+  }
+
+  .stage:has([data-f="order_id"]:hover) .strand[data-f="order_id"] .wire,
+  .stage:has([data-f="cents"]:hover) .strand[data-f="cents"] .wire,
+  .stage:has([data-f="ms"]:hover) .strand[data-f="ms"] .wire {
+    stroke-width: 3.5;
+  }
+
+  .cell:hover,
+  .tile:hover {
+    background: var(--wash);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .copy > * {
+    animation: rise 640ms var(--ease-out) both;
+  }
+
+  .copy > :nth-child(2) {
+    animation-delay: 70ms;
+  }
+
+  .copy > :nth-child(3) {
+    animation-delay: 140ms;
+  }
+
+  .copy > :nth-child(4) {
+    animation-delay: 220ms;
+  }
+
+  .code {
+    animation: rise 700ms var(--ease-out) 160ms both;
+  }
+
+  .hole {
+    animation: wash 420ms var(--ease-out) 640ms both;
+  }
+
+  .event {
+    animation: rise 700ms var(--ease-out) 560ms both;
+  }
+
+  .frame {
+    animation: rise 900ms var(--ease-out) 320ms both;
+  }
+
+  .wire {
+    stroke-dasharray: 1;
+    animation: draw 520ms var(--ease-out) 900ms backwards;
+  }
+
+  .wire.late {
+    animation-delay: 1500ms;
+  }
+
+  .pulse {
+    animation: travel 900ms cubic-bezier(0.4, 0, 0.2, 1) 980ms both;
+  }
+
+  .pulse.late {
+    animation-delay: 1560ms;
+    animation-duration: 1000ms;
+  }
+
+  .port {
+    animation: pop 300ms var(--ease-out) 1300ms both;
+  }
+
+  .port.late {
+    animation-delay: 2300ms;
+  }
+
+  .mini,
+  .big {
+    animation: reveal 800ms var(--ease-out) 2100ms both;
+  }
+
+  .tile .bar {
+    animation: bar 600ms var(--ease-out) 2100ms both;
+  }
+
+  .tile .kpi {
+    animation: fade 500ms var(--ease-out) 2100ms both;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 16px;
+  }
+}
+
+@keyframes wash {
+  from {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 var(--tone);
+  }
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes reveal {
+  from {
+    clip-path: inset(-10% 100% -10% 0);
+  }
+
+  to {
+    clip-path: inset(-10% 0 -10% 0);
+  }
+}
+
+@keyframes travel {
+  0% {
+    stroke-dashoffset: 0.05;
+    opacity: 0;
+  }
+
+  10%,
+  85% {
+    opacity: 1;
+  }
+
+  100% {
+    stroke-dashoffset: -1;
+    opacity: 0;
+  }
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    scale: 0.4;
+  }
+}
+
+@keyframes bar {
+  from {
+    scale: 1 0;
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .hole {
+    text-decoration: underline 2px;
+    text-underline-offset: 3px;
+  }
+}

@@ -1,0 +1,324 @@
+/* The frame's measures, which the pictures placed against a frame read too. */
+@value sideWidth: 196px;
+@value barHeight: 38px;
+@value panelInset: 8px;
+@value panelPadBlock: 20px;
+@value panelPadInline: 22px;
+
+.frame {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius-frame);
+  outline: 1px solid transparent;
+  background: var(--site-frame-side);
+  box-shadow: var(--site-shadow-frame);
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: var(--weight-regular);
+  line-height: 1.4;
+  text-align: start;
+  user-select: none;
+}
+
+.bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  flex: none;
+  height: barHeight;
+  padding-inline: 14px;
+  border-bottom: 1px solid var(--site-frame-line);
+}
+
+.url {
+  justify-self: center;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 3px 14px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg);
+  box-shadow: inset 0 0 0 1px var(--site-frame-line);
+  color: var(--color-text-faint);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.url span {
+  color: var(--color-text-muted);
+}
+
+.appBar {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  height: 44px;
+  padding-inline: 14px 12px;
+  border-bottom: 1px solid var(--site-frame-line);
+}
+
+.appBar svg {
+  height: 18px;
+}
+
+.appProject {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.appProject span {
+  color: var(--color-text-muted);
+  font-weight: var(--weight-regular);
+}
+
+.menu {
+  width: 18px;
+  height: 18px;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 14px;
+  width: sideWidth;
+  padding: 16px 12px;
+}
+
+.brand svg {
+  height: 18px;
+}
+
+.brand {
+  padding-inline: 6px;
+}
+
+.project {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  background: var(--color-control);
+  box-shadow: var(--shadow-sm);
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.project span {
+  display: grid;
+}
+
+.project small {
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+
+.chev {
+  width: 14px;
+  height: 14px;
+  color: var(--color-text-faint);
+}
+
+.nav {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-text-muted);
+}
+
+.nav li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+}
+
+.nav li > span {
+  width: 15px;
+  height: 15px;
+  color: var(--color-text-faint);
+}
+
+.nav .current {
+  background: var(--color-row-current);
+  color: var(--color-text);
+  font-weight: var(--weight-semibold);
+}
+
+.nav .current > span {
+  color: var(--color-text);
+}
+
+.user {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: auto;
+  padding-inline: 4px;
+  line-height: 1.3;
+}
+
+.avatar {
+  display: grid;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+.userText {
+  display: grid;
+  min-width: 0;
+}
+
+.userText small {
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+
+.panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  margin: panelInset panelInset 0 0;
+  padding: panelPadBlock panelPadInline;
+  border-radius: 10px 10px 0 0;
+  background: var(--color-surface);
+  box-shadow: 0 0 0 1px var(--site-frame-line);
+}
+
+.panelHead {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.crumb {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.title {
+  font-size: 24px;
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.tabRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: -4px;
+}
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.tabs span {
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+}
+
+.tabs .tabOn {
+  background: var(--color-row-current);
+  color: var(--color-text);
+  font-weight: var(--weight-medium);
+}
+
+/* Forced colors drop the fills that mark the current area and tab. */
+@media (forced-colors: active) {
+  .nav .current,
+  .tabs .tabOn {
+    outline: 1px solid CanvasText;
+  }
+}
+
+/* The app's narrow layout. The app hides the org and project above the title, since the top bar
+   names them. */
+.narrow .appBar {
+  display: flex;
+}
+
+.narrow :is(.side, .crumb) {
+  display: none;
+}
+
+.narrow .panel {
+  margin: 0;
+  padding: 16px 14px;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.narrow .title {
+  font-size: 20px;
+}
+
+@media (width < 64rem) {
+  .appBar {
+    display: flex;
+  }
+
+  .side,
+  .crumb {
+    display: none;
+  }
+
+  .panel {
+    margin: 0;
+    padding: 16px 14px;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .title {
+    font-size: 20px;
+  }
+}
+
+@media (width < 36rem) {
+  .bar {
+    height: 34px;
+    padding-inline: 10px;
+  }
+
+  .url {
+    font-size: 11px;
+  }
+}

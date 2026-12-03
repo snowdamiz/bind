@@ -1,0 +1,12 @@
+---
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import Page from "../layouts/page.astro";
+import { Credits } from "../sections/credits.tsx";
+
+const lucide = readFileSync(createRequire(import.meta.url).resolve("lucide-static/LICENSE"), "utf8");
+---
+
+<Page title="Credits: dipper" description="The licenses and trademarks behind the dipper site.">
+  <Credits lucide={lucide} />
+</Page>

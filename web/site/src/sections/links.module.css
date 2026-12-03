@@ -16,3 +16,9 @@
     background-size: 100% 1px;
   }
 }
+
+@media (width < 48rem) {
+  .lift {
+    font-size: 1rem;
+  }
+}

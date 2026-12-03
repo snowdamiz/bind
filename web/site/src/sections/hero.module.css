@@ -1,33 +1,38 @@
 .hero {
-  display: grid;
-  align-content: center;
-  min-height: calc(100svh - var(--header-height));
-  padding-block: clamp(var(--space-4), 4svh, var(--space-12));
+  --pad: 3.25rem;
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  padding-block: var(--pad) 88px;
 }
 
-.grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  gap: var(--space-6) clamp(var(--space-10), 5vw, var(--space-20));
-  align-items: center;
+.band {
+  position: absolute;
+  inset: calc(var(--pad) + 392px) 0 0;
+  z-index: -1;
+  background:
+    repeating-linear-gradient(104deg, oklch(100% 0 0 / 6%) 0 1px, transparent 1px 12px),
+    radial-gradient(60% 90% at 12% 10%, var(--site-ribbon-0), transparent 70%),
+    linear-gradient(104deg, var(--site-ribbon-1) 8%, var(--site-ribbon-2) 46%, var(--site-ribbon-3) 78%, var(--site-ribbon-4) 100%);
+  clip-path: polygon(0 200px, 100% 0, 100% 100%, 0 100%);
 }
 
-.copy {
-  display: grid;
-  justify-items: start;
-  gap: clamp(var(--space-4), 3svh, var(--space-6));
+@media (forced-colors: active) {
+  .band {
+    display: none;
+  }
 }
 
 .title {
-  max-width: 12em;
+  letter-spacing: -0.035em;
+  line-height: 0.96;
 }
 
 .lede {
-  max-width: 34em;
+  max-width: 30rem;
   color: var(--color-text-muted);
-  font-size: var(--text-lede);
-  line-height: var(--leading-snug);
-  text-wrap: pretty;
+  font-size: 1.25rem;
+  line-height: 1.45;
 }
 
 .ctas {
@@ -36,128 +41,35 @@
   gap: var(--space-3);
 }
 
-.plate {
-  display: flex;
-  gap: var(--space-3);
-  align-items: flex-start;
-  max-width: 31rem;
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-lg);
-  outline: 1px solid transparent;
-  outline-offset: -1px;
-  background: var(--color-surface);
-  box-shadow: var(--shadow-sm);
-  color: var(--color-text-muted);
-  font-size: var(--text-md);
-  line-height: var(--leading-snug);
-}
-
-.plate strong {
-  color: var(--color-text);
-  font-weight: var(--weight-medium);
-}
-
-.lock {
-  width: 1.75rem;
-  height: 1.75rem;
-  padding: 0.375rem;
-  border-radius: var(--radius-full);
-  background: var(--color-primary);
-  color: var(--color-on-primary);
-}
-
-.figure {
-  justify-self: end;
-  width: 100%;
-  min-width: 0;
-  max-width: 38rem;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .title {
-    animation: rise 640ms var(--ease-out) both;
-  }
-
-  .lede,
-  .ctas,
-  .plate,
-  .figure {
-    animation: follow 560ms var(--ease-out) both;
-  }
-
-  .lede {
-    animation-delay: 80ms;
-  }
-
-  .ctas {
-    animation-delay: 140ms;
-  }
-
-  .plate {
-    animation-delay: 200ms;
-  }
-
-  .figure {
-    animation-delay: 120ms;
-  }
-}
-
-@keyframes rise {
-  from {
-    opacity: 0;
-    translate: 0 0.75em;
-  }
-}
-
-@keyframes follow {
-  from {
-    opacity: 0;
-    translate: 0 12px;
-  }
-}
-
-@media (width < 60rem) {
-  .grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .figure {
-    justify-self: start;
-    max-width: 35rem;
-  }
-}
-
-@media (width < 48rem) {
+@media (width < 83rem) {
   .hero {
-    min-height: 0;
-    padding-block: var(--space-4) var(--space-5);
+    padding-bottom: var(--space-16);
   }
 
-  .grid {
-    row-gap: var(--space-5);
+  /* Here the dashboard sits right under the event card, so the band could only show as a sliver
+     past its edges. It shows where it can cross above the dashboard. */
+  .band {
+    display: none;
   }
+}
 
-  .copy {
-    gap: var(--space-4);
+@media (width < 64rem) {
+  .hero {
+    --pad: var(--space-10);
+    padding-bottom: var(--space-12);
   }
 
   .lede {
-    font-size: var(--text-touch);
+    font-size: 1.125rem;
   }
+}
 
+@media (width < 36rem) {
   .ctas {
     width: 100%;
-    gap: var(--space-2);
   }
 
-  .plate {
-    padding: var(--space-2-5) var(--space-3);
-    font-size: var(--text-sm);
-  }
-
-  .lock {
-    width: 1.5rem;
-    height: 1.5rem;
-    padding: 0.3125rem;
+  .ctas > * {
+    flex: 1 1 auto;
   }
 }

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { stopsWithoutFocusIndicator } from "../../e2e/helpers.ts";
 import { appSignIn, siteUrl } from "../src/domain.ts";
 
@@ -12,10 +12,10 @@ declare global {
 }
 
 const dist = new URL("../dist/", import.meta.url);
-const FIGURE = "One logging statement, from source to dashboard";
 const CHROME_ON_A_1440X900_LAPTOP = [1440, 789] as const;
 const CHROME_ON_A_1366X768_LAPTOP = [1366, 657] as const;
 const SAFARI_ON_A_390X844_IPHONE = [390, 664] as const;
+const H1 = "Your source code is the schema.";
 
 async function watchCsp(page: Page) {
   await page.addInitScript(() => {
@@ -26,66 +26,174 @@ async function watchCsp(page: Page) {
   return () => page.evaluate(() => window.cspViolations);
 }
 
+// Scroll-linked animations never finish on their own, so only the document-timeline ones have to settle.
 async function settled(page: Page) {
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState === "finished"));
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.timeline !== document.timeline || a.playState === "finished"));
 }
 
-async function hydrated(page: Page) {
-  await expect(page.locator("astro-island")).toHaveCount(1);
-  await expect(page.locator("astro-island")).not.toHaveAttribute("ssr");
-}
+const hero = (page: Page) => page.locator("main > section").first();
+const closing = (page: Page) => page.getByRole("region", { name: "Connect a repo, then send your first line." });
+const plate = (page: Page) => hero(page).locator("[data-mock]").filter({ hasText: "dipper GitHub App" });
+const codeCard = (page: Page) => hero(page).locator("[data-mock]").filter({ hasText: "logging statements indexed" });
+const dashboard = (page: Page) => hero(page).locator("[data-mock]").filter({ hasText: "Built by the dashboard agent" });
 
-for (const [colorScheme, asset] of [
-  ["light", "/brand/logo.svg"],
-  ["dark", "/brand/logo-inverse.svg"],
-] as const) {
+const PHONE = { width: 390, height: 844 };
+const menuButton = (page: Page) => page.getByRole("banner").getByRole("button", { name: "Menu" });
+
+// docs/brand.md: the mark is ink on a light surface and white on a dark one.
+const BRAND_INK = { light: "rgb(28, 29, 32)", dark: "rgb(255, 255, 255)" };
+const logoFill = (logo: Locator) => logo.evaluate((svg) => getComputedStyle(svg.querySelector("g") ?? svg).fill);
+
+for (const colorScheme of ["light", "dark"] as const) {
   test.describe(`${colorScheme} theme`, () => {
     test.use({ colorScheme });
 
-    test(`the landing page shows ${asset}, passes axe and hydrates its island under the CSP`, async ({ page }, info) => {
-      const violations = await watchCsp(page);
-      await page.goto("/");
-      await expect(page.locator('meta[http-equiv="content-security-policy"]')).toHaveAttribute("content", /script-src 'self' 'sha256-/);
-      await expect(page.getByRole("heading", { level: 1, name: "Logging with a schema from your source code." })).toBeVisible();
+    for (const { width, height } of [{ width: 1440, height: 900 }, PHONE]) {
+      test(`at ${width}x${height} the landing page draws its logo in the brand's ${colorScheme}-surface ink, passes axe and runs under the CSP`, async ({ page }, info) => {
+        await page.setViewportSize({ width, height });
+        const violations = await watchCsp(page);
+        await page.goto("/");
+        await expect(page.locator('meta[http-equiv="content-security-policy"]')).toHaveAttribute("content", /script-src 'self'/);
+        await expect(page.getByRole("heading", { level: 1, name: H1 })).toBeVisible();
 
-      const logo = page.getByRole("img", { name: "dipper", exact: true });
-      await expect(logo).toHaveCount(1);
-      await expect
-        .poll(() => logo.evaluate((img: HTMLImageElement) => (img.complete && img.naturalWidth > 0 ? new URL(img.currentSrc).pathname : "not loaded")))
-        .toBe(asset);
+        const logo = page.getByRole("banner").getByRole("img", { name: "dipper", exact: true });
+        await expect(logo).toHaveCount(1);
+        expect(await logoFill(logo)).toBe(BRAND_INK[colorScheme]);
 
-      await hydrated(page);
-      const figure = page.getByRole("figure", { name: FIGURE });
-      await figure.getByRole("button", { name: /^order_id/ }).click();
-      await expect(figure).toHaveAttribute("data-focus", "order_id");
-      await page.mouse.move(0, 0);
-
-      await settled(page);
-      const { violations: axe } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
-      expect(axe.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
-      expect(await violations()).toEqual([]);
-      await page.screenshot({ path: `test-results/screens/${info.project.name}-${colorScheme}-site.png`, fullPage: true });
-    });
+        await settled(page);
+        const { violations: axe } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
+        expect(axe.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+        expect(await violations()).toEqual([]);
+        await page.screenshot({ path: `test-results/screens/${info.project.name}-${colorScheme}-${width}-site.png`, fullPage: true });
+      });
+    }
   });
 }
 
-const textUnder12px = (page: Page) =>
-  page.evaluate(() => {
-    const scopes = [...document.querySelectorAll("figure, #spec pre, #drift pre")];
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    const small: string[] = [];
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const el = node.parentElement;
-      if (!el || !node.textContent?.trim() || !el.checkVisibility({ visibilityProperty: true })) continue;
-      const style = getComputedStyle(el);
-      if (!scopes.some((scope) => scope.contains(el)) && !style.fontFamily.includes("Mono")) continue;
-      if (parseFloat(style.fontSize) < 12) small.push(`${style.fontSize} "${node.textContent.trim().slice(0, 32)}"`);
-    }
-    return small;
+const pageInk = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+const themeToggle = (page: Page) => page.getByRole("banner").getByRole("button", { name: "Dark theme" });
+
+test.describe("theme toggle", () => {
+  test.use({ colorScheme: "light" });
+
+  test("the header's toggle turns the page dark before the body renders on the next visit, and turning it back follows the system again", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // Records the theme at the moment the body is parsed, which is before anything on the page paints.
+    await page.addInitScript(() => {
+      new MutationObserver((_, observer) => {
+        if (!document.body) return;
+        document.documentElement.dataset.atBody = document.documentElement.dataset.theme ?? "unset";
+        observer.disconnect();
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await page.goto("/");
+    const light = await pageInk(page);
+    await expect(themeToggle(page)).toHaveAttribute("aria-pressed", "false");
+
+    await themeToggle(page).click();
+    await expect(themeToggle(page)).toHaveAttribute("aria-pressed", "true");
+    const dark = await pageInk(page);
+    expect(dark).not.toBe(light);
+    expect(await logoFill(page.getByRole("banner").getByRole("img", { name: "dipper", exact: true }))).toBe(BRAND_INK.dark);
+
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-at-body", "dark");
+    expect(await pageInk(page)).toBe(dark);
+    await expect(themeToggle(page)).toHaveAttribute("aria-pressed", "true");
+
+    await themeToggle(page).click();
+    expect(await pageInk(page)).toBe(light);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect.poll(() => pageInk(page)).toBe(dark);
+    await expect(themeToggle(page)).toHaveAttribute("aria-pressed", "true");
   });
 
+  test("another open tab follows a theme chosen in this one, and back to the system's", async ({ context }) => {
+    const [here, there] = [await context.newPage(), await context.newPage()];
+    for (const page of [here, there]) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto("/");
+    }
+    const light = await pageInk(there);
+    await themeToggle(here).click();
+    await expect(themeToggle(there)).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => pageInk(there)).toBe(await pageInk(here));
+    expect(await pageInk(there)).not.toBe(light);
+    await themeToggle(here).click();
+    await expect(themeToggle(there)).toHaveAttribute("aria-pressed", "false");
+    await expect.poll(() => pageInk(there)).toBe(light);
+  });
+
+  test("on a phone the menu holds the switch, and it shows the stored theme", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("theme", "dark"));
+    await page.setViewportSize(PHONE);
+    await page.goto("/");
+    await expect(themeToggle(page)).toBeHidden();
+    await menuButton(page).click();
+    const toggle = page.getByRole("navigation", { name: "Menu" }).getByRole("button", { name: "Dark theme" });
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await expect(toggle, "the menu stays open").toBeVisible();
+  });
+
+  test.describe("without JavaScript", () => {
+    test.use({ javaScriptEnabled: false, colorScheme: "dark" });
+
+    test("there is no toggle and the page follows the system", async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto("/");
+      await expect(themeToggle(page)).toBeHidden();
+      expect(await page.evaluate(() => {
+        const canvas = document.createElement("canvas").getContext("2d");
+        if (!canvas) return Number.NaN;
+        canvas.fillStyle = getComputedStyle(document.body).backgroundColor;
+        canvas.fillRect(0, 0, 1, 1);
+        const [r = 0, g = 0, b = 0] = canvas.getImageData(0, 0, 1, 1).data;
+        return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+      }), "the page's luminance").toBeLessThan(0.2);
+      expect(await logoFill(page.getByRole("banner").getByRole("img", { name: "dipper", exact: true }))).toBe(BRAND_INK.dark);
+    });
+  });
+});
+
+const smallText = (page: Page, textMin = 16) =>
+  page.evaluate((textMin) => {
+    const small: string[] = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const el = node.parentElement;
+      if (!el || !node.textContent?.trim() || el.closest(".sr-only") || !el.checkVisibility({ visibilityProperty: true })) continue;
+      const size = Math.round(parseFloat(getComputedStyle(el).fontSize) * el.currentCSSZoom * 10) / 10;
+      const mock = Boolean(el.closest('[data-mock], [aria-hidden="true"], code, pre'));
+      if (size < (mock ? 11 : textMin)) small.push(`${mock ? "mock" : "text"} at ${size}px "${node.textContent.trim().slice(0, 32)}"`);
+    }
+    return small;
+  }, textMin);
+
+for (const [width, height] of [
+  [1440, 900],
+  [1366, 768],
+  [1280, 720],
+  [1024, 768],
+] as const) {
+  test(`mock text reads at 11px or more at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await settled(page);
+    expect(await smallText(page, 0)).toEqual([]);
+  });
+}
+
 const horizontalOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+async function bottomOf(part: Locator) {
+  const box = await part.boundingBox();
+  expect(box, `${await part.textContent()} renders`).not.toBeNull();
+  return box!.y + box!.height;
+}
 
 for (const [width, height] of [
   [1440, 900],
@@ -95,79 +203,121 @@ for (const [width, height] of [
   [1024, 768],
   [768, 1024],
 ] as const) {
-  test(`the hero is exactly one screen with its figure whole at ${width}x${height}`, async ({ page }) => {
+  test(`the first screen holds the claim, the lede, both calls to action and the read-only plate, and the pipeline and the dashboard start on it, at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.goto("/");
     await settled(page);
-    const figure = await page.getByRole("figure", { name: FIGURE }).boundingBox();
-    const next = await page.locator("main > section").nth(1).boundingBox();
-    const start = await page.locator("main").getByRole("link", { name: "Get started" }).first().boundingBox();
-    expect(figure, "the figure renders").not.toBeNull();
-    expect(figure!.y, "the figure starts on screen").toBeGreaterThanOrEqual(0);
-    expect(figure!.y + figure!.height, "the figure ends above the fold").toBeLessThanOrEqual(height);
-    expect(next!.y, "nothing of the next section shows").toBeGreaterThanOrEqual(height);
-    expect(start!.y + start!.height, "the call to action is on screen").toBeLessThanOrEqual(height);
-    expect(await horizontalOverflow(page)).toBe(0);
-  });
-}
-
-for (const [width, height, figureOnFirstScreen] of [
-  [900, 700, true],
-  [768, 700, true],
-  [...SAFARI_ON_A_390X844_IPHONE, true],
-  [360, 640, true],
-  [667, 375, false],
-] as const) {
-  test(`in a single column the first screen holds the claim, both calls to action and the plate, and the figure follows directly${figureOnFirstScreen ? ", starting on that screen," : " below the fold"} at ${width}x${height}`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    await page.goto("/");
-    await settled(page);
-    const hero = page.locator("main > section").first();
-    const plate = hero.locator("p", { has: page.getByText("The GitHub install can only read.", { exact: true }) });
+    const section = hero(page);
     for (const part of [
-      hero.getByRole("heading", { level: 1 }),
-      hero.getByText(/^Connect a GitHub repo/),
-      hero.getByRole("link", { name: "Get started" }),
-      hero.getByRole("link", { name: "See how it works" }),
-      plate,
+      section.getByRole("heading", { level: 1 }),
+      section.getByText("dipper reads your repo"),
+      section.getByRole("link", { name: "Get started" }),
+      section.getByRole("link", { name: "See how it works" }),
+      plate(page),
     ]) {
-      const box = await part.boundingBox();
-      expect(box!.y + box!.height, `${await part.textContent()} ends on the first screen`).toBeLessThanOrEqual(height);
+      expect(await bottomOf(part), `${await part.textContent()} ends on the first screen`).toBeLessThanOrEqual(height);
     }
-    const plateBox = await plate.boundingBox();
-    const figure = await hero.getByRole("figure", { name: FIGURE }).boundingBox();
-    expect(figure!.y - (plateBox!.y + plateBox!.height), "the figure follows the plate directly, one grid gap below").toBeLessThanOrEqual(32);
-    if (figureOnFirstScreen) expect(figure!.y, "the figure starts on the first screen").toBeLessThan(height);
+    for (const [name, part] of [["the code card", codeCard(page)], ["the dashboard", dashboard(page)]] as const) {
+      expect((await part.boundingBox())!.y, `${name} starts on the first screen`).toBeLessThan(height);
+    }
+    expect(await horizontalOverflow(page)).toBe(0);
   });
 }
 
-for (const [width, height] of [
-  SAFARI_ON_A_390X844_IPHONE,
-  [360, 640],
-  [320, 568],
-] as const) {
-  test(`the figure, the listings and all code read at 12px or more, with 44px toggles and no sideways scroll, at ${width}x${height}`, async ({ page }) => {
+for (const [width, height] of [SAFARI_ON_A_390X844_IPHONE, [360, 640]] as const) {
+  test(`on a phone the first screen holds the claim, both calls to action and the plate, with the code starting below them, at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await settled(page);
+    const section = hero(page);
+    for (const part of [section.getByRole("heading", { level: 1 }), section.getByRole("link", { name: "Get started" }), section.getByRole("link", { name: "See how it works" }), plate(page)]) {
+      expect(await bottomOf(part), `${await part.textContent()} ends on the first screen`).toBeLessThanOrEqual(height);
+    }
+    await expect(page.getByRole("banner").getByRole("link", { name: "Get started" })).toBeVisible();
+  });
+}
+
+for (const [width, height] of [SAFARI_ON_A_390X844_IPHONE, [360, 640], [320, 568]] as const) {
+  test(`on a phone text reads at 16px, mocks at 11px, the menu and home link are 44px targets, and nothing scrolls sideways, at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.goto("/");
     await settled(page);
     expect(await horizontalOverflow(page)).toBe(0);
-    expect(await textUnder12px(page)).toEqual([]);
-
-    const figure = page.getByRole("figure", { name: FIGURE });
-    const box = async (name: RegExp) => (await figure.getByRole("button", { name }).boundingBox())!;
-    for (const name of [/^order_id/, /^cents/, /^ms/]) {
-      const toggle = await box(name);
-      expect(toggle.height, `${name} toggle height`).toBeGreaterThanOrEqual(44);
-      expect(toggle.width, `${name} toggle width`).toBeGreaterThanOrEqual(44);
-    }
-    const holes = await figure.evaluate((el) =>
-      ["order_id", "cents", "ms"].map((f) => [...el.querySelectorAll(`[data-f=${f}]`)].slice(0, 2).map((hole) => Math.round(hole.getBoundingClientRect().left))),
-    );
-    for (const [source, shape] of holes) expect(shape, "each field sits under its hole").toBe(source);
-    const home = await page.getByRole("banner").getByRole("link").first().boundingBox();
+    expect(await smallText(page)).toEqual([]);
+    const banner = page.getByRole("banner");
+    const home = await banner.getByRole("link").first().boundingBox();
     expect(home!.height, "the header's home link").toBeGreaterThanOrEqual(44);
+    const box = (await menuButton(page).boundingBox())!;
+    expect(Math.min(box.width, box.height), "the menu button").toBeGreaterThanOrEqual(44);
+    await menuButton(page).click();
+    const links = page.getByRole("navigation", { name: "Menu" }).getByRole("link");
+    await expect(links.first()).toBeVisible();
+    expect(await smallText(page), "the open menu").toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(links.first()).toBeHidden();
   });
 }
+
+for (const { width, height } of [{ width: 1440, height: 900 }, PHONE]) {
+  test(`no digit appears in visible copy outside the product mocks, except the copyright year, at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    const withDigits = await page.evaluate(() => {
+      const found: string[] = [];
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const el = node.parentElement;
+        const text = node.textContent?.trim() ?? "";
+        if (!el || !/\d/.test(text) || el.closest("[data-mock], .sr-only, script, style") || !el.checkVisibility({ visibilityProperty: true })) continue;
+        found.push(text);
+      }
+      return found;
+    });
+    expect(withDigits).toEqual([`© ${new Date().getFullYear()} dipper`]);
+  });
+}
+
+const wordCounts = (page: Page) =>
+  page.evaluate(() => {
+    const skip = "code, pre, kbd, samp, [data-mock], [aria-hidden=true], .sr-only, svg, canvas, script, style, template, noscript";
+    const count = (root: Element, withButtons: boolean) => {
+      const text: string[] = [];
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const el = node.parentElement;
+        if (!el || el.closest(skip) || !el.checkVisibility({ visibilityProperty: true })) continue;
+        if (!withButtons && el.closest("main a")) continue;
+        text.push(node.textContent ?? "");
+      }
+      return text.join(" ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+    };
+    const [hero, ...sections] = [...document.querySelectorAll("main > section")];
+    return {
+      hero: count(hero!, false),
+      sections: sections.map((s) => [s.getAttribute("aria-labelledby"), count(s, true)] as const),
+      page: count(document.body, true),
+    };
+  });
+
+for (const { width, height } of [{ width: 1440, height: 900 }, PHONE]) {
+  test(`the copy keeps its word budget: hero 25, each section 60, page 450, at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    const words = await wordCounts(page);
+    expect(words.hero, "hero words, buttons aside").toBeLessThanOrEqual(25);
+    expect(words.sections.length, "sections counted").toBeGreaterThanOrEqual(7);
+    expect(words.sections.filter(([, n]) => n > 60)).toEqual([]);
+    expect(words.page, "page words").toBeLessThanOrEqual(450);
+  });
+}
+
+test("every section heading is one sentence of eight words or fewer", async ({ page }) => {
+  await page.goto("/");
+  const long = await page
+    .locator("main > section h2")
+    .evaluateAll((hs) => hs.map((h) => (h.textContent ?? "").trim()).filter((t) => t.split(/\s+/).length > 8 || /[.!?]\s+\S/.test(t)));
+  expect(long).toEqual([]);
+});
 
 test("every section after the hero is as tall as its content, even on a tall screen", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 2000 });
@@ -220,10 +370,10 @@ test("no text on the page is set in a slant the loaded faces do not have", async
   expect(slanted).toEqual([]);
 });
 
-test("an in-page link stops below the sticky header", async ({ page }) => {
-  await page.goto("/#dashboards");
+test("an in-page link stops below the fixed header", async ({ page }) => {
+  await page.goto("/#drift");
   const header = await page.getByRole("banner").boundingBox();
-  await expect.poll(async () => (await page.getByText("Dashboards", { exact: true }).boundingBox())!.y).toBeGreaterThanOrEqual(header!.y + header!.height);
+  await expect.poll(async () => (await page.locator("#drift-title").boundingBox())!.y).toBeGreaterThanOrEqual(header!.y + header!.height);
   await page.goto("/");
   await page.keyboard.press(test.info().project.name.includes("webkit") ? "Alt+Tab" : "Tab");
   await page.keyboard.press("Enter");
@@ -233,183 +383,118 @@ test("an in-page link stops below the sticky header", async ({ page }) => {
   expect(title!.y, "the skip link leaves the hero's title in view").toBeGreaterThanOrEqual(header!.y + header!.height);
 });
 
-test("every call to action goes to the app's sign-in, and the page names the four read permissions", async ({ page }) => {
+test("every call to action goes to the app's sign-in, Get started is in the header, the hero and the close, and the page names the four read permissions", async ({ page }) => {
   await page.goto("/");
   for (const name of ["Get started", "Sign in"]) {
     const links = page.getByRole("link", { name, exact: true });
-    await expect(links).toHaveCount(2);
+    expect(await links.count(), name).toBeGreaterThanOrEqual(2);
     for (const link of await links.all()) await expect(link).toHaveAttribute("href", appSignIn);
   }
+  for (const place of [page.getByRole("banner"), hero(page), closing(page)]) {
+    await expect(place.getByRole("link", { name: "Get started", exact: true })).toBeVisible();
+  }
   await expect(page.getByRole("link", { name: /docs/i })).toHaveCount(0);
-
-  const permissions = page.getByRole("table", { name: "The permissions the dipper GitHub App holds" });
-  await expect(permissions.getByRole("row")).toHaveCount(5);
-  for (const name of ["Contents", "Pull requests", "Deployments", "Metadata"]) {
-    await expect(permissions.getByRole("row", { name: `${name} Read`, exact: true })).toBeVisible();
-  }
-  const sheet = permissions.locator("..");
-  for (const [term, value] of [
-    ["Write permission", "None"],
-    ["Opens pull requests", "Never"],
-    ["Commits to your repo", "Never"],
-  ] as const) {
-    await expect(permissions.getByText(term)).toHaveCount(0);
-    await expect(sheet.getByRole("term").filter({ hasText: term })).toBeVisible();
-    await expect(sheet.getByRole("definition").filter({ has: page.getByText(value, { exact: true }) }).first()).toBeVisible();
-  }
-  await expect(page.getByText("One price per GB ingested. AI included. Unlimited seats.").first()).toBeVisible();
+  await expect(hero(page).getByText("The dipper GitHub App is read-only. It sees Contents, Pull requests, Metadata and Deployments.")).toBeAttached();
+  const pricing = page.getByRole("region", { name: "One price per GB ingested." });
+  await expect(pricing.getByText("AI included. Unlimited seats.", { exact: true })).toBeVisible();
 });
 
-test("the closing call to action is its own section, and the footer holds only links and the copyright", async ({ page }) => {
+test("the closing leads with three steps: the repo connected read-only, its statements indexed before any line, then the first order.paid line", async ({ page }) => {
   await page.goto("/");
-  const closing = page.getByRole("region", { name: "dipper reads your repo before your first log line arrives." });
-  await expect(closing.getByRole("link", { name: "Get started" })).toHaveCount(1);
-  await expect(closing.getByRole("link", { name: "Sign in" })).toHaveCount(1);
+  const steps = closing(page).locator("[data-mock]");
+  await expect(steps).toHaveCount(3);
+  await expect(steps.nth(0)).toContainText("Read-only");
+  await expect(steps.nth(1)).toContainText(/\d+ logging statements\s*0 lines received/);
+  await expect(steps.nth(2)).toContainText(/order\.paid.*order ord_\w+ paid \d+ in \d+ms/s);
+  const title = (await closing(page).getByRole("heading", { level: 2 }).boundingBox())!;
+  expect((await steps.nth(2).boundingBox())!.y, "the strip sits above the heading").toBeLessThan(title.y);
+});
+
+test("the closing call to action is its own section, and the footer holds only section links, the copyright and a link to the credits", async ({ page }) => {
+  await page.goto("/");
+  await expect(closing(page).getByRole("link", { name: "Get started" })).toHaveCount(1);
+  await expect(closing(page).getByRole("link", { name: "Sign in" })).toHaveCount(1);
   const footer = page.getByRole("contentinfo");
   await expect(footer.getByRole("heading")).toHaveCount(0);
   await expect(footer.getByRole("link", { name: /Get started|Sign in/ })).toHaveCount(0);
-  await expect(footer.getByRole("navigation", { name: "Sections" }).getByRole("link")).toHaveCount(5);
-  await expect(footer.getByText(`© ${new Date().getFullYear()} dipper`, { exact: true })).toBeVisible();
+  await expect(footer.getByRole("navigation", { name: "Sections" }).getByRole("link")).toHaveCount(3);
+  await expect(footer.getByText(`© ${new Date().getFullYear()} dipper`)).toBeVisible();
+  await expect(footer.getByRole("link", { name: "Credits" })).toHaveAttribute("href", "/credits/");
+  await expect(footer.getByRole("link")).toHaveCount(1 + 3 + 1);
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test.describe(`${colorScheme} theme accent`, () => {
+  test.describe(`${colorScheme} theme calls to action`, () => {
     test.use({ colorScheme });
 
-    test("the two Get started buttons are the only accent fills on the page, and they match", async ({ page }) => {
+    test("every Get started is a filled button and every Sign in is not", async ({ page }) => {
       await page.goto("/");
       await settled(page);
       await page.mouse.move(0, 0);
-      const accent = await page.evaluate(() => {
-        const probe = document.body.appendChild(document.createElement("i"));
-        probe.style.backgroundColor = "var(--color-accent)";
-        const fill = getComputedStyle(probe).backgroundColor;
-        probe.remove();
-        return fill;
-      });
-      const filled = await page
-        .locator("a, button")
-        .evaluateAll(
-          (els, fill) =>
-            els
-              .filter((el) => getComputedStyle(el).backgroundColor === fill)
-              .map((el) => {
-                const style = getComputedStyle(el);
-                return { name: el.textContent?.trim(), look: [style.color, style.borderTopColor, style.boxShadow, style.height].join(" | ") };
-              }),
-          accent,
-        );
-      expect(filled.map((b) => b.name)).toEqual(["Get started", "Get started"]);
-      expect(filled[1]!.look, "the closing button looks like the hero's").toBe(filled[0]!.look);
+      const fills = (name: string) =>
+        page
+          .getByRole("link", { name, exact: true })
+          .evaluateAll((els) => els.filter((el) => el.checkVisibility()).map((el) => getComputedStyle(el).backgroundColor));
+      const clear = ["rgba(0, 0, 0, 0)", "transparent"];
+      expect((await fills("Get started")).filter((fill) => clear.includes(fill))).toEqual([]);
+      expect((await fills("Sign in")).filter((fill) => !clear.includes(fill))).toEqual([]);
     });
   });
 }
 
-test("a field in the figure pins by click and by keyboard, and lights its match in every row", async ({ page }) => {
+test("the hero's pipeline is one described picture: its drawing is hidden from screen readers and a sentence says what it shows", async ({ page }) => {
   await page.goto("/");
-  await hydrated(page);
-  const figure = page.getByRole("figure", { name: FIGURE });
-  const cents = figure.getByRole("button", { name: /^cents/ });
-  const ms = figure.getByRole("button", { name: /^ms/ });
-  await expect(cents).toHaveAttribute("aria-pressed", "false");
-
-  await cents.click();
-  await expect(cents).toHaveAttribute("aria-pressed", "true");
-  await expect(figure).toHaveAttribute("data-focus", "cents");
-  await ms.click();
-  await expect(cents).toHaveAttribute("aria-pressed", "false");
-  await expect(ms).toHaveAttribute("aria-pressed", "true");
-  await ms.click();
-  await expect(ms).toHaveAttribute("aria-pressed", "false");
-  await page.mouse.move(0, 0);
-  await expect(figure).not.toHaveAttribute("data-focus");
-
-  await cents.focus();
-  await page.keyboard.press("Enter");
-  await expect(cents).toHaveAttribute("aria-pressed", "true");
-  await page.keyboard.press("Space");
-  await expect(cents).toHaveAttribute("aria-pressed", "false");
-  await page.keyboard.press("Space");
-  await expect(cents).toHaveAttribute("aria-pressed", "true");
-  await cents.blur();
-  await expect(figure).toHaveAttribute("data-focus", "cents");
+  const section = hero(page);
+  await expect(section.getByText(/^The logging call /)).toHaveText(
+    "The logging call log.info`order ${order.id} paid ${cents} in ${ms}ms` in src/orders/checkout.ts becomes the event order.paid, with a string order_id, an int cents and an int ms. " +
+      "The dashboard agent charts Orders as count(order.paid), Revenue as sum(cents) / 100 and p95 duration as p95(ms) on a dashboard page named Checkout.",
+  );
+  const exposed = await section.locator("[data-mock], svg").evaluateAll((els) => els.filter((el) => !el.closest('[aria-hidden="true"]')).length);
+  expect(exposed, "mocks and drawings outside aria-hidden").toBe(0);
+  for (const title of ["Orders", "Revenue", "p95 duration"]) await expect(dashboard(page).getByText(title, { exact: true }).first(), title).toBeVisible();
 });
 
-test("pinning a field tells a screen reader its path from the source to the chart", async ({ page }) => {
+test("the page's motion is the hero entrance, settled by 3s, plus one scroll-linked moment in Drift", async ({ page }) => {
   await page.goto("/");
-  await hydrated(page);
-  const figure = page.getByRole("figure", { name: FIGURE });
-  const status = figure.getByRole("status");
-  await expect(status).toHaveText("");
-
-  await figure.getByRole("button", { name: /^cents/ }).click();
-  await expect(status).toHaveText("cents: from ${cents} in the source, an int field, charted as sum(cents).");
-  await figure.getByRole("button", { name: /^order_id/ }).click();
-  await expect(status).toHaveText("order_id: from ${order.id} in the source, a string field, not charted.");
-  await figure.getByRole("button", { name: /^ms/ }).focus();
-  await page.keyboard.press("Enter");
-  await expect(status).toHaveText("ms: from ${ms} in the source, an int field, charted as p95(ms).");
-  await page.keyboard.press("Enter");
-  await expect(status).toHaveText("");
-});
-
-test("the dashboard row shows a tile for each charted query", async ({ page }) => {
-  await page.goto("/");
-  const figure = page.getByRole("figure", { name: FIGURE });
-  for (const query of ["count(order.paid)", "sum(cents)", "p95(ms)"]) await expect(figure.getByText(query, { exact: true }), query).toBeVisible();
-});
-
-test("the page's motion is the hero entrance and the figure's draw-in, settled by 1.5s, and Replay runs it again", async ({ page }) => {
-  await page.goto("/");
-  await hydrated(page);
-  const animated = await page.evaluate(() => {
+  const { animated, scrollLinked } = await page.evaluate(() => {
     const ms = (list: string) => list.split(",").map((v) => parseFloat(v) * (v.trim().endsWith("ms") ? 1 : 1000));
-    const hero = document.querySelector("main > section");
-    return [...document.querySelectorAll("*")].flatMap((el) =>
+    const [heroEl, drift] = [document.querySelector("main > section"), document.querySelector("#drift")];
+    const animated = [...document.querySelectorAll("*")].flatMap((el) =>
       [null, "::before", "::after"].flatMap((pseudo) => {
         const style = getComputedStyle(el, pseudo);
         if (style.animationName === "none") return [];
         const [durations, delays] = [ms(style.animationDuration), ms(style.animationDelay)];
-        return [{ inHero: Boolean(hero?.contains(el)), end: Math.max(...durations.map((d, i) => d + (delays[i] ?? delays[0] ?? 0))) }];
+        const scroll = (style as CSSStyleDeclaration & { animationTimeline?: string }).animationTimeline?.includes("view") ?? false;
+        const where = heroEl?.contains(el) ? "hero" : drift?.contains(el) ? "drift" : el.tagName.toLowerCase();
+        return [{ where, scroll, end: Math.max(...durations.map((d, i) => d + (delays[i] ?? delays[0] ?? 0))) }];
       }),
     );
+    return { animated, scrollLinked: CSS.supports("animation-timeline: view()") };
   });
-  expect(animated.length).toBeGreaterThan(0);
-  expect(animated.filter((a) => !a.inHero)).toEqual([]);
-  expect(Math.max(...animated.map((a) => a.end))).toBeLessThanOrEqual(1500);
-
-  await settled(page);
-  const figure = page.getByRole("figure", { name: FIGURE });
-  await figure.getByRole("button", { name: "Replay" }).focus();
-  await page.keyboard.press("Enter");
-  const running = await figure.evaluate((el) =>
-    el
-      .getAnimations({ subtree: true })
-      .filter((a): a is CSSAnimation => a instanceof CSSAnimation && a.playState === "running")
-      .map((a) => a.animationName),
-  );
-  expect(running.some((name) => /hole-in/.test(name)), `hole-in among ${running.join(", ")}`).toBe(true);
-  expect(running.some((name) => /drop-in/.test(name)), `drop-in among ${running.join(", ")}`).toBe(true);
+  const timed = animated.filter((a) => !a.scroll);
+  expect(timed.length).toBeGreaterThan(0);
+  expect(timed.filter((a) => a.where !== "hero").map((a) => a.where), "timed motion outside the hero").toEqual([]);
+  expect(Math.max(...timed.map((a) => a.end))).toBeLessThanOrEqual(3000);
+  const scrolled = animated.filter((a) => a.scroll);
+  expect(scrolled.filter((a) => a.where !== "drift").map((a) => a.where), "scroll-linked motion outside Drift").toEqual([]);
+  if (scrollLinked) expect(scrolled.length, "the Drift scroll moment").toBeGreaterThan(0);
   await settled(page);
 });
 
 test.describe("reduced motion", () => {
   test.use({ reducedMotion: "reduce" });
 
-  test("the figure renders finished, with nothing animating and no Replay", async ({ page }) => {
+  test("the page renders finished, with nothing animating", async ({ page }) => {
     await page.goto("/");
-    await hydrated(page);
+    await settled(page);
     expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
-    const figure = page.getByRole("figure", { name: FIGURE });
-    for (const name of [/^order_id/, /^cents/, /^ms/]) await expect(figure.getByRole("button", { name })).toHaveCSS("opacity", "1");
-    await expect(figure.getByRole("button", { name: "Replay" })).toBeHidden();
     await expect(page.getByRole("heading", { level: 1 })).toHaveCSS("opacity", "1");
+    for (const mock of await page.locator("[data-mock]").all()) await expect(mock).toHaveCSS("opacity", "1");
   });
 });
 
 async function walkLandingPage(page: Page, browserName: string) {
   await page.goto("/");
-  await hydrated(page);
   await settled(page);
   expect(await stopsWithoutFocusIndicator(page, browserName)).toEqual([]);
 }
@@ -418,13 +503,15 @@ test("every keyboard stop on the landing page shows a whole focus indicator on t
   await walkLandingPage(page, browserName);
 });
 
-test.describe("phone", () => {
-  test.use({ viewport: { width: 390, height: 844 } });
+for (const viewport of [PHONE, { width: 360, height: 640 }]) {
+  test.describe(`phone at ${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport });
 
-  test("every keyboard stop on the landing page shows a whole focus indicator on top, to the last link", async ({ page, browserName }) => {
-    await walkLandingPage(page, browserName);
+    test("every keyboard stop on the landing page shows a whole focus indicator on top, to the last link", async ({ page, browserName }) => {
+      await walkLandingPage(page, browserName);
+    });
   });
-});
+}
 
 test("the site serves the shared brand favicon", async ({ page, request }) => {
   await page.goto("/");

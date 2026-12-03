@@ -1,0 +1,125 @@
+.ink {
+  --tone: var(--site-ink);
+  --wash: var(--site-ink-wash);
+}
+
+.ember {
+  --tone: var(--site-ember);
+  --wash: var(--site-ember-wash);
+}
+
+.amber {
+  --tone: var(--site-amber);
+  --wash: var(--site-amber-wash);
+}
+
+.slot {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--wash);
+  box-shadow: inset 0 -1.5px 0 var(--tone);
+  color: var(--color-text);
+}
+
+.mark {
+  display: inline-flex;
+  flex: none;
+}
+
+.mark svg {
+  width: 100%;
+  height: 100%;
+  fill: light-dark(#000, #fff);
+}
+
+@media (forced-colors: active) {
+  .mark svg {
+    fill: CanvasText;
+  }
+}
+
+.card {
+  position: relative;
+  z-index: 2;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  outline: 1px solid transparent;
+  background: var(--color-surface);
+  box-shadow: var(--site-shadow-float);
+  color: var(--color-text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--site-frame-line);
+  background: var(--site-frame-side);
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  background: var(--site-good-wash);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.pill > span {
+  width: 13px;
+  height: 13px;
+  color: var(--site-good);
+}
+
+.hot {
+  background: var(--site-bad-wash);
+}
+
+.hot > span {
+  color: var(--color-danger);
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.meta b {
+  color: var(--color-text);
+  font-weight: var(--weight-medium);
+}
+
+.meta i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+@media (width < 36rem) {
+  .meta {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .slot {
+    text-decoration: underline 1px;
+    text-underline-offset: 3px;
+  }
+}

@@ -1,26 +1,26 @@
 ---
 import Page from "../layouts/page.astro";
-import TraceFigure from "../islands/trace-figure.tsx";
-import { Claims } from "../sections/claims.tsx";
+import { Agent } from "../sections/agent.tsx";
+import { Chat } from "../sections/chat.tsx";
+import { Closing } from "../sections/closing.tsx";
 import { Drift } from "../sections/drift.tsx";
 import { Hero } from "../sections/hero.tsx";
-import { How } from "../sections/how.tsx";
-import { Price } from "../sections/price.tsx";
-import { ReadOnly } from "../sections/read-only.tsx";
-import { Spec } from "../sections/spec.tsx";
+import { Keep, Pricing } from "../sections/keep.tsx";
+import { Runtime } from "../sections/runtime.tsx";
+import { Source } from "../sections/source.tsx";
 ---
 
 <Page
-  title="dipper: logging with a schema from your source code"
+  title="dipper: logs with a schema from your source code"
   description="dipper derives a typed schema for your logs from your source code, through a GitHub install that can only read."
 >
-  <Hero>
-    <TraceFigure client:load />
-  </Hero>
-  <How />
-  <Claims />
-  <ReadOnly />
+  <Hero />
+  <Source />
+  <Runtime />
+  <Agent />
   <Drift />
-  <Spec />
-  <Price />
+  <Chat />
+  <Keep />
+  <Pricing />
+  <Closing />
 </Page>

@@ -1,0 +1,284 @@
+.stage {
+  /* How far the floating card rises over the frame, whose rows leave that much room below them. */
+  --overlap: 6rem;
+}
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+  padding-bottom: var(--overlap);
+}
+
+.list {
+  display: grid;
+  align-content: start;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list li {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  grid-template-areas:
+    "dot shape event"
+    ". where rate";
+  gap: 2px 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--site-frame-line);
+}
+
+.selected {
+  border-radius: 8px;
+  background: var(--color-surface-selected);
+}
+
+.dot {
+  grid-area: dot;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.live {
+  background: var(--site-good);
+}
+
+.known {
+  box-shadow: inset 0 0 0 1.5px var(--color-text-faint);
+}
+
+.shape {
+  grid-area: shape;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.where {
+  grid-area: where;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.event {
+  display: flex;
+  grid-area: event;
+  align-items: center;
+  justify-content: end;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* A staged spec's event name is a proposal, not an event type yet. */
+.proposed {
+  color: var(--color-text-muted);
+  font-weight: var(--weight-medium);
+}
+
+.status {
+  padding: 0 7px;
+  border-radius: var(--radius-full);
+  box-shadow: inset 0 0 0 1px var(--site-frame-line);
+  color: var(--color-text-muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  line-height: 18px;
+}
+
+.rate {
+  grid-area: rate;
+  justify-self: end;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.detail {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--site-frame-side);
+  box-shadow: 0 0 0 1px var(--site-frame-line);
+}
+
+.detailHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.detailWhere {
+  margin-top: -6px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.map {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.mapRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 14px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--color-surface);
+  box-shadow: 0 0 0 1px var(--site-frame-line);
+}
+
+.expr {
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+}
+
+.name {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.type {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.arrow {
+  width: 14px;
+  height: 14px;
+  color: var(--color-text-faint);
+}
+
+.facts {
+  display: grid;
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+
+.facts div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 7px;
+  border-top: 1px solid var(--site-frame-line);
+}
+
+.facts dt {
+  color: var(--color-text-muted);
+}
+
+.facts dd {
+  margin: 0;
+}
+
+.float {
+  position: relative;
+  right: clamp(-1.5rem, -2vw, 0rem);
+  width: 300px;
+  margin: calc(-1 * var(--overlap)) 0 0 auto;
+}
+
+.rename {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 14px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 9px 14px;
+  font-size: 12.5px;
+}
+
+.rename + .rename {
+  border-top: 1px solid var(--site-frame-line);
+}
+
+.rename code:first-child {
+  color: var(--color-text-muted);
+}
+
+.rename code:last-child {
+  font-weight: 600;
+}
+
+@media (64rem <= width < 80rem) {
+  .list li {
+    grid-template-areas:
+      "dot shape shape"
+      ". where rate";
+  }
+
+  .event,
+  .type {
+    display: none;
+  }
+}
+
+@media (width < 64rem) {
+  .stage {
+    --overlap: 2rem;
+  }
+
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .detail {
+    display: none;
+  }
+
+  .float {
+    right: auto;
+    width: auto;
+    max-width: 22rem;
+  }
+}
+
+@media (width < 36rem) {
+  .list li {
+    grid-template-columns: 8px minmax(0, 1fr);
+    grid-template-areas:
+      "dot shape"
+      ". event";
+    padding-inline: 4px;
+  }
+
+  .event {
+    justify-content: start;
+  }
+
+  .where,
+  .rate {
+    display: none;
+  }
+
+  .shape {
+    line-height: 1.75;
+    white-space: normal;
+  }
+
+  .list li:nth-child(n + 5) {
+    display: none;
+  }
+
+  .stage {
+    --overlap: 1.25rem;
+  }
+
+  .float {
+    margin-inline: var(--space-3);
+  }
+}

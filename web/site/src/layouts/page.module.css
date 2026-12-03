@@ -1,14 +1,52 @@
 html {
-  --header-height: 3.5rem;
-  scroll-padding-top: calc(var(--header-height) + var(--space-4));
+  --header-height: 4rem;
+  scroll-padding-block: calc(var(--header-height) + var(--space-4)) var(--space-4);
 }
 
 .page {
   --gutter: clamp(1.25rem, 4.2vw, 3.5rem);
   --content-max: 76rem;
+
+  --site-ink: light-dark(oklch(27% 0.012 50), oklch(90% 0.012 85));
+  --site-ember: light-dark(oklch(60% 0.2 35), oklch(70% 0.17 38));
+  --site-amber: light-dark(oklch(76% 0.15 68), oklch(81% 0.135 75));
+  --site-ink-wash: light-dark(oklch(92.5% 0.006 70), oklch(29% 0.01 62));
+  --site-ember-wash: light-dark(oklch(93.5% 0.04 40), oklch(30% 0.07 35));
+  --site-amber-wash: light-dark(oklch(94.5% 0.055 85), oklch(31% 0.06 70));
+  --site-good: light-dark(oklch(47% 0.12 155), oklch(76% 0.12 155));
+  --site-good-wash: light-dark(oklch(95% 0.035 155), oklch(27% 0.045 155));
+  --site-bad-wash: light-dark(oklch(95.5% 0.025 15), oklch(27% 0.05 15));
+
+  --site-panel: light-dark(oklch(96.6% 0.007 75), oklch(19.4% 0.009 55));
+  --site-panel-line: light-dark(oklch(90% 0.008 75), oklch(26.5% 0.01 55));
+  --site-frame-side: light-dark(oklch(97.2% 0.005 85), oklch(15.4% 0.007 62));
+  --site-frame-line: light-dark(oklch(90.5% 0.006 85), oklch(27.5% 0.009 62));
+
+  --site-ribbon-0: light-dark(oklch(96% 0.025 70), oklch(19% 0.02 45));
+  --site-ribbon-1: light-dark(oklch(87% 0.085 55), oklch(33% 0.09 35));
+  --site-ribbon-2: light-dark(oklch(66% 0.2 36), oklch(52% 0.18 34));
+  --site-ribbon-3: light-dark(oklch(43% 0.15 29), oklch(66% 0.18 40));
+  --site-ribbon-4: light-dark(oklch(25% 0.045 35), oklch(82% 0.12 68));
+
+  --site-shadow-float:
+    0 0 0 1px light-dark(oklch(25% 0.02 50 / 7%), oklch(100% 0 0 / 9%)),
+    0 1px 2px light-dark(oklch(25% 0.02 50 / 6%), oklch(0% 0 0 / 40%)),
+    0 8px 16px -6px light-dark(oklch(25% 0.02 50 / 10%), oklch(0% 0 0 / 45%)),
+    0 24px 48px -16px light-dark(oklch(35% 0.08 35 / 16%), oklch(0% 0 0 / 55%));
+  --site-shadow-frame:
+    0 0 0 1px light-dark(oklch(25% 0.02 50 / 8%), oklch(100% 0 0 / 8%)),
+    0 2px 4px light-dark(oklch(25% 0.02 50 / 5%), oklch(0% 0 0 / 40%)),
+    0 16px 32px -12px light-dark(oklch(25% 0.02 50 / 12%), oklch(0% 0 0 / 50%)),
+    0 48px 96px -32px light-dark(oklch(38% 0.12 35 / 26%), oklch(0% 0 0 / 70%));
+
+  --radius-frame: 14px;
+  --radius-card: 12px;
+
+  padding-top: var(--header-height);
   font-size: var(--text-body);
   font-weight: var(--weight-regular);
   line-height: var(--leading-relaxed);
+  overflow-x: clip;
 }
 
 .main:focus {

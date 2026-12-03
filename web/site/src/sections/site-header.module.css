@@ -1,18 +1,20 @@
+/* Fixed, not sticky: focus on a control of a sticky header scrolls the page to clear the page's top
+   scroll padding, which is there for the header, and that scroll closes the phone menu. */
 .header {
-  position: sticky;
-  top: 0;
+  position: fixed;
+  inset: 0 0 auto;
   z-index: var(--z-header);
-  box-shadow: 0 0.5px 0 var(--color-border);
+  height: var(--header-height);
+  box-shadow: 0 1px 0 var(--site-frame-line);
   background: var(--color-header-bg);
-  backdrop-filter: blur(12px) saturate(1.2);
+  backdrop-filter: blur(14px) saturate(1.4);
 }
 
 .row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-6);
-  height: var(--header-height);
+  gap: var(--space-8);
+  height: 100%;
 }
 
 .home {
@@ -22,6 +24,51 @@
   border-radius: var(--radius-sm);
 }
 
-.home img {
-  height: 1.375rem;
+.home svg {
+  height: 1.5rem;
+}
+
+.nav ul {
+  display: flex;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.link {
+  display: inline-block;
+  padding-block: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+}
+
+.link:hover {
+  color: var(--color-text);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+@media (width < 56rem) {
+  .nav,
+  .wide {
+    display: none;
+  }
+
+  .row {
+    gap: var(--space-4);
+  }
+}
+
+@media (forced-colors: active) {
+  .header {
+    border-bottom: 1px solid CanvasText;
+    background: Canvas;
+  }
 }
