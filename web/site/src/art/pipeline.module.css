@@ -8,6 +8,7 @@
 @value codePad: 16px;
 @value lineHeight: 22px;
 @value codeSize: 13px;
+@value phoneLineHeight: 1.6;
 @value lnWidth: 2ch;
 @value lnGap: 2ch;
 @value eventTop: 240px;
@@ -636,7 +637,7 @@
   .lines {
     padding: 0;
     font-size: var(--code-phone);
-    line-height: 1.6;
+    line-height: phoneLineHeight;
   }
 
   .focus {

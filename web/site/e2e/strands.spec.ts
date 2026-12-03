@@ -53,9 +53,13 @@ function misses(strand: Strand, holes: Record<string, Box>, cells: Record<string
   if (!start || !end) return [`${where}: its ${start ? "end" : "start"} is not shown`];
   const out: string[] = [];
   if (strand.from.x < start.left || strand.from.x > start.right) out.push(`${where} leaves outside ${Math.round(start.left)}-${Math.round(start.right)}`);
-  // An into strand leaves from under its hole; an out strand from the event card's lower edge.
-  const leaves = strand.drop === "into" ? strand.from.y >= start.bottom - 1 : Math.abs(strand.from.y - start.card.bottom) <= 6;
-  if (!leaves) out.push(`${where} leaves at y ${Math.round(strand.from.y)}, not below its ${strand.drop === "into" ? "hole" : "card"}`);
+  if (strand.drop === "into") {
+    // An into strand leaves from under its hole, no lower than the code card's edge, and no other hole
+    // lies between the two, so the strand reads as leaving its own hole.
+    if (strand.from.y < start.bottom - 1 || strand.from.y > Math.max(start.bottom, start.card.bottom) + 6) out.push(`${where} leaves at y ${Math.round(strand.from.y)}, not between its hole at ${Math.round(start.bottom)} and its card's edge at ${Math.round(start.card.bottom)}`);
+    const passed = Object.entries(holes).filter(([f, hole]) => f !== strand.f && hole.left <= strand.from.x && strand.from.x <= hole.right && hole.bottom > start.bottom && hole.top < strand.from.y);
+    if (passed.length) out.push(`${where} leaves from under ${passed.map(([f]) => f).join(" and ")}, between it and its own hole`);
+  } else if (Math.abs(strand.from.y - start.card.bottom) > 6) out.push(`${where} leaves at y ${Math.round(strand.from.y)}, not below its card`);
   if (strand.to.x < end.left || strand.to.x > end.right) out.push(`${where} lands outside ${Math.round(end.left)}-${Math.round(end.right)}`);
   if (Math.abs(strand.to.y - end.card.top) > 6) out.push(`${where} lands at y ${Math.round(strand.to.y)}, not on the card's top edge at ${Math.round(end.card.top)}`);
   return out;
