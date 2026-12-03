@@ -263,7 +263,122 @@
   }
 }
 
+/* A phone sets the close as a band, with the three steps as one line through their marks. */
 @media (width < 48rem) {
+  .panel {
+    --band-good: oklch(76% 0.12 155);
+    margin-inline: calc(-1 * var(--gutter));
+    padding: var(--space-12) var(--gutter);
+    border-radius: 0;
+  }
+
+  .strands,
+  .repo .mark {
+    display: none;
+  }
+
+  .steps {
+    gap: var(--space-8);
+    margin-bottom: var(--space-12);
+  }
+
+  .steps::before {
+    display: none;
+  }
+
+  .step {
+    overflow: visible;
+    background: none;
+    box-shadow: none;
+    color: var(--color-inverse-text);
+  }
+
+  .step:not(:last-child)::before {
+    content: "";
+    position: absolute;
+    top: 22px;
+    bottom: calc(-1 * var(--space-8) + 2px);
+    left: 6.5px;
+    width: 1px;
+    background: var(--color-inverse-rule);
+  }
+
+  .step:nth-last-child(2)::before {
+    background: linear-gradient(180deg, var(--color-inverse-rule), var(--site-ember));
+  }
+
+  .step > p:first-child {
+    position: relative;
+    gap: 12px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--color-inverse-muted);
+    font-size: 13px;
+  }
+
+  .meta {
+    color: var(--color-inverse-muted);
+  }
+
+  .done,
+  .repo > :last-child > span {
+    color: var(--band-good);
+  }
+
+  .done {
+    border-radius: 50%;
+    background: var(--color-inverse-bg);
+  }
+
+  .liveDot {
+    margin-inline: 3px;
+    background: var(--band-good);
+    box-shadow:
+      0 0 0 3px var(--color-inverse-bg),
+      0 0 0 6px color-mix(in oklch, var(--band-good) 30%, transparent);
+  }
+
+  .repo > :last-child {
+    background: color-mix(in oklch, var(--band-good) 18%, transparent);
+    color: var(--color-inverse-text);
+  }
+
+  .event {
+    background: oklch(100% 0 0 / 10%);
+    color: var(--color-inverse-text);
+  }
+
+  .stepBody {
+    gap: 4px;
+    padding: 6px 0 0 26px;
+  }
+
+  .repo {
+    font-size: 15px;
+  }
+
+  .repo :last-child {
+    margin-left: 0;
+  }
+
+  .count b {
+    font-size: 28px;
+  }
+
+  .line {
+    font-size: clamp(11px, 3.6vw, 13px);
+    white-space: pre;
+  }
+
+  .line > span {
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    color: inherit;
+    font-weight: 600;
+  }
+
   .ctas {
     width: 100%;
   }
