@@ -31,7 +31,6 @@ function Line(props: { a?: number; b?: number; kind?: "del" | "add"; children: J
   );
 }
 
-// The phone's diagram: the breaking finding, and the chart and the alert it would break.
 function Breaks() {
   return (
     <div class={styles.breaks} data-mock="" aria-hidden="true">

@@ -246,8 +246,6 @@
   display: none;
 }
 
-/* A phone draws the trigger as a diagram on the page: the two counts the agent waits for, then the
-   agent, then the dashboard it built. */
 @media (width < 48rem) {
   .ground {
     padding: 0;

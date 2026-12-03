@@ -11,7 +11,6 @@ import styles from "./source.module.css";
 const COLUMNS = 22;
 const PITCH = 10;
 
-// Every indexed statement as a dot, the ones sending lines filled first.
 function Index() {
   return (
     <svg class={styles.dots} viewBox={`0 0 ${COLUMNS * PITCH} ${Math.ceil(REPO.statements / COLUMNS) * PITCH}`}>

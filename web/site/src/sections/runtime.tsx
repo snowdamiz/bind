@@ -32,7 +32,6 @@ function Json() {
   );
 }
 
-// Where each line of the phone's funnel starts along its top edge, out of 100.
 const SHEAF = [2, 14, 26, 38, 50, 62, 74, 86, 98];
 
 function Funnel() {

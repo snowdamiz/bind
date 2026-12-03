@@ -257,7 +257,6 @@
   }
 }
 
-/* A phone keeps the question and the number that answers it, over its chart. */
 @media (width < 48rem) {
   .stage {
     padding-bottom: 0;

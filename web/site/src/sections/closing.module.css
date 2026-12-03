@@ -263,7 +263,6 @@
   }
 }
 
-/* A phone sets the close as a band, with the three steps as one line through their marks. */
 @media (width < 48rem) {
   .panel {
     --band-good: oklch(76% 0.12 155);

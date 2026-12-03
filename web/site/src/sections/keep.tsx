@@ -53,7 +53,6 @@ const TREE = [
   [PULL.swift, "Swift"],
 ] as const;
 
-// The phone's picture: the command, and what it writes into the repo.
 function Pulled() {
   return (
     <div class={styles.pulled} data-mock="" aria-hidden="true">

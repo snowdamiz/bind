@@ -77,7 +77,6 @@ const ENTRIES = [
   },
 ];
 
-// The phone's outcome of the meters: the agent, then the dashboard it built.
 function Built() {
   return (
     <div class={styles.built} data-mock="" aria-hidden="true">

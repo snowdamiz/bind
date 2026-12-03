@@ -367,8 +367,6 @@
   display: none;
 }
 
-/* A phone keeps one picture, the funnel, drawn top to bottom. The log stream and the wake figure
-   leave, and the cells lose their panels. */
 @media (width < 48rem) {
   /* As specific as it needs to be to beat the frame's own display, which modules that import the
      frame's values repeat later in the cascade. */
@@ -468,10 +466,6 @@
     border-radius: 0;
     background: none;
     box-shadow: none;
-  }
-
-  .cell .fig {
-    transition: none;
   }
 }
 

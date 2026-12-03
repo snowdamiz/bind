@@ -594,8 +594,6 @@
   }
 }
 
-/* A phone draws the pipeline as a diagram: the logging line set large on the page, straight strands
-   into the event's cells, and straight strands on into one card of three tiles. */
 @media (width < 48rem) {
   .stage {
     --code-phone: min(20px, 100cqi / 19.4);
