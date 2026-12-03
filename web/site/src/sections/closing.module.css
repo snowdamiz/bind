@@ -266,7 +266,6 @@
 
 @media (width < 48rem) {
   .panel {
-    --band-good: oklch(76% 0.12 155);
     --glow: 90% 8rem;
     margin-inline: calc(-1 * var(--gutter));
     padding: var(--space-12) var(--gutter) var(--space-16);
@@ -324,7 +323,7 @@
 
   .done,
   .repo > :last-child > span {
-    color: var(--band-good);
+    color: var(--site-band-good);
   }
 
   .done {
@@ -334,14 +333,14 @@
 
   .liveDot {
     margin-inline: 3px;
-    background: var(--band-good);
+    background: var(--site-band-good);
     box-shadow:
       0 0 0 3px var(--color-inverse-bg),
-      0 0 0 6px color-mix(in oklch, var(--band-good) 30%, transparent);
+      0 0 0 6px color-mix(in oklch, var(--site-band-good) 30%, transparent);
   }
 
   .repo > :last-child {
-    background: color-mix(in oklch, var(--band-good) 18%, transparent);
+    background: color-mix(in oklch, var(--site-band-good) 18%, transparent);
     color: var(--color-inverse-text);
   }
 

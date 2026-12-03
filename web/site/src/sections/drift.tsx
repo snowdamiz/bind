@@ -68,7 +68,7 @@ function Breaks() {
         <p class={art.card}>
           <Icon svg={chart} />
           <b>{CHART}</b>
-          {DASHBOARD.name}
+          Chart
         </p>
         <p class={art.card}>
           <Icon svg={bell} />

@@ -14,6 +14,8 @@ html {
   --site-ember-wash: light-dark(oklch(93.5% 0.04 40), oklch(30% 0.07 35));
   --site-amber-wash: light-dark(oklch(94.5% 0.055 85), oklch(31% 0.06 70));
   --site-good: light-dark(oklch(47% 0.12 155), oklch(76% 0.12 155));
+  /* On the inverse band, which is dark in both schemes. */
+  --site-band-good: oklch(76% 0.12 155);
   --site-good-wash: light-dark(oklch(95% 0.035 155), oklch(27% 0.045 155));
   --site-bad-wash: light-dark(oklch(95.5% 0.025 15), oklch(27% 0.05 15));
 

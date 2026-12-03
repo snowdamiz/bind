@@ -55,7 +55,7 @@ function Poster() {
       <p class={styles.legend}>
         <span>
           <Swatch sending />
-          {REPO.sending} send lines
+          {REPO.sending} sending lines
         </span>
         <span>
           <Swatch />

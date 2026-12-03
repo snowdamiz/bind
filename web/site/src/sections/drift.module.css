@@ -490,7 +490,7 @@
   .staged > span {
     width: 14px;
     height: 14px;
-    color: oklch(76% 0.12 155);
+    color: var(--site-band-good);
   }
 
   .staged code {
