@@ -512,17 +512,25 @@ test("the hero's pipeline is one described picture: its drawing is hidden from s
   for (const title of ["Orders", "Revenue", "p95 duration"]) await expect(dashboard(page).getByText(title, { exact: true }).first(), title).toBeVisible();
 });
 
+// The sections that describe their pictures in words for screen readers, by their title's id.
+const DESCRIBED = ["hero-title", "source-title", "runtime-title", "agent-title", "drift-title", "chat-title", "closing-title"];
+
 for (const { width, height } of [{ width: 1440, height: 900 }, PHONE]) {
-  test(`every section's description of its pictures stays in the accessibility tree, at ${width}x${height}`, async ({ page }) => {
+  test(`each section that describes its pictures keeps its description in its accessibility tree, at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.goto("/");
-    const descriptions = (await page.locator("main .sr-only").allTextContents()).map((text) => text.replace(/\s+/g, " ").trim());
-    expect(descriptions.length, "descriptions on the page").toBeGreaterThan(0);
-    const said = (await page.locator("main").ariaSnapshot()).split("\n").flatMap((line) => {
-      const text = /^\s*- paragraph: (.+)$/.exec(line)?.[1];
-      return text ? [text.startsWith('"') ? (JSON.parse(text) as string) : text] : [];
-    });
-    for (const description of descriptions) expect(said, `"${description.slice(0, 40)}…"`).toContain(description);
+    const sections = page.locator("main > section");
+    expect(await sections.evaluateAll((els) => els.map((el) => el.getAttribute("aria-labelledby"))), "the sections").toEqual(expect.arrayContaining(DESCRIBED));
+    for (const section of await sections.all()) {
+      const title = (await section.getAttribute("aria-labelledby"))!;
+      const descriptions = (await section.locator(".sr-only").allTextContents()).map((text) => text.replace(/\s+/g, " ").trim()).filter(Boolean);
+      if (DESCRIBED.includes(title)) expect(descriptions.length, `descriptions in the section titled #${title}`).toBeGreaterThan(0);
+      const said = (await section.ariaSnapshot()).split("\n").flatMap((line) => {
+        const text = /^\s*- paragraph: (.+)$/.exec(line)?.[1];
+        return text ? [text.startsWith('"') ? (JSON.parse(text) as string) : text] : [];
+      });
+      for (const description of descriptions) expect(said, `#${title}: "${description.slice(0, 40)}…"`).toContain(description);
+    }
   });
 }
 
