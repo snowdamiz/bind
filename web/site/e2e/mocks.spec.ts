@@ -90,6 +90,28 @@ for (const { width, height } of CHAT_SIZES) {
   });
 }
 
+for (const { width, height } of [PHONE, { width: 320, height: 568 }]) {
+  test(`the Runtime funnel's parsed line is one the log viewer shows, under the spec of that line's event, at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    const caption = page.locator("#runtime [data-mock] p").filter({ hasText: /no model call$/, visible: true });
+    await expect(caption).toHaveCount(1);
+    const spec = /^spec (\S+) v\d+ · no model call$/.exec(await flat(caption))?.[1];
+    expect(spec, "the spec the caption names").toBeTruthy();
+    const line = caption.locator("xpath=preceding-sibling::p[1]");
+    await expect(line).toBeVisible();
+    const text = await flat(line);
+    const rows = await page.locator("#runtime [data-mock] p").evaluateAll((ps) =>
+      ps
+        .filter((p) => /^\d\d:\d\d:\d\d\.\d+$/.test(p.firstElementChild?.textContent ?? ""))
+        .map((p) => ({ line: (p.children[2]?.textContent ?? "").replace(/\s+/g, " ").trim(), event: p.lastElementChild!.textContent! })),
+    );
+    const row = rows.find((r) => r.line === text);
+    expect(row, `the log viewer's row for "${text}"`).toBeDefined();
+    expect(row!.event, "the event of that row").toBe(spec);
+  });
+}
+
 for (const { width, height } of [{ width: 1440, height: 900 }, PHONE, { width: 360, height: 640 }, { width: 320, height: 568 }]) {
   test(`the hero's metric tiles set their values on one line wherever tiles share a row, at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });

@@ -50,6 +50,13 @@ function Funnel() {
       <p class={[styles.node, styles.call]}>
         <Icon svg={sparkles} />1 model call
       </p>
+      <span class={styles.stem} />
+      <p class={styles.line}>
+        <Template statement={OPENED.statement} hole={(f) => <Slot field={f}>{OPENED.values[f.name]}</Slot>} />
+      </p>
+      <p class={styles.spec}>
+        spec {OPENED.statement.event} v{PARSER.version} · no model call
+      </p>
     </div>
   );
 }
