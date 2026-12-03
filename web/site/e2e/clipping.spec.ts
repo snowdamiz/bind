@@ -12,6 +12,27 @@ async function hiddenText(page: Page) {
     await page.evaluate((top) => window.scrollTo(0, top), y);
     const found = await page.evaluate(() => {
       const header = document.querySelector("body > header")!.getBoundingClientRect().bottom;
+      // A glyph run's box is its font's full height, taller than its line when the line height is
+      // tight, so a line may overhang its box by that much without losing any of its letters.
+      const slack = (of: Element, r: DOMRect) => {
+        const style = getComputedStyle(of);
+        const lineHeight = parseFloat(style.lineHeight) || r.height;
+        return Math.max(1, (r.height - Math.min(lineHeight, parseFloat(style.fontSize))) / 2 + 1);
+      };
+      const inside = (x: number, y: number, b: { left: number; right: number; top: number; bottom: number }) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
+      // elementFromPoint hits an element wherever its glyph boxes reach, so a hit counts only on the
+      // element's own box or on its letters.
+      const covers = (hit: Element, x: number, y: number) =>
+        inside(x, y, hit.getBoundingClientRect()) ||
+        [...hit.childNodes].some((child) => {
+          if (child.nodeType !== Node.TEXT_NODE) return false;
+          const range = document.createRange();
+          range.selectNodeContents(child);
+          return [...range.getClientRects()].some((q) => {
+            const t = slack(hit, q);
+            return inside(x, y, { left: q.left, right: q.right, top: q.top + t, bottom: q.bottom - t });
+          });
+        });
       const out: string[] = [];
       const walker = document.createTreeWalker(document.querySelector("main")!, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -43,25 +64,23 @@ async function hiddenText(page: Page) {
         range.selectNodeContents(node);
         for (const r of range.getClientRects()) {
           if (r.width < 1) continue;
-          // A glyph run's box is its font's full height, taller than its line when the line height is
-          // tight, so a line may overhang its box by that much without losing any of its letters.
-          const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || r.height;
-          const slack = Math.max(1, (r.height - Math.min(lineHeight, parseFloat(getComputedStyle(el).fontSize))) / 2 + 1);
-          if (own && (r.left < own.left - 1 || r.right > own.right + 1 || r.top < own.top - slack || r.bottom > own.bottom + slack)) out.push(`${where} spills out of its <${layout.tagName.toLowerCase()}>`);
+          const s = slack(el, r);
+          if (own && (r.left < own.left - 1 || r.right > own.right + 1 || r.top < own.top - s || r.bottom > own.bottom + s)) out.push(`${where} spills out of its <${layout.tagName.toLowerCase()}>`);
           for (const { box, meant: allowed, tag } of boxes) {
             if (allowed) continue;
-            const cut = r.left < box.left - 1 || r.right > box.right + 1 || r.top < box.top - slack || r.bottom > box.bottom + slack;
+            const cut = r.left < box.left - 1 || r.right > box.right + 1 || r.top < box.top - s || r.bottom > box.bottom + s;
             if (cut) out.push(`${where} cut off by its <${tag}>`);
           }
-          // A line is tested at its own middle, from a scroll step that shows it; the steps are half a
-          // view apart, so one does. Nearer its edge, the point can fall where the glyph box of a
-          // tightly set line above overhangs it, with no letters there.
-          const middle = (r.top + r.bottom) / 2;
+          // The line's letters lie between its top and bottom slack. A point the view does not show is
+          // left to the scroll step that shows it; the steps are half a view apart, so one does.
           const left = Math.max(r.left, view.left);
           const right = Math.min(r.right, view.right);
-          if (right - left < 2 || middle < view.top || middle > view.bottom) continue;
-          const hit = [0.1, 0.5, 0.9].map((f) => document.elementFromPoint(left + (right - left) * f, middle)).find((h) => h && !el.contains(h) && !h.contains(el));
-          if (hit) out.push(`${where} under <${hit.tagName.toLowerCase()}>`);
+          if (right - left < 2) continue;
+          const points = [r.top + s, (r.top + r.bottom) / 2, r.bottom - s]
+            .filter((y) => y >= view.top && y <= view.bottom)
+            .flatMap((y) => [0.1, 0.5, 0.9].map((f) => ({ x: left + (right - left) * f, y })));
+          const hit = points.map(({ x, y }) => ({ x, y, h: document.elementFromPoint(x, y) })).find(({ x, y, h }) => h && !el.contains(h) && !h.contains(el) && covers(h, x, y));
+          if (hit) out.push(`${where} under <${hit.h!.tagName.toLowerCase()}>`);
         }
       }
       return out;
@@ -111,6 +130,32 @@ test("the monospace check counts each run of monospace in prose on its own", asy
     </main>
   `);
   expect(await wrappedMonospace(page)).toEqual(['"a_long_name another_name" in the section labelled by #fixture-title sets on 2 rows for 1 lines']);
+});
+
+test("the cover check finds a card over any part of a line's letters, and passes a tight number whose glyph box overhangs the label under it", async ({ page }) => {
+  const card = (place: string) => `<div style="position: absolute; left: 0; right: 0; ${place}; background: white"></div>`;
+  await page.setContent(`
+    <header></header>
+    <main>
+      <section aria-labelledby="fixture-title">
+        <h2 id="fixture-title">Fixture</h2>
+        <div style="width: 300px; font: 16px/24px Arial, sans-serif">
+          <div style="position: relative"><p style="margin: 0">Covered over its top</p>${card("top: 0; height: 40%")}</div>
+          <div style="position: relative"><p style="margin: 0">Covered over its bottom</p>${card("bottom: 0; height: 40%")}</div>
+          <div style="position: relative"><p style="margin: 0">Covered over its middle</p>${card("top: 40%; height: 20%")}</div>
+          <div style="display: grid; font: 14px/1.35 Arial, sans-serif">
+            <span style="grid-row: 2">Event types with a parser</span>
+            <b style="grid-row: 1; font: 500 52px/0.9 Arial, sans-serif">236</b>
+          </div>
+        </div>
+      </section>
+    </main>
+  `);
+  expect(await hiddenText(page)).toEqual([
+    '"Covered over its top" in the section labelled by #fixture-title under <div>',
+    '"Covered over its bottom" in the section labelled by #fixture-title under <div>',
+    '"Covered over its middle" in the section labelled by #fixture-title under <div>',
+  ]);
 });
 
 test.describe("monospace on a phone", () => {
