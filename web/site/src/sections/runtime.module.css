@@ -189,6 +189,7 @@
   gap: 5px;
   padding: 3px 10px;
   border-radius: var(--radius-full);
+  outline: 1px solid transparent;
   background: var(--color-surface);
   box-shadow: var(--site-shadow-float);
   font-weight: var(--weight-medium);

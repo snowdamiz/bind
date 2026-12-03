@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { USAGE } from "../src/sample.ts";
+import { CHAT, ORDER_PAID, SLOWDOWN, USAGE } from "../src/sample.ts";
 import { hero, PHONE, settled } from "./helpers.ts";
 
 const flat = (part: Locator) => part.evaluate((el) => (el.textContent ?? "").replace(/\s+/g, " ").trim());
@@ -328,6 +328,28 @@ test.describe("forced colors", () => {
       for (const pill of await pills.all()) {
         await pill.scrollIntoViewIfNeeded();
         expect((await painted(page, (await pill.boundingBox())!, 2)).share, `the outline of "${await pill.textContent()}", as a share of the ring around it`).toBeGreaterThan(0.2);
+      }
+    });
+
+    test(`the phone's pills, chips and chat bubble keep their edge, in ${colorScheme}`, async ({ page }) => {
+      await page.emulateMedia({ forcedColors: "active", colorScheme });
+      await page.goto("/");
+      await settled(page);
+      const closing = page.locator('section[aria-labelledby="closing-title"]');
+      for (const edged of [
+        hero(page).getByText("Read-only", { exact: true }),
+        hero(page).getByText("event", { exact: true }),
+        page.locator("#runtime [data-mock]").getByText("reparsed by code", { exact: true }),
+        page.locator("#drift [data-mock]").getByText("breaking", { exact: true }),
+        page.locator("#chat [data-mock]").getByText(CHAT.question, { exact: true }),
+        page.locator("#chat [data-mock]").getByText(SLOWDOWN.release, { exact: true }),
+        closing.getByText("Read-only", { exact: true }),
+        closing.getByText(ORDER_PAID.event, { exact: true }),
+      ]) {
+        const shown = edged.filter({ visible: true });
+        await expect(shown).toHaveCount(1);
+        await shown.scrollIntoViewIfNeeded();
+        expect.soft((await painted(page, (await shown.boundingBox())!, 2)).share, `the outline of "${(await shown.textContent())!.trim()}", as a share of the ring around it`).toBeGreaterThan(0.2);
       }
     });
 

@@ -13,6 +13,7 @@
   max-width: 80%;
   padding: 9px 14px;
   border-radius: 14px 14px 4px 14px;
+  outline: 1px solid transparent;
   background: var(--color-primary);
   color: var(--color-on-primary);
   font-size: 14px;
@@ -30,6 +31,7 @@
   width: 30px;
   height: 30px;
   border-radius: 9px;
+  outline: 1px solid transparent;
   background: var(--color-accent-surface);
   color: var(--color-accent-text);
 }
@@ -115,6 +117,7 @@
 .tag {
   padding: 0 6px;
   border-radius: 4px;
+  outline: 1px solid transparent;
   background: var(--color-text);
   color: var(--color-surface);
 }
@@ -226,6 +229,7 @@
   width: 32px;
   height: 32px;
   border-radius: 9px;
+  outline: 1px solid transparent;
   background: var(--site-bad-wash);
   color: var(--color-danger);
 }
