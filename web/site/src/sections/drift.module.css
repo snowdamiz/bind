@@ -548,7 +548,6 @@
   }
 
   .staged {
-    color-scheme: dark;
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -560,7 +559,7 @@
   .staged > span {
     width: 14px;
     height: 14px;
-    color: var(--site-good);
+    color: oklch(76% 0.12 155);
   }
 
   .staged code {
