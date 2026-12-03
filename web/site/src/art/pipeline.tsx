@@ -66,7 +66,9 @@ const BROKEN = holes(true);
 const PHONE = new Map(
   [...BROKEN.holes].map(([name, h]) => {
     const under = BROKEN.row - h.row;
-    return [name, { column: ((under ? Math.max(h.from, BROKEN.end) : h.from) + h.to) / 2, under }];
+    const from = under ? Math.max(h.from, BROKEN.end) : h.from;
+    if (h.to - from < 1) throw new Error(`On a phone the hole of ${name} has no column past the end of the row under it, so its strand would cross that row.`);
+    return [name, { column: (from + h.to) / 2, under }];
   }),
 );
 // The order of the strands along the phone's broken line, which the cells and tiles take on a phone.

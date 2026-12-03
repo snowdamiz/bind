@@ -144,8 +144,8 @@ for (const { width, height } of [{ width: 1440, height: 900 }, PHONE, { width: 3
     const label = head.locator("span").first();
     const value = head.locator("b");
     if (width >= 768) {
+      await expect(label, "the chart's label").toBeVisible();
       const [labelBox, valueBox] = await Promise.all([label.boundingBox(), value.boundingBox()]);
-      expect(labelBox, "the chart's label").not.toBeNull();
       const sameLine = labelBox!.y + labelBox!.height > valueBox!.y;
       if (sameLine) expect(valueBox!.x - (labelBox!.x + labelBox!.width), "space between the label and the value").toBeGreaterThanOrEqual(8);
       return;

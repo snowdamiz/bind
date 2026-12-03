@@ -20,7 +20,7 @@ const job = (name: string) => `${DRIFT_PR.workflow} / ${name}`;
 const FAILED = DRIFT_PR.checks.find((c) => !c.passed)!;
 const FINDING = `${DRIFT_PR.finding} is breaking. ${DRIFT_PR.removed.name} feeds ${CHART} on ${DASHBOARD.name} and the alert ${SLOW_ALERT.name}.`;
 
-function Breaking(props: { class?: string | undefined }) {
+function Breaking(props: { class?: JSX.ClassValue }) {
   return (
     <span class={[art.pill, art.hot, props.class]}>
       <Icon svg={x} />

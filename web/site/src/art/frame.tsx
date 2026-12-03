@@ -81,7 +81,7 @@ export function Panel(props: {
   tabs?: readonly string[];
   controls?: JSX.Element;
   aside?: JSX.Element;
-  class?: string | undefined;
+  class?: JSX.ClassValue;
   children: JSX.Element;
 }) {
   return (

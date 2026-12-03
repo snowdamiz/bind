@@ -457,7 +457,7 @@ async function lowestContrast(page: Page, text: Locator) {
 }
 
 for (const colorScheme of ["light", "dark"] as const) {
-  for (const [width, height] of [[1440, 900], [390, 844], [360, 640], [320, 568]] as const) {
+  for (const [width, height] of [[1440, 900], [767, 1024], [600, 960], [390, 844], [360, 640], [320, 568]] as const) {
     test(`the closing note reads at 4.5:1 or more against every pixel of the panel behind it, at ${width}x${height} in ${colorScheme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       await page.setViewportSize({ width, height });

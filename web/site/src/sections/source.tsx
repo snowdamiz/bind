@@ -1,6 +1,7 @@
 import { Icon } from "#design";
 import arrow from "lucide-static/icons/arrow-right.svg?raw";
 import check from "lucide-static/icons/circle-check.svg?raw";
+import type { JSX } from "@solidjs/web";
 import { Frame, Panel, Side } from "../art/frame.tsx";
 import { holeText, ShapeSlot, Slot, Template } from "../art/template.tsx";
 import { fieldsOf, ORDER_PAID, PARSER, RENAMED, REGISTRY, REPO, type RegistryEntry } from "../sample.ts";
@@ -29,7 +30,7 @@ const Swatch = (props: { sending?: boolean }) => (
 );
 
 // The fields named after their expressions, as the wide card and the phone poster list them.
-function Renamed(props: { head: string | undefined; row?: string | undefined }) {
+function Renamed(props: { head?: JSX.ClassValue; row?: JSX.ClassValue }) {
   return (
     <>
       <p class={props.head}>Name from the expression</p>
