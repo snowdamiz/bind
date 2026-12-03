@@ -232,16 +232,6 @@
   }
 }
 
-@media (width < 36rem) {
-  .thumbs svg {
-    flex-basis: 76px;
-  }
-
-  .log li:nth-child(4) {
-    display: none;
-  }
-}
-
 .built {
   display: none;
 }

@@ -312,17 +312,6 @@
   }
 }
 
-@media (width < 36rem) {
-  .bar {
-    height: 34px;
-    padding-inline: 10px;
-  }
-
-  .url {
-    font-size: 11px;
-  }
-}
-
 @media (width < 48rem) {
   .bar,
   .frame .appBar,

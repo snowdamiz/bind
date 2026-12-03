@@ -223,29 +223,6 @@
   }
 }
 
-@media (width < 36rem) {
-  .files {
-    padding: 16px;
-  }
-
-  .yaml {
-    margin-right: 0;
-  }
-
-  .code {
-    font-size: 11px;
-    white-space: pre;
-  }
-
-  .ts {
-    width: 220px;
-  }
-
-  .tabs span:nth-child(3) {
-    display: none;
-  }
-}
-
 .cell .fig {
   transition:
     translate var(--duration-normal) var(--ease-out),

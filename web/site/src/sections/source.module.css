@@ -249,42 +249,6 @@
   }
 }
 
-@media (width < 36rem) {
-  .list li {
-    grid-template-columns: 8px minmax(0, 1fr);
-    grid-template-areas:
-      "dot shape"
-      ". event";
-    padding-inline: 4px;
-  }
-
-  .event {
-    justify-content: start;
-  }
-
-  .where,
-  .rate {
-    display: none;
-  }
-
-  .shape {
-    line-height: 1.75;
-    white-space: normal;
-  }
-
-  .list li:nth-child(n + 5) {
-    display: none;
-  }
-
-  .stage {
-    --overlap: 1.25rem;
-  }
-
-  .float {
-    margin-inline: var(--space-3);
-  }
-}
-
 .poster {
   display: none;
 }

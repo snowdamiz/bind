@@ -381,51 +381,6 @@
   }
 }
 
-@media (width < 48rem) {
-  .prHead {
-    padding: 14px 14px 0;
-  }
-
-  .prTitle {
-    font-size: 17px;
-  }
-
-  .tabs {
-    gap: 16px;
-    overflow: hidden;
-  }
-
-  .tabs span:nth-child(-n + 2) {
-    display: none;
-  }
-
-  .file {
-    margin: 12px;
-  }
-
-  .line {
-    grid-template-columns: 26px 26px 14px minmax(0, 1fr);
-    font-size: 11px;
-  }
-
-  .line:not(.del, .add) {
-    display: none;
-  }
-
-  .code {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-
-  .note {
-    margin: 8px;
-  }
-
-  .checks {
-    padding-inline: 14px;
-  }
-}
-
 .breaks {
   display: none;
 }
