@@ -1,0 +1,36 @@
+@layer components {
+.notice {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-3);
+  border: 0.5px solid;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+.danger {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-surface);
+  color: var(--color-danger-text);
+}
+
+.info {
+  border-color: var(--color-info-border);
+  background: var(--color-info-surface);
+  color: var(--color-text);
+}
+
+.title {
+  font-weight: var(--weight-medium);
+}
+
+.info .detail {
+  color: var(--color-text-muted);
+}
+
+@media (width < 48rem), (pointer: coarse) {
+  .notice {
+    font-size: var(--text-touch);
+  }
+}
+}

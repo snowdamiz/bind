@@ -1,4 +1,5 @@
 import solid from "@solidjs/vite-plugin";
+import { design } from "#design/vite";
 import { loadEnv } from "vite";
 import { defineConfig } from "vitest/config";
 import { fixtureApi } from "./fixture/plugin.ts";
@@ -38,13 +39,12 @@ export default defineConfig(({ mode }) => {
   const headers = { "Content-Security-Policy": contentSecurityPolicy(apiOrigin) };
 
   return {
-    plugins: [solid(), useFixture && fixtureApi()],
-    build: { target: "es2023" },
+    plugins: [solid(), design(), useFixture && fixtureApi()],
     server: { proxy },
     preview: { proxy, headers },
     test: {
       environment: "node",
-      include: ["src/**/*.test.ts"],
+      include: ["src/**/*.test.ts", "design/**/*.test.ts"],
     },
   };
 });

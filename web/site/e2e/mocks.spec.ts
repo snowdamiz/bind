@@ -1,0 +1,206 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { USAGE } from "../src/sample.ts";
+import { hero, PHONE, settled } from "./helpers.ts";
+
+const flat = (part: Locator) => part.evaluate((el) => (el.textContent ?? "").replace(/\s+/g, " ").trim());
+
+test("the pull request's failing check is the team's own CI job, and that job runs dipper drift", async ({ page }) => {
+  await page.goto("/");
+  const pr = page.locator("#drift [data-mock]").filter({ hasText: "Files changed" });
+  await expect(pr.locator("li")).toHaveText([/^\s*ci \/ drift\s*\$ dipper drift\b/, /^\s*ci \/ build\b/, /^\s*ci \/ test\b/]);
+  await expect(pr.getByText(/Check failure.*ci \/ drift/)).toBeVisible();
+  await expect(pr.getByText(/^dipper drift: /)).toBeVisible();
+});
+
+test("dipper pull writes one spec per template the registry shows sending lines, since a template's first lines publish its spec", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  const sending = /(\d+)\s+sending lines/.exec((await page.locator("#source [data-mock]").first().textContent()) ?? "")?.[1];
+  const wrote = /wrote (\d+) specs/.exec((await page.locator("#keep pre").filter({ hasText: "dipper pull" }).textContent()) ?? "")?.[1];
+  expect(sending, "the registry's count of templates sending lines").toBeDefined();
+  expect(wrote).toBe(sending);
+});
+
+test("a registry row with no lines yet shows no event type: it is dormant, or its proposed event name is marked staged", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  const rows = await page.locator("#source [data-mock] li", { hasText: /src\/\S+:\d+/ }).evaluateAll((items) =>
+    items.map((li) => {
+      const texts: string[] = [];
+      const walker = document.createTreeWalker(li, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.parentElement?.checkVisibility() && node.textContent?.trim()) texts.push(node.textContent.trim());
+      return { lines: !texts.includes("no lines yet"), event: texts.find((t) => /^[a-z_]+\.[a-z_]+$/.test(t)) ?? null, staged: texts.includes("staged"), dormant: texts.includes("dormant") };
+    }),
+  );
+  expect(rows.length, "registry rows").toBeGreaterThan(2);
+  const quiet = rows.filter((row) => !row.lines);
+  expect(quiet.length, "rows with no lines yet").toBeGreaterThan(0);
+  for (const row of quiet) {
+    if (row.dormant) expect(row, "a dormant row names no event").toMatchObject({ event: null, staged: false });
+    else expect(row, "a proposed event name is marked staged").toMatchObject({ event: expect.any(String), staged: true });
+  }
+  expect(quiet.some((row) => row.dormant) && quiet.some((row) => row.staged), "both states the plan names").toBe(true);
+  for (const row of rows.filter((row) => row.lines)) expect(row, "a row with lines shows its event, unmarked").toMatchObject({ event: expect.any(String), staged: false, dormant: false });
+});
+
+test("the hero's p95 tile, the chat's chart and answer, and the Slack alert show one p95", async ({ page }) => {
+  await page.goto("/");
+  const p95 = /(\d+) ms/.exec(await flat(hero(page).locator("div[data-f=ms]")))?.[1];
+  expect(p95).toBeTruthy();
+  const chat = page.locator("#chat [data-mock]");
+  await expect(chat.getByText(`${p95} ms`, { exact: true }), "the chart's headline").toBeVisible();
+  await expect(chat.getByText(new RegExp(`rose from \\d+ ms to ${p95} ms`)), "the answer").toBeVisible();
+  await expect(chat.getByText(new RegExp(`is ${p95} ms`)), "the alert").toBeVisible();
+});
+
+test("the chat chart's release line marks the minute the answer names, at the point where p95 jumps", async ({ page }) => {
+  await page.goto("/");
+  const named = /at (\d\d:\d\d), the minute release/.exec(await flat(page.locator("#chat")))?.[1];
+  expect(named, "the answer's minute").toBeTruthy();
+  const axis = page.locator("#chat svg + p");
+  await expect(axis).toHaveCount(1);
+  const { mark, points, from, to } = await axis.evaluate((p) => {
+    const svg = p.previousElementSibling!;
+    const line = [...svg.querySelectorAll("line")].find((l) => l.getAttribute("x1") === l.getAttribute("x2"))!;
+    const stroke = [...svg.querySelectorAll("path")].find((path) => !path.getAttribute("d")!.includes("Z"))!;
+    const ends = [...p.querySelectorAll("span")].map((s) => s.textContent!);
+    return {
+      mark: Number(line.getAttribute("x1")),
+      points: [...stroke.getAttribute("d")!.matchAll(/[ML]([\d.]+) ([\d.]+)/g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]) })),
+      from: ends[0]!,
+      to: ends.at(-1)!,
+    };
+  });
+  const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
+  const [first, last] = [points[0]!, points.at(-1)!];
+  const at = minutes(from) + ((mark - first.x) / (last.x - first.x)) * (minutes(to) - minutes(from));
+  expect(Math.round(at), `the line's minute on the axis from ${from} to ${to}`).toBe(minutes(named!));
+  const rises = points.slice(1).map((point, i) => points[i]!.y - point.y);
+  const jump = points[rises.indexOf(Math.max(...rises)) + 1]!;
+  expect(Math.abs(mark - jump.x), "the line's distance from the point that ends the biggest rise").toBeLessThan(1);
+});
+
+for (const { width, height } of [{ width: 1440, height: 900 }, PHONE, { width: 360, height: 640 }, { width: 320, height: 568 }]) {
+  test(`the hero's metric tiles set their values on one line wherever tiles share a row, at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await settled(page);
+    const tiles = await hero(page)
+      .locator("div[data-f]")
+      .evaluateAll((els) =>
+        els.map((tile) => {
+          const value = [...tile.querySelectorAll("p")].find((p) => /^\$?[\d,]+( ms)?$/.test(p.textContent!.trim()))!;
+          return { name: tile.querySelector("p")!.textContent!, top: tile.getBoundingClientRect().top, base: value.getBoundingClientRect().bottom };
+        }),
+      );
+    expect(tiles).toHaveLength(3);
+    const rows = [...new Set(tiles.map((t) => Math.round(t.top)))].map((top) => tiles.filter((t) => Math.round(t.top) === top));
+    expect(rows.some((row) => row.length > 1), "some tiles share a row").toBe(true);
+    for (const [first, ...rest] of rows) {
+      for (const tile of rest) expect(Math.abs(tile.base - first!.base), `${tile.name}'s value against ${first!.name}'s`).toBeLessThan(1);
+    }
+  });
+}
+
+for (const { width, height } of [{ width: 1440, height: 900 }, PHONE, { width: 320, height: 568 }]) {
+  test(`the chat chart's head keeps its value apart from its label, at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    const head = page.locator("#chat p").filter({ has: page.locator("b") }).filter({ hasText: /\d+ ms$/ });
+    const [label, value] = await Promise.all([head.locator("span").first().boundingBox(), head.locator("b").boundingBox()]);
+    const sameLine = label!.y + label!.height > value!.y;
+    if (sameLine) expect(value!.x - (label!.x + label!.width), "space between the label and the value").toBeGreaterThanOrEqual(8);
+  });
+}
+
+test("no mock shows a count over a target as a fraction", async ({ page }) => {
+  await page.goto("/");
+  const fractions = await page.locator("main [data-mock]").evaluateAll((els) => els.flatMap((el) => el.textContent?.match(/\d[\d,]*\s*\/\s*\d[\d,]*/g) ?? []));
+  expect(fractions).toEqual([]);
+});
+
+test("the usage picture is one bar per day so far this month, without a fill against a maximum", async ({ page }) => {
+  await page.goto("/");
+  const price = page.locator("#pricing [data-mock]").filter({ hasText: "GB ingested" });
+  await expect(price.locator("svg rect")).toHaveCount(USAGE.gbPerDay.length);
+  await expect(price).toContainText(`${Math.round(USAGE.gbPerDay.reduce((a, b) => a + b, 0))} GB`);
+});
+
+test("sum(cents) is only shown in dollars when divided by 100", async ({ page }) => {
+  await page.goto("/");
+  const text = await page.locator("main").evaluate((el) => el.textContent ?? "");
+  expect(text.match(/sum\(cents\)(?!\s*\/\s*100)/g) ?? []).toEqual([]);
+});
+
+for (const { width, height } of [{ width: 1440, height: 900 }, PHONE]) {
+  test(`no word is printed twice in a row, such as a field name after its own value, at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    const text = await page.locator("main").evaluate((el) => (el as HTMLElement).innerText);
+    expect(text.match(/\b([a-z_]+)[ \t]+\1\b/gi) ?? []).toEqual([]);
+  });
+}
+
+for (const { width, height } of [{ width: 1440, height: 900 }, PHONE]) {
+  test(`nothing in a mock crowds the top of a chart's bars, at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await settled(page);
+    const covered: string[] = [];
+    for (const chart of await page.locator("[data-chart]").all()) {
+      await chart.scrollIntoViewIfNeeded();
+      covered.push(
+        ...(await chart.evaluate((svg) =>
+          [...svg.querySelectorAll("rect")].flatMap((rect, i) => {
+            const r = rect.getBoundingClientRect();
+            // 6px above a bar there is only the chart or the box it sits in.
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top - 6);
+            return hit && !svg.contains(hit) && !hit.contains(svg) ? [`${svg.getAttribute("data-chart")} bar ${i} under <${hit.tagName.toLowerCase()}> "${hit.textContent?.trim().slice(0, 30)}"`] : [];
+          }),
+        )),
+      );
+    }
+    expect(covered).toEqual([]);
+  });
+}
+
+// The share of a picture's pixels that differ from the page's ground, read from a screenshot.
+async function painted(page: Page, part: Locator) {
+  const png = await part.screenshot({ animations: "disabled" });
+  return page.evaluate(async (src) => {
+    const probe = document.createElement("canvas").getContext("2d")!;
+    probe.fillStyle = getComputedStyle(document.body).backgroundColor;
+    probe.fillRect(0, 0, 1, 1);
+    const [r0 = 0, g0 = 0, b0 = 0] = probe.getImageData(0, 0, 1, 1).data;
+    const img = new Image();
+    img.src = src;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [img.width, img.height];
+    const context = canvas.getContext("2d")!;
+    context.drawImage(img, 0, 0);
+    const { data } = context.getImageData(0, 0, img.width, img.height);
+    let differ = 0;
+    for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i]! - r0) + Math.abs(data[i + 1]! - g0) + Math.abs(data[i + 2]! - b0) > 96) differ++;
+    return differ / (data.length / 4);
+  }, `data:image/png;base64,${png.toString("base64")}`);
+}
+
+test.describe("forced colors", () => {
+  test.skip(({ browserName }) => browserName !== "chromium", "Only Chromium emulates forced colors.");
+  test.use({ viewport: PHONE, reducedMotion: "reduce" });
+
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`the bars of Stored lines, First dashboard and the usage picture still paint, in ${colorScheme}`, async ({ page }) => {
+      await page.emulateMedia({ forcedColors: "active", colorScheme });
+      await page.goto("/");
+      await settled(page);
+      const charts = page.locator("[data-chart]");
+      await expect(charts).toHaveCount(4);
+      for (const chart of await charts.all()) {
+        await chart.scrollIntoViewIfNeeded();
+        expect(await painted(page, chart), `the ${await chart.getAttribute("data-chart")} bars' share of painted pixels`).toBeGreaterThan(0.1);
+      }
+    });
+  }
+});

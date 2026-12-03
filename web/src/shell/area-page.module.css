@@ -1,6 +1,9 @@
+@value barShown from "./breakpoint.module.css";
+
 .area {
   display: grid;
   gap: var(--space-6);
+  max-width: 72rem;
 }
 
 .header {
@@ -8,38 +11,52 @@
   gap: var(--space-1);
 }
 
-.header h1 {
-  font-size: var(--text-2xl);
-}
-
 .eyebrow {
   color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
 
+/* The bar shows the org and project instead. */
+@media barShown {
+  .eyebrow {
+    display: none;
+  }
+}
+
 .empty {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-1);
   justify-items: center;
   padding: var(--space-16) var(--space-6);
-  border: 1px dashed var(--color-border-strong);
   border-radius: var(--radius-lg);
-  background: var(--color-surface);
+  background: var(--color-panel-inset);
   text-align: center;
 }
 
 .emptyIcon {
-  width: 1.5rem;
-  height: 1.5rem;
-  margin-bottom: var(--space-1);
+  width: 1.125rem;
+  height: 1.125rem;
+  margin-bottom: var(--space-2);
   color: var(--color-text-faint);
 }
 
 .emptyTitle {
-  font-weight: var(--weight-medium);
+  color: var(--color-text);
 }
 
 .emptyText {
   max-width: 28rem;
   color: var(--color-text-muted);
+}
+
+@media (width < 48rem) {
+  .header h1 {
+    font-size: var(--text-2xl);
+    line-height: 2rem;
+  }
+
+  .empty {
+    padding: var(--space-10) var(--space-5);
+    font-size: var(--text-touch);
+  }
 }

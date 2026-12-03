@@ -1,6 +1,5 @@
 import { useDocumentTitle } from "../lib/title.ts";
-import { CenteredCard } from "../ui/centered-card.tsx";
-import { buttonClass } from "../ui/button.tsx";
+import { buttonClass, CenteredCard, displayClass } from "#design";
 import styles from "./message.module.css";
 
 export function NotFound() {
@@ -8,7 +7,7 @@ export function NotFound() {
   return (
     <CenteredCard>
       <div class={styles.message}>
-        <h1>Page not found</h1>
+        <h1 class={displayClass("2xs")}>Page not found</h1>
         <p>There is nothing at this address. It may have moved, or the link may be incomplete.</p>
         <div class={styles.actions}>
           <a class={buttonClass({ variant: "primary" })} href="/">

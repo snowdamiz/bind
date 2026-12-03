@@ -2,7 +2,7 @@ import { createMemo, Show, useContext } from "solid-js";
 import { useParams } from "@solidjs/router";
 import { findArea } from "../lib/areas.ts";
 import { useDocumentTitle } from "../lib/title.ts";
-import { Icon } from "../ui/icon.tsx";
+import { displayClass, Icon } from "#design";
 import { ProjectContext } from "./project-context.ts";
 import styles from "./area-page.module.css";
 
@@ -20,7 +20,7 @@ export function AreaPage() {
             <p class={styles.eyebrow}>
               {project().org.name} / {project().name}
             </p>
-            <h1 id="area-title">{a().label}</h1>
+            <h1 class={displayClass("xs")} id="area-title">{a().label}</h1>
           </header>
           <div class={styles.empty}>
             <Icon svg={a().icon} class={styles.emptyIcon} />

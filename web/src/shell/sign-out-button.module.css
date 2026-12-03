@@ -8,3 +8,9 @@
   color: var(--color-danger);
   font-size: var(--text-xs);
 }
+
+@media (width < 48rem) {
+  .error {
+    font-size: var(--text-touch);
+  }
+}

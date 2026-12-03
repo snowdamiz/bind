@@ -1,0 +1,74 @@
+/* Without the theme script there is nothing to toggle. */
+:root:not([data-theme]) :is(.icon, .row) {
+  display: none;
+}
+
+.icon {
+  width: var(--control-height-md);
+  padding: 0;
+}
+
+.icon > span {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.sun,
+:root[data-theme="dark"] .moon {
+  display: none;
+}
+
+:root[data-theme="dark"] .sun {
+  display: inline-flex;
+}
+
+.track {
+  position: relative;
+  flex: none;
+  width: 2.25rem;
+  height: 1.25rem;
+  border-radius: var(--radius-full);
+  background: var(--color-border-strong);
+  transition: background-color var(--duration-fast) var(--ease-ui);
+}
+
+.track::after {
+  content: "";
+  position: absolute;
+  top: 0.125rem;
+  left: 0.125rem;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+  transition: translate var(--duration-fast) var(--ease-ui);
+}
+
+.row[aria-pressed="true"] .track {
+  background: var(--color-primary);
+}
+
+.row[aria-pressed="true"] .track::after {
+  translate: 1rem 0;
+}
+
+@media (forced-colors: active) {
+  .track {
+    forced-color-adjust: none;
+    outline: 1px solid CanvasText;
+    background: Canvas;
+  }
+
+  .track::after {
+    background: CanvasText;
+  }
+
+  .row[aria-pressed="true"] .track {
+    background: Highlight;
+  }
+
+  .row[aria-pressed="true"] .track::after {
+    background: HighlightText;
+  }
+}

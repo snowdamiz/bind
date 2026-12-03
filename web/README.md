@@ -1,25 +1,31 @@
-# dipper web app
+# dipper web app and site
 
-The SolidJS 2 single-page app at `app.<domain>`. It holds the sign-in pages, the project shell with its ten areas, the project switcher, the design tokens, and the base components (section 13 of the plan, task T1.8.1).
+This package builds two surfaces from one design system. The SolidJS 2 single-page app in `src/` runs at `app.<domain>`. The Astro marketing site in `site/` runs at `<domain>`. The rest of this README is about the app unless a line names the site.
+
+The app holds the sign-in pages, the project shell with its ten areas, and the project switcher (section 13 of the plan, task T1.8.1). Its design tokens and base components are in `design/`, which the site shares.
 
 ## Run it
 
-All commands run from `web/` and need Node 22.12 or later.
+All commands run from `web/` and need Node 22.23.4 or later, the floor of Astro 7.
 
 | Command | What runs | Where `/v1` goes |
 | --- | --- | --- |
 | `npm run dev` | Vite dev server | Nowhere, unless you set `BIND_API_PROXY` |
 | `npm run dev:fixture` | Vite dev server | The in-memory fixture API |
-| `npm run build` | Production build into `dist/` | Not applicable |
+| `npm run dev:site` | Astro dev server for the site | Not applicable |
+| `npm run build` | Production builds of the app into `dist/` and the site into `site/dist/` | Not applicable |
 | `npm run preview` | `dist/` behind the production CSP | Nowhere, unless you set `BIND_API_PROXY` |
 | `npm run preview:fixture` | `dist/` behind the production CSP | The in-memory fixture API |
-| `npm run typecheck` | `tsc` over `src/`, `fixture/`, `e2e/` and the configs | Not applicable |
-| `npm test` | Vitest unit tests for pure logic | Not applicable |
-| `npm run test:e2e` | A fresh build, then Playwright in Chromium and WebKit | The fixture on port 4173 and no API on port 4174 |
+| `npm run preview:site` | `site/dist/` with its `<meta>` CSP and a `frame-ancestors 'none'` header | Not applicable |
+| `npm run typecheck` | `tsc` over `src/`, `design/`, the site's `.tsx` and `.ts` files, `fixture/`, `e2e/` and the configs. It cannot check `.astro` files. | Not applicable |
+| `npm test` | Vitest unit tests for pure logic and the design-system rules | Not applicable |
+| `npm run test:e2e` | Fresh builds of both surfaces, then Playwright in Chromium and WebKit | The fixture on port 4173, no API on port 4174, and the site on port 4175 |
 
 Run `npx playwright install chromium webkit` once before the first `npm run test:e2e`.
 
-For concurrent runs, give each checkout two free consecutive ports. For example, `BIND_E2E_BASE_PORT=18773 npm run test:e2e` uses ports 18773 and 18774.
+For concurrent runs, give each checkout three free consecutive ports. For example, `BIND_E2E_BASE_PORT=18773 npm run test:e2e` uses ports 18773 to 18775. The `site-chromium` and `site-webkit` projects run `site/e2e/`. The other two run `e2e/`, including `e2e/design-parity.spec.ts`, which compares the two builds.
+
+The site scripts pass `--ignore-lock`. Without it, Astro 7.4.14 moves `astro dev` and `astro preview` into the background when an AI agent runs them, and the background server looks for `site/site/`.
 
 To sign in against the fixture, open `/login` and click **Continue with GitHub**. You are signed in as Ada Lovelace at once. The email path also works. The fixture keeps each sign-in link it "sends" at `GET /__fixture/outbox?to=<address>`. An address whose local part contains `+ratelimited` gets the 429 answer.
 
@@ -60,9 +66,10 @@ Org slugs must not be `login`, `new` or `account`, and project slugs must not be
 - `src/session/` owns the session memo. Pages read it through `SessionContext`.
 - `src/pages/` holds the screens outside a project: sign-in, link confirmation, not found and failure.
 - `src/shell/` holds the project frame, the switcher, the area placeholder pages and the redirects.
-- `src/ui/` holds the base components on native elements: button, text field, notice, spinner, icon and logo.
-- `public/brand/` holds the approved logo, icon and favicon SVGs described in [the brand guide](../docs/brand.md). `index.html` and `src/ui/logo.tsx` load them by `/brand/` URL. The logo swaps to its inverse file under `prefers-color-scheme: dark`, because the surfaces behind it follow the color scheme. Use these files as they are. Do not redraw the logo or copy it into a component.
-- `src/styles/tokens.css` holds every color, size and motion token. Each color is a `light-dark()` pair.
+- `site/` is the Astro site. `site/src/pages/*.astro` list sections from `site/src/sections/`, whose product mocks draw from `site/src/sample.ts`. `site/src/theme.js` is the page's only script: it applies the stored theme before the first paint and runs the theme toggle and the phone menu. `site/astro.config.ts` holds the build and CSP settings, and `site/CREDITS.md` records the brand-mark and license checks.
+- `design/` is the design system: tokens, base and utility styles, their cascade layers, the base components on native elements (button, text field, notice, spinner, icon, logo and centered card), the brand files and the `design()` build plugin. Its [README](design/README.md) lists the entries and the rules the tests enforce.
+- `design/public/brand/` holds the approved logo, icon and favicon SVGs described in [the brand guide](../docs/brand.md). `index.html` loads the favicon by `/brand/` URL. `design/ui/logo.tsx` inlines `logo.svg` and `icon.svg` and fills them with `--color-logo`, the brand ink on light surfaces and the inverse white on dark ones, so the logo follows the color scheme the page uses, including the site's theme toggle. Use these files as they are. Do not redraw the logo or copy it into a component.
+- `design/tokens.css` holds every color, size and motion token. Each color is a `light-dark()` pair.
 - `src/lib/areas.ts` is the table of the ten project areas. The router, the sidebar and the switcher all read it.
 
 ## Not built yet

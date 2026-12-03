@@ -1,0 +1,46 @@
+---
+import "#design/global.css";
+import { SiteFooter } from "../sections/closing.tsx";
+import { siteUrl } from "../domain.ts";
+import { Menu } from "../sections/menu.tsx";
+import { SiteHeader } from "../sections/site-header.tsx";
+import themeScript from "../theme.js?url";
+import styles from "./page.module.css";
+
+interface Props {
+  title: string;
+  description: string;
+}
+
+const { title, description } = Astro.props;
+const url = new URL(Astro.url.pathname, siteUrl).href;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <script is:inline src={themeScript}></script>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={url} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={url} />
+    <meta name="twitter:card" content="summary" />
+    <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml" />
+    <title>{title}</title>
+  </head>
+  <body class={styles.page}>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <SiteHeader>
+      <Menu />
+    </SiteHeader>
+    <main id="main" tabindex="-1" class={styles.main}>
+      <slot />
+    </main>
+    <SiteFooter />
+  </body>
+</html>

@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { signInWithGitHub, switcher, uniqueEmail } from "./helpers.ts";
+import { openMenu, signInWithGitHub, switcher, uniqueEmail } from "./helpers.ts";
 
 const SCREENSHOTS = "test-results/screens";
 
@@ -37,9 +37,26 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-shell.png` });
 
       await switcher(page).click();
-      await expect(page.getByRole("region", { name: "Switch project" })).toBeVisible();
+      const panel = page.getByRole("region", { name: "Switch project" });
+      await expect(panel).toBeVisible();
+      await expect(panel, "axe measures contrast after the fade-in ends").toHaveCSS("opacity", "1");
       await expectNoViolations(page);
       await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-switcher.png` });
+    });
+
+    test.describe("on a phone", () => {
+      test.use({ viewport: { width: 390, height: 844 } });
+
+      test("the bar and the open sheet pass axe", async ({ page }, info) => {
+        await signInWithGitHub(page, "/acme/storefront/logs");
+        await expect(page.getByRole("heading", { name: "Logs", level: 1 })).toBeVisible();
+        await expectNoViolations(page);
+        await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-phone.png` });
+
+        await openMenu(page);
+        await expectNoViolations(page);
+        await page.screenshot({ path: `${SCREENSHOTS}/${info.project.name}-${colorScheme}-phone-menu.png` });
+      });
     });
   });
 }

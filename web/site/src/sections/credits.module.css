@@ -1,0 +1,32 @@
+.credits {
+  display: grid;
+  gap: var(--space-10);
+  max-width: calc(48rem + 2 * var(--gutter));
+  padding-block: var(--space-16);
+}
+
+.credits section {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.credits h2 {
+  font-size: 1.25rem;
+  font-weight: var(--weight-medium);
+}
+
+.credits p {
+  color: var(--color-text-muted);
+  font-size: 1rem;
+  line-height: var(--leading-snug);
+}
+
+.license {
+  padding: var(--space-4);
+  border-radius: var(--radius-card);
+  background: var(--color-well);
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}

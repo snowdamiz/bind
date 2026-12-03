@@ -1,0 +1,84 @@
+.hero {
+  --pad: clamp(var(--space-10), 6vw, 6rem);
+  position: relative;
+  isolation: isolate;
+  /* Only the sides clip, so the dashboard's shadow fades out over the next section instead of
+     stopping at the hero's lower edge. */
+  overflow-x: clip;
+  padding-block: var(--pad) 88px;
+}
+
+.band {
+  position: absolute;
+  inset: calc(var(--pad) + 392px) 0 0;
+  z-index: -1;
+  background:
+    repeating-linear-gradient(104deg, oklch(100% 0 0 / 6%) 0 1px, transparent 1px 12px),
+    radial-gradient(60% 90% at 12% 10%, var(--site-ribbon-0), transparent 70%),
+    linear-gradient(104deg, var(--site-ribbon-1) 8%, var(--site-ribbon-2) 46%, var(--site-ribbon-3) 78%, var(--site-ribbon-4) 100%);
+  clip-path: polygon(0 200px, 100% 0, 100% 100%, 0 100%);
+}
+
+@media (forced-colors: active) {
+  .band {
+    display: none;
+  }
+}
+
+.title {
+  letter-spacing: -0.035em;
+  line-height: 0.96;
+}
+
+.lede {
+  max-width: 30rem;
+  color: var(--color-text-muted);
+  font-size: 1.25rem;
+  line-height: 1.45;
+}
+
+.ctas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+@media (width < 83rem) {
+  .hero {
+    padding-bottom: var(--space-16);
+  }
+
+  /* Here the dashboard sits right under the event card, so the band could only show as a sliver
+     past its edges. It shows where it can cross above the dashboard. */
+  .band {
+    display: none;
+  }
+}
+
+/* Beside the cards the copy has under half the width, so the claim steps down a display size. At
+   its largest that size still sets "Your source code" on one line of the wide layout's copy. */
+@media (width >= 64rem) {
+  .hero .title {
+    font-size: var(--text-display-lg);
+  }
+}
+
+@media (width < 64rem) {
+  .hero {
+    padding-bottom: var(--space-12);
+  }
+
+  .lede {
+    font-size: 1.125rem;
+  }
+}
+
+@media (width < 36rem) {
+  .ctas {
+    width: 100%;
+  }
+
+  .ctas > * {
+    flex: 1 1 auto;
+  }
+}

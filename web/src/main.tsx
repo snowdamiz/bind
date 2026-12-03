@@ -3,8 +3,7 @@ import { render } from "@solidjs/web";
 import { FailureScreen, Splash } from "./pages/failure.tsx";
 import { Router } from "./router.tsx";
 import { SessionProvider } from "./session/session.tsx";
-import "./styles/tokens.css";
-import "./styles/base.css";
+import "#design/global.css";
 
 const root = document.getElementById("app");
 if (!root) throw new Error("index.html has no #app element");

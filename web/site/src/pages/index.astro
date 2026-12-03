@@ -1,0 +1,26 @@
+---
+import Page from "../layouts/page.astro";
+import { Agent } from "../sections/agent.tsx";
+import { Chat } from "../sections/chat.tsx";
+import { Closing } from "../sections/closing.tsx";
+import { Drift } from "../sections/drift.tsx";
+import { Hero } from "../sections/hero.tsx";
+import { Keep, Pricing } from "../sections/keep.tsx";
+import { Runtime } from "../sections/runtime.tsx";
+import { Source } from "../sections/source.tsx";
+---
+
+<Page
+  title="dipper: logs with a schema from your source code"
+  description="dipper derives a typed schema for your logs from your source code, through a GitHub install that can only read."
+>
+  <Hero />
+  <Source />
+  <Runtime />
+  <Agent />
+  <Drift />
+  <Chat />
+  <Keep />
+  <Pricing />
+  <Closing />
+</Page>

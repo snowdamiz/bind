@@ -1,0 +1,88 @@
+.wrap {
+  width: 100%;
+  max-width: calc(var(--content-max) + 2 * var(--gutter));
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+.section {
+  padding-block: clamp(var(--space-16), 9vw, 8.5rem) 0;
+}
+
+.head {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 50rem;
+  margin-bottom: clamp(var(--space-8), 4vw, var(--space-12));
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.02em;
+}
+
+.eyebrow::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 2px;
+  background: var(--color-accent);
+  rotate: 45deg;
+}
+
+.title {
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+.lede {
+  max-width: 36rem;
+  color: var(--color-text-muted);
+  font-size: var(--text-lede);
+  line-height: var(--leading-snug);
+  text-wrap: pretty;
+}
+
+@media (width < 48rem) {
+  .eyebrow {
+    font-size: 1rem;
+  }
+}
+
+.inverse .eyebrow,
+.inverse .lede {
+  color: var(--color-inverse-muted);
+}
+
+.inverse :focus-visible {
+  outline-color: var(--color-inverse-text);
+}
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.22fr);
+  gap: var(--space-8) clamp(var(--space-10), 5vw, var(--space-20));
+  align-items: start;
+}
+
+.split .head {
+  position: sticky;
+  top: calc(var(--header-height) + var(--space-10));
+  margin-bottom: 0;
+}
+
+@media (width < 64rem) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .split .head {
+    position: static;
+  }
+}

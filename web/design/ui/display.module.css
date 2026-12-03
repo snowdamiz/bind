@@ -1,0 +1,37 @@
+@layer components {
+.display {
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-display);
+}
+
+.size-2xs {
+  font-size: var(--text-display-2xs);
+  line-height: var(--leading-display-2xs);
+  letter-spacing: var(--tracking-display-2xs);
+}
+
+.size-xs {
+  font-size: var(--text-display-xs);
+  line-height: var(--leading-display-xs);
+}
+
+.size-sm {
+  font-size: var(--text-display-sm);
+  line-height: var(--leading-display-sm);
+}
+
+.size-md {
+  font-size: var(--text-display-md);
+  line-height: var(--leading-display-md);
+}
+
+.size-lg {
+  font-size: var(--text-display-lg);
+  line-height: var(--leading-display-lg);
+}
+
+.size-xl {
+  font-size: var(--text-display-xl);
+  line-height: var(--leading-display-xl);
+}
+}

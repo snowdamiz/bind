@@ -3,11 +3,7 @@
   gap: var(--space-3);
 }
 
-.message h1 {
-  font-size: var(--text-xl);
-}
-
-.message p {
+.message > p {
   color: var(--color-text-muted);
 }
 
@@ -25,4 +21,14 @@
 
 .splash {
   min-height: 100dvh;
+}
+
+@media (width < 48rem) {
+  .message > p {
+    font-size: var(--text-touch);
+  }
+
+  .actions > * {
+    width: 100%;
+  }
 }

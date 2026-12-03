@@ -1,17 +1,14 @@
-import { createEffect, createMemo, createSignal, Match, onSettled, Switch, useContext } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, Match, onSettled, Show, Switch, useContext } from "solid-js";
 import { useSearchParams } from "@solidjs/router";
 import githubIcon from "../icons/github.svg?raw";
 import mailIcon from "lucide-static/icons/mail.svg?raw";
 import { githubSignInUrl, requestMagicLink } from "../api/auth.ts";
+import { focusVisibleAfter } from "../lib/focus.ts";
 import { safeReturnTo } from "../lib/return-to.ts";
 import { useDocumentTitle } from "../lib/title.ts";
 import { SessionContext } from "../session/session.tsx";
 import { useRedirect } from "../session/redirect.ts";
-import { Button, buttonClass } from "../ui/button.tsx";
-import { CenteredCard } from "../ui/centered-card.tsx";
-import { Icon } from "../ui/icon.tsx";
-import { Spinner } from "../ui/spinner.tsx";
-import { TextField } from "../ui/text-field.tsx";
+import { Button, buttonClass, CenteredCard, displayClass, Icon, Spinner, TextField } from "#design";
 import styles from "./login.module.css";
 
 const POLL_MS = 2000;
@@ -26,6 +23,7 @@ export function Login() {
   const [search] = useSearchParams();
   const returnTo = createMemo(() => safeReturnTo(typeof search.return_to === "string" ? search.return_to : null));
   const [step, setStep] = createSignal<EmailStep>({ kind: "editing", email: "", error: null });
+  let form!: HTMLFormElement;
 
   useRedirect(() => (state().kind === "signed_in" ? returnTo() : null));
 
@@ -50,20 +48,30 @@ export function Login() {
     };
   });
 
-  async function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
+  function edit(email: string, error: string | null, focusVisible: boolean) {
+    setStep({ kind: "editing", email, error });
+    // Render the form and its error before focus moves there.
+    flush();
+    form.querySelector<HTMLInputElement>("input[name=email]")?.focus({ focusVisible });
+  }
+
+  async function submit(event: SubmitEvent) {
     event.preventDefault();
-    const email = String(new FormData(event.currentTarget).get("email") ?? "").trim();
+    if (step().kind === "sending") return;
+    const email = String(new FormData(form).get("email") ?? "").trim();
     setStep({ kind: "sending", email });
+    let error: string;
     try {
       const result = await requestMagicLink({ email, returnTo: returnTo() });
-      setStep(
-        result.kind === "sent"
-          ? { kind: "sent", email }
-          : { kind: "editing", email, error: result.fix ? `${result.message} ${result.fix}` : result.message },
-      );
+      if (result.kind === "sent") {
+        setStep({ kind: "sent", email });
+        return;
+      }
+      error = result.fix ? `${result.message} ${result.fix}` : result.message;
     } catch {
-      setStep({ kind: "editing", email, error: "dipper could not send the link. Check your connection and try again." });
+      error = "dipper could not send the link. Check your connection and try again.";
     }
+    edit(email, error, focusVisibleAfter());
   }
 
   return (
@@ -72,11 +80,11 @@ export function Login() {
     >
       <Switch>
         <Match when={sentTo()}>
-          {(email) => <CheckInbox email={email()} onBack={() => setStep({ kind: "editing", email: email(), error: null })} />}
+          {(email) => <CheckInbox email={email()} onBack={(click) => edit(email(), null, focusVisibleAfter(click))} />}
         </Match>
         <Match when={sentTo() === null}>
           <div class={styles.heading}>
-            <h1>Sign in to dipper</h1>
+            <h1 class={displayClass("2xs")}>Sign in to dipper</h1>
             <p>Continue with GitHub, or get a sign-in link by email.</p>
           </div>
           <a class={buttonClass({ variant: "primary", size: "lg", block: true })} href={githubSignInUrl(returnTo())} target="_self">
@@ -86,7 +94,7 @@ export function Login() {
           <div class={styles.divider} role="separator">
             <span>or</span>
           </div>
-          <form class={styles.form} onSubmit={submit}>
+          <form ref={form} class={styles.form} onSubmit={submit}>
             <TextField
               label="Work email"
               name="email"
@@ -97,10 +105,20 @@ export function Login() {
               defaultValue={step().email}
               error={emailError()}
             />
-            <Button type="submit" size="lg" block disabled={step().kind === "sending"}>
+            {/* Disabling the focused button would drop focus to the body. */}
+            <Button type="submit" size="lg" block aria-disabled={step().kind === "sending" ? "true" : undefined}>
               <Icon svg={mailIcon} />
               {step().kind === "sending" ? "Sending link…" : "Email me a sign-in link"}
             </Button>
+            {/* After Enter in the field, focus is already there and moves nowhere, so only an alert
+                reads the message out. */}
+            <Show when={emailError()}>
+              {(error) => (
+                <p class="sr-only" role="alert">
+                  {error()}
+                </p>
+              )}
+            </Show>
           </form>
         </Match>
       </Switch>
@@ -108,7 +126,7 @@ export function Login() {
   );
 }
 
-function CheckInbox(props: { email: string; onBack: () => void }) {
+function CheckInbox(props: { email: string; onBack: (click: MouseEvent) => void }) {
   let heading: HTMLHeadingElement | undefined;
   onSettled(() => heading?.focus());
   return (
@@ -116,7 +134,7 @@ function CheckInbox(props: { email: string; onBack: () => void }) {
       <div class={styles.sentIcon}>
         <Icon svg={mailIcon} />
       </div>
-      <h1 ref={heading} tabindex="-1">
+      <h1 class={displayClass("2xs")} ref={heading} tabindex="-1">
         Check your inbox
       </h1>
       <p>
@@ -125,7 +143,7 @@ function CheckInbox(props: { email: string; onBack: () => void }) {
       </p>
       <Spinner label="Waiting for you to open the link" />
       <p class={styles.hint}>The link works once, for 15 minutes.</p>
-      <Button variant="ghost" onClick={() => props.onBack()}>
+      <Button variant="ghost" onClick={props.onBack}>
         Use a different email
       </Button>
     </div>

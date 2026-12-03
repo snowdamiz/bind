@@ -4,7 +4,7 @@ This section covers everything a person touches outside the agents themselves: o
 
 ## Bind identity
 
-Use the approved brand assets in `web/public/brand/` for sign-in, navigation, and the browser favicon. [The brand guide](../brand.md) specifies the canonical SVGs, their light and dark variants, and how to use them.
+Use the approved brand assets in `web/design/public/brand/` for sign-in, navigation, and the browser favicon. [The brand guide](../brand.md) specifies the canonical SVGs, their light and dark variants, and how to use them.
 
 ## Onboarding reaches a first dashboard in under 15 minutes
 

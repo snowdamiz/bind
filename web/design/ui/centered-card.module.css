@@ -1,0 +1,38 @@
+@layer components {
+.page {
+  display: grid;
+  min-height: 100dvh;
+  padding: var(--space-6) var(--space-4);
+  place-items: start center;
+  background: var(--color-bg);
+}
+
+.column {
+  display: grid;
+  width: min(100%, 24.5rem);
+  gap: var(--space-6);
+  justify-items: center;
+  margin-top: max(var(--space-8), 12dvh);
+}
+
+.card {
+  display: grid;
+  width: 100%;
+  gap: var(--space-5);
+  padding: var(--space-8) var(--space-6) var(--space-6);
+}
+
+@media (width < 48rem) {
+  .page {
+    padding-inline: var(--space-5);
+  }
+
+  .column {
+    margin-top: var(--space-6);
+  }
+
+  .card {
+    padding: var(--space-6) var(--space-5) var(--space-5);
+  }
+}
+}

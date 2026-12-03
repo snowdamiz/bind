@@ -1,0 +1,92 @@
+.toggle {
+  display: none;
+  place-items: center;
+  width: var(--control-height-touch);
+  height: var(--control-height-touch);
+  border-radius: var(--radius-md);
+  background: var(--color-control);
+  box-shadow: var(--shadow-sm);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.toggle > span:first-child {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+/* A press lands on the button, not its icon. WebKit on Linux starts Tab from the node pressed, and
+   only from the button itself does Tab enter the open menu. */
+.toggle > * {
+  pointer-events: none;
+}
+
+/* A popover sits in the top layer, so it is placed against the viewport, under the fixed header.
+   On a short screen it scrolls inside, and a scroll at its end stays in it rather than moving the page,
+   which theme.js would take as a reason to close it. Tab scrolls a row clear of the edge, ring and all. */
+.panel {
+  inset: calc(var(--header-height) + var(--space-1)) var(--gutter) auto auto;
+  width: min(16rem, calc(100vw - 2 * var(--gutter)));
+  max-height: calc(100dvh - var(--header-height) - 2 * var(--space-1));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: var(--space-2);
+  scroll-padding-block: var(--space-2);
+  border: 0;
+  color: var(--color-text);
+  border-radius: var(--radius-card);
+  outline: 1px solid transparent;
+  background: var(--color-surface);
+  box-shadow: var(--site-shadow-float);
+}
+
+.panel ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One row for the links and the theme switch, which is a button. */
+.item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.account {
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--site-frame-line);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .item:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+@media (width < 56rem) {
+  .toggle {
+    display: grid;
+  }
+}
+
+/* Widening the window past the menu's breakpoint leaves no button to close it with. */
+@media (56rem <= width) {
+  .panel {
+    display: none;
+  }
+}

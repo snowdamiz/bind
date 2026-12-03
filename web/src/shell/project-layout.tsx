@@ -8,8 +8,8 @@ import { loginPath, projectPath } from "../lib/paths.ts";
 import { useDocumentTitle } from "../lib/title.ts";
 import { useRedirect } from "../session/redirect.ts";
 import { SessionContext, signedIn } from "../session/session.tsx";
-import { Icon } from "../ui/icon.tsx";
-import { Logo } from "../ui/logo.tsx";
+import { displayClass, Icon, Logo } from "#design";
+import { MenuSheet } from "./menu-sheet.tsx";
 import { ProjectContext } from "./project-context.ts";
 import { ProjectSwitcher } from "./project-switcher.tsx";
 import { SignOutButton } from "./sign-out-button.tsx";
@@ -49,46 +49,57 @@ function Frame(props: { session: Session; project: Project | undefined; children
       <a class="skip-link" href="#main" target="_self">
         Skip to content
       </a>
+      <MenuSheet project={props.project}>
+        <Navigation session={props.session} project={props.project} />
+      </MenuSheet>
       <aside class={styles.sidebar}>
         <div class={styles.brand}>
           <Logo />
         </div>
-        <ProjectSwitcher session={props.session} current={props.project} />
-        <Show when={props.project}>
-          {(p) => (
-            <nav class={styles.nav} aria-label="Project">
-              <ul>
-                <For each={AREAS}>
-                  {(area) => (
-                    <li>
-                      <a class={styles.navLink} href={projectPath(p(), area.slug)}>
-                        <Icon svg={area.icon} />
-                        {area.label}
-                      </a>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </nav>
-          )}
-        </Show>
-        <div class={styles.account}>
-          <div class={styles.user}>
-            <span class={styles.avatar} aria-hidden="true">
-              {initials(props.session.user.displayName)}
-            </span>
-            <span class={styles.userText}>
-              <span class={styles.userName}>{props.session.user.displayName}</span>
-              <span class={styles.userEmail}>{props.session.user.email}</span>
-            </span>
-          </div>
-          <SignOutButton />
-        </div>
+        <Navigation session={props.session} project={props.project} />
       </aside>
       <main id="main" class={styles.main} tabindex="-1">
         {props.children}
       </main>
     </div>
+  );
+}
+
+function Navigation(props: { session: Session; project: Project | undefined }) {
+  return (
+    <>
+      <ProjectSwitcher session={props.session} current={props.project} />
+      <Show when={props.project}>
+        {(p) => (
+          <nav class={styles.nav} aria-label="Project">
+            <ul>
+              <For each={AREAS}>
+                {(area) => (
+                  <li>
+                    <a class={styles.navLink} href={projectPath(p(), area.slug)}>
+                      <Icon svg={area.icon} />
+                      {area.label}
+                    </a>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </nav>
+        )}
+      </Show>
+      <div class={styles.account}>
+        <div class={styles.user}>
+          <span class={styles.avatar} aria-hidden="true">
+            {initials(props.session.user.displayName)}
+          </span>
+          <span class={styles.userText}>
+            <span class={styles.userName}>{props.session.user.displayName}</span>
+            <span class={styles.userEmail}>{props.session.user.email}</span>
+          </span>
+        </div>
+        <SignOutButton />
+      </div>
+    </>
   );
 }
 
@@ -105,7 +116,7 @@ function ProjectNotFound(props: { org: string; project: string }) {
   useDocumentTitle(() => "Project not found");
   return (
     <div class={styles.notFound}>
-      <h1>Project not found</h1>
+      <h1 class={displayClass("xs")}>Project not found</h1>
       <p>
         There is no project <code>{`${props.org}/${props.project}`}</code> that you can open. It may have been renamed, or you may not have access. Pick a project from the switcher.
       </p>

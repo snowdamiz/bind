@@ -1,0 +1,157 @@
+@value barShown from "./breakpoint.module.css";
+
+.bar {
+  display: none;
+}
+
+@media barShown {
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2-5);
+    height: var(--bar-height);
+    padding: 0 var(--space-2) 0 var(--space-5);
+    border-bottom: var(--hairline);
+    background: var(--color-surface-sunken);
+  }
+}
+
+@media barShown and (height >= 30rem) {
+  .bar {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-header);
+  }
+
+  :global(html):has(.bar) {
+    scroll-padding-top: var(--bar-height);
+  }
+}
+
+.title {
+  display: flex;
+  flex: 1;
+  gap: 0.375em;
+  min-width: 0;
+  font-size: var(--text-touch);
+  white-space: nowrap;
+}
+
+.org,
+.project {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.org {
+  flex: 0 1000 auto;
+  color: var(--color-text-muted);
+}
+
+.slash {
+  flex: none;
+  color: var(--color-text-muted);
+}
+
+.project {
+  flex: 0 1 auto;
+  font-weight: var(--weight-semibold);
+}
+
+.iconButton {
+  flex: none;
+  width: var(--control-height-touch);
+  height: var(--control-height-touch);
+  padding: 0;
+  color: var(--color-text);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.iconButton:focus-visible {
+  outline-offset: calc(-1 * var(--focus-offset));
+}
+
+.icon {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+:global(html):has(.sheet[open]) {
+  overflow: hidden;
+}
+
+.sheet {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(20rem, 100% - 3rem);
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-inline-start: var(--hairline);
+  background: var(--color-surface-sunken);
+  color: var(--color-text);
+  box-shadow: var(--shadow-popover);
+}
+
+/* WebKit stops on the sheet itself when Tab wraps. Its edges meet the screen's, so its ring
+   sits inside. */
+.sheet:focus-visible {
+  outline-offset: calc(-1 * var(--focus-offset));
+}
+
+.sheet[open] {
+  display: flex;
+  flex-direction: column;
+  transition: translate var(--duration-normal) var(--ease-ui);
+}
+
+.sheet[data-closing] {
+  translate: 100% 0;
+  transition-duration: var(--duration-exit);
+}
+
+.sheet::backdrop {
+  background: var(--color-backdrop);
+  transition: opacity var(--duration-normal) var(--ease-ui);
+}
+
+.sheet[data-closing]::backdrop {
+  opacity: 0;
+  transition-duration: var(--duration-exit);
+}
+
+@starting-style {
+  .sheet[open] {
+    translate: 100% 0;
+  }
+
+  .sheet[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+.head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--bar-height);
+  padding: 0 var(--space-2) 0 var(--space-5);
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+  padding: var(--space-2) var(--space-3) var(--space-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--space-2);
+}
