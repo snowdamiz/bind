@@ -53,12 +53,14 @@ async function hiddenText(page: Page) {
             const cut = r.left < box.left - 1 || r.right > box.right + 1 || r.top < box.top - slack || r.bottom > box.bottom + slack;
             if (cut) out.push(`${where} cut off by its <${tag}>`);
           }
+          // A line is tested at its own middle, from a scroll step that shows it; the steps are half a
+          // view apart, so one does. Nearer its edge, the point can fall where the glyph box of a
+          // tightly set line above overhangs it, with no letters there.
+          const middle = (r.top + r.bottom) / 2;
           const left = Math.max(r.left, view.left);
           const right = Math.min(r.right, view.right);
-          const top = Math.max(r.top, view.top);
-          const bottom = Math.min(r.bottom, view.bottom);
-          if (right - left < 2 || bottom - top < 2) continue;
-          const hit = [0.1, 0.5, 0.9].map((f) => document.elementFromPoint(left + (right - left) * f, (top + bottom) / 2)).find((h) => h && !el.contains(h) && !h.contains(el));
+          if (right - left < 2 || middle < view.top || middle > view.bottom) continue;
+          const hit = [0.1, 0.5, 0.9].map((f) => document.elementFromPoint(left + (right - left) * f, middle)).find((h) => h && !el.contains(h) && !h.contains(el));
           if (hit) out.push(`${where} under <${hit.tagName.toLowerCase()}>`);
         }
       }
