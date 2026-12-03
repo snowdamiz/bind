@@ -182,12 +182,6 @@
   font-size: 11px;
 }
 
-@media (forced-colors: active) {
-  .daily {
-    fill: CanvasText;
-  }
-}
-
 .terms {
   display: grid;
   margin: 0;
@@ -275,4 +269,184 @@
 /* A hyphenated word that should not break at its hyphen. */
 .word {
   white-space: nowrap;
+}
+
+.pulled {
+  display: none;
+}
+
+/* A phone keeps the pull as one picture, and the stack and the price lose their panels. */
+@media (width < 48rem) {
+  .bare {
+    display: none;
+  }
+
+  .bento {
+    margin-top: var(--space-12);
+  }
+
+  .cell {
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .cell > h3,
+  .cell > p {
+    padding-inline: 0;
+  }
+
+  .cell .fig {
+    border-radius: var(--radius-card);
+    box-shadow: var(--site-shadow-float);
+    transition: none;
+  }
+
+  .pulled {
+    display: grid;
+    justify-items: start;
+  }
+
+  .command {
+    padding: 10px 18px;
+    border-radius: var(--radius-full);
+    background: var(--color-primary);
+    color: var(--color-on-primary);
+    font-family: var(--font-mono);
+    font-size: 16px;
+    font-weight: var(--weight-medium);
+  }
+
+  .stem {
+    width: 2px;
+    height: var(--space-8);
+    margin-left: 32px;
+    background: var(--site-ember);
+  }
+
+  .repo {
+    justify-self: stretch;
+    overflow: hidden;
+    border-radius: var(--radius-card);
+    outline: 1px solid transparent;
+    background: var(--color-surface);
+    box-shadow: var(--site-shadow-float);
+  }
+
+  .repoHead {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 10px var(--space-4);
+    border-bottom: 1px solid var(--site-frame-line);
+    background: var(--site-frame-side);
+    color: var(--color-text-muted);
+    font-size: 13px;
+  }
+
+  .mark {
+    width: 16px;
+    height: 16px;
+  }
+
+  .dir {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-4) var(--space-4) var(--space-2);
+    font-size: 13px;
+  }
+
+  .dir > span:first-child {
+    width: 18px;
+    height: 18px;
+    color: var(--color-text-muted);
+  }
+
+  .dir code {
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  .dir > span:last-child,
+  .tree span {
+    margin-left: auto;
+    color: var(--color-text-muted);
+  }
+
+  .tree {
+    display: grid;
+    margin: 0 var(--space-4) var(--space-4) 24px;
+    padding: 0;
+    list-style: none;
+    font-size: 13px;
+  }
+
+  .tree li {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 44px;
+    padding-left: 22px;
+  }
+
+  .tree li::before,
+  .tree li::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    background: var(--color-border-strong);
+  }
+
+  .tree li::before {
+    top: 0;
+    bottom: 0;
+    width: 1.5px;
+  }
+
+  .tree li:last-child::before {
+    bottom: 50%;
+  }
+
+  .tree li::after {
+    top: 50%;
+    width: 14px;
+    height: 1.5px;
+  }
+
+  .tree code {
+    font-size: clamp(14px, 4.3vw, 16px);
+  }
+
+  .price {
+    gap: var(--space-4);
+    padding: var(--space-5) var(--space-4) var(--space-4);
+  }
+
+  .meter p:first-child {
+    display: grid;
+    font-size: 14px;
+  }
+
+  .meter b {
+    font-family: var(--font-sans);
+    font-size: clamp(2.5rem, 13vw, 3.25rem);
+    font-weight: var(--weight-medium);
+    letter-spacing: -0.04em;
+    line-height: 1.1;
+  }
+
+  .daily {
+    height: 56px;
+    margin-top: var(--space-4);
+    fill: var(--color-chart-ink);
+  }
+}
+
+@media (forced-colors: active) {
+  .daily {
+    fill: CanvasText;
+  }
 }
