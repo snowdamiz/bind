@@ -326,13 +326,13 @@
 /* On a phone a frame is no longer a window on the app. It keeps only its panel's content. */
 @media (width < 48rem) {
   .bar,
-  .appBar,
+  .frame .appBar,
   .panelHead,
   .tabRow {
     display: none;
   }
 
-  .panel {
+  .frame .panel {
     padding: 0;
     background: none;
   }

@@ -257,16 +257,71 @@
   }
 }
 
+/* A phone keeps the question and the number that answers it, over its chart. */
 @media (width < 48rem) {
   .stage {
     padding-bottom: 0;
   }
 
+  .stage > .frame {
+    overflow: visible;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .answerBody > p:first-child,
+  .queries,
+  .actions,
+  .compose,
   .alert {
-    position: relative;
-    right: auto;
-    width: auto;
-    max-width: 22rem;
-    margin: -1.5rem var(--space-3) 0 auto;
+    display: none;
+  }
+
+  .ask {
+    max-width: 85%;
+    padding: 12px 16px;
+    border-radius: 18px 18px 4px 18px;
+    font-size: 16px;
+    line-height: 1.4;
+  }
+
+  .answer {
+    gap: var(--space-3);
+    margin-top: var(--space-4);
+  }
+
+  .chart {
+    padding: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .chartHead {
+    display: grid;
+    gap: var(--space-1);
+    font-size: 13px;
+  }
+
+  .chartHead b {
+    font-family: var(--font-sans);
+    font-size: clamp(3rem, 16vw, 4rem);
+    font-weight: var(--weight-medium);
+    letter-spacing: -0.04em;
+    line-height: 1;
+  }
+
+  .chart svg {
+    height: 120px;
+    margin-top: var(--space-6);
+  }
+
+  .grid {
+    display: none;
+  }
+
+  .axis {
+    margin-top: var(--space-2);
+    font-size: 12px;
   }
 }
