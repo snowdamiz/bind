@@ -40,7 +40,7 @@ function Breaks() {
           PR #{DRIFT_PR.number}
           <code>{job(FAILED.job)}</code>
         </p>
-        <span class={[art.pill, art.hot]}>
+        <span class={[art.pill, art.hot, styles.verdict]}>
           <Icon svg={x} />
           breaking
         </span>
