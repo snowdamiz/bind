@@ -1,10 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import { hero, settled } from "./helpers.ts";
 
-type Box = { left: number; right: number; top: number; bottom: number; card: { top: number; bottom: number } };
-type Strand = { f: string; drop: string; from: { x: number; y: number }; to: { x: number; y: number } };
+type Rect = { left: number; right: number; top: number; bottom: number };
+type Box = Rect & { card: { top: number; bottom: number } };
+type Point = { x: number; y: number };
+type Run = Rect & { text: string };
+type Strand = { f: string; drop: string; from: Point; to: Point; along: Point[] };
 
-// Each drawn strand of the hero, with the field it carries and where it leaves and arrives, in viewport pixels.
+// Each drawn strand of the hero, with the field it carries, where it leaves and arrives and points
+// along it, in viewport pixels.
 const strands = (page: Page) =>
   hero(page)
     .locator("[data-drop]")
@@ -12,22 +16,15 @@ const strands = (page: Page) =>
       els
         .filter((el) => el.checkVisibility())
         .map((el) => {
-          let ends: { x: number; y: number }[];
-          if (el instanceof SVGGeometryElement) {
-            const m = el.getScreenCTM()!;
-            ends = [0, el.getTotalLength()].map((at) => {
-              const p = el.getPointAtLength(at);
-              return new DOMPoint(p.x, p.y).matrixTransform(m);
-            });
-          } else {
-            const r = el.getBoundingClientRect();
-            ends = [
-              { x: r.left + r.width / 2, y: r.top },
-              { x: r.left + r.width / 2, y: r.bottom },
-            ];
-          }
-          const [from, to] = ends.sort((a, b) => a.y - b.y) as [DOMPoint, DOMPoint];
-          return { f: el.closest("[data-f]")!.getAttribute("data-f")!, drop: el.getAttribute("data-drop")!, from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y } };
+          const line = el as SVGGeometryElement;
+          const [m, length] = [line.getScreenCTM()!, line.getTotalLength()];
+          const along = Array.from({ length: 65 }, (_, i) => {
+            const p = line.getPointAtLength((length * i) / 64);
+            const { x, y } = new DOMPoint(p.x, p.y).matrixTransform(m);
+            return { x, y };
+          });
+          const [from, to] = [along[0]!, along.at(-1)!].sort((a, b) => a.y - b.y) as [Point, Point];
+          return { f: el.closest("[data-f]")!.getAttribute("data-f")!, drop: el.getAttribute("data-drop")!, from, to, along };
         }),
     );
 
@@ -47,18 +44,42 @@ const places = (page: Page, tag: "span" | "p" | "div") =>
       ),
     ) as Promise<Record<string, Box>>;
 
-function misses(strand: Strand, holes: Record<string, Box>, cells: Record<string, Box>, tiles: Record<string, Box>) {
+// Each row of each run of text in the code card.
+const code = (page: Page) =>
+  hero(page)
+    .locator("[data-mock]")
+    .filter({ has: page.locator("span[data-f]") })
+    .evaluate((card) => {
+      const runs: Run[] = [];
+      const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = node.textContent!.trim();
+        if (!text || !node.parentElement!.checkVisibility()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const r of range.getClientRects()) if (r.width > 1) runs.push({ text, left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+      }
+      return runs;
+    });
+
+const inside = ({ x, y }: Point, r: Rect) => x > r.left && x < r.right && y > r.top && y < r.bottom;
+
+function misses(strand: Strand, holes: Record<string, Box>, cells: Record<string, Box>, tiles: Record<string, Box>, text: Run[]) {
   const [start, end] = strand.drop === "into" ? [holes[strand.f], cells[strand.f]] : [cells[strand.f], tiles[strand.f]];
   const where = `${strand.drop} ${strand.f} from x ${Math.round(strand.from.x)} to x ${Math.round(strand.to.x)}`;
   if (!start || !end) return [`${where}: its ${start ? "end" : "start"} is not shown`];
   const out: string[] = [];
   if (strand.from.x < start.left || strand.from.x > start.right) out.push(`${where} leaves outside ${Math.round(start.left)}-${Math.round(start.right)}`);
   if (strand.drop === "into") {
-    // An into strand leaves from under its hole, no lower than the code card's edge, and no other hole
-    // lies between the two, so the strand reads as leaving its own hole.
-    if (strand.from.y < start.bottom - 1 || strand.from.y > Math.max(start.bottom, start.card.bottom) + 6) out.push(`${where} leaves at y ${Math.round(strand.from.y)}, not between its hole at ${Math.round(start.bottom)} and its card's edge at ${Math.round(start.card.bottom)}`);
-    const passed = Object.entries(holes).filter(([f, hole]) => f !== strand.f && hole.left <= strand.from.x && strand.from.x <= hole.right && hole.bottom > start.bottom && hole.top < strand.from.y);
-    if (passed.length) out.push(`${where} leaves from under ${passed.map(([f]) => f).join(" and ")}, between it and its own hole`);
+    // An into strand leaves from just under its hole, or from the code card's edge when no code lies
+    // under the hole before it, so the strand reads as leaving its own hole.
+    const underHole = strand.from.y >= start.bottom - 1 && strand.from.y <= start.bottom + 6;
+    const atEdge = Math.abs(strand.from.y - start.card.bottom) <= 6;
+    const between = text.filter((r) => r.top >= start.bottom - 1 && r.top < strand.from.y && r.right > start.left && r.left < start.right);
+    if (!underHole && !atEdge) out.push(`${where} leaves at y ${Math.round(strand.from.y)}, not just under its hole at ${Math.round(start.bottom)} or at its card's edge at ${Math.round(start.card.bottom)}`);
+    else if (!underHole && between.length) out.push(`${where} leaves at its card's edge, under "${between[0]!.text}", which lies between it and its own hole`);
+    const crossed = Object.entries(holes).filter(([f, hole]) => f !== strand.f && strand.along.some((p) => inside(p, hole)));
+    if (crossed.length) out.push(`${where} crosses the hole of ${crossed.map(([f]) => f).join(" and ")}`);
   } else if (Math.abs(strand.from.y - start.card.bottom) > 6) out.push(`${where} leaves at y ${Math.round(strand.from.y)}, not below its card`);
   if (strand.to.x < end.left || strand.to.x > end.right) out.push(`${where} lands outside ${Math.round(end.left)}-${Math.round(end.right)}`);
   if (Math.abs(strand.to.y - end.card.top) > 6) out.push(`${where} lands at y ${Math.round(strand.to.y)}, not on the card's top edge at ${Math.round(end.card.top)}`);
@@ -82,9 +103,9 @@ test.describe("hero strands", () => {
       await page.setViewportSize({ width, height });
       await page.goto("/");
       await settled(page);
-      const [drawn, holes, cells, tiles] = await Promise.all([strands(page), places(page, "span"), places(page, "p"), places(page, "div")]);
+      const [drawn, holes, cells, tiles, text] = await Promise.all([strands(page), places(page, "span"), places(page, "p"), places(page, "div"), code(page)]);
       expect(drawn.filter((s) => s.drop === "into").map((s) => s.f).sort(), "one strand into the event per field").toEqual(["cents", "ms", "order_id"]);
-      expect(drawn.flatMap((s) => misses(s, holes, cells, tiles))).toEqual([]);
+      expect(drawn.flatMap((s) => misses(s, holes, cells, tiles, text))).toEqual([]);
     });
   }
 
