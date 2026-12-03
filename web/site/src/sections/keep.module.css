@@ -294,21 +294,10 @@
 
   .repo {
     justify-self: stretch;
-    overflow: hidden;
-    border-radius: var(--radius-card);
-    outline: 1px solid transparent;
-    background: var(--color-surface);
-    box-shadow: var(--site-shadow-float);
   }
 
   .repoHead {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: 10px var(--space-4);
-    border-bottom: 1px solid var(--site-frame-line);
-    background: var(--site-frame-side);
-    color: var(--color-text-muted);
+    padding-inline: var(--space-4);
     font-size: 13px;
   }
 

@@ -85,7 +85,7 @@ function Built() {
         <Icon svg={sparkles} />
       </span>
       <span class={styles.stem} />
-      <div class={styles.result}>
+      <div class={[art.card, styles.result]}>
         <p class={styles.line}>
           <b>{BUILT.title}</b>
           <span class={styles.time}>{BUILT.time}</span>

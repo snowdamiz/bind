@@ -326,10 +326,6 @@
     gap: var(--space-3);
     justify-self: stretch;
     padding: var(--space-4);
-    border-radius: var(--radius-card);
-    outline: 1px solid transparent;
-    background: var(--color-surface);
-    box-shadow: var(--site-shadow-float);
   }
 
   .result .line {

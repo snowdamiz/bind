@@ -34,8 +34,8 @@ function Line(props: { a?: number; b?: number; kind?: "del" | "add"; children: J
 function Breaks() {
   return (
     <div class={[styles.breaks, art.phoneOnly]} data-mock="" aria-hidden="true">
-      <div class={styles.breaking}>
-        <p class={styles.breakingHead}>
+      <div class={[art.card, styles.breaking]}>
+        <p class={[art.cardHead, styles.breakingHead]}>
           <Icon svg={pr} />
           PR #{DRIFT_PR.number}
           <code>{job(FAILED.job)}</code>
@@ -53,12 +53,12 @@ function Breaks() {
         <path d="M50 0 V20 M25 40 V20 H75 V40" />
       </svg>
       <div class={styles.hits}>
-        <p>
+        <p class={art.card}>
           <Icon svg={chart} />
           <b>{CHART}</b>
           {DASHBOARD.name}
         </p>
-        <p>
+        <p class={art.card}>
           <Icon svg={bell} />
           <b>{SLOW_ALERT.name}</b>
           Alert

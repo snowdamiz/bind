@@ -58,8 +58,8 @@ function Pulled() {
     <div class={[styles.pulled, art.phoneOnly]} data-mock="" aria-hidden="true">
       <p class={styles.command}>$ {PULL.command}</p>
       <span class={styles.stem} />
-      <div class={styles.repo}>
-        <p class={styles.repoHead}>
+      <div class={[art.card, styles.repo]}>
+        <p class={[art.cardHead, styles.repoHead]}>
           <Mark name="github" class={styles.mark} />
           {PROJECT.slug}
         </p>
