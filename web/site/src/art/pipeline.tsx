@@ -39,10 +39,10 @@ const ADVANCE = 0.6;
 const BREAK = { before: CENTS, indent: "    " };
 
 // Each field's hole as a character column of the line it sits on: the column where the hole starts
-// plus half its width. Wide, the line holds the line number and the whole call; on a phone it has no
-// line number and breaks before BREAK.before.
+// plus half its width. Wide, the line holds the line number, the indent and the whole call; on a phone
+// it holds the call alone and breaks before BREAK.before.
 function holeColumns(phone: boolean) {
-  const start = (phone ? 0 : m("lnWidth") + m("lnGap")) + (CHECKOUT.indent + CALL_OPEN).length;
+  const start = (phone ? 0 : m("lnWidth") + m("lnGap") + CHECKOUT.indent.length) + CALL_OPEN.length;
   return ORDER_PAID.segments.reduce<{ column: number; holes: Map<string, number> }>(
     ({ column, holes }, s) => {
       const at = phone && s === BREAK.before ? BREAK.indent.length : column;
@@ -55,7 +55,7 @@ function holeColumns(phone: boolean) {
 }
 const WIDE = holeColumns(false);
 const PHONE = holeColumns(true);
-// The order of the holes along the phone's broken line, which the cells take on a phone.
+// The order of the holes along the phone's broken line, which the cells and tiles take on a phone.
 const PHONE_RANK = new Map([...PHONE].sort((a, b) => a[1] - b[1]).map(([name], rank) => [name, rank]));
 
 // The wide layout, in the stage's pixels: where each wire leaves a hole, meets the event card and
@@ -125,7 +125,7 @@ function CodeCard() {
         ))}
         <p class={styles.focus}>
           <span class={styles.ln}>{ORDER_PAID.line}</span>
-          {CHECKOUT.indent}
+          <span class={styles.indent}>{CHECKOUT.indent}</span>
           <LogCall />;
         </p>
         {CHECKOUT.after.map((text, i) => (
@@ -184,7 +184,7 @@ const number = (n: number) => n.toLocaleString("en-US");
 function Metric(props: { field: Field; title: string; value: string; now: number; before: number; better: "up" | "down"; children: JSX.Element }) {
   const change = Math.round((props.now / props.before - 1) * 100);
   return (
-    <div class={[styles.tile, tone(props.field)]} data-f={props.field.name}>
+    <div class={[styles.tile, tone(props.field), styles[`rank${PHONE_RANK.get(props.field.name)}`]]} data-f={props.field.name}>
       <p class={styles.tileHead}>
         <span>{props.title}</span>
         <span class={[styles.change, change >= 0 === (props.better === "up") ? styles.better : styles.worse]}>
@@ -283,7 +283,8 @@ function Dashboard() {
 
 // The straight strands below the wide layout. Into the event, each leaves its hole's column, as the
 // wide line or the phone's broken line has it, and lands on its cell's third. Out of it, each drops
-// from its cell to the tile under it. Ports mark where they meet a card, as in the wide layout.
+// from its cell to the tile under it, in the order the cells take. Ports mark where they meet a card,
+// as in the wide layout.
 function Drops(props: { drop: "into" | "out" }) {
   return (
     <svg class={[styles.drops, styles[props.drop]]} aria-hidden="true">
@@ -300,9 +301,12 @@ function Drops(props: { drop: "into" | "out" }) {
               </>
             ) : (
               <>
-                <line class={[styles.wire, styles.late]} data-drop="out" x1={third(i)} y1="0" x2={third(i)} y2="100%" pathLength="1" />
-                <circle class={styles.port} cx={third(i)} cy="0" r="3.5" />
-                <circle class={[styles.port, styles.late]} cx={third(i)} cy="100%" r="4" />
+                <line class={[styles.wire, styles.late, styles.wide]} data-drop="out" x1={third(i)} y1="0" x2={third(i)} y2="100%" pathLength="1" />
+                <line class={[styles.wire, styles.late, styles.phone]} data-drop="out" x1={phone} y1="0" x2={phone} y2="100%" pathLength="1" />
+                <circle class={[styles.port, styles.wide]} cx={third(i)} cy="0" r="3.5" />
+                <circle class={[styles.port, styles.phone]} cx={phone} cy="0" r="3.5" />
+                <circle class={[styles.port, styles.late, styles.wide]} cx={third(i)} cy="100%" r="4" />
+                <circle class={[styles.port, styles.late, styles.phone]} cx={phone} cy="100%" r="4" />
               </>
             )}
           </g>

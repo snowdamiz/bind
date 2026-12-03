@@ -322,3 +322,18 @@
     font-size: 11px;
   }
 }
+
+/* On a phone a frame is no longer a window on the app. It keeps only its panel's content. */
+@media (width < 48rem) {
+  .bar,
+  .appBar,
+  .panelHead,
+  .tabRow {
+    display: none;
+  }
+
+  .panel {
+    padding: 0;
+    background: none;
+  }
+}

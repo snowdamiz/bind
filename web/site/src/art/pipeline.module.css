@@ -594,14 +594,34 @@
   }
 }
 
-@media (width < 36rem) {
-  .range {
-    display: none;
+/* A phone draws the pipeline as a diagram: the logging line set large on the page, straight strands
+   into the event's cells, and straight strands on into one card of three tiles. */
+@media (width < 48rem) {
+  .stage {
+    --code-phone: min(20px, 100cqi / 19.4);
+    container-type: inline-size;
   }
 
-  /* A phone shows the logging line alone, broken before its second hole so it fits at 320px. */
+  .code {
+    overflow: visible;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .tab {
+    height: auto;
+    margin-bottom: var(--space-3);
+    padding: 0;
+    border: 0;
+    background: none;
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+
   .ctx,
-  .ln {
+  .ln,
+  .indent {
     display: none;
   }
 
@@ -610,13 +630,32 @@
   }
 
   .lines {
-    padding-block: 10px;
-    font-size: codeSizePhone;
-    line-height: 20px;
+    padding: 0;
+    font-size: var(--code-phone);
+    line-height: 1.6;
+  }
+
+  .focus {
+    margin: 0;
+    padding: 0;
+    background: none;
+  }
+
+  .hole {
+    box-shadow: inset 0 -3px 0 var(--tone);
+  }
+
+  .into,
+  .out {
+    display: block;
+    width: 100%;
+    height: var(--space-12);
+    margin-inline: 0;
   }
 
   .into {
-    font-size: codeSizePhone;
+    height: var(--space-16);
+    font-size: var(--code-phone);
   }
 
   .wide {
@@ -627,16 +666,35 @@
     display: inline;
   }
 
-  /* The tiles wrap to two columns, so no strand runs on to them. */
-  .out {
+  .shape {
     display: none;
   }
 
-  .frame {
-    margin-top: var(--space-6);
+  .eventHead {
+    height: 46px;
   }
 
-  /* The cells take the order of their holes on the broken line, so no strand crosses another. */
+  .eventName {
+    font-size: 15px;
+  }
+
+  .cells {
+    height: 72px;
+  }
+
+  .cell {
+    padding-inline: clamp(10px, 3.5cqi, 16px);
+  }
+
+  .cellName {
+    font-size: clamp(13px, 4cqi, 15px);
+  }
+
+  .cellType {
+    font-size: 12.5px;
+  }
+
+  /* The cells and the tiles take the order of their holes on the broken line, so no strand crosses another. */
   .rank0 {
     order: 0;
   }
@@ -650,57 +708,51 @@
   }
 
   /* The dividers follow that order too. */
-  .cell {
+  .cell,
+  .tiles > .tile {
     border-left: 1px solid var(--site-frame-line);
   }
 
-  .cell.rank0 {
+  .cell.rank0,
+  .tiles > .tile.rank0 {
     border-left: 0;
   }
 
-  .tab {
-    font-size: 11px;
-  }
-
-  /* On a narrow phone the shape wraps between words rather than losing its end. */
-  .shape {
-    display: block;
-    height: auto;
-    padding-block: 9px;
-    font-size: 11px;
-    line-height: 18px;
-    white-space: pre-wrap;
-  }
-
-  .kpi {
-    font-size: 17px;
-  }
-
-  .tileHead {
-    font-size: 11.5px;
+  .frame {
+    border-radius: var(--radius-card);
+    background: var(--color-surface);
+    box-shadow: var(--site-shadow-float);
   }
 
   .tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0;
   }
 
-  .tiles > :first-child {
-    grid-column: 1 / -1;
+  .tile {
+    gap: 2px;
+    padding: 14px clamp(10px, 3.5cqi, 16px) 16px;
+    border-radius: 0;
+    box-shadow: none;
   }
 
-  .mini {
-    height: 32px;
+  .tileHead {
+    font-size: 12px;
   }
 
-  .row2 {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .table {
+  .change {
     display: none;
   }
 
-  .built {
+  .kpi {
+    font-size: clamp(16px, 5.4cqi, 22px);
+  }
+
+  .mini {
+    height: 36px;
+    margin-top: 10px;
+  }
+
+  .row2 {
     display: none;
   }
 }
