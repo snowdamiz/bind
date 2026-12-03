@@ -612,6 +612,7 @@
     border-radius: 0;
     background: none;
     box-shadow: none;
+    outline: none;
   }
 
   .tab {

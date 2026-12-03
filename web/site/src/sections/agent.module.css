@@ -245,6 +245,7 @@
     margin: 0;
     background: none;
     box-shadow: none;
+    outline: none;
   }
 
   .trigger > p:first-child {
@@ -303,9 +304,8 @@
   }
 
   .stem {
-    width: 2px;
     height: var(--space-8);
-    background: var(--site-ember);
+    border-left: 2px solid var(--site-ember);
   }
 
   .built .who {

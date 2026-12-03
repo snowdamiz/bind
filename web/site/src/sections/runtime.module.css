@@ -379,6 +379,7 @@
     border-radius: var(--radius-full);
     background: var(--color-surface);
     box-shadow: var(--site-shadow-float);
+    outline: 1px solid transparent;
     font-family: var(--font-mono);
     font-size: 16px;
     font-weight: var(--weight-medium);
@@ -395,9 +396,8 @@
   }
 
   .stem {
-    width: 2px;
     height: var(--space-10);
-    background: var(--site-ember);
+    border-left: 2px solid var(--site-ember);
   }
 
   .line {
@@ -426,6 +426,7 @@
     border-radius: 0;
     background: none;
     box-shadow: none;
+    outline: none;
   }
 }
 

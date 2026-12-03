@@ -219,10 +219,13 @@ for (const { width, height } of [{ width: 1440, height: 900 }, PHONE]) {
   });
 }
 
-// The share of a picture's pixels that differ from the page's ground, read from a screenshot.
-async function painted(page: Page, part: Locator) {
-  const png = await part.screenshot({ animations: "disabled" });
-  return page.evaluate(async (src) => {
+type Box = { x: number; y: number; width: number; height: number };
+
+// The share of a box's pixels that differ from the page's ground, read from a screenshot. With a ring,
+// only the band that many pixels wide just outside the box counts, where an outline paints.
+async function painted(page: Page, box: Box, ring = 0) {
+  const png = await page.screenshot({ animations: "disabled", clip: { x: box.x - ring, y: box.y - ring, width: box.width + 2 * ring, height: box.height + 2 * ring } });
+  return page.evaluate(async ([src, ring]) => {
     const probe = document.createElement("canvas").getContext("2d")!;
     probe.fillStyle = getComputedStyle(document.body).backgroundColor;
     probe.fillRect(0, 0, 1, 1);
@@ -235,10 +238,15 @@ async function painted(page: Page, part: Locator) {
     const context = canvas.getContext("2d")!;
     context.drawImage(img, 0, 0);
     const { data } = context.getImageData(0, 0, img.width, img.height);
-    let differ = 0;
-    for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i]! - r0) + Math.abs(data[i + 1]! - g0) + Math.abs(data[i + 2]! - b0) > 96) differ++;
-    return differ / (data.length / 4);
-  }, `data:image/png;base64,${png.toString("base64")}`);
+    let [counted, differ] = [0, 0];
+    for (let i = 0; i < data.length; i += 4) {
+      const [x, y] = [(i / 4) % img.width, Math.floor(i / 4 / img.width)];
+      if (ring && x >= ring && x < img.width - ring && y >= ring && y < img.height - ring) continue;
+      counted++;
+      if (Math.abs(data[i]! - r0) + Math.abs(data[i + 1]! - g0) + Math.abs(data[i + 2]! - b0) > 96) differ++;
+    }
+    return differ / counted;
+  }, [`data:image/png;base64,${png.toString("base64")}`, ring] as const);
 }
 
 test.describe("forced colors", () => {
@@ -254,7 +262,40 @@ test.describe("forced colors", () => {
       await expect(charts).toHaveCount(4);
       for (const chart of await charts.all()) {
         await chart.scrollIntoViewIfNeeded();
-        expect(await painted(page, chart), `the ${await chart.getAttribute("data-chart")} bars' share of painted pixels`).toBeGreaterThan(0.1);
+        expect(await painted(page, (await chart.boundingBox())!), `the ${await chart.getAttribute("data-chart")} bars' share of painted pixels`).toBeGreaterThan(0.1);
+      }
+    });
+
+    test(`the phone diagrams' stems, Source's legend swatches and Runtime's pills still paint, in ${colorScheme}`, async ({ page }) => {
+      await page.emulateMedia({ forcedColors: "active", colorScheme });
+      await page.goto("/");
+      await settled(page);
+      const funnel = page.locator("#runtime [data-mock]").filter({ hasText: "model call", visible: true });
+      const stems = funnel.locator(":scope > span");
+      await expect(stems.first()).toBeVisible();
+      for (const stem of await stems.all()) {
+        await stem.scrollIntoViewIfNeeded();
+        expect(await painted(page, (await stem.boundingBox())!), "a stem's share of painted pixels").toBeGreaterThan(0.5);
+      }
+      const legend = page.locator("#source [data-mock] p").filter({ hasText: /have sent none yet/, visible: true });
+      await legend.scrollIntoViewIfNeeded();
+      // Each entry's swatch: the strip of the entry before its text starts.
+      const swatches = await legend.locator(":scope > span").evaluateAll((spans) =>
+        spans.map((span) => {
+          const box = span.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(span);
+          const text = [...range.getClientRects()].find((r) => r.width > 1 && r.left > box.left)!;
+          return { x: box.left, y: box.top, width: text.left - box.left, height: box.height };
+        }),
+      );
+      expect(swatches).toHaveLength(2);
+      for (const swatch of swatches) expect(await painted(page, swatch), "a legend swatch's share of painted pixels").toBeGreaterThan(0.1);
+      const pills = funnel.locator(":scope > p").filter({ hasText: /^\s*(1 shape|1 model call|spec \S+ v\d+)$/ });
+      await expect(pills).toHaveCount(3);
+      for (const pill of await pills.all()) {
+        await pill.scrollIntoViewIfNeeded();
+        expect(await painted(page, (await pill.boundingBox())!, 2), `the outline of "${await pill.textContent()}", as a share of the ring around it`).toBeGreaterThan(0.2);
       }
     });
   }

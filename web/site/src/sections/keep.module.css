@@ -279,6 +279,7 @@
     padding: 10px 18px;
     border-radius: var(--radius-full);
     background: var(--color-primary);
+    outline: 1px solid transparent;
     color: var(--color-on-primary);
     font-family: var(--font-mono);
     font-size: 16px;
@@ -286,10 +287,9 @@
   }
 
   .stem {
-    width: 2px;
     height: var(--space-8);
     margin-left: 32px;
-    background: var(--site-ember);
+    border-left: 2px solid var(--site-ember);
   }
 
   .repo {
@@ -353,13 +353,12 @@
     content: "";
     position: absolute;
     left: 0;
-    background: var(--color-border-strong);
   }
 
   .tree li::before {
     top: 0;
     bottom: 0;
-    width: 1.5px;
+    border-left: 1.5px solid var(--color-border-strong);
   }
 
   .tree li:last-child::before {
@@ -369,7 +368,7 @@
   .tree li::after {
     top: 50%;
     width: 14px;
-    height: 1.5px;
+    border-top: 1.5px solid var(--color-border-strong);
   }
 
   .tree code {

@@ -21,6 +21,13 @@ function Index() {
   );
 }
 
+// One dot of the grid, keying the legend entry it starts.
+const Swatch = (props: { sending?: boolean }) => (
+  <svg class={styles.swatch} viewBox="-4 -4 8 8">
+    <circle class={props.sending ? styles.sending : undefined} r="3.375" />
+  </svg>
+);
+
 // The fields named after their expressions, as the wide card and the phone poster list them.
 function Renamed(props: { head: string | undefined; row?: string | undefined }) {
   return (
@@ -46,8 +53,14 @@ function Poster() {
       </p>
       <Index />
       <p class={styles.legend}>
-        <span class={styles.sending}>{REPO.sending} send lines</span>
-        <span>{REPO.statements - REPO.sending} have sent none yet</span>
+        <span>
+          <Swatch sending />
+          {REPO.sending} send lines
+        </span>
+        <span>
+          <Swatch />
+          {REPO.statements - REPO.sending} have sent none yet
+        </span>
       </p>
       <div class={styles.names}>
         <Renamed head={styles.namesHead} />
