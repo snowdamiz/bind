@@ -38,13 +38,15 @@ const METERS = [
   { label: "Events", had: FIRST_DASHBOARD.had.events, need: FIRST_DASHBOARD.need.events, chart: "events" },
 ];
 
+const BUILT = {
+  time: CHANGELOG.built,
+  title: `Built the ${DASHBOARD.name} dashboard`,
+  note: `${FIRST_DASHBOARD.had.types} event types have parsers and ${FIRST_DASHBOARD.had.events} events exist.`,
+  extra: () => <Thumbs />,
+};
+
 const ENTRIES = [
-  {
-    time: CHANGELOG.built,
-    title: `Built the ${DASHBOARD.name} dashboard`,
-    note: `${FIRST_DASHBOARD.had.types} event types have parsers and ${FIRST_DASHBOARD.had.events} events exist.`,
-    extra: () => <Thumbs />,
-  },
+  BUILT,
   {
     time: CHANGELOG.added.at,
     title: `Added refunds by ${CHANGELOG.added.field}`,
@@ -74,8 +76,6 @@ const ENTRIES = [
     extra: undefined,
   },
 ];
-
-const [BUILT] = ENTRIES;
 
 // The phone's outcome of the meters: the agent, then the dashboard it built.
 function Built() {
