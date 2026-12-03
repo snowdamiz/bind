@@ -75,6 +75,29 @@ const ENTRIES = [
   },
 ];
 
+const [BUILT] = ENTRIES;
+
+// The phone's outcome of the meters: the agent, then the dashboard it built.
+function Built() {
+  return (
+    <div class={styles.built} data-mock="" aria-hidden="true">
+      <span class={styles.stem} />
+      <span class={styles.who}>
+        <Icon svg={sparkles} />
+      </span>
+      <span class={styles.stem} />
+      <div class={styles.result}>
+        <p class={styles.line}>
+          <b>{BUILT.title}</b>
+          <span class={styles.time}>{BUILT.time}</span>
+        </p>
+        <Thumbs />
+        <p class={styles.note}>Built from event types, fields and statistics, never from log text.</p>
+      </div>
+    </div>
+  );
+}
+
 export function Agent() {
   return (
     <Section
@@ -135,6 +158,7 @@ export function Agent() {
             Built from event types, fields and statistics, never from log text.
           </p>
         </div>
+        <Built />
       </div>
     </Section>
   );

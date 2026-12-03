@@ -196,16 +196,6 @@
   font-size: 11px;
 }
 
-@media (forced-colors: active) {
-  .meter svg {
-    fill: CanvasText;
-  }
-
-  .meter .track {
-    fill: Canvas;
-  }
-}
-
 .ready {
   display: flex;
   gap: 8px;
@@ -249,5 +239,141 @@
 
   .log li:nth-child(4) {
     display: none;
+  }
+}
+
+.built {
+  display: none;
+}
+
+/* A phone draws the trigger as a diagram on the page: the two counts the agent waits for, then the
+   agent, then the dashboard it built. */
+@media (width < 48rem) {
+  .ground {
+    padding: 0;
+    overflow: visible;
+    border-radius: 0;
+    background: none;
+  }
+
+  .ground > .frame,
+  .ready {
+    display: none;
+  }
+
+  .trigger {
+    overflow: visible;
+    margin: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .trigger > p:first-child {
+    padding: 0 0 var(--space-4);
+    border: 0;
+    background: none;
+    font-size: 13px;
+  }
+
+  .meters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(4, auto);
+    gap: 0 var(--space-6);
+    padding: 0;
+  }
+
+  .meter {
+    grid-row: span 4;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: subgrid;
+    gap: 0;
+    font-size: 14px;
+  }
+
+  .meter b {
+    grid-row: 1;
+    font-size: clamp(2.5rem, 13vw, 3.25rem);
+    font-weight: var(--weight-medium);
+    letter-spacing: -0.04em;
+    line-height: 1.1;
+  }
+
+  .meter span {
+    grid-row: 2;
+    align-self: start;
+    line-height: 1.35;
+  }
+
+  .meter svg {
+    grid-row: 3;
+    margin-top: var(--space-3);
+    fill: var(--color-chart-ink);
+  }
+
+  .meter small {
+    grid-row: 4;
+    margin-top: var(--space-2);
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+
+  .built {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+
+  .stem {
+    width: 2px;
+    height: var(--space-8);
+    background: var(--site-ember);
+  }
+
+  .built .who {
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+    box-shadow: 0 0 0 6px var(--color-accent-surface);
+  }
+
+  .built .who > span {
+    width: 20px;
+    height: 20px;
+  }
+
+  .result {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    justify-self: stretch;
+    padding: var(--space-4);
+    border-radius: var(--radius-card);
+    outline: 1px solid transparent;
+    background: var(--color-surface);
+    box-shadow: var(--site-shadow-float);
+  }
+
+  .result .line {
+    font-size: 15px;
+    line-height: 1.35;
+  }
+
+  .result .thumbs svg {
+    flex: 1 1 0;
+    height: 48px;
+  }
+
+  .result .note {
+    font-size: 12px;
+  }
+}
+
+@media (forced-colors: active) {
+  .meter svg {
+    fill: CanvasText;
+  }
+
+  .meter .track {
+    fill: Canvas;
   }
 }
