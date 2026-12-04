@@ -15,7 +15,7 @@ const labelOf = (slug: Slug) => AREAS.find((area) => area.slug === slug)?.label;
 // narrow layout: a top bar with the project and the menu button in place of the sidebar.
 export function Frame(props: { path: string; narrow?: boolean; class?: JSX.ClassValue; children: JSX.Element }) {
   return (
-    <div class={[styles.frame, props.narrow && styles.narrow, props.class]} data-mock="" aria-hidden="true">
+    <div class={[styles.frame, props.narrow && styles.narrow, props.class]} data-mock={props.path} aria-hidden="true">
       <div class={styles.bar}>
         <span class={styles.url}>
           {appHost}/

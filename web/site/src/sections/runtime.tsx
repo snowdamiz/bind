@@ -42,7 +42,7 @@ const SHEAF = [2, 14, 26, 38, 50, 62, 74, 86, 98];
 
 function Funnel() {
   return (
-    <div class={[styles.drop, art.phoneOnly]} data-mock="" aria-hidden="true">
+    <div class={[styles.drop, art.phoneOnly]} data-mock="funnel" aria-hidden="true">
       <p class={styles.many}>
         <b>{SHAPE_LINES.toLocaleString("en-US")}</b> lines
       </p>
@@ -134,7 +134,7 @@ export function Runtime() {
 
       <div class={styles.bento}>
         <article class={styles.cell}>
-          <div class={[styles.fig, art.wideOnly]} data-mock="" aria-hidden="true">
+          <div class={[styles.fig, art.wideOnly]} data-mock="fan-in" aria-hidden="true">
             <svg class={styles.funnel} viewBox="0 0 320 150">
               {[18, 40, 62, 84, 106, 128].map((y) => (
                 <path class={styles.feed} d={`M8 ${y} C120 ${y} 150 75 206 75`} />
@@ -154,7 +154,7 @@ export function Runtime() {
           <p>However many lines arrive.</p>
         </article>
         <article class={styles.cell}>
-          <div class={[styles.fig, styles.wakeFig, art.wideOnly]} data-mock="" aria-hidden="true">
+          <div class={[styles.fig, styles.wakeFig, art.wideOnly]} data-mock="wake" aria-hidden="true">
             <ul class={styles.wakes}>
               {WAKES.map(([icon, label]) => (
                 <li>

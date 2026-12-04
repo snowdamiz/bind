@@ -81,7 +81,7 @@ const ENTRIES = [
 
 function Built() {
   return (
-    <div class={[styles.built, art.phoneOnly]} data-mock="" aria-hidden="true">
+    <div class={[styles.built, art.phoneOnly]} data-mock="built" aria-hidden="true">
       <span class={styles.stem} />
       <span class={styles.who}>
         <Icon svg={sparkles} />

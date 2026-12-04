@@ -55,7 +55,7 @@ const TREE = [
 
 function Pulled() {
   return (
-    <div class={[styles.pulled, art.phoneOnly]} data-mock="" aria-hidden="true">
+    <div class={[styles.pulled, art.phoneOnly]} data-mock="pulled" aria-hidden="true">
       <p class={styles.command}>$ {PULL.command}</p>
       <span class={styles.stem} />
       <div class={[art.card, styles.repo]}>
@@ -92,7 +92,7 @@ export function Keep() {
       <Pulled />
       <div class={styles.bento}>
         <div class={[styles.cell, styles.bare, styles.spec, art.wideOnly]}>
-          <div class={[styles.fig, styles.files]} data-mock="" aria-hidden="true">
+          <div class={[styles.fig, styles.files]} data-mock="files" aria-hidden="true">
             <div class={[art.card, styles.yaml]}>
               <p class={styles.tabs}>
                 <span class={styles.on}>{ORDER_PAID.event}.yaml</span>
@@ -119,7 +119,7 @@ export function Keep() {
           </div>
         </div>
         <div class={[styles.cell, styles.bare, art.wideOnly]}>
-          <div class={styles.fig} data-mock="" aria-hidden="true">
+          <div class={styles.fig} data-mock="pull" aria-hidden="true">
             <p class={styles.tabs}>
               <span class={styles.on}>{PROJECT.slug}</span>
             </p>

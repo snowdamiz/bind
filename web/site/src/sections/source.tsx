@@ -47,7 +47,7 @@ function Renamed(props: { head?: JSX.ClassValue; row?: JSX.ClassValue }) {
 
 function Poster() {
   return (
-    <div class={[styles.poster, art.phoneOnly]} data-mock="" aria-hidden="true">
+    <div class={[styles.poster, art.phoneOnly]} data-mock="poster" aria-hidden="true">
       <p class={styles.count}>
         <b>{REPO.statements}</b>
         <span>logging statements indexed</span>
@@ -169,7 +169,7 @@ export function Source() {
             </div>
           </Panel>
         </Frame>
-        <div class={[art.card, styles.float, art.wideOnly]} data-mock="" aria-hidden="true">
+        <div class={[art.card, styles.float, art.wideOnly]} data-mock="renamed" aria-hidden="true">
           <Renamed head={art.cardHead} row={styles.rename} />
         </div>
         <Poster />

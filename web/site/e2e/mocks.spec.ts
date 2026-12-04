@@ -180,32 +180,41 @@ test("every section after the hero shows a picture on a phone", async ({ page })
   }
 });
 
-// Each picture drawn for one layout only, marked by the shared phoneOnly or wideOnly class, and whether it
-// shows. One inside a part its layout hides, such as the straight strands of the narrower wide layouts at
-// 1440, is left out.
-const variants = (page: Page) =>
-  page.locator("main").evaluate((main) =>
-    [...main.querySelectorAll('[class*="_phoneOnly_"], [class*="_wideOnly_"]')].filter((el) => el.parentElement!.checkVisibility()).map((el) => {
-      const box = el.getBoundingClientRect();
-      return {
-        phone: /(^|\s)_phoneOnly_/.test(el.getAttribute("class")!),
-        shown: el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && (box.width > 0 || box.height > 0),
-        name: `<${el.tagName.toLowerCase()}> "${(el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 30)}" in #${el.closest("section")!.getAttribute("aria-labelledby")}`,
-      };
-    }),
-  );
+// The pictures each section draws for one layout only, by their data-mock names. The hero's strands are
+// drawn for each layout too, and strands.spec.ts checks them.
+const LAYOUT_ONLY = {
+  phone: { source: ["poster"], runtime: ["funnel"], agent: ["built"], drift: ["breaks"], keep: ["pulled"] },
+  wide: { source: ["registry", "renamed"], runtime: ["logs", "fan-in", "wake"], agent: ["changelog"], drift: ["pull-request", "inbox"], keep: ["files", "pull"] },
+};
 
-for (const { width, height } of [PHONE, { width: 768, height: 1024 }, { width: 1440, height: 900 }]) {
+for (const { width, height } of [{ width: 320, height: 568 }, PHONE, { width: 767, height: 1024 }, { width: 768, height: 1024 }, { width: 1440, height: 900 }]) {
   const [shown, hidden] = width < 768 ? ["phone", "wide"] : ["wide", "phone"];
-  test(`every ${shown}-only picture shows and every ${hidden}-only one is hidden, at ${width}x${height}`, async ({ page }) => {
+  test(`each section's ${shown}-only pictures show and its ${hidden}-only ones are not drawn, at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.goto("/");
     await settled(page);
-    const pictures = await variants(page);
-    expect(pictures.filter((p) => p.phone).length, "phone-only pictures").toBeGreaterThan(0);
-    expect(pictures.filter((p) => !p.phone).length, "wide-only pictures").toBeGreaterThan(0);
-    expect(pictures.filter((p) => p.phone === (shown === "phone") && !p.shown).map((p) => p.name), `${shown}-only pictures not shown`).toEqual([]);
-    expect(pictures.filter((p) => p.phone === (hidden === "phone") && p.shown).map((p) => p.name), `${hidden}-only pictures shown`).toEqual([]);
+    const pictures = await page.locator("main").evaluate(
+      (main, layouts) =>
+        Object.entries(layouts).flatMap(([layout, sections]) =>
+          Object.entries(sections).flatMap(([section, names]) =>
+            names.map((name) => {
+              const found = [...main.querySelectorAll(`#${section} [data-mock="${name}"]`)];
+              const box = found[0]?.getBoundingClientRect();
+              return {
+                layout,
+                name: `${name} in #${section}`,
+                count: found.length,
+                shown: !!found[0]?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && box!.width > 0 && box!.height > 0,
+                drawn: !!found[0]?.checkVisibility(),
+              };
+            }),
+          ),
+        ),
+      LAYOUT_ONLY,
+    );
+    expect(pictures.filter((p) => p.count !== 1).map((p) => `${p.name}: ${p.count} found`), "pictures found once each").toEqual([]);
+    expect(pictures.filter((p) => p.layout === shown && !p.shown).map((p) => p.name), `${shown}-only pictures not shown`).toEqual([]);
+    expect(pictures.filter((p) => p.layout === hidden && p.drawn).map((p) => p.name), `${hidden}-only pictures drawn`).toEqual([]);
   });
 }
 
