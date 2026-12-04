@@ -153,6 +153,53 @@ export function parseEmailMessage(text, label = "email") {
   return { subject, body };
 }
 
+// Reference projection for stored Slack fixture outputs only. The sender and
+// its production slot admission are outside this templates task.
+export function buildSlackPayload(rendered, label = "slack") {
+  assertLfAndTrailingNewline(rendered, label);
+  const [header, ...sections] = rendered.slice(0, -1).split("\n\n");
+  const [fallback, title, ...actions] = header.split("\n");
+  function field(line, prefix, maxLength) {
+    assert.ok(line?.startsWith(prefix), `${label}: expected ${prefix}`);
+    const value = line.slice(prefix.length);
+    assert.ok(value.trim() && value.length <= maxLength, `${label}: invalid ${prefix} length`);
+    return value;
+  }
+  function plainText(text) {
+    return { type: "plain_text", text, emoji: false };
+  }
+  const text = field(fallback, "Text: ", 4000)
+    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const headerText = field(title, "Header: ", 150);
+  assert.ok(sections.length > 0 && sections.length <= 48, `${label}: invalid section count`);
+  assert.ok(actions.length > 0 && actions.length <= 5, `${label}: invalid action count`);
+  const elements = actions.map(line => {
+    const [name, url, ...extra] = field(line, "Action: ", 3078).split(" | ");
+    assert.ok(name.trim() && name.length <= 75 && url && url.length <= 3000 && extra.length === 0,
+      `${label}: invalid action`);
+    assertFirstPartyFixtureUrl(url, label);
+    return { type: "button", text: plainText(name), url };
+  });
+  return {
+    text,
+    blocks: [
+      { type: "header", text: plainText(headerText) },
+      ...sections.map(section => {
+        assert.ok(section.trim() && section.length <= 3000, `${label}: invalid section`);
+        return { type: "section", text: plainText(section) };
+      }),
+      { type: "actions", elements },
+    ],
+  };
+}
+
+function assertFirstPartyFixtureUrl(value, label) {
+  const url = new URL(value);
+  assert.equal(url.origin, "https://app.bind.example", `${label}: use the synthetic app origin`);
+  assert.ok(!url.username && !url.password && !url.search && !url.hash,
+    `${label}: use only a first-party page path`);
+}
+
 function assertLfAndTrailingNewline(content, label) {
   assert.equal(content.includes("\r"), false, `${label}: must use LF line endings only`);
   assert.equal(content.endsWith("\n"), true, `${label}: must end with a single trailing newline`);
@@ -335,6 +382,15 @@ function verifyAll() {
 
     const fixture = JSON.parse(fixtureRaw);
     assertSafeSyntheticFixture(fixture, entry.fixture);
+    if (entry.slot_enums) {
+      for (const [name, choices] of Object.entries(entry.slot_enums)) {
+        assert.ok(entry.slots.includes(name) && choices.includes(fixture[name]),
+          `${entry.id}: fixture ${name} must match its declared enum`);
+      }
+      for (const [name, value] of Object.entries(fixture)) {
+        if (name.endsWith("_url")) assertFirstPartyFixtureUrl(value, `${entry.fixture}.${name}`);
+      }
+    }
 
     if (entry.channel === "email") {
       parseEmailMessage(templateSource, entry.template);
@@ -354,6 +410,18 @@ function verifyAll() {
       expectedSnapshot,
       `${entry.id}: rendered output does not match snapshot ${entry.snapshot}`
     );
+
+    if (entry.channel === "slack") {
+      const payloadSnapshot = fs.readFileSync(path.join(TEMPLATES_DIR, entry.payload_snapshot), "utf8");
+      assertLfAndTrailingNewline(payloadSnapshot, entry.payload_snapshot);
+      assert.equal(JSON.stringify(buildSlackPayload(rendered, entry.id), null, 2) + "\n",
+        payloadSnapshot, `${entry.id}: Slack payload snapshot mismatch`);
+      const pair = manifest.templates.find(candidate => candidate.id === entry.id.replace("slack/", "email/"));
+      assert.ok(pair, `${entry.id}: missing paired email`);
+      assert.deepEqual(entry.slots, pair.slots);
+      assert.deepEqual(entry.slot_enums, pair.slot_enums);
+      assert.deepEqual(fixture, JSON.parse(fs.readFileSync(path.join(TEMPLATES_DIR, pair.fixture), "utf8")));
+    }
 
     console.log(`PASS ${entry.id} (${declaredSlots.length} slots) -> ${entry.snapshot}`);
   }

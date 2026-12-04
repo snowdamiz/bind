@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { extractSlots, parseEmailMessage, renderTemplate, scanTemplate } from "../verify.mjs";
+import { buildSlackPayload, extractSlots, parseEmailMessage, renderTemplate, scanTemplate } from "../verify.mjs";
 
 test("reference renders adjacent, repeated and terminal slots without rescanning UTF-8 values", () => {
   const source = "始{{a}}{{b}}{{a}}";
@@ -78,6 +78,31 @@ test("reference email parser preserves exact nonblank UTF-8 subject and body", (
 
 const root = new URL("../", import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL("manifest.json", root), "utf8"));
+test("operational fixtures use the project and organization routes in plan §13", () => {
+  const org = "https://app.bind.example/acme-corp";
+  const project = `${org}/acme-storefront`;
+  // The plan defines /alerts, /drift and /settings/*; detail suffixes
+  // below are illustrative resource links, not currently implemented routes.
+  const extraLinks = {
+    alert_firing: { rule_url: `${project}/alerts/rules/alr_01JDB2K8P0` },
+    alert_resolved: { rule_url: `${project}/alerts/rules/alr_01JDB2K8P0` },
+    drift_finding: { drift_report_url: `${project}/drift/drf_01JDB3A9Q2` },
+    ingestion_stopped: { ingest_settings_url: `${project}/settings/ingest` },
+    quota_threshold: { usage_url: `${org}/settings/usage` },
+  };
+  for (const [name, links] of Object.entries(extraLinks)) {
+    for (const channel of ["email", "slack"]) {
+      const entry = manifest.templates.find(({ id }) => id === `${channel}/${name}`);
+      const fixture = JSON.parse(readFileSync(new URL(entry.fixture, root), "utf8"));
+      const actual = Object.fromEntries(Object.entries(fixture).filter(([key]) => key.endsWith("_url")));
+      assert.deepEqual(actual, {
+        incident_url: `${project}/alerts/incidents/${fixture.incident_id}`,
+        ...links,
+      }, entry.id);
+    }
+  }
+});
+
 for (const entry of manifest.templates) {
   test(`reference matches ${entry.id} snapshot bytes and rejects mutated real fixture keys`, () => {
     const template = readFileSync(new URL(entry.template, root), "utf8");
@@ -88,8 +113,14 @@ for (const entry of manifest.templates) {
     assert.deepEqual(Object.keys(fixture).sort(), [...entry.slots].sort());
     const rendered = renderTemplate(template, fixture, entry.id);
     assert.deepEqual(Buffer.from(rendered, "utf8"), snapshot);
-    const { subject, body } = parseEmailMessage(rendered);
-    assert.deepEqual(Buffer.from(`Subject: ${subject}\n\n${body}`, "utf8"), snapshot);
+    if (entry.channel === "email") {
+      const { subject, body } = parseEmailMessage(rendered);
+      assert.deepEqual(Buffer.from(`Subject: ${subject}\n\n${body}`, "utf8"), snapshot);
+    } else {
+      const payload = buildSlackPayload(rendered, entry.id);
+      assert.deepEqual(Buffer.from(JSON.stringify(payload, null, 2) + "\n", "utf8"),
+        readFileSync(new URL(entry.payload_snapshot, root)));
+    }
 
     assert.throws(
       () => renderTemplate(template, { ...fixture, unused_slot: "synthetic" }, entry.id),

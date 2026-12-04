@@ -1,0 +1,15 @@
+{
+  "project_name": "Acme Storefront",
+  "rule_name": "Checkout P95 above 800 ms",
+  "severity": "critical",
+  "current_value": "618 ms",
+  "resolve_threshold": "p95 <= 700 ms for 5m",
+  "peak_value": "984 ms",
+  "instance_summary": "env=production; service=checkout-api; 3 private groups (labels omitted)",
+  "started_at": "2026-11-26T18:05:00Z",
+  "resolved_at": "2026-11-26T18:27:00Z",
+  "duration": "22m",
+  "incident_id": "inc_01JDB2R4M8",
+  "incident_url": "https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB2R4M8",
+  "rule_url": "https://app.bind.example/acme-corp/acme-storefront/alerts/rules/alr_01JDB2K8P0"
+}

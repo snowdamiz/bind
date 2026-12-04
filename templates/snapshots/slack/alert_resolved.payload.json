@@ -1,0 +1,52 @@
+{
+  "text": "[resolved] Alert resolved: Checkout P95 above 800 ms in Acme Storefront (618 ms, duration 22m)",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": "[resolved] Checkout P95 above 800 ms",
+        "emoji": false
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "plain_text",
+        "text": "Project: Acme Storefront\nSeverity: critical\nRecovery value: 618 ms\nRecovery threshold: p95 <= 700 ms for 5m\nPeak value: 984 ms\nInstances: env=production; service=checkout-api; 3 private groups (labels omitted)\nStarted at: 2026-11-26T18:05:00Z\nResolved at: 2026-11-26T18:27:00Z\nDuration: 22m\nIncident ID: inc_01JDB2R4M8",
+        "emoji": false
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "plain_text",
+        "text": "Metric and scope summaries only. No log bodies or sample rows are included.",
+        "emoji": false
+      }
+    },
+    {
+      "type": "actions",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View incident",
+            "emoji": false
+          },
+          "url": "https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB2R4M8"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View rule",
+            "emoji": false
+          },
+          "url": "https://app.bind.example/acme-corp/acme-storefront/alerts/rules/alr_01JDB2K8P0"
+        }
+      ]
+    }
+  ]
+}

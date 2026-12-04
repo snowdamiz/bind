@@ -1,0 +1,17 @@
+Text: [warning] Daily ingest quota reached 80% for Acme Storefront (81.4 GB of 100.0 GB)
+Header: [warning] Daily ingest quota at 80%
+Action: View usage | https://app.bind.example/acme-corp/settings/usage
+Action: View incident | https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB3C7N1
+
+Organization: Acme Corp
+Scope: Acme Storefront
+Severity: warning
+Threshold crossed: 80%
+Current usage: 81.4 GB of 100.0 GB (81.4%)
+Period: 2026-11-26 (UTC day)
+Resets at: 2026-11-27T00:00:00Z
+Enforcement: Soft threshold notice; ingestion continues. At 100%, gateway answers HTTP 429 (quota_exceeded) until reset.
+Evaluated at: 2026-11-26T18:20:00Z
+Incident ID: inc_01JDB3C7N1
+
+Usage counter summaries only. No log bodies or sample rows are included.

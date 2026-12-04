@@ -1,0 +1,22 @@
+Subject: [breaking] Drift finding on acme/storefront #418 (Acme Storefront)
+
+Static drift analysis detected logging changes in Acme Storefront.
+
+Repository: acme/storefront
+Pull request: #418
+Head commit: 9f3c2a1
+Services: checkout-api
+Highest level: breaking
+Findings (2): 1 field_removed (breaking), 1 severity_changed (warning)
+Impact: 1 event type, 2 dashboard items, 1 alert rule
+Staged specs: 1 staged parser spec ready on merge
+Detected at: 2026-11-26T18:15:00Z
+Incident ID: inc_01JDB3B1W4
+
+Open drift report:
+https://app.bind.example/acme-corp/acme-storefront/drift/drf_01JDB3A9Q2
+
+View incident:
+https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB3B1W4
+
+Review proposed item repairs, adjust field mappings, or acknowledge the impact in the drift inbox. No code excerpts, log bodies, or sample rows are included in notifications.

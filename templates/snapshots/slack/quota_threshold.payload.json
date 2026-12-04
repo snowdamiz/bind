@@ -1,0 +1,52 @@
+{
+  "text": "[warning] Daily ingest quota reached 80% for Acme Storefront (81.4 GB of 100.0 GB)",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": "[warning] Daily ingest quota at 80%",
+        "emoji": false
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "plain_text",
+        "text": "Organization: Acme Corp\nScope: Acme Storefront\nSeverity: warning\nThreshold crossed: 80%\nCurrent usage: 81.4 GB of 100.0 GB (81.4%)\nPeriod: 2026-11-26 (UTC day)\nResets at: 2026-11-27T00:00:00Z\nEnforcement: Soft threshold notice; ingestion continues. At 100%, gateway answers HTTP 429 (quota_exceeded) until reset.\nEvaluated at: 2026-11-26T18:20:00Z\nIncident ID: inc_01JDB3C7N1",
+        "emoji": false
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "plain_text",
+        "text": "Usage counter summaries only. No log bodies or sample rows are included.",
+        "emoji": false
+      }
+    },
+    {
+      "type": "actions",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View usage",
+            "emoji": false
+          },
+          "url": "https://app.bind.example/acme-corp/settings/usage"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View incident",
+            "emoji": false
+          },
+          "url": "https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB3C7N1"
+        }
+      ]
+    }
+  ]
+}

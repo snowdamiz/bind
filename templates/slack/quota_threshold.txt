@@ -1,0 +1,17 @@
+Text: [{{severity}}] {{quota_name}} reached {{threshold_label}} for {{scope_name}} ({{current_usage}} of {{quota_limit}})
+Header: [{{severity}}] {{quota_name}} at {{threshold_label}}
+Action: View usage | {{usage_url}}
+Action: View incident | {{incident_url}}
+
+Organization: {{organization_name}}
+Scope: {{scope_name}}
+Severity: {{severity}}
+Threshold crossed: {{threshold_label}}
+Current usage: {{current_usage}} of {{quota_limit}} ({{usage_percent}})
+Period: {{billing_period}}
+Resets at: {{reset_at}}
+Enforcement: {{enforcement_summary}}
+Evaluated at: {{evaluated_at}}
+Incident ID: {{incident_id}}
+
+Usage counter summaries only. No log bodies or sample rows are included.
