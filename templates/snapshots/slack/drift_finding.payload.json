@@ -35,7 +35,7 @@
             "text": "Open drift report",
             "emoji": false
           },
-          "url": "https://app.bind.example/projects/acme-storefront/drift/drf_01JDB3A9Q2"
+          "url": "https://app.bind.example/acme-corp/acme-storefront/drift/drf_01JDB3A9Q2"
         },
         {
           "type": "button",
@@ -44,7 +44,7 @@
             "text": "View incident",
             "emoji": false
           },
-          "url": "https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB3B1W4"
+          "url": "https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB3B1W4"
         }
       ]
     }

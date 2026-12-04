@@ -9,6 +9,6 @@
   "evaluated_at": "2026-11-26T18:15:00Z",
   "gateway_rejects_summary": "unknown_key=142, rate_limit=0, quota=0, oversize=0",
   "incident_id": "inc_01JDB3D2K9",
-  "incident_url": "https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB3D2K9",
-  "ingest_settings_url": "https://app.bind.example/projects/acme-storefront/settings/ingest"
+  "incident_url": "https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB3D2K9",
+  "ingest_settings_url": "https://app.bind.example/acme-corp/acme-storefront/settings/ingest"
 }

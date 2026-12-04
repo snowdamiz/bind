@@ -10,6 +10,6 @@
   "resolved_at": "2026-11-26T18:27:00Z",
   "duration": "22m",
   "incident_id": "inc_01JDB2R4M8",
-  "incident_url": "https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB2R4M8",
-  "rule_url": "https://app.bind.example/projects/acme-storefront/alerts/rules/alr_01JDB2K8P0"
+  "incident_url": "https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB2R4M8",
+  "rule_url": "https://app.bind.example/acme-corp/acme-storefront/alerts/rules/alr_01JDB2K8P0"
 }

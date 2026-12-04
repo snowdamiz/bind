@@ -35,7 +35,7 @@
             "text": "View incident",
             "emoji": false
           },
-          "url": "https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB2R4M8"
+          "url": "https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB2R4M8"
         },
         {
           "type": "button",
@@ -44,7 +44,7 @@
             "text": "View rule",
             "emoji": false
           },
-          "url": "https://app.bind.example/projects/acme-storefront/alerts/rules/alr_01JDB2K8P0"
+          "url": "https://app.bind.example/acme-corp/acme-storefront/alerts/rules/alr_01JDB2K8P0"
         }
       ]
     }

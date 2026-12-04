@@ -35,7 +35,7 @@
             "text": "View usage",
             "emoji": false
           },
-          "url": "https://app.bind.example/orgs/acme-corp/settings/billing"
+          "url": "https://app.bind.example/acme-corp/settings/usage"
         },
         {
           "type": "button",
@@ -44,7 +44,7 @@
             "text": "View incident",
             "emoji": false
           },
-          "url": "https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB3C7N1"
+          "url": "https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB3C7N1"
         }
       ]
     }

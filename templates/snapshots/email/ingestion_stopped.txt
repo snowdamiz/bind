@@ -14,9 +14,9 @@ Gateway rejects in window: unknown_key=142, rate_limit=0, quota=0, oversize=0
 Incident ID: inc_01JDB3D2K9
 
 View incident:
-https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB3D2K9
+https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB3D2K9
 
 Check ingest keys and limits:
-https://app.bind.example/projects/acme-storefront/settings/ingest
+https://app.bind.example/acme-corp/acme-storefront/settings/ingest
 
 This notification contains ingest count summaries only. No log bodies or sample rows are included.

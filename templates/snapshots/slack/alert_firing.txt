@@ -1,7 +1,7 @@
 Text: [critical] Alert firing: Checkout P95 above 800 ms in Acme Storefront (942 ms)
 Header: [critical] Alert firing: Checkout P95 above 800 ms
-Action: View incident | https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB2R4M8
-Action: View rule | https://app.bind.example/projects/acme-storefront/alerts/rules/alr_01JDB2K8P0
+Action: View incident | https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB2R4M8
+Action: View rule | https://app.bind.example/acme-corp/acme-storefront/alerts/rules/alr_01JDB2K8P0
 
 Project: Acme Storefront
 Severity: critical

@@ -15,9 +15,9 @@ Evaluated at: 2026-11-26T18:20:00Z
 Incident ID: inc_01JDB3C7N1
 
 View usage and billing:
-https://app.bind.example/orgs/acme-corp/settings/billing
+https://app.bind.example/acme-corp/settings/usage
 
 View incident:
-https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB3C7N1
+https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB3C7N1
 
 This notification contains usage counter summaries only. No log bodies or sample rows are included.

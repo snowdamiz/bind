@@ -78,6 +78,31 @@ test("reference email parser preserves exact nonblank UTF-8 subject and body", (
 
 const root = new URL("../", import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL("manifest.json", root), "utf8"));
+test("operational fixtures use the project and organization routes in plan §13", () => {
+  const org = "https://app.bind.example/acme-corp";
+  const project = `${org}/acme-storefront`;
+  // The plan defines /alerts, /drift and /settings/*; detail suffixes
+  // below are illustrative resource links, not currently implemented routes.
+  const extraLinks = {
+    alert_firing: { rule_url: `${project}/alerts/rules/alr_01JDB2K8P0` },
+    alert_resolved: { rule_url: `${project}/alerts/rules/alr_01JDB2K8P0` },
+    drift_finding: { drift_report_url: `${project}/drift/drf_01JDB3A9Q2` },
+    ingestion_stopped: { ingest_settings_url: `${project}/settings/ingest` },
+    quota_threshold: { usage_url: `${org}/settings/usage` },
+  };
+  for (const [name, links] of Object.entries(extraLinks)) {
+    for (const channel of ["email", "slack"]) {
+      const entry = manifest.templates.find(({ id }) => id === `${channel}/${name}`);
+      const fixture = JSON.parse(readFileSync(new URL(entry.fixture, root), "utf8"));
+      const actual = Object.fromEntries(Object.entries(fixture).filter(([key]) => key.endsWith("_url")));
+      assert.deepEqual(actual, {
+        incident_url: `${project}/alerts/incidents/${fixture.incident_id}`,
+        ...links,
+      }, entry.id);
+    }
+  }
+});
+
 for (const entry of manifest.templates) {
   test(`reference matches ${entry.id} snapshot bytes and rejects mutated real fixture keys`, () => {
     const template = readFileSync(new URL(entry.template, root), "utf8");

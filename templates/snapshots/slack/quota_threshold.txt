@@ -1,7 +1,7 @@
 Text: [warning] Daily ingest quota reached 80% for Acme Storefront (81.4 GB of 100.0 GB)
 Header: [warning] Daily ingest quota at 80%
-Action: View usage | https://app.bind.example/orgs/acme-corp/settings/billing
-Action: View incident | https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB3C7N1
+Action: View usage | https://app.bind.example/acme-corp/settings/usage
+Action: View incident | https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB3C7N1
 
 Organization: Acme Corp
 Scope: Acme Storefront

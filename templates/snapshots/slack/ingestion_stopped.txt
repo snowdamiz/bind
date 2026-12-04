@@ -1,7 +1,7 @@
 Text: [critical] Ingestion stopped for checkout-api in Acme Storefront (silent 15m)
 Header: [critical] Ingestion stopped: checkout-api
-Action: View incident | https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB3D2K9
-Action: Ingest settings | https://app.bind.example/projects/acme-storefront/settings/ingest
+Action: View incident | https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB3D2K9
+Action: Ingest settings | https://app.bind.example/acme-corp/acme-storefront/settings/ingest
 
 Project: Acme Storefront
 Severity: critical

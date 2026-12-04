@@ -14,9 +14,9 @@ Detected at: 2026-11-26T18:15:00Z
 Incident ID: inc_01JDB3B1W4
 
 Open drift report:
-https://app.bind.example/projects/acme-storefront/drift/drf_01JDB3A9Q2
+https://app.bind.example/acme-corp/acme-storefront/drift/drf_01JDB3A9Q2
 
 View incident:
-https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB3B1W4
+https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB3B1W4
 
 Review proposed item repairs, adjust field mappings, or acknowledge the impact in the drift inbox. No code excerpts, log bodies, or sample rows are included in notifications.

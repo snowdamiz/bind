@@ -35,7 +35,7 @@
             "text": "View incident",
             "emoji": false
           },
-          "url": "https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB3D2K9"
+          "url": "https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB3D2K9"
         },
         {
           "type": "button",
@@ -44,7 +44,7 @@
             "text": "Ingest settings",
             "emoji": false
           },
-          "url": "https://app.bind.example/projects/acme-storefront/settings/ingest"
+          "url": "https://app.bind.example/acme-corp/acme-storefront/settings/ingest"
         }
       ]
     }

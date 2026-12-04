@@ -1,7 +1,7 @@
 Text: [breaking] Drift finding on acme/storefront #418 in Acme Storefront (2 findings)
 Header: [breaking] Drift on acme/storefront #418
-Action: Open drift report | https://app.bind.example/projects/acme-storefront/drift/drf_01JDB3A9Q2
-Action: View incident | https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB3B1W4
+Action: Open drift report | https://app.bind.example/acme-corp/acme-storefront/drift/drf_01JDB3A9Q2
+Action: View incident | https://app.bind.example/acme-corp/acme-storefront/alerts/incidents/inc_01JDB3B1W4
 
 Project: Acme Storefront
 Repository: acme/storefront
