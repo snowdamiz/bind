@@ -29,6 +29,19 @@ const strands = (page: Page) =>
         }),
     );
 
+// The centre of each drawn port of the hero, with the field it marks.
+const ports = (page: Page) =>
+  hero(page)
+    .locator("g[data-f] > circle")
+    .evaluateAll((els) =>
+      els
+        .filter((el) => el.checkVisibility())
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return { f: el.closest("[data-f]")!.getAttribute("data-f")!, x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+        }),
+    );
+
 // The field's hole in the code, its cell on the event card and its tile on the dashboard, each with the card around it.
 const places = (page: Page, tag: "span" | "p" | "div") =>
   hero(page)
@@ -137,11 +150,11 @@ test.describe("hero strands", () => {
     [390, 844],
     [320, 568],
   ] as const) {
-    test(`each field's strand leaves from under its hole in the code, passes no other code, crosses no other strand and lands above its own cell, and any strand on to the dashboard lands on its tile, at ${width}x${height}`, async ({ page }) => {
+    test(`each field's strand leaves from under its hole in the code, passes no other code, crosses no other strand and lands above its own cell, any strand on to the dashboard lands on its tile, and ports mark their ends, at ${width}x${height}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.goto("/");
       await settled(page);
-      const [drawn, holes, cells, tiles, text] = await Promise.all([strands(page), places(page, "span"), places(page, "p"), places(page, "div"), code(page)]);
+      const [drawn, marked, holes, cells, tiles, text] = await Promise.all([strands(page), ports(page), places(page, "span"), places(page, "p"), places(page, "div"), code(page)]);
       expect(drawn.filter((s) => s.drop === "into").map((s) => s.f).sort(), "one strand into the event per field").toEqual(["cents", "ms", "order_id"]);
       expect(drawn.flatMap((s) => misses(s, holes, cells, tiles, text))).toEqual([]);
       const touching = drawn.flatMap((one, i) =>
@@ -151,6 +164,11 @@ test.describe("hero strands", () => {
           .map((other) => `${one.drop} ${one.f} and ${other.f}`),
       );
       expect(touching, "strands of one drop whose strokes cross or touch").toEqual([]);
+      // A strand into the event has a port where it lands; one on to the dashboard has one at each end.
+      const ends = drawn.flatMap((s) => (s.drop === "into" ? [s.to] : [s.from, s.to]).map((p) => ({ f: s.f, ...p })));
+      const unmatched = (of: typeof ends, among: typeof ends) => of.filter((p) => !among.some((q) => q.f === p.f && Math.hypot(q.x - p.x, q.y - p.y) <= 1)).map((p) => `${p.f} at ${Math.round(p.x)},${Math.round(p.y)}`);
+      expect(unmatched(ends, marked), "strand ends without a port").toEqual([]);
+      expect(unmatched(marked, ends), "ports at no strand's end").toEqual([]);
     });
   }
 
