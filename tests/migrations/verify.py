@@ -290,6 +290,9 @@ def main():
                                                             CLICKHOUSE_PASSWORD="fixture"))
         verify(root, pg_address, ch_address)
 
+    from verify_parse_origin import verify_parse_origin
+    verify_parse_origin()
+
 
 if __name__ == "__main__":
     main()
