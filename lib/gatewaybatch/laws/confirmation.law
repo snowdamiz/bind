@@ -1,0 +1,65 @@
+from SdkRetryCache import private bounded_capacity
+from SdkRetryCache import private valid_project_id
+from SdkRetryCache import private fresh_confirmation
+from SdkRetryCache import private should_record_confirmation
+from SdkRetryCache import private evicts_current
+from SdkRetryCache import private full
+
+# The cache has room for ten minutes at 2,000 confirmations/sec plus bursts.
+law bounded_capacity(requested :: Int) -> Int do
+  if requested <= 0 do
+    1
+  else if requested >= 1250000 do
+    1250000
+  else
+    requested
+  end
+end
+
+# The authenticated project must be a nonzero UInt32.
+law valid_project_id(project_id :: Int) -> Bool do
+  if project_id < 1 || project_id >= 4294967296 do
+    false
+  else
+    true
+  end
+end
+
+# The ten-minute interval is half-open, starting at the confirmed append.
+# No negative or backwards monotonic time can satisfy it. Compare only
+# ordered, nonnegative timestamps to keep signed subtraction safe.
+law fresh_confirmation(confirmed_at :: Int, now :: Int) -> Bool do
+  if confirmed_at < 0 || now < confirmed_at do
+    false
+  else if now - confirmed_at >= 600000000000 do
+    false
+  else
+    true
+  end
+end
+
+# No failed or uncertain result may change the cache, even for a novel ID.
+# A repeated notification at an identical or older timestamp is a no-op.
+law should_record_confirmation(stored :: Bool, now :: Int, known :: Bool, previous :: Int) -> Bool do
+  if !stored || now < 0 do
+    false
+  else if known do
+    previous < now
+  else
+    true
+  end
+end
+
+# An old FIFO record must never erase a newer confirmation for that key.
+law evicts_current(known :: Bool, current :: Int, oldest :: Int) -> Bool do
+  if !known || current != oldest do
+    false
+  else
+    true
+  end
+end
+
+# Insert only after making space when the confirmation FIFO is at its cap.
+law full(count :: Int, limit :: Int) -> Bool do
+  !(count < limit)
+end
