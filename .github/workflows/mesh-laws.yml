@@ -218,7 +218,7 @@ jobs:
       - name: Qualify normal Mesh and ClickHouse parser against the same public vectors
         run: bash scripts/ci/qualify-parser-conformance normal
 
-  conformance-gc-stress:
+  conformance-gc-stress-a:
     needs: [candidate]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
@@ -250,24 +250,123 @@ jobs:
           pattern: 'mesh-toolchain-*-linux-x86_64-laws-candidate.tar.gz'
           path: ${{ runner.temp }}/mesh-artifact
           merge-multiple: true
-      - name: Qualify complete Mesh parser and consumer under GC stress
-        run: bash scripts/ci/qualify-parser-conformance gc-stress
+      - name: Qualify whole-suite Mesh GC stress shard A
+        run: bash scripts/ci/qualify-parser-conformance gc-stress-a
 
-  # Preserve the original required check: neither partial lane can satisfy it.
-  conformance:
-    needs: [conformance-normal, conformance-gc-stress]
+  conformance-gc-stress-b:
+    needs: [candidate]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - name: Require both complete conformance lanes
+      - name: Require candidate compiler job
         env:
-          NORMAL_RESULT: ${{ needs.conformance-normal.result }}
-          GC_STRESS_RESULT: ${{ needs.conformance-gc-stress.result }}
-        run: test "$NORMAL_RESULT" = success && test "$GC_STRESS_RESULT" = success
+          CANDIDATE_RESULT: ${{ needs.candidate.result }}
+        run: test "$CANDIDATE_RESULT" = success
+
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.checkout_ref || github.sha }}
+          persist-credentials: false
+      - name: Require the reviewed landed public differential pin
+        id: public-pin
+        run: |
+          set -euo pipefail
+          revision=$(python3 -B evals/parser-diff/public_checkout.py --ci-ref)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: snowdamiz/bind-oss
+          ref: ${{ steps.public-pin.outputs.revision }}
+          path: .build/oss-golden
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: 'mesh-toolchain-*-linux-x86_64-laws-candidate.tar.gz'
+          path: ${{ runner.temp }}/mesh-artifact
+          merge-multiple: true
+      - name: Qualify whole-suite Mesh GC stress shard B
+        run: bash scripts/ci/qualify-parser-conformance gc-stress-b
+
+  conformance-gc-stress-c:
+    needs: [candidate]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Require candidate compiler job
+        env:
+          CANDIDATE_RESULT: ${{ needs.candidate.result }}
+        run: test "$CANDIDATE_RESULT" = success
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          persist-credentials: false
+      - name: Require the reviewed landed public differential pin
+        id: public-pin
+        run: |
+          set -euo pipefail
+          revision=$(python3 -B evals/parser-diff/public_checkout.py --ci-ref)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: snowdamiz/bind-oss
+          ref: ${{ steps.public-pin.outputs.revision }}
+          path: .build/oss-golden
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: 'mesh-toolchain-*-linux-x86_64-laws-candidate.tar.gz'
+          path: ${{ runner.temp }}/mesh-artifact
+          merge-multiple: true
+      - name: Qualify whole-suite Mesh GC stress shard C
+        run: bash scripts/ci/qualify-parser-conformance gc-stress-c
+
+  # The original GC context means all three real whole-suite workers passed.
+  conformance-gc-stress:
+    needs: [conformance-gc-stress-a, conformance-gc-stress-b, conformance-gc-stress-c]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Require all three GC stress workers
+        env:
+          GC_STRESS_A_RESULT: ${{ needs.conformance-gc-stress-a.result }}
+          GC_STRESS_B_RESULT: ${{ needs.conformance-gc-stress-b.result }}
+          GC_STRESS_C_RESULT: ${{ needs.conformance-gc-stress-c.result }}
+        run: test "$GC_STRESS_A_RESULT" = success && test "$GC_STRESS_B_RESULT" = success && test "$GC_STRESS_C_RESULT" = success
+
+  # Preserve the original required check, including every real leaf.
+  conformance:
+    needs: [conformance-normal, conformance-gc-stress, conformance-gc-stress-a, conformance-gc-stress-b, conformance-gc-stress-c]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Require normal, full GC stress and every GC stress worker
+        env:
+          NORMAL_RESULT: ${{ needs.conformance-normal.result }}
+          GC_STRESS_RESULT: ${{ needs.conformance-gc-stress.result }}
+          GC_STRESS_A_RESULT: ${{ needs.conformance-gc-stress-a.result }}
+          GC_STRESS_B_RESULT: ${{ needs.conformance-gc-stress-b.result }}
+          GC_STRESS_C_RESULT: ${{ needs.conformance-gc-stress-c.result }}
+        run: test "$NORMAL_RESULT" = success && test "$GC_STRESS_RESULT" = success && test "$GC_STRESS_A_RESULT" = success && test "$GC_STRESS_B_RESULT" = success && test "$GC_STRESS_C_RESULT" = success
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          persist-credentials: false
+      - name: Require the reviewed landed public differential pin
+        id: public-pin
+        run: |
+          set -euo pipefail
+          revision=$(python3 -B evals/parser-diff/public_checkout.py --ci-ref)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: snowdamiz/bind-oss
+          ref: ${{ steps.public-pin.outputs.revision }}
+          path: .build/oss-golden
           persist-credentials: false
       - name: Check the split conformance contract
         run: python3 -B scripts/ci/test-parser-conformance-jobs.py
