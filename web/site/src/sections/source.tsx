@@ -30,7 +30,7 @@ const Swatch = (props: { sending?: boolean }) => (
 );
 
 // The fields named after their expressions, as the wide card and the phone poster list them.
-function Renamed(props: { head?: JSX.ClassValue; row?: JSX.ClassValue }) {
+function Renamed(props: { head: JSX.ClassValue; row?: JSX.ClassValue }) {
   return (
     <>
       <p class={props.head}>Name from the expression</p>
