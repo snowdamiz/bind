@@ -1,0 +1,51 @@
+from OauthPolicy import state_lifetime_seconds
+from OauthPolicy import primary_email_allowed
+from OauthPolicy import subject_allowed
+from OauthPolicy import identity_consistent
+from OauthPolicy import single_identity_write
+from OauthPolicy import return_input_allowed
+from OauthPolicy import return_decoded_allowed
+
+law state_lifetime_seconds() -> Int do
+  10 * 60
+end
+
+law primary_email_allowed(verified :: Bool, first_primary :: Bool, length :: Int, mailbox :: Bool) -> Bool do
+  if !verified || !first_primary || length > 254 do
+    false
+  else
+    mailbox
+  end
+end
+
+law subject_allowed(subject :: Int) -> Bool do
+  !(subject <= 0)
+end
+
+law identity_consistent(subject_owner_matches :: Bool) -> Bool do
+  if subject_owner_matches do
+    true
+  else
+    false
+  end
+end
+
+law single_identity_write(affected :: Int) -> Bool do
+  !(affected < 1 || affected > 1)
+end
+
+law return_input_allowed(length :: Int, leading_slash :: Bool, clean :: Bool) -> Bool do
+  if length > 2048 || !leading_slash do
+    false
+  else
+    clean
+  end
+end
+
+law return_decoded_allowed(single_slash :: Bool, clean :: Bool) -> Bool do
+  if single_slash do
+    clean
+  else
+    false
+  end
+end
