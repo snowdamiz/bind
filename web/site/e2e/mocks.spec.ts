@@ -180,8 +180,8 @@ test("every section after the hero shows a picture on a phone", async ({ page })
   }
 });
 
-// The pictures each section draws for one layout only, by their data-mock names. The hero's strands are
-// drawn for each layout too, and strands.spec.ts checks them.
+// The pictures each section draws for one layout only, by their data-mock names. The hero's strands and
+// their ports are drawn for each layout too, and strands.spec.ts checks them.
 const LAYOUT_ONLY = {
   phone: { source: ["poster"], runtime: ["funnel"], agent: ["built"], drift: ["breaks"], keep: ["pulled"] },
   wide: { source: ["registry", "renamed"], runtime: ["logs", "fan-in", "wake"], agent: ["changelog"], drift: ["pull-request", "inbox"], keep: ["files", "pull"] },
@@ -215,6 +215,8 @@ for (const { width, height } of [{ width: 320, height: 568 }, PHONE, { width: 76
     expect(pictures.filter((p) => p.count !== 1).map((p) => `${p.name}: ${p.count} found`), "pictures found once each").toEqual([]);
     expect(pictures.filter((p) => p.layout === shown && !p.shown).map((p) => p.name), `${shown}-only pictures not shown`).toEqual([]);
     expect(pictures.filter((p) => p.layout === hidden && p.drawn).map((p) => p.name), `${hidden}-only pictures drawn`).toEqual([]);
+    const caption = page.locator("#agent [data-mock]").filter({ hasText: "First dashboard" }).getByText("never from log text");
+    await expect(caption, "the caption under First dashboard, for the wide layout only").toBeVisible({ visible: shown === "wide" });
   });
 }
 
@@ -272,17 +274,15 @@ for (const { width, height } of [{ width: 1440, height: 900 }, PHONE]) {
 type Box = { x: number; y: number; width: number; height: number };
 
 // The share of a box's pixels that differ from the page's ground, read from a screenshot; the share of
-// those the given system colours do not explain; and the share of the box's rows that its most painted
-// column paints. A stroke in one of the colours covers some of its pixels fully, and those show the
-// colour itself; its antialiased edges blend the colour with the ground. So a painted pixel is explained
-// when it is such a blend and the painted region it belongs to holds the colour itself somewhere, looking
-// a few pixels past the box for a region it cuts. With a ring, only the band that many pixels wide just
-// outside the box counts, where an outline paints.
+// those that show one of the given system colours itself, and of those that are not even a blend of one
+// with the ground; and the share of the box's rows that its most painted column paints. A stroke in one of
+// the colours shows the colour itself but for its antialiased corners. Any grey is a blend of CanvasText
+// with the ground, so only the first of those two shares tells a grey stroke from one in CanvasText. With
+// a ring, only the band that many pixels wide just outside the box counts, where an outline paints.
 async function painted(page: Page, box: Box, colours: readonly string[] = [], ring = 0) {
   const view = page.viewportSize()!;
-  const reach = ring + 8;
-  const [left, top] = [Math.max(0, Math.floor(box.x - reach)), Math.max(0, Math.floor(box.y - reach))];
-  const clip = { x: left, y: top, width: Math.min(view.width, Math.ceil(box.x + box.width + reach)) - left, height: Math.min(view.height, Math.ceil(box.y + box.height + reach)) - top };
+  const [left, top] = [Math.max(0, Math.floor(box.x - ring)), Math.max(0, Math.floor(box.y - ring))];
+  const clip = { x: left, y: top, width: Math.min(view.width, Math.ceil(box.x + box.width + ring)) - left, height: Math.min(view.height, Math.ceil(box.y + box.height + ring)) - top };
   const inner = { left: Math.round(box.x - left), top: Math.round(box.y - top), right: Math.round(box.x + box.width - left), bottom: Math.round(box.y + box.height - top) };
   const png = await page.screenshot({ animations: "disabled", clip });
   return page.evaluate(
@@ -318,39 +318,21 @@ async function painted(page: Page, box: Box, colours: readonly string[] = [], ri
       context.drawImage(img, 0, 0);
       const { data } = context.getImageData(0, 0, width, height);
       const delta = (i: number) => [0, 1, 2].map((k) => data[i * 4 + k]! - ground[k]!);
-      const paint = Array.from({ length: width * height }, (_, i) => delta(i).reduce((sum, v) => sum + Math.abs(v), 0) > 96);
-      const region = new Array<number>(width * height).fill(-1);
-      const full: boolean[] = [];
-      for (let i = 0; i < paint.length; i++) {
-        if (!paint[i] || region[i]! >= 0) continue;
-        const id = full.length;
-        full.push(false);
-        region[i] = id;
-        for (const stack = [i]; stack.length; ) {
-          const j = stack.pop()!;
-          full[id] ||= exact(delta(j));
-          const [x, y] = [j % width, Math.floor(j / width)];
-          for (const [dx, dy] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]] as const) {
-            const k = (y + dy) * width + x + dx;
-            if (x + dx < 0 || x + dx >= width || y + dy < 0 || y + dy >= height || !paint[k] || region[k]! >= 0) continue;
-            region[k] = id;
-            stack.push(k);
-          }
-        }
-      }
       const within = (x: number, y: number, by: number) => x >= inner.left - by && x < inner.right + by && y >= inner.top - by && y < inner.bottom + by;
       const columns = new Array<number>(width).fill(0);
-      let [counted, differ, foreign] = [0, 0, 0];
-      for (let i = 0; i < paint.length; i++) {
+      let [counted, differ, solid, foreign] = [0, 0, 0, 0];
+      for (let i = 0; i < width * height; i++) {
         const [x, y] = [i % width, Math.floor(i / width)];
         if (!within(x, y, ring) || (ring && within(x, y, 0))) continue;
         counted++;
-        if (!paint[i]) continue;
+        const pixel = delta(i);
+        if (pixel.reduce((sum, v) => sum + Math.abs(v), 0) <= 96) continue;
         differ++;
         columns[x]!++;
-        if (!full[region[i]!] || !blended(delta(i))) foreign++;
+        if (exact(pixel)) solid++;
+        if (!blended(pixel)) foreign++;
       }
-      return { share: differ / counted, foreign: differ ? foreign / differ : 0, column: Math.max(...columns) / (inner.bottom - inner.top + 2 * ring) };
+      return { share: differ / counted, solid: differ ? solid / differ : 0, foreign: differ ? foreign / differ : 0, column: Math.max(...columns) / (inner.bottom - inner.top + 2 * ring) };
     },
     [`data:image/png;base64,${png.toString("base64")}`, colours, ring, inner] as const,
   );
@@ -402,7 +384,11 @@ test.describe("forced colors", () => {
       await expect(pills).toHaveCount(3);
       for (const pill of await pills.all()) {
         await pill.scrollIntoViewIfNeeded();
-        expect((await painted(page, (await pill.boundingBox())!, [], 2)).share, `the outline of "${await pill.textContent()}", as a share of the ring around it`).toBeGreaterThan(0.2);
+        const { share, solid, foreign } = await painted(page, (await pill.boundingBox())!, ["CanvasText"], 2);
+        const outline = `the outline of "${await pill.textContent()}"`;
+        expect(share, `${outline}, as a share of the ring around it`).toBeGreaterThan(0.2);
+        expect(solid, `${outline}, as a share of its painted pixels in CanvasText`).toBeGreaterThan(0.4);
+        expect(foreign, `${outline}, as a share of its painted pixels off CanvasText`).toBeLessThan(0.05);
       }
     });
 
@@ -425,8 +411,9 @@ test.describe("forced colors", () => {
         await expect(shown).toHaveCount(1);
         await shown.scrollIntoViewIfNeeded();
         const name = (await shown.textContent())!.trim();
-        const { share, foreign } = await painted(page, (await shown.boundingBox())!, ["CanvasText"], 2);
+        const { share, solid, foreign } = await painted(page, (await shown.boundingBox())!, ["CanvasText"], 2);
         expect.soft(share, `the outline of "${name}", as a share of the ring around it`).toBeGreaterThan(0.2);
+        expect.soft(solid, `the outline of "${name}", as a share of its painted pixels in CanvasText`).toBeGreaterThan(0.4);
         expect.soft(foreign, `the outline of "${name}", as a share of its painted pixels off CanvasText`).toBeLessThan(0.05);
       }
     });
@@ -445,13 +432,14 @@ test.describe("forced colors", () => {
         const next = marks[i + 1]!;
         const left = Math.min(mark.left, next.left);
         const gap = { x: left, y: mark.bottom + 1, width: Math.max(mark.right, next.right) - left, height: next.top - mark.bottom - 2 };
-        const { column, foreign } = await painted(page, gap, ["CanvasText"]);
+        const { column, solid } = await painted(page, gap, ["CanvasText"]);
         expect(column, `the connector under step ${i + 1}'s mark, as a share of the rows down to the next mark`).toBeGreaterThanOrEqual(0.85);
-        expect(foreign, `the connector under step ${i + 1}'s mark, as a share of its painted pixels off CanvasText`).toBeLessThan(0.05);
+        expect(solid, `the connector under step ${i + 1}'s mark, as a share of its painted pixels in CanvasText`).toBeGreaterThan(0.95);
       }
       const dot = marks.at(-1)!;
-      const { share, foreign } = await painted(page, { x: dot.left, y: dot.top, width: dot.width, height: dot.height }, ["CanvasText"]);
+      const { share, solid, foreign } = await painted(page, { x: dot.left, y: dot.top, width: dot.width, height: dot.height }, ["CanvasText"]);
       expect(share, "the live dot's share of painted pixels").toBeGreaterThan(0.5);
+      expect(solid, "the live dot's painted pixels in CanvasText").toBeGreaterThan(0.4);
       expect(foreign, "the live dot's painted pixels off CanvasText").toBeLessThan(0.05);
     });
   }
