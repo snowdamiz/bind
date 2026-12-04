@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Usage: check-parser-conformance <meshc> <vector-suite-dir> <clickhouse-url> [--mesh-only]
+# Usage: check-parser-conformance <meshc> <vector-suite-dir> <clickhouse-url> [--mesh-only <gc-stress-a|gc-stress-b|gc-stress-c>]
+if [[ $# == 5 && $4 == --mesh-only && ${MESH_GC_STRESS:-} == 1 ]]; then
+  case "$5" in
+    gc-stress-a|gc-stress-b|gc-stress-c) ;;
+    *) echo "Unknown GC stress shard: $5" >&2; exit 2 ;;
+  esac
+elif [[ $# != 3 ]]; then
+  echo "Expected the complete normal lane or a named GC stress shard" >&2
+  exit 2
+fi
 meshc=$(realpath "$1")
 suites=$(realpath "$2")
 clickhouse=$3
@@ -11,18 +20,32 @@ export BIND_OSS_CHECKOUT
 temp=$(mktemp -d)
 trap 'python3 -c "import shutil, sys; shutil.rmtree(sys.argv[1])" "$temp"' EXIT
 shopt -s nullglob
-files=("$suites/"*.json)
+if [[ $# == 3 ]]; then
+  files=("$suites/"*.json)
+else
+  selected=$(python3 -B scripts/ci/parser-conformance-shards.py "$suites" "$5")
+  files=()
+  if [[ -n "$selected" ]]; then
+    while IFS= read -r name; do files+=("$suites/$name"); done <<< "$selected"
+  fi
+fi
 if (( ${#files[@]} == 0 )); then
   echo "No golden vectors: $suites" >&2
   exit 1
 fi
-python3 -B -m unittest discover -s evals/parser-diff -p 'test_mesh_conformance.py'
+if [[ $# == 3 || ${5:-} == gc-stress-a ]]; then
+  python3 -B -m unittest discover -s evals/parser-diff -p 'test_mesh_conformance.py'
+fi
 "$meshc" build lib/parser --opt-level 0 --output "$temp/parser"
 for suite in "${files[@]}"; do
   "$temp/parser" "$suite" "$temp/parser-results.json"
   python3 -B evals/parser-diff/mesh_conformance.py "$suite" "$temp/parser-results.json"
 done
-echo "Mesh parser passed ${#files[@]} golden suites."
+if [[ $# == 3 ]]; then
+  echo "Mesh parser passed ${#files[@]} golden suites."
+else
+  echo "Mesh parser GC stress shard $5 passed ${#files[@]} golden suites."
+fi
 if [[ ${4:-} != --mesh-only ]]; then
   # The shared hosted runner can queue four heavyweight single-row expression
   # evaluations behind one another. Give the isolated correctness fixture a
