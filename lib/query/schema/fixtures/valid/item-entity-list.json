@@ -1,0 +1,75 @@
+{
+  "spec_version": 1,
+  "id": "itm_01JDA0V711",
+  "primitive": "entity_list",
+  "title": "Top accounts by revenue",
+  "query": {
+    "kind": "entities",
+    "source": {
+      "event": "evt_01JD8Q2KZZ"
+    },
+    "entity": "account",
+    "measures": [
+      {
+        "name": "revenue",
+        "agg": "sum",
+        "field": "fld_01JD8Q2M9B"
+      },
+      {
+        "name": "orders",
+        "agg": "count"
+      }
+    ],
+    "filters": [
+      {
+        "field": "env",
+        "op": "eq",
+        "value": "production"
+      }
+    ],
+    "sort": {
+      "by": "revenue",
+      "direction": "desc"
+    },
+    "limit": 25,
+    "time": {
+      "range": "30d"
+    }
+  },
+  "config": {
+    "entity": "account",
+    "columns": [
+      {
+        "key": "account",
+        "label": "Account"
+      },
+      {
+        "key": "revenue",
+        "label": "Revenue",
+        "format": "currency_usd"
+      },
+      {
+        "key": "orders",
+        "label": "Orders",
+        "format": "integer"
+      }
+    ],
+    "row_link": {
+      "to": "entity_timeline",
+      "entity": "account",
+      "filters_from": [
+        "time",
+        "entity"
+      ]
+    }
+  },
+  "layout": {
+    "w": 6,
+    "h": 5
+  },
+  "ownership": {
+    "origin": "agent",
+    "pinned": false,
+    "user_modified": []
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "spec_version": 1,
+  "id": "itm_01JDA0V713",
+  "primitive": "alert_list",
+  "title": "Active checkout alerts",
+  "config": {
+    "rules": [
+      "alr_01JDB2K8P0"
+    ],
+    "states": [
+      "firing",
+      "acknowledged"
+    ]
+  },
+  "link": {
+    "to": "page",
+    "page": "pg_01JDA0V001",
+    "filters_from": [
+      "time"
+    ]
+  },
+  "layout": {
+    "w": 6,
+    "h": 4
+  },
+  "ownership": {
+    "origin": "user",
+    "pinned": false,
+    "user_modified": []
+  }
+}

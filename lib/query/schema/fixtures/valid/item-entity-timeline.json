@@ -1,0 +1,45 @@
+{
+  "spec_version": 1,
+  "id": "itm_01JDA0V712",
+  "primitive": "entity_timeline",
+  "title": "Account activity timeline",
+  "query": {
+    "kind": "entity_timeline",
+    "source": {
+      "events": [
+        "evt_01JD8Q2K01",
+        "evt_01JD8Q2KZZ"
+      ]
+    },
+    "entity": "account",
+    "entity_value": "acct_01JD8Q9999",
+    "filters": [
+      {
+        "field": "env",
+        "op": "eq",
+        "value": "production"
+      }
+    ],
+    "limit": 200,
+    "order": "desc",
+    "time": {
+      "range": "14d"
+    }
+  },
+  "config": {
+    "entity": "account",
+    "event_types": [
+      "evt_01JD8Q2K01",
+      "evt_01JD8Q2KZZ"
+    ]
+  },
+  "layout": {
+    "w": 12,
+    "h": 6
+  },
+  "ownership": {
+    "origin": "agent",
+    "pinned": false,
+    "user_modified": []
+  }
+}

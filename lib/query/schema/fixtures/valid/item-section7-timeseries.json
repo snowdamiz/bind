@@ -1,0 +1,69 @@
+{
+  "id": "itm_01JDA0V7Q3",
+  "primitive": "timeseries",
+  "title": "Revenue per day",
+  "description": "Sum of amount_usd on order.paid, production only.",
+  "query": {
+    "kind": "series",
+    "source": {
+      "event": "evt_01JD8Q2KZZ"
+    },
+    "measures": [
+      {
+        "name": "revenue",
+        "agg": "sum",
+        "field": "fld_01JD8Q2M9B"
+      },
+      {
+        "name": "orders",
+        "agg": "count"
+      },
+      {
+        "name": "aov",
+        "formula": "revenue / orders"
+      }
+    ],
+    "filters": [
+      {
+        "field": "env",
+        "op": "eq",
+        "value": "production"
+      }
+    ],
+    "group_by": [],
+    "time": {
+      "range": "30d",
+      "interval": "auto",
+      "compare": "previous_period"
+    }
+  },
+  "config": {
+    "style": "area",
+    "y_format": "currency_usd",
+    "annotations": [
+      "deploys"
+    ]
+  },
+  "link": {
+    "to": "logs",
+    "filters_from": [
+      "time",
+      "group"
+    ]
+  },
+  "layout": {
+    "w": 8,
+    "h": 4
+  },
+  "ownership": {
+    "origin": "agent",
+    "pinned": false,
+    "user_modified": []
+  },
+  "provenance": {
+    "created_by": "dashboard-agent",
+    "run": "run_01JDA0TZ11",
+    "reason": "order.paid carries a money field and fires 1,240 times per day.",
+    "archetype": "revenue_over_time"
+  }
+}

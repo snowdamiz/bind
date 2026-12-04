@@ -1,0 +1,23 @@
+{
+  "kind": "logs",
+  "source": {
+    "scope": "project"
+  },
+  "filters": [
+    {
+      "field": "env",
+      "op": "eq",
+      "value": "production"
+    },
+    {
+      "field": "severity",
+      "op": "gte",
+      "value": 17
+    }
+  ],
+  "text": "timeout",
+  "limit": 100,
+  "time": {
+    "range": "24h"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "kind": "series",
+  "source": {
+    "event": "evt_01JD8Q2KZZ"
+  },
+  "measures": [
+    {
+      "name": "revenue",
+      "agg": "sum"
+    }
+  ],
+  "filters": [
+    {
+      "field": "env",
+      "op": "eq",
+      "value": "production"
+    }
+  ],
+  "group_by": [],
+  "time": {
+    "range": "30d",
+    "interval": "auto"
+  }
+}

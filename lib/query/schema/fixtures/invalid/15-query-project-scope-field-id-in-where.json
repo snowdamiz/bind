@@ -1,0 +1,22 @@
+{
+  "kind": "scalar",
+  "source": {
+    "scope": "project"
+  },
+  "measures": [
+    {
+      "name": "filtered",
+      "agg": "count",
+      "where": [
+        {
+          "field": "fld_01JD8Q2M9F",
+          "op": "eq",
+          "value": "pro"
+        }
+      ]
+    }
+  ],
+  "time": {
+    "range": "7d"
+  }
+}

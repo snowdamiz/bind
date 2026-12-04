@@ -1,0 +1,43 @@
+{
+  "id": "itm_01JDA0V7Q3",
+  "primitive": "timeseries",
+  "title": "Revenue per day",
+  "query": {
+    "kind": "series",
+    "source": {
+      "event": "evt_01JD8Q2KZZ"
+    },
+    "measures": [
+      {
+        "name": "revenue",
+        "agg": "sum",
+        "field": "fld_01JD8Q2M9B"
+      }
+    ],
+    "filters": [
+      {
+        "field": "env",
+        "op": "eq",
+        "value": "production"
+      }
+    ],
+    "group_by": [],
+    "time": {
+      "range": "30d",
+      "interval": "auto"
+    }
+  },
+  "config": {
+    "style": "area",
+    "color": "#ff00ff"
+  },
+  "layout": {
+    "w": 8,
+    "h": 4
+  },
+  "ownership": {
+    "origin": "agent",
+    "pinned": false,
+    "user_modified": []
+  }
+}

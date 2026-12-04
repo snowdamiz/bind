@@ -1,0 +1,48 @@
+{
+  "spec_version": 1,
+  "id": "itm_01JDA0V710",
+  "primitive": "log_stream",
+  "title": "Recent production errors",
+  "query": {
+    "kind": "logs",
+    "source": {
+      "scope": "project"
+    },
+    "filters": [
+      {
+        "field": "env",
+        "op": "eq",
+        "value": "production"
+      },
+      {
+        "field": "severity",
+        "op": "gte",
+        "value": 17
+      }
+    ],
+    "text": "timeout",
+    "limit": 100,
+    "time": {
+      "range": "24h"
+    }
+  },
+  "config": {
+    "columns": [
+      "ts",
+      "severity",
+      "service",
+      "body"
+    ],
+    "live": true,
+    "wrap": false
+  },
+  "layout": {
+    "w": 12,
+    "h": 5
+  },
+  "ownership": {
+    "origin": "agent",
+    "pinned": false,
+    "user_modified": []
+  }
+}

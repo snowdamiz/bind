@@ -1,0 +1,9 @@
+{
+  "builtin": "error_rate",
+  "scope": {
+    "env": "production"
+  },
+  "group_by": [
+    "service"
+  ]
+}
