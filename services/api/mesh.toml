@@ -6,3 +6,4 @@ version = "0.1.0"
 bind-health = { path = "../../lib/health" }
 bind-oauth = { path = "../../lib/oauth" }
 bind-session = { path = "../../lib/session" }
+bind-magiclink = { path = "../../lib/magiclink" }
