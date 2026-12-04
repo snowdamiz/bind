@@ -16,6 +16,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ch_http import CHClient, assert_valid_project_id, fixture_anchor_date
 
+LOG_COLUMNS = (
+    "project_id, env, service, release, ts, ingest_ts, severity, template_id, event_id, "
+    "parser_version, body, args, src, parse_origin, attrs, callsite_id, trace_id, span_id, "
+    "rec_seq, retention_days"
+)
+
 
 def make_rows_tsv(project_id: int, start_seq: int, count: int, ts_base: str) -> str:
     lines = []
@@ -23,7 +29,7 @@ def make_rows_tsv(project_id: int, start_seq: int, count: int, ts_base: str) -> 
         seq = start_seq + i
         lines.append(
             f"{project_id}\tprod\tapi\tv1\t{ts_base}\t{ts_base}\t9\t1001\t5001\t1\t"
-            f"request handled id=req_{seq} ms=12\t\t0\t{{}}\t1\ttr_{seq}\tsp_{seq}\t{seq}\t30"
+            f"request handled id=req_{seq} ms=12\t\t0\t0\t{{}}\t1\ttr_{seq}\tsp_{seq}\t{seq}\t30"
         )
     return "\n".join(lines) + "\n"
 
@@ -70,7 +76,7 @@ def main() -> int:
     segs_per_unit = 8
     for u in range(segments // segs_per_unit):
         payload = make_rows_tsv(pid, u * segs_per_unit * rows_per_seg + 1, segs_per_unit * rows_per_seg, ts_base)
-        sql = f"INSERT INTO bind._spike_ingest_units FORMAT TabSeparated\n{payload}"
+        sql = f"INSERT INTO bind._spike_ingest_units ({LOG_COLUMNS}) FORMAT TabSeparated\n{payload}"
         params = {
             "async_insert": "0",
             "insert_deduplication_token": f"unit-{u}-chunk-0-logs",
@@ -92,7 +98,7 @@ def main() -> int:
     async_latencies: list[float] = []
     for s in range(segments):
         payload = make_rows_tsv(pid, s * rows_per_seg + 1, rows_per_seg, ts_base)
-        sql = f"INSERT INTO bind._spike_ingest_async FORMAT TabSeparated\n{payload}"
+        sql = f"INSERT INTO bind._spike_ingest_async ({LOG_COLUMNS}) FORMAT TabSeparated\n{payload}"
         params = {
             "async_insert": "1",
             "wait_for_async_insert": "1",
