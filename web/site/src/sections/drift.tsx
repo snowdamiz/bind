@@ -20,6 +20,21 @@ const job = (name: string) => `${DRIFT_PR.workflow} / ${name}`;
 const FAILED = DRIFT_PR.checks.find((c) => !c.passed)!;
 const FINDING = `${DRIFT_PR.finding} is breaking. ${DRIFT_PR.removed.name} feeds ${CHART} on ${DASHBOARD.name} and the alert ${SLOW_ALERT.name}.`;
 
+function Breaking(props: { class?: JSX.ClassValue }) {
+  return (
+    <span class={[art.pill, art.hot, props.class]}>
+      <Icon svg={x} />
+      breaking
+    </span>
+  );
+}
+
+const NextParser = () => (
+  <>
+    <code>{ORDER_PAID.event}</code> parser v{PARSER.version + 1}
+  </>
+);
+
 function Line(props: { a?: number; b?: number; kind?: "del" | "add"; children: JSX.Element }) {
   return (
     <p class={[styles.line, props.kind && styles[props.kind]]}>
@@ -28,6 +43,44 @@ function Line(props: { a?: number; b?: number; kind?: "del" | "add"; children: J
       <span class={styles.sign}>{props.kind === "del" ? "-" : props.kind === "add" ? "+" : ""}</span>
       <span class={styles.code}>{props.children}</span>
     </p>
+  );
+}
+
+function Breaks() {
+  return (
+    <div class={[styles.breaks, art.phoneOnly]} data-mock="breaks" aria-hidden="true">
+      <div class={[art.card, styles.breaking]}>
+        <p class={[art.cardHead, styles.breakingHead]}>
+          <Icon svg={pr} />
+          PR #{DRIFT_PR.number}
+          <code>{job(FAILED.job)}</code>
+        </p>
+        <Breaking class={styles.verdict} />
+        <code class={styles.removed}>
+          <span class={styles.gone}>{DRIFT_PR.removed.name}</span>
+        </code>
+        <code class={styles.why}>{DRIFT_PR.finding}</code>
+      </div>
+      <svg class={styles.fork} viewBox="0 0 100 40" preserveAspectRatio="none">
+        <path d="M50 0 V20 M25 40 V20 H75 V40" />
+      </svg>
+      <div class={styles.hits}>
+        <p class={art.card}>
+          <Icon svg={chart} />
+          <b>{CHART}</b>
+          Chart
+        </p>
+        <p class={art.card}>
+          <Icon svg={bell} />
+          <b>{SLOW_ALERT.name}</b>
+          Alert
+        </p>
+      </div>
+      <p class={styles.staged}>
+        <Icon svg={check} />
+        <NextParser /> staged
+      </p>
+    </div>
   );
 }
 
@@ -47,7 +100,7 @@ export function Drift() {
           {DRIFT_PR.command} and fails with one breaking finding, because {DRIFT_PR.removed.name} feeds the {CHART} chart on{" "}
           {DASHBOARD.name} and the {SLOW_ALERT.name} alert. dipper staged version {PARSER.version + 1} of the parser, and it writes nothing to the pull request.
         </p>
-        <div class={styles.pr} data-mock="" aria-hidden="true">
+        <div class={[styles.pr, art.wideOnly]} data-mock="pull-request" aria-hidden="true">
           <div class={styles.prHead}>
             <p class={styles.repo}>
               <Mark name="github" class={styles.mark} />
@@ -130,17 +183,14 @@ export function Drift() {
           </ul>
         </div>
 
-        <div class={[art.card, styles.inbox]} data-mock="" aria-hidden="true">
+        <div class={[art.card, styles.inbox, art.wideOnly]} data-mock="inbox" aria-hidden="true">
           <p class={art.cardHead}>
             <Icon svg={compare} />
             Drift <span class={styles.inboxPr}>PR #{DRIFT_PR.number}</span>
           </p>
           <div class={styles.finding}>
             <p class={styles.findingHead}>
-              <span class={[art.pill, art.hot]}>
-                <Icon svg={x} />
-                breaking
-              </span>
+              <Breaking />
               <code>{DRIFT_PR.finding}</code>
               <code>
                 <Slot field={DRIFT_PR.removed}>{DRIFT_PR.removed.name}</Slot>
@@ -163,7 +213,7 @@ export function Drift() {
                 <Icon svg={check} />
                 staged
               </span>
-              <code>{ORDER_PAID.event}</code> parser v{PARSER.version + 1}
+              <NextParser />
             </p>
             <p class={styles.hitNote}>Goes live when the commit lands.</p>
           </div>
@@ -172,6 +222,7 @@ export function Drift() {
             Writes nothing to the pull request
           </p>
         </div>
+        <Breaks />
       </div>
     </Section>
   );

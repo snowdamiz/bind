@@ -1,12 +1,74 @@
 import { Icon } from "#design";
 import arrow from "lucide-static/icons/arrow-right.svg?raw";
 import check from "lucide-static/icons/circle-check.svg?raw";
+import type { JSX } from "@solidjs/web";
 import { Frame, Panel, Side } from "../art/frame.tsx";
 import { holeText, ShapeSlot, Slot, Template } from "../art/template.tsx";
 import { fieldsOf, ORDER_PAID, PARSER, RENAMED, REGISTRY, REPO, type RegistryEntry } from "../sample.ts";
 import { Section } from "./section.tsx";
 import art from "./art.module.css";
 import styles from "./source.module.css";
+
+const COLUMNS = 22;
+const PITCH = 10;
+
+function Index() {
+  return (
+    <svg class={styles.dots} viewBox={`0 0 ${COLUMNS * PITCH} ${Math.ceil(REPO.statements / COLUMNS) * PITCH}`}>
+      {Array.from({ length: REPO.statements }, (_, i) => (
+        <circle class={i < REPO.sending ? styles.sending : undefined} cx={(i % COLUMNS) * PITCH + PITCH / 2} cy={Math.floor(i / COLUMNS) * PITCH + PITCH / 2} r="3" />
+      ))}
+    </svg>
+  );
+}
+
+// One dot of the grid, keying the legend entry it starts.
+const Swatch = (props: { sending?: boolean }) => (
+  <svg class={styles.swatch} viewBox="-4 -4 8 8">
+    <circle class={props.sending ? styles.sending : undefined} r="3.375" />
+  </svg>
+);
+
+// The fields named after their expressions, as the wide card and the phone poster list them.
+function Renamed(props: { head: JSX.ClassValue; row?: JSX.ClassValue }) {
+  return (
+    <>
+      <p class={props.head}>Name from the expression</p>
+      {RENAMED.map((f) => (
+        <p class={props.row}>
+          <code>{f.expr}</code>
+          <Icon svg={arrow} class={styles.arrow} />
+          <code>{f.name}</code>
+        </p>
+      ))}
+    </>
+  );
+}
+
+function Poster() {
+  return (
+    <div class={[styles.poster, art.phoneOnly]} data-mock="poster" aria-hidden="true">
+      <p class={styles.count}>
+        <b>{REPO.statements}</b>
+        <span>logging statements indexed</span>
+      </p>
+      <Index />
+      <p class={styles.legend}>
+        <span>
+          <Swatch sending />
+          {REPO.sending} sending lines
+        </span>
+        <span>
+          <Swatch />
+          {REPO.statements - REPO.sending} have sent none yet
+        </span>
+      </p>
+      <div class={styles.names}>
+        <Renamed head={styles.namesHead} />
+      </div>
+    </div>
+  );
+}
 
 const rate = (perHour: number) => (perHour >= 1000 ? `${(perHour / 1000).toFixed(1)}k/h` : `${perHour}/h`);
 
@@ -41,7 +103,7 @@ export function Source() {
           have not sent a line yet are already listed with their fields: one has a parser staged under a proposed
           event name, and one is dormant, with no parser yet. The field order_id comes from the expression order.id.
         </p>
-        <Frame path="registry">
+        <Frame path="registry" class={art.wideOnly}>
           <Side active="registry" />
           <Panel
             area="registry"
@@ -107,16 +169,10 @@ export function Source() {
             </div>
           </Panel>
         </Frame>
-        <div class={[art.card, styles.float]} data-mock="" aria-hidden="true">
-          <p class={art.cardHead}>Name from the expression</p>
-          {RENAMED.map((f) => (
-            <p class={styles.rename}>
-              <code>{f.expr}</code>
-              <Icon svg={arrow} class={styles.arrow} />
-              <code>{f.name}</code>
-            </p>
-          ))}
+        <div class={[art.card, styles.float, art.wideOnly]} data-mock="renamed" aria-hidden="true">
+          <Renamed head={art.cardHead} row={styles.rename} />
         </div>
+        <Poster />
       </div>
     </Section>
   );

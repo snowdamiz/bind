@@ -13,6 +13,7 @@
   max-width: 80%;
   padding: 9px 14px;
   border-radius: 14px 14px 4px 14px;
+  outline: 1px solid transparent;
   background: var(--color-primary);
   color: var(--color-on-primary);
   font-size: 14px;
@@ -30,6 +31,7 @@
   width: 30px;
   height: 30px;
   border-radius: 9px;
+  outline: 1px solid transparent;
   background: var(--color-accent-surface);
   color: var(--color-accent-text);
 }
@@ -115,6 +117,7 @@
 .tag {
   padding: 0 6px;
   border-radius: 4px;
+  outline: 1px solid transparent;
   background: var(--color-text);
   color: var(--color-surface);
 }
@@ -226,6 +229,7 @@
   width: 32px;
   height: 32px;
   border-radius: 9px;
+  outline: 1px solid transparent;
   background: var(--site-bad-wash);
   color: var(--color-danger);
 }
@@ -262,11 +266,96 @@
     padding-bottom: 0;
   }
 
+  .stage > .frame {
+    overflow: visible;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    outline: none;
+  }
+
+  .queries,
+  .actions,
+  .compose {
+    display: none;
+  }
+
+  .ask {
+    max-width: 85%;
+    padding: 12px 16px;
+    border-radius: 18px 18px 4px 18px;
+    font-size: 16px;
+    line-height: 1.4;
+  }
+
+  .answer {
+    gap: var(--space-3);
+    margin-top: var(--space-10);
+  }
+
+  .answerBody {
+    gap: var(--space-6);
+    font-size: 16px;
+  }
+
+  .answerBody code {
+    font-size: 14px;
+    white-space: nowrap;
+  }
+
+  .chart {
+    padding: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .chartHead > span {
+    display: none;
+  }
+
+  .chartHead b {
+    font-family: var(--font-sans);
+    font-size: clamp(3rem, 16vw, 4rem);
+    font-weight: var(--weight-medium);
+    letter-spacing: -0.04em;
+    line-height: 1;
+  }
+
+  .chart svg {
+    height: 120px;
+    margin-top: var(--space-6);
+  }
+
+  .grid {
+    display: none;
+  }
+
+  .axis {
+    margin-top: var(--space-2);
+    font-size: 12px;
+  }
+
   .alert {
     position: relative;
     right: auto;
     width: auto;
-    max-width: 22rem;
-    margin: -1.5rem var(--space-3) 0 auto;
+    margin-top: var(--space-12);
+  }
+
+  .alertBody {
+    padding: 16px;
+  }
+
+  .alertTitle {
+    font-size: 16px;
+  }
+
+  .alertText {
+    font-size: 14px;
+  }
+
+  .alertFoot {
+    padding: 10px 16px;
+    font-size: 13px;
   }
 }

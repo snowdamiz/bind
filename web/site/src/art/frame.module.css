@@ -312,13 +312,17 @@
   }
 }
 
-@media (width < 36rem) {
-  .bar {
-    height: 34px;
-    padding-inline: 10px;
+@media (width < 48rem) {
+  .bar,
+  .frame .appBar,
+  .panelHead,
+  .tabRow {
+    display: none;
   }
 
-  .url {
-    font-size: 11px;
+  .frame .panel {
+    gap: 0;
+    padding: 0;
+    background: none;
   }
 }

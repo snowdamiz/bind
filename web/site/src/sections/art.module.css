@@ -68,6 +68,7 @@
   gap: 5px;
   padding: 2px 9px;
   border-radius: var(--radius-full);
+  outline: 1px solid transparent;
   background: var(--site-good-wash);
   color: var(--color-text);
   font-family: var(--font-sans);
@@ -121,5 +122,19 @@
   .slot {
     text-decoration: underline 1px;
     text-underline-offset: 3px;
+  }
+}
+
+/* A picture drawn for one layout only. The doubled class outranks a section's own display rule for
+   the same element, wherever the bundle puts that section's module. */
+@media (width < 48rem) {
+  .wideOnly.wideOnly {
+    display: none;
+  }
+}
+
+@media (width >= 48rem) {
+  .phoneOnly.phoneOnly {
+    display: none;
   }
 }
