@@ -1,0 +1,33 @@
+{
+  "kind": "entities",
+  "source": {
+    "event": "evt_01JD8Q2KZZ"
+  },
+  "entity": "account",
+  "measures": [
+    {
+      "name": "revenue",
+      "agg": "sum",
+      "field": "fld_01JD8Q2M9B"
+    },
+    {
+      "name": "orders",
+      "agg": "count"
+    }
+  ],
+  "filters": [
+    {
+      "field": "env",
+      "op": "eq",
+      "value": "production"
+    }
+  ],
+  "sort": {
+    "by": "revenue",
+    "direction": "desc"
+  },
+  "limit": 25,
+  "time": {
+    "range": "30d"
+  }
+}

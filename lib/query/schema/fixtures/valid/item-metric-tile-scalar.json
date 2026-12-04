@@ -1,0 +1,53 @@
+{
+  "spec_version": 1,
+  "id": "itm_01JDA0V701",
+  "primitive": "metric_tile",
+  "title": "Total revenue",
+  "query": {
+    "kind": "scalar",
+    "source": {
+      "event": "evt_01JD8Q2KZZ"
+    },
+    "measures": [
+      {
+        "name": "revenue",
+        "agg": "sum",
+        "field": "fld_01JD8Q2M9B"
+      },
+      {
+        "name": "orders",
+        "agg": "count"
+      },
+      {
+        "name": "aov",
+        "formula": "revenue / orders"
+      }
+    ],
+    "filters": [
+      {
+        "field": "env",
+        "op": "eq",
+        "value": "production"
+      }
+    ],
+    "time": {
+      "range": "30d",
+      "compare": "previous_period"
+    }
+  },
+  "config": {
+    "format": "currency_usd",
+    "compare": "previous_period",
+    "good_direction": "up",
+    "sparkline": false
+  },
+  "layout": {
+    "w": 3,
+    "h": 2
+  },
+  "ownership": {
+    "origin": "agent",
+    "pinned": false,
+    "user_modified": []
+  }
+}

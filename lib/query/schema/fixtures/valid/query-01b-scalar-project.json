@@ -1,0 +1,38 @@
+{
+  "kind": "scalar",
+  "source": {
+    "scope": "project"
+  },
+  "measures": [
+    {
+      "name": "errors",
+      "agg": "count",
+      "where": [
+        {
+          "field": "severity",
+          "op": "gte",
+          "value": 17
+        }
+      ]
+    },
+    {
+      "name": "total",
+      "agg": "count"
+    },
+    {
+      "name": "error_rate",
+      "formula": "errors / total"
+    }
+  ],
+  "filters": [
+    {
+      "field": "env",
+      "op": "eq",
+      "value": "production"
+    }
+  ],
+  "time": {
+    "range": "7d",
+    "compare": "previous_period"
+  }
+}
