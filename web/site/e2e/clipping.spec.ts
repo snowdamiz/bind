@@ -29,6 +29,7 @@ async function hiddenText(page: Page) {
         return (
           !texts.length ||
           generates ||
+          // This passes a tight number's overhang only if the number is a block: an inline's own box is its glyph box.
           inside(x, y, hit.getBoundingClientRect()) ||
           texts.some((child) => {
             const range = document.createRange();
