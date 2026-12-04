@@ -20,26 +20,21 @@ async function hiddenText(page: Page) {
         return Math.max(1, (r.height - Math.min(lineHeight, parseFloat(style.fontSize))) / 2 + 1);
       };
       const inside = (x: number, y: number, b: { left: number; right: number; top: number; bottom: number }) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
-      // elementFromPoint hits an element wherever its glyph boxes reach, so a hit on an element with
-      // text of its own counts only on the element's own box or on its letters. Any other hit counts:
-      // a ::before or ::after can paint outside its host's box, and a line's stroke outside the line's.
+      // elementFromPoint hits an element wherever its glyph boxes reach, so a hit outside the element's
+      // own box does not count where only a glyph box's empty overhang lies. Any other hit counts: a
+      // ::before or ::after can paint outside its host's box, and a line's stroke outside the line's.
       const covers = (hit: Element, x: number, y: number) => {
-        const texts = [...hit.childNodes].filter((child) => child.nodeType === Node.TEXT_NODE && child.textContent!.trim());
-        const generates = ["::before", "::after"].some((part) => !["none", "normal", ""].includes(getComputedStyle(hit, part).content));
-        return (
-          !texts.length ||
-          generates ||
-          // This passes a tight number's overhang only if the number is a block: an inline's own box is its glyph box.
-          inside(x, y, hit.getBoundingClientRect()) ||
-          texts.some((child) => {
+        // This passes a tight number's overhang only if the number is a block: an inline's own box is its glyph box.
+        if (inside(x, y, hit.getBoundingClientRect())) return true;
+        const glyphs = [...hit.childNodes]
+          .filter((child) => child.nodeType === Node.TEXT_NODE && child.textContent!.trim())
+          .flatMap((child) => {
             const range = document.createRange();
             range.selectNodeContents(child);
-            return [...range.getClientRects()].some((q) => {
-              const t = slack(hit, q);
-              return inside(x, y, { left: q.left, right: q.right, top: q.top + t, bottom: q.bottom - t });
-            });
-          })
-        );
+            return [...range.getClientRects()];
+          });
+        const on = (by: (q: DOMRect) => number) => glyphs.some((q) => inside(x, y, { left: q.left - 1, right: q.right + 1, top: q.top + by(q), bottom: q.bottom - by(q) }));
+        return !on(() => -1) || on((q) => slack(hit, q));
       };
       const out: string[] = [];
       const walker = document.createTreeWalker(document.querySelector("main")!, NodeFilter.SHOW_TEXT);
@@ -140,12 +135,13 @@ test("the monospace check counts each run of monospace in prose on its own", asy
   expect(await wrappedMonospace(page)).toEqual(['"a_long_name another_name" in the section labelled by #fixture-title sets on 2 rows for 1 lines']);
 });
 
-test("the cover check finds a card, a pseudo-element or a stroke over any part of a line's letters, and passes a tight number whose glyph box overhangs the label under it", async ({ page }) => {
+test("the cover check finds a card, a pseudo-element or a stroke over any part of a line's letters, and passes a tight number whose glyph box overhangs the label under it, with or without an empty ::after", async ({ page }) => {
   const card = (place: string) => `<div style="position: absolute; left: 0; right: 0; ${place}; background: white"></div>`;
   await page.setContent(`
     <style>
       .card-after { position: relative; height: 8px }
       .card-after::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 24px; background: white }
+      .empty-after::after { content: "" }
     </style>
     <header></header>
     <main>
@@ -166,6 +162,10 @@ test("the cover check finds a card, a pseudo-element or a stroke over any part o
           <div style="display: grid; font: 14px/1.35 Arial, sans-serif">
             <span style="grid-row: 2">Event types with a parser</span>
             <b style="grid-row: 1; font: 500 52px/0.9 Arial, sans-serif">236</b>
+          </div>
+          <div style="display: grid; font: 14px/1.35 Arial, sans-serif">
+            <span style="grid-row: 2">Events this month</span>
+            <b class="empty-after" style="grid-row: 1; font: 500 52px/0.9 Arial, sans-serif">236</b>
           </div>
         </div>
       </section>
