@@ -1,0 +1,12 @@
+DROP FUNCTION public.loader_retire_stream(integer, bigint, text, text, bigint, text, text);
+DROP FUNCTION public.loader_mark_segment_loaded(integer, bigint, bigint, bigint, boolean);
+DROP FUNCTION public.loader_claim_segment(integer, bigint, text, text, bigint);
+DROP FUNCTION public.loader_renew_lease(integer, bigint, text, integer);
+DROP FUNCTION public.loader_acquire_lease(integer, text, integer);
+DROP FUNCTION public.loader_register_stream(integer, text, text);
+DROP FUNCTION public.loader_refresh_local_watermark(integer);
+DROP FUNCTION public.loader_lock_lease(integer, bigint);
+DROP TABLE public.loader_segments;
+DROP SEQUENCE public.loader_segment_ordinal;
+DROP TABLE public.loader_streams;
+DROP TABLE public.loader_shards;
