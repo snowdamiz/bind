@@ -271,52 +271,89 @@ for (const { width, height } of [{ width: 1440, height: 900 }, PHONE]) {
 
 type Box = { x: number; y: number; width: number; height: number };
 
-// The share of a box's pixels that differ from the page's ground, read from a screenshot, and the share
-// of those that are neither a system colour nor the ground blended with one, as at an antialiased edge.
-// With a ring, only the band that many pixels wide just outside the box counts, where an outline paints.
-async function painted(page: Page, box: Box, ring = 0) {
-  const png = await page.screenshot({ animations: "disabled", clip: { x: box.x - ring, y: box.y - ring, width: box.width + 2 * ring, height: box.height + 2 * ring } });
-  return page.evaluate(async ([src, ring]) => {
-    const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
-    const rgb = (color: string) => {
-      probe.fillStyle = color;
-      probe.fillRect(0, 0, 1, 1);
-      return [...probe.getImageData(0, 0, 1, 1).data.slice(0, 3)];
-    };
-    const ground = rgb(getComputedStyle(document.body).backgroundColor);
-    const sample = document.body.appendChild(document.createElement("span"));
-    sample.style.forcedColorAdjust = "none";
-    const system = ["Canvas", "CanvasText", "LinkText", "VisitedText", "ActiveText", "ButtonFace", "ButtonText", "ButtonBorder", "Field", "FieldText", "Highlight", "HighlightText", "SelectedItem", "SelectedItemText", "Mark", "MarkText", "GrayText", "AccentColor", "AccentColorText"].map((name) => {
-      sample.style.color = name;
-      return rgb(getComputedStyle(sample).color).map((v, k) => v - ground[k]!);
-    });
-    sample.remove();
-    const blended = (pixel: number[]) =>
-      system.some((s) => {
-        const length = s.reduce((sum, v) => sum + v * v, 0);
-        const t = length ? Math.min(1, Math.max(0, s.reduce((sum, v, k) => sum + v * pixel[k]!, 0) / length)) : 0;
-        return Math.hypot(...pixel.map((v, k) => v - t * s[k]!)) <= 24;
+// The share of a box's pixels that differ from the page's ground, read from a screenshot; the share of
+// those the given system colours do not explain; and the share of the box's rows that its most painted
+// column paints. A stroke in one of the colours covers some of its pixels fully, and those show the
+// colour itself; its antialiased edges blend the colour with the ground. So a painted pixel is explained
+// when it is such a blend and the painted region it belongs to holds the colour itself somewhere, looking
+// a few pixels past the box for a region it cuts. With a ring, only the band that many pixels wide just
+// outside the box counts, where an outline paints.
+async function painted(page: Page, box: Box, colours: readonly string[] = [], ring = 0) {
+  const view = page.viewportSize()!;
+  const reach = ring + 8;
+  const [left, top] = [Math.max(0, Math.floor(box.x - reach)), Math.max(0, Math.floor(box.y - reach))];
+  const clip = { x: left, y: top, width: Math.min(view.width, Math.ceil(box.x + box.width + reach)) - left, height: Math.min(view.height, Math.ceil(box.y + box.height + reach)) - top };
+  const inner = { left: Math.round(box.x - left), top: Math.round(box.y - top), right: Math.round(box.x + box.width - left), bottom: Math.round(box.y + box.height - top) };
+  const png = await page.screenshot({ animations: "disabled", clip });
+  return page.evaluate(
+    async ([src, colours, ring, inner]) => {
+      const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+      const rgb = (color: string) => {
+        probe.fillStyle = color;
+        probe.fillRect(0, 0, 1, 1);
+        return [...probe.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+      };
+      const ground = rgb(getComputedStyle(document.body).backgroundColor);
+      const sample = document.body.appendChild(document.createElement("span"));
+      sample.style.forcedColorAdjust = "none";
+      const system = colours.map((name) => {
+        sample.style.color = name;
+        return rgb(getComputedStyle(sample).color).map((v, k) => v - ground[k]!);
       });
-    const img = new Image();
-    img.src = src;
-    await img.decode();
-    const canvas = document.createElement("canvas");
-    [canvas.width, canvas.height] = [img.width, img.height];
-    const context = canvas.getContext("2d")!;
-    context.drawImage(img, 0, 0);
-    const { data } = context.getImageData(0, 0, img.width, img.height);
-    let [counted, differ, foreign] = [0, 0, 0];
-    for (let i = 0; i < data.length; i += 4) {
-      const [x, y] = [(i / 4) % img.width, Math.floor(i / 4 / img.width)];
-      if (ring && x >= ring && x < img.width - ring && y >= ring && y < img.height - ring) continue;
-      counted++;
-      const pixel = [0, 1, 2].map((k) => data[i + k]! - ground[k]!);
-      if (Math.abs(pixel[0]!) + Math.abs(pixel[1]!) + Math.abs(pixel[2]!) <= 96) continue;
-      differ++;
-      if (!blended(pixel)) foreign++;
-    }
-    return { share: differ / counted, foreign: differ ? foreign / differ : 0 };
-  }, [`data:image/png;base64,${png.toString("base64")}`, ring] as const);
+      sample.remove();
+      const exact = (pixel: number[]) => system.some((s) => Math.hypot(...pixel.map((v, k) => v - s[k]!)) <= 24);
+      const blended = (pixel: number[]) =>
+        system.some((s) => {
+          const length = s.reduce((sum, v) => sum + v * v, 0);
+          const t = length ? Math.min(1, Math.max(0, s.reduce((sum, v, k) => sum + v * pixel[k]!, 0) / length)) : 0;
+          return Math.hypot(...pixel.map((v, k) => v - t * s[k]!)) <= 24;
+        });
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      const [width, height] = [img.width, img.height];
+      [canvas.width, canvas.height] = [width, height];
+      const context = canvas.getContext("2d")!;
+      context.drawImage(img, 0, 0);
+      const { data } = context.getImageData(0, 0, width, height);
+      const delta = (i: number) => [0, 1, 2].map((k) => data[i * 4 + k]! - ground[k]!);
+      const paint = Array.from({ length: width * height }, (_, i) => delta(i).reduce((sum, v) => sum + Math.abs(v), 0) > 96);
+      const region = new Array<number>(width * height).fill(-1);
+      const full: boolean[] = [];
+      for (let i = 0; i < paint.length; i++) {
+        if (!paint[i] || region[i]! >= 0) continue;
+        const id = full.length;
+        full.push(false);
+        region[i] = id;
+        for (const stack = [i]; stack.length; ) {
+          const j = stack.pop()!;
+          full[id] ||= exact(delta(j));
+          const [x, y] = [j % width, Math.floor(j / width)];
+          for (const [dx, dy] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]] as const) {
+            const k = (y + dy) * width + x + dx;
+            if (x + dx < 0 || x + dx >= width || y + dy < 0 || y + dy >= height || !paint[k] || region[k]! >= 0) continue;
+            region[k] = id;
+            stack.push(k);
+          }
+        }
+      }
+      const within = (x: number, y: number, by: number) => x >= inner.left - by && x < inner.right + by && y >= inner.top - by && y < inner.bottom + by;
+      const columns = new Array<number>(width).fill(0);
+      let [counted, differ, foreign] = [0, 0, 0];
+      for (let i = 0; i < paint.length; i++) {
+        const [x, y] = [i % width, Math.floor(i / width)];
+        if (!within(x, y, ring) || (ring && within(x, y, 0))) continue;
+        counted++;
+        if (!paint[i]) continue;
+        differ++;
+        columns[x]!++;
+        if (!full[region[i]!] || !blended(delta(i))) foreign++;
+      }
+      return { share: differ / counted, foreign: differ ? foreign / differ : 0, column: Math.max(...columns) / (inner.bottom - inner.top + 2 * ring) };
+    },
+    [`data:image/png;base64,${png.toString("base64")}`, colours, ring, inner] as const,
+  );
 }
 
 test.describe("forced colors", () => {
@@ -365,11 +402,11 @@ test.describe("forced colors", () => {
       await expect(pills).toHaveCount(3);
       for (const pill of await pills.all()) {
         await pill.scrollIntoViewIfNeeded();
-        expect((await painted(page, (await pill.boundingBox())!, 2)).share, `the outline of "${await pill.textContent()}", as a share of the ring around it`).toBeGreaterThan(0.2);
+        expect((await painted(page, (await pill.boundingBox())!, [], 2)).share, `the outline of "${await pill.textContent()}", as a share of the ring around it`).toBeGreaterThan(0.2);
       }
     });
 
-    test(`the phone's pills, chips and chat bubble keep their edge, in ${colorScheme}`, async ({ page }) => {
+    test(`the phone's pills, chips and chat bubble keep their edge in CanvasText, in ${colorScheme}`, async ({ page }) => {
       await page.emulateMedia({ forcedColors: "active", colorScheme });
       await page.goto("/");
       await settled(page);
@@ -387,11 +424,14 @@ test.describe("forced colors", () => {
         const shown = edged.filter({ visible: true });
         await expect(shown).toHaveCount(1);
         await shown.scrollIntoViewIfNeeded();
-        expect.soft((await painted(page, (await shown.boundingBox())!, 2)).share, `the outline of "${(await shown.textContent())!.trim()}", as a share of the ring around it`).toBeGreaterThan(0.2);
+        const name = (await shown.textContent())!.trim();
+        const { share, foreign } = await painted(page, (await shown.boundingBox())!, ["CanvasText"], 2);
+        expect.soft(share, `the outline of "${name}", as a share of the ring around it`).toBeGreaterThan(0.2);
+        expect.soft(foreign, `the outline of "${name}", as a share of its painted pixels off CanvasText`).toBeLessThan(0.05);
       }
     });
 
-    test(`the closing timeline's connectors and live dot paint in system colours, in ${colorScheme}`, async ({ page }) => {
+    test(`the closing timeline's connectors run from mark to mark and they and the live dot paint in CanvasText, in ${colorScheme}`, async ({ page }) => {
       await page.emulateMedia({ forcedColors: "active", colorScheme });
       await page.goto("/");
       await settled(page);
@@ -405,14 +445,14 @@ test.describe("forced colors", () => {
         const next = marks[i + 1]!;
         const left = Math.min(mark.left, next.left);
         const gap = { x: left, y: mark.bottom + 1, width: Math.max(mark.right, next.right) - left, height: next.top - mark.bottom - 2 };
-        const { share, foreign } = await painted(page, gap);
-        expect(share, `the connector under step ${i + 1}'s mark, as a share of the strip it runs down`).toBeGreaterThan(0.03);
-        expect(foreign, `the connector under step ${i + 1}'s mark, as a share of its painted pixels in no system colour`).toBeLessThan(0.05);
+        const { column, foreign } = await painted(page, gap, ["CanvasText"]);
+        expect(column, `the connector under step ${i + 1}'s mark, as a share of the rows down to the next mark`).toBeGreaterThanOrEqual(0.85);
+        expect(foreign, `the connector under step ${i + 1}'s mark, as a share of its painted pixels off CanvasText`).toBeLessThan(0.05);
       }
       const dot = marks.at(-1)!;
-      const { share, foreign } = await painted(page, { x: dot.left, y: dot.top, width: dot.width, height: dot.height });
+      const { share, foreign } = await painted(page, { x: dot.left, y: dot.top, width: dot.width, height: dot.height }, ["CanvasText"]);
       expect(share, "the live dot's share of painted pixels").toBeGreaterThan(0.5);
-      expect(foreign, "the live dot's painted pixels in no system colour").toBeLessThan(0.05);
+      expect(foreign, "the live dot's painted pixels off CanvasText").toBeLessThan(0.05);
     });
   }
 });
