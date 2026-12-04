@@ -400,25 +400,173 @@ Local receipts in the isolated checkout:
   SHA-256 values, timings and exact prior command sequences).
 - `.build/r7-split-static-tests.txt`, `.build/r7-duration-tests.txt`.
 
-### D19 / #39 handoff
-
-Keep existing direct required context `conformance` and existing
-reusable leaf `qualify / conformance` as the mandatory join. Classify
-both new literal direct leaf contexts `conformance-normal` and
-`conformance-gc-stress` and their exact reusable identities
-`qualify / conformance-normal` and `qualify / conformance-gc-stress`
-in the #39 coverage inventory/receipt validation; require both real
-leaf successes, not a wildcard, omitted leaf, or aggregate-only
-receipt. The existing caller remains `qualify` with the exact
-head/base inputs. Its dynamic external public checkout ref must be
-admitted only for the exact reviewed pin selector after the exact
-candidate checkout and the subsequent source-identity gate; the
-old fixed-hex external-ref rule must not be generalized to arbitrary
-outputs. This also applies to the unchanged parser differential
-workflow's already-reviewed dynamic selector. Confirm the protected
-required-check configuration outside the candidate after independent
-review. No #39 source or forge state was changed here.
-
 This local fallback requires fresh protected-path and full-source
 review and current hosted qualification. Do not treat the R6
 3600-second pass as a run of the new workflow.
+
+## Fixed whole-suite GC workers (guard 1fd38e40, 2026-12-04)
+
+The independent second-timeout audit at
+`~/.local/state/t3-pstack/review-receipts/bind-pr81-guarddb24eee7-47352418921-attempt1/AUDIT.md`
+(SHA-256 `e10e9b30d1f5635c952051ac3a9cec2852536d7b5201c336291a29e5a8dd1f4e`,
+manifest `6df16c3933d29da2cc19ac8283c2cf0bf9eb5dadff97b10047875d773b3bd920`)
+records two independent runner-acquired 40-minute GC timeouts for #81:
+[47342006501](https://github.com/snowdamiz/bind/actions/runs/47342006501)
+and [47352418921](https://github.com/snowdamiz/bind/actions/runs/47352418921).
+Both completed suites 01–09 (868/933 vectors); neither completed the
+whole GC lane, compiled tests and consumer. The mandatory aggregate
+failed in both runs. The identical candidate toolchain archive and
+conformance source passed for #78 and #82 on other acquired runners.
+No parser or fixture defect was demonstrated. This is a separate
+necessary evaluation-track blocker correction, not a retry of #81.
+It is based on Bind main `c14f56a896c7c635be0acf29a94ff5cc611464a3`
+(tree `b47aa87b71989e20e65b38bff9fc49161d4c1f07`) and Mesh pin/upstream
+`946f6a0c02c6966c40be03ca0f84cb4d2443444b`.
+
+Each named GC worker independently uses the same exact candidate
+checkout/ref, reviewed public checkout, candidate toolchain artifact,
+checksum/pin validation, both runtime libraries and `MESH_GC_STRESS=1`.
+The assignment in `scripts/ci/parser-conformance-shards.py` covers the
+entire pinned public suite tree `eb2727a64a59937dd354104f26d8b0cf69aa6963`
+exactly once. Each worker verifies the entire public checkout and
+suite inventory, including the tracked suite blobs, and separately
+verifies its selected whole suites. Unknown selectors, stale tree or
+membership, and non-exhaustive or overlapping assignments fail. A
+changed public suite tree needs an explicit reviewed assignment update.
+Each worker compiles the same parser and executes the unchanged strict
+per-suite comparer against the original files, without splitting or
+rewriting individual vectors.
+
+| Worker | Whole suites | Vectors (verified pinned inventory) | Additional unchanged GC scope |
+| --- | --- | ---: | --- |
+| A | 01, 02, 04 | 358 | 10 comparator self-tests |
+| B | 08, 09 | 181 | — |
+| C | 03, 05, 06, 07, 10 | 394 | 49 compiled parser tests and actual compiled dependency consumer |
+| Total | 01–10 exactly once | 933 | Both original additional scopes |
+
+The normal workflow job, candidate/trusted/laws/nightly and differential
+workflow are unchanged. Normal retains the full Mesh/SQL suite, including
+private SQL fixtures. Each real conformance worker and both joins keep
+the original 40-minute limit. Full GC `conformance-gc-stress` succeeds
+only on literal success of all three real GC workers. `conformance`
+requires literal success of normal, the full GC join and **all three real
+GC worker jobs**; then it obtains the same reviewed public pin and runs
+the structural/recording/inventory contract tests against that actual
+checkout. Failure, cancellation, skip, missing/unknown or unacquired
+results cannot stand in for execution. No changed gate requirements,
+waiver, fallback, timeout increase, or sampled execution. The audit's
+component arithmetic was a scheduling feasibility estimate, not a
+measurement of sharded job wall time or speedup.
+
+### D19 / #39 handoff
+
+The current landed main has no automated D19 caller/workflow; #39 is
+held separately. Retain the original required direct and reusable
+identities, with the full GC context now an explicit three-worker join.
+The receipt validator/coverage inventory for #39 must enumerate and
+require the following exact identities, including every real leaf:
+
+| Scope | Direct check identity | Reusable identity under caller `qualify` |
+| --- | --- | --- |
+| Mandatory full join | `conformance` | `qualify / conformance` |
+| Normal real leaf | `conformance-normal` | `qualify / conformance-normal` |
+| Full GC join | `conformance-gc-stress` | `qualify / conformance-gc-stress` |
+| GC real leaf A | `conformance-gc-stress-a` | `qualify / conformance-gc-stress-a` |
+| GC real leaf B | `conformance-gc-stress-b` | `qualify / conformance-gc-stress-b` |
+| GC real leaf C | `conformance-gc-stress-c` | `qualify / conformance-gc-stress-c` |
+
+Do not admit a wildcard, omitted leaf, skipped leaf, or aggregate-only
+receipt. If/when #39 is separately admitted, update the exact caller
+coverage and receipt validation with these identities, retain the exact
+head/base inputs and qualify the actual current #39 head/base/synthetic
+tree in full, not by transferring existing direct-run receipts. The
+dynamic public checkout ref in each real leaf and the top join must be
+admitted only for the exact reviewed pin selector after the exact
+candidate checkout and subsequent source-identity gate; the old fixed
+hex external-ref rule must not be generalized to arbitrary outputs.
+This also applies to the unchanged parser differential selector.
+Current landed source has no other conformance receipt consumer to
+update. This correction does not edit or activate #39, change branch
+protection/settings, or assert any actual reusable execution.
+
+### Required qualification and independent review
+
+The local contract tests use the authenticated real public suite tree
+and its exact file bytes; recording stand-ins exercise wrapper and
+checker command paths without claiming actual compiler/SQL results.
+The two joins' complete result truth tables include literal success,
+failure, cancellation, skip, empty, unknown and unset. Candidate input,
+fixed job identity, checkout/pin/artifact, checksum, runtime-library
+and GC environment controls, stage failure propagation, malformed or
+incomplete partitions and aggregate control failure are checked.
+
+### Actual local evidence (2026-12-04)
+
+All ten local pinned suite entries (names, modes, blobs and sizes)
+matched the authenticated audit's complete public tree listing. Counts
+read from those verified original files confirm 358/181/394, total 933.
+The final contract run passed all 12 tests, including 17,178 actual
+shell guard status combinations (four candidate guards and both joins).
+The initial contract test launch exceeded macOS's argv length limit for
+the largest generated table; streaming the same table through stdin
+fixed only the test-launch boundary. Both logs are retained.
+
+A single actual bounded local native run then executed all three GC
+workers in isolated scratch, using the unchanged strict comparer and
+original pinned suite files. The copied release compiler and both
+runtime libraries matched the independently reported #58 exact-pin
+receipt manifest `567febc2c08111eee2f90a95b8b20bf67d44cb05c967a25a11094cf6d1f4afc4`
+and its explicit artifact hashes; `meshc --version` reported
+`meshc 0.1.13 (git 946f6a0c02c6966c40be03ca0f84cb4d2443444b)`.
+Each lane used `MESH_GC_STRESS=1` and that exact native runtime.
+
+- A: 3/3 whole suites, 358/358 vectors, 10 comparator self-tests passed.
+- B: 2/2 whole suites, 181/181 vectors passed.
+- C: 5/5 whole suites, 394/394 vectors, 7+42 compiled parser tests and
+  actual compiled dependency consumer (`parser dependency matched`).
+- The strict comparator completion logs match all ten authenticated
+  pinned suite identities exactly once, with 933/933 vectors. All
+  three exit statuses were zero. The controller observed completion
+  at 1336.2s (A), 1665.4s (B), and 1616.6s (C), within its single
+  2400s bound. Observed peak owned scratch including system `mktemp`
+  directories was 424,095,744 bytes; min observed free disk was over
+  161 GiB. No native runtime retry, new fixture, fuzz or external effect.
+
+This was Darwin arm64 native evidence using the authenticated local
+compiler and libraries, not the hosted Linux candidate artifact or
+an actual Actions checkout/join/receipt. Neither normal SQL nor the
+strict hosted differential ran locally. Do not claim measured speedup
+from these incomparable timings.
+
+The local receipt is
+`~/.local/state/t3-pstack/review-receipts/bind-parser-gc-shards-guard1fd38e40/`.
+Key immutable log SHA-256s:
+
+| Receipt file | SHA-256 |
+| --- | --- |
+| `contract-tests.log` | `a30517dec1787ae0dc363dbde0880c820bab5a11a9f1a1d6f11496e8aa5d1568` |
+| `public-inventory.txt` | `ba9217cc170f97f684221d0ae717b87e0b6ab8d4509c90a02ebf75787cca47ef` |
+| `vector-inventory-counts.txt` | `a2353ec8bc7c01b2e73064c795da7e9f9be93fe0c8309b41f613d59eccf3dfb6` |
+| `native-controller.log` | `e4d168aec2c7bb570c75b90378a4169bd69f0cc8660511805806400ad37dd0ed` |
+| `native-a.log` | `6ef908d7d62776a801cc25d88a623af39c805aa2b9c3d24aa0083a75a0bedf26` |
+| `native-b.log` | `c345309434cc427d0129cbaf32b73bde0f866fa28891a544584eaa2685b879d6` |
+| `native-c.log` | `9af013cbfcf004a2353a7363e74a61e72ad39e02ce8d756b0bc9ef0f9bab79dc` |
+
+### Held hosted acceptance
+
+Fresh independent Sol protected-path review of the exact committed
+candidate and outside-candidate receipt/required-check enforcement are
+mandatory. Actual hosted direct PR-event qualification must demonstrate
+the exact newest accepted pin, base/head/synthetic checkout and candidate
+artifact identities on **all** actual acquired real leaves, normal and
+differential/laws and other applicable checks, 933 complete GC vectors
+across the ten exact suite blobs, ten comparator self-tests, 49 compiled
+parser tests, actual dependency consumer, both joins and successful
+contract controls. Record actual runner acquisition, results, time and
+artifact/checksum evidence; a local pass is not hosted qualification.
+Confirm applicable protected checks outside the candidate; do not change
+settings or waive any requirements. Keep #81 held until this separate
+correction is independently reviewed, actually hosted-qualified and
+integrated; only then restack and fully qualify #81 on the actual tuple.
+Do not retry either failed #81 tuple. If any actual worker or the
+qualification prerequisites cannot pass, stop with the concrete blocker.
