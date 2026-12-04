@@ -1,0 +1,80 @@
+{
+  "spec_version": 1,
+  "id": "itm_01JDA0V714",
+  "primitive": "note",
+  "title": "Revenue summary",
+  "config": {
+    "text": "Production revenue over the last 30 days is {{total_revenue}} across {{order_count}} orders.",
+    "bindings": {
+      "total_revenue": {
+        "query": {
+          "kind": "scalar",
+          "source": {
+            "event": "evt_01JD8Q2KZZ"
+          },
+          "measures": [
+            {
+              "name": "revenue",
+              "agg": "sum",
+              "field": "fld_01JD8Q2M9B"
+            }
+          ],
+          "filters": [
+            {
+              "field": "env",
+              "op": "eq",
+              "value": "production"
+            }
+          ],
+          "time": {
+            "range": "30d"
+          }
+        },
+        "measure": "revenue",
+        "format": "currency_usd"
+      },
+      "order_count": {
+        "query": {
+          "kind": "scalar",
+          "source": {
+            "event": "evt_01JD8Q2KZZ"
+          },
+          "measures": [
+            {
+              "name": "orders",
+              "agg": "count"
+            }
+          ],
+          "filters": [
+            {
+              "field": "env",
+              "op": "eq",
+              "value": "production"
+            }
+          ],
+          "time": {
+            "range": "30d"
+          }
+        },
+        "measure": "orders",
+        "format": "integer"
+      }
+    }
+  },
+  "layout": {
+    "w": 12,
+    "h": 2
+  },
+  "ownership": {
+    "origin": "user",
+    "pinned": true,
+    "user_modified": [
+      "config.text"
+    ]
+  },
+  "provenance": {
+    "created_by": "chat",
+    "thread": "thr_01JDB2J9AA",
+    "reason": "Saved executive note from chat."
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "kind": "logs",
+  "time": {
+    "range": "24h"
+  },
+  "page_after": {
+    "ts_ns": "1795701600000000002",
+    "rec_seq": "42"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "id": "itm_01JDA0V7Q3",
+  "primitive": "timeseries",
+  "title": "Revenue per day",
+  "query": {
+    "kind": "scalar",
+    "source": {
+      "event": "evt_01JD8Q2KZZ"
+    },
+    "measures": [
+      {
+        "name": "orders",
+        "agg": "count"
+      }
+    ],
+    "time": {
+      "range": "7d"
+    }
+  },
+  "config": {
+    "style": "area",
+    "y_format": "currency_usd"
+  },
+  "layout": {
+    "w": 8,
+    "h": 4
+  },
+  "ownership": {
+    "origin": "agent",
+    "pinned": false,
+    "user_modified": []
+  }
+}

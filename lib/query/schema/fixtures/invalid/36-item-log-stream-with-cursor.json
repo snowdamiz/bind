@@ -1,0 +1,28 @@
+{
+  "id": "itm_01JDA0V795",
+  "primitive": "log_stream",
+  "title": "Bad persisted cursor",
+  "query": {
+    "kind": "logs",
+    "time": {
+      "from_ns": "1795701600000000001",
+      "until_ns": "1795701600000000003"
+    },
+    "page_after": {
+      "ts_ns": "1795701600000000002",
+      "rec_seq": "42"
+    }
+  },
+  "config": {
+    "live": false
+  },
+  "layout": {
+    "w": 12,
+    "h": 4
+  },
+  "ownership": {
+    "origin": "user",
+    "pinned": false,
+    "user_modified": []
+  }
+}

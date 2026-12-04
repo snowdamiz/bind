@@ -1,0 +1,47 @@
+{
+  "kind": "logs",
+  "from_ns": "1795701600000000001",
+  "until_ns": "1795701600000000003",
+  "filters": [
+    {
+      "field": "env",
+      "op": "eq",
+      "value": "prod"
+    },
+    {
+      "field": "service",
+      "op": "contains",
+      "value": "api"
+    },
+    {
+      "field": "release",
+      "op": "ne",
+      "value": "v2"
+    },
+    {
+      "field": "severity",
+      "op": "in",
+      "value": [
+        17,
+        18
+      ]
+    },
+    {
+      "field": "template_id",
+      "op": "in",
+      "value": [
+        "18446744073709551615"
+      ]
+    },
+    {
+      "field": "template_id",
+      "op": "exists"
+    }
+  ],
+  "text": "TIMEOUT restart",
+  "limit": 50,
+  "page_after": {
+    "ts_ns": "1795701600000000002",
+    "rec_seq": "18446744073709551615"
+  }
+}

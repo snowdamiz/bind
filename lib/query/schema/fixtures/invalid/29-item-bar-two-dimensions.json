@@ -1,0 +1,36 @@
+{
+  "id": "itm_01JDA0V799",
+  "primitive": "bar",
+  "title": "Bad 2D bar",
+  "query": {
+    "kind": "breakdown",
+    "source": {
+      "event": "evt_01JD8Q2KZZ"
+    },
+    "measures": [
+      {
+        "name": "orders",
+        "agg": "count"
+      }
+    ],
+    "group_by": [
+      "service",
+      "env"
+    ],
+    "time": {
+      "range": "7d"
+    }
+  },
+  "config": {
+    "orientation": "horizontal"
+  },
+  "layout": {
+    "w": 6,
+    "h": 4
+  },
+  "ownership": {
+    "origin": "agent",
+    "pinned": false,
+    "user_modified": []
+  }
+}

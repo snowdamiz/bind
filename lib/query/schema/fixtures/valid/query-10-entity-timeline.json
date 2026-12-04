@@ -1,0 +1,23 @@
+{
+  "kind": "entity_timeline",
+  "source": {
+    "events": [
+      "evt_01JD8Q2K01",
+      "evt_01JD8Q2KZZ"
+    ]
+  },
+  "entity": "account",
+  "entity_value": "acct_01JD8Q9999",
+  "filters": [
+    {
+      "field": "env",
+      "op": "eq",
+      "value": "production"
+    }
+  ],
+  "limit": 200,
+  "order": "desc",
+  "time": {
+    "range": "14d"
+  }
+}

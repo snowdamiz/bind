@@ -1,0 +1,46 @@
+{
+  "id": "itm_01JDA0V796",
+  "primitive": "note",
+  "title": "Bad note binding",
+  "config": {
+    "text": "Revenue trend {{trend}}",
+    "bindings": {
+      "trend": {
+        "query": {
+          "kind": "series",
+          "source": {
+            "event": "evt_01JD8Q2KZZ"
+          },
+          "measures": [
+            {
+              "name": "revenue",
+              "agg": "sum",
+              "field": "fld_01JD8Q2M9B"
+            }
+          ],
+          "filters": [
+            {
+              "field": "env",
+              "op": "eq",
+              "value": "production"
+            }
+          ],
+          "group_by": [],
+          "time": {
+            "range": "30d",
+            "interval": "auto"
+          }
+        }
+      }
+    }
+  },
+  "layout": {
+    "w": 12,
+    "h": 2
+  },
+  "ownership": {
+    "origin": "user",
+    "pinned": false,
+    "user_modified": []
+  }
+}

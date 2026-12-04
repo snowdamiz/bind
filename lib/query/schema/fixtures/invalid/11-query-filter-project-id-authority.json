@@ -1,0 +1,25 @@
+{
+  "kind": "series",
+  "source": {
+    "event": "evt_01JD8Q2KZZ"
+  },
+  "measures": [
+    {
+      "name": "revenue",
+      "agg": "sum",
+      "field": "fld_01JD8Q2M9B"
+    }
+  ],
+  "filters": [
+    {
+      "field": "project_id",
+      "op": "eq",
+      "value": "4294967292"
+    }
+  ],
+  "group_by": [],
+  "time": {
+    "range": "30d",
+    "interval": "auto"
+  }
+}
