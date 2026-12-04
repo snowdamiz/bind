@@ -637,6 +637,13 @@
     display: inline;
   }
 
+  /* The code fills its column, and the strands leave from its characters, only at the font's exact
+     advance. Chromium on Linux rounds each advance to a whole pixel otherwise. */
+  .lines,
+  .into {
+    text-rendering: geometricPrecision;
+  }
+
   .lines {
     padding: 0;
     font-size: var(--code-phone);
