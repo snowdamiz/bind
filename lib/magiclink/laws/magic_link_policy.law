@@ -1,0 +1,38 @@
+from MagicLinkPolicy import link_lifetime_minutes
+from MagicLinkPolicy import request_window_seconds
+from MagicLinkPolicy import address_request_limit
+from MagicLinkPolicy import client_request_limit
+from MagicLinkPolicy import mailbox_allowed
+from MagicLinkPolicy import delivery_accepted
+
+law link_lifetime_minutes() -> Int do
+  15
+end
+
+law request_window_seconds() -> Int do
+  60 * 60
+end
+
+law address_request_limit() -> Int do
+  5
+end
+
+law client_request_limit() -> Int do
+  20
+end
+
+law mailbox_allowed(length :: Int, single_mailbox :: Bool) -> Bool do
+  if length <= 0 || length > 254 do
+    false
+  else
+    single_mailbox
+  end
+end
+
+law delivery_accepted(status :: Int, provider_code :: Int) -> Bool do
+  if status != 200 do
+    false
+  else
+    provider_code == 0
+  end
+end

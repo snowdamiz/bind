@@ -1,0 +1,11 @@
+[package]
+name = "bind-magiclink"
+version = "0.1.0"
+
+[dependencies]
+bind-session = { path = "../session" }
+bind-oauth = { path = "../oauth" }
+bind-templates = { path = "../../templates" }
+
+[verify]
+law_roots = ["laws"]
