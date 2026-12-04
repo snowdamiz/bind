@@ -1,0 +1,11 @@
+from ReleaseMapping import commit_release_candidate
+
+# The candidate is exactly forty lowercase ASCII hex bytes, but not the
+# all-zero ref sentinel. Repository membership is established separately.
+law commit_release_candidate(release :: String) -> Bool do
+  let bytes = Bytes.to_list(Bytes.from_utf8(release))
+  let alphabet = Bytes.to_list(Bytes.from_utf8("0123456789abcdef"))
+  List.length(bytes) == 40
+    && List.all(bytes, fn byte -> List.contains(alphabet, byte) end)
+    && List.any(bytes, fn byte -> byte != 48 end)
+end

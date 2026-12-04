@@ -1,0 +1,7 @@
+[package]
+name = "bind-release-mapping-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-release-mapping = { path = ".." }
+bind-record = { path = "../../../record" }
