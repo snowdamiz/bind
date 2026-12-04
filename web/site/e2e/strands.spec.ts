@@ -4,11 +4,11 @@ import { hero, settled } from "./helpers.ts";
 type Rect = { left: number; right: number; top: number; bottom: number };
 type Box = Rect & { card: { top: number; bottom: number } };
 type Point = { x: number; y: number };
-type Run = Rect & { text: string };
-type Strand = { f: string; drop: string; from: Point; to: Point; along: Point[] };
+type Run = Rect & { text: string; hole: string | null };
+type Strand = { f: string; drop: string; from: Point; to: Point; along: Point[]; width: number };
 
-// Each drawn strand of the hero, with the field it carries, where it leaves and arrives and points
-// along it, in viewport pixels.
+// Each drawn strand of the hero, with the field it carries, where it leaves and arrives, points along
+// it and its stroke's width, in viewport pixels.
 const strands = (page: Page) =>
   hero(page)
     .locator("[data-drop]")
@@ -24,7 +24,8 @@ const strands = (page: Page) =>
             return { x, y };
           });
           const [from, to] = [along[0]!, along.at(-1)!].sort((a, b) => a.y - b.y) as [Point, Point];
-          return { f: el.closest("[data-f]")!.getAttribute("data-f")!, drop: el.getAttribute("data-drop")!, from, to, along };
+          const width = parseFloat(getComputedStyle(el).strokeWidth) * Math.hypot(m.a, m.b);
+          return { f: el.closest("[data-f]")!.getAttribute("data-f")!, drop: el.getAttribute("data-drop")!, from, to, along, width };
         }),
     );
 
@@ -44,7 +45,7 @@ const places = (page: Page, tag: "span" | "p" | "div") =>
       ),
     ) as Promise<Record<string, Box>>;
 
-// Each row of each run of text in the code card.
+// Each row of each run of text in the code card, with the field whose hole holds it.
 const code = (page: Page) =>
   hero(page)
     .locator("[data-mock]")
@@ -57,12 +58,45 @@ const code = (page: Page) =>
         if (!text || !node.parentElement!.checkVisibility()) continue;
         const range = document.createRange();
         range.selectNodeContents(node);
-        for (const r of range.getClientRects()) if (r.width > 1) runs.push({ text, left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+        const hole = node.parentElement!.closest("[data-f]")?.getAttribute("data-f") ?? null;
+        for (const r of range.getClientRects()) if (r.width > 1) runs.push({ text, hole, left: r.left, right: r.right, top: r.top, bottom: r.bottom });
       }
       return runs;
     });
 
-const inside = ({ x, y }: Point, r: Rect) => x > r.left && x < r.right && y > r.top && y < r.bottom;
+// Whether the segment from a to b comes within pad of a rectangle.
+function meets(a: Point, b: Point, r: Rect, pad: number) {
+  const [dx, dy] = [b.x - a.x, b.y - a.y];
+  let [t0, t1] = [0, 1];
+  for (const [p, q] of [
+    [-dx, a.x - r.left + pad],
+    [dx, r.right + pad - a.x],
+    [-dy, a.y - r.top + pad],
+    [dy, r.bottom + pad - a.y],
+  ] as const) {
+    if (p === 0 && q < 0) return false;
+    if (p < 0) t0 = Math.max(t0, q / p);
+    if (p > 0) t1 = Math.min(t1, q / p);
+  }
+  return t0 <= t1;
+}
+
+const segments = (along: Point[]) => along.slice(1).map((p, i) => [along[i]!, p] as const);
+
+const toSegment = (p: Point, a: Point, b: Point) => {
+  const [dx, dy] = [b.x - a.x, b.y - a.y];
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+};
+const side = (a: Point, b: Point, p: Point) => Math.sign((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+
+// The least distance between two strands' centre lines, 0 where they cross.
+const gap = (one: Point[], other: Point[]) =>
+  Math.min(
+    ...segments(one).flatMap(([a, b]) =>
+      segments(other).map(([c, d]) => (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0 ? 0 : Math.min(toSegment(a, c, d), toSegment(b, c, d), toSegment(c, a, b), toSegment(d, a, b)))),
+    ),
+  );
 
 function misses(strand: Strand, holes: Record<string, Box>, cells: Record<string, Box>, tiles: Record<string, Box>, text: Run[]) {
   const [start, end] = strand.drop === "into" ? [holes[strand.f], cells[strand.f]] : [cells[strand.f], tiles[strand.f]];
@@ -78,8 +112,12 @@ function misses(strand: Strand, holes: Record<string, Box>, cells: Record<string
     const between = text.filter((r) => r.top >= start.bottom - 1 && r.top < strand.from.y && r.right > start.left && r.left < start.right);
     if (!underHole && !atEdge) out.push(`${where} leaves at y ${Math.round(strand.from.y)}, not just under its hole at ${Math.round(start.bottom)} or at its card's edge at ${Math.round(start.card.bottom)}`);
     else if (!underHole && between.length) out.push(`${where} leaves at its card's edge, under "${between[0]!.text}", which lies between it and its own hole`);
-    const crossed = Object.entries(holes).filter(([f, hole]) => f !== strand.f && strand.along.some((p) => inside(p, hole)));
+    // Its stroke passes no other hole and no other code.
+    const through = (r: Rect) => segments(strand.along).some(([a, b]) => meets(a, b, r, strand.width / 2));
+    const crossed = Object.entries(holes).filter(([f, hole]) => f !== strand.f && through(hole));
     if (crossed.length) out.push(`${where} crosses the hole of ${crossed.map(([f]) => f).join(" and ")}`);
+    const over = text.filter((r) => !r.hole && through(r));
+    if (over.length) out.push(`${where} runs through ${over.map((r) => `"${r.text}"`).join(", ")}`);
   } else if (Math.abs(strand.from.y - start.card.bottom) > 6) out.push(`${where} leaves at y ${Math.round(strand.from.y)}, not below its card`);
   if (strand.to.x < end.left || strand.to.x > end.right) out.push(`${where} lands outside ${Math.round(end.left)}-${Math.round(end.right)}`);
   if (Math.abs(strand.to.y - end.card.top) > 6) out.push(`${where} lands at y ${Math.round(strand.to.y)}, not on the card's top edge at ${Math.round(end.card.top)}`);
@@ -99,13 +137,20 @@ test.describe("hero strands", () => {
     [390, 844],
     [320, 568],
   ] as const) {
-    test(`each field's strand leaves from under its hole in the code and lands above its own cell, and any strand on to the dashboard lands on its tile, at ${width}x${height}`, async ({ page }) => {
+    test(`each field's strand leaves from under its hole in the code, passes no other code, crosses no other strand and lands above its own cell, and any strand on to the dashboard lands on its tile, at ${width}x${height}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.goto("/");
       await settled(page);
       const [drawn, holes, cells, tiles, text] = await Promise.all([strands(page), places(page, "span"), places(page, "p"), places(page, "div"), code(page)]);
       expect(drawn.filter((s) => s.drop === "into").map((s) => s.f).sort(), "one strand into the event per field").toEqual(["cents", "ms", "order_id"]);
       expect(drawn.flatMap((s) => misses(s, holes, cells, tiles, text))).toEqual([]);
+      const touching = drawn.flatMap((one, i) =>
+        drawn
+          .slice(i + 1)
+          .filter((other) => other.drop === one.drop && gap(one.along, other.along) < (one.width + other.width) / 2)
+          .map((other) => `${one.drop} ${one.f} and ${other.f}`),
+      );
+      expect(touching, "strands of one drop whose strokes cross or touch").toEqual([]);
     });
   }
 
