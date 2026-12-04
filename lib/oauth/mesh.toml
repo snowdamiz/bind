@@ -1,0 +1,9 @@
+[package]
+name = "bind-oauth"
+version = "0.1.0"
+
+[dependencies]
+bind-session = { path = "../session" }
+
+[verify]
+law_roots = ["laws"]
