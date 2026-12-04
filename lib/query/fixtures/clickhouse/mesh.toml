@@ -1,0 +1,6 @@
+[package]
+name = "bind-query-logs-v0-fixture"
+version = "0.1.0"
+
+[dependencies]
+bind-query = { path = "../.." }

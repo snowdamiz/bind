@@ -1,0 +1,104 @@
+from LogBounds import valid_project
+from LogBounds import valid_window
+from LogBounds import valid_page_size
+from LogBounds import valid_cursor
+from LogBounds import valid_filter_count
+from LogBounds import valid_in_count
+from LogBounds import valid_text_bytes
+from LogBounds import valid_search_bytes
+from LogBounds import valid_severity
+from LogBounds import valid_binding_budget
+from LogBounds import has_next_page
+from LogBounds import valid_response_count
+from LogBounds import valid_duration_amount
+from LogBounds import valid_timestamp_parts
+from LogBounds import valid_relative_range
+
+law valid_project(project :: Int) -> Bool do
+  !(project <= 0 || project > 4294967295)
+end
+
+# The upper ceiling saturates at the largest representable signed timestamp.
+law valid_window(from_ns :: Int, until_ns :: Int) -> Bool do
+  if until_ns <= from_ns do
+    false
+  else if until_ns < -9223372036854775807 - 1 + 2592000000000000 do
+    true
+  else
+    from_ns >= until_ns - 2592000000000000
+  end
+end
+
+law valid_page_size(limit :: Int) -> Bool do
+  !(limit <= 0 || limit >= 201)
+end
+
+law valid_cursor(from_ns :: Int, until_ns :: Int, cursor_ns :: Int) -> Bool do
+  !(cursor_ns < from_ns || cursor_ns >= until_ns)
+end
+
+law valid_filter_count(count :: Int) -> Bool do
+  !(count < 0 || count >= 17)
+end
+
+law valid_in_count(count :: Int) -> Bool do
+  !(count <= 0 || count >= 17)
+end
+
+law valid_text_bytes(count :: Int) -> Bool do
+  !(count < 0 || count >= 257)
+end
+
+law valid_search_bytes(count :: Int) -> Bool do
+  !(count <= 0 || count >= 257)
+end
+
+law valid_severity(severity :: Int) -> Bool do
+  !(severity < 0 || severity >= 256)
+end
+
+law valid_binding_budget(count :: Int) -> Bool do
+  !(count < 0 || count >= 6001)
+end
+
+law has_next_page(count :: Int, limit :: Int) -> Bool do
+  !(count <= limit)
+end
+
+# A reader accepts a complete response only when the declared row count
+# agrees with the returned array and fits the requested page plus lookahead.
+law valid_response_count(count :: Int, array_count :: Int, limit :: Int) -> Bool do
+  if limit < 1 || limit > 200 || count < 0 || array_count != count do
+    false
+  else
+    count <= 1 || count - 1 <= limit
+  end
+end
+
+law valid_duration_amount(amount :: Int, ceiling :: Int) -> Bool do
+  !(amount <= 0 || amount > ceiling)
+end
+
+# The floor seconds immediately adjacent to the signed nanosecond extrema
+# admit only the representable subset of their fractional nanoseconds.
+law valid_timestamp_parts(seconds :: Int, fraction :: Int) -> Bool do
+  if fraction < 0 || fraction >= 1000000000 do
+    false
+  else
+    case seconds do
+      -9223372037 -> fraction >= 145224192
+      9223372036 -> fraction <= 854775807
+      _ -> seconds > -9223372037 && seconds < 9223372036
+    end
+  end
+end
+
+law valid_relative_range(now_ns :: Int, span :: Int) -> Bool do
+  if span <= 0 do
+    false
+  else if now_ns >= 0 do
+    true
+  else
+    span <= now_ns - (-9223372036854775807 - 1)
+  end
+end
