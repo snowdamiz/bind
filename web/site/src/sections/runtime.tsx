@@ -8,12 +8,18 @@ import plus from "lucide-static/icons/plus.svg?raw";
 import { bars } from "../art/chart.ts";
 import { Frame, Panel, Side } from "../art/frame.tsx";
 import { Slot, Template } from "../art/template.tsx";
-import { fieldsOf, LINES_PER_MINUTE, ORDER_PAID, PARSER, render, REPARSE, SHAPE_LINES, TAIL, type LogLine } from "../sample.ts";
+import { fieldsOf, LINES_PER_MINUTE, PARSER, render, REPARSE, SHAPE_LINES, TAIL, type LogLine } from "../sample.ts";
 import { Section } from "./section.tsx";
 import art from "./art.module.css";
 import styles from "./runtime.module.css";
 
 const OPENED: LogLine = TAIL[0];
+// The spec that parses the opened line, as the log viewer and the phone funnel name it.
+const Spec = () => (
+  <>
+    spec {OPENED.statement.event} v{PARSER.version}
+  </>
+);
 const DAYS = { w: 300, h: 72 };
 
 function Json() {
@@ -29,6 +35,37 @@ function Json() {
       ))}
       {" }"}
     </code>
+  );
+}
+
+const SHEAF = [2, 14, 26, 38, 50, 62, 74, 86, 98];
+
+function Funnel() {
+  return (
+    <div class={[styles.drop, art.phoneOnly]} data-mock="funnel" aria-hidden="true">
+      <p class={styles.many}>
+        <b>{SHAPE_LINES.toLocaleString("en-US")}</b> lines
+      </p>
+      <svg class={styles.sheaf} viewBox="0 0 100 100" preserveAspectRatio="none">
+        {SHEAF.map((x) => (
+          <path d={`M${x} 0 C${x} 55 50 45 50 100`} />
+        ))}
+      </svg>
+      <p class={styles.node}>1 shape</p>
+      <span class={styles.stem} />
+      <p class={[styles.node, styles.call]}>
+        <Icon svg={sparkles} />1 model call
+      </p>
+      <span class={styles.stem} />
+      <p class={styles.node}>
+        <Spec />
+      </p>
+      <span class={styles.stem} />
+      <p class={styles.line}>
+        <Template statement={OPENED.statement} hole={(f) => <Slot field={f}>{OPENED.values[f.name]}</Slot>} />
+      </p>
+      <p class={styles.caption}>Parsed by code, no model call</p>
+    </div>
   );
 }
 
@@ -54,7 +91,7 @@ export function Runtime() {
           .join(", ")}
         .
       </p>
-      <Frame path="logs" class={styles.frame}>
+      <Frame path="logs" class={[styles.frame, art.wideOnly]}>
         <Side active="logs" />
         <Panel
           area="logs"
@@ -85,7 +122,7 @@ export function Runtime() {
                   <div class={styles.parsed}>
                     <Json />
                     <span class={styles.by}>
-                      spec {ORDER_PAID.event} v{PARSER.version} · no model call
+                      <Spec /> · no model call
                     </span>
                   </div>
                 )}
@@ -97,7 +134,7 @@ export function Runtime() {
 
       <div class={styles.bento}>
         <article class={styles.cell}>
-          <div class={styles.fig} data-mock="" aria-hidden="true">
+          <div class={[styles.fig, art.wideOnly]} data-mock="fan-in" aria-hidden="true">
             <svg class={styles.funnel} viewBox="0 0 320 150">
               {[18, 40, 62, 84, 106, 128].map((y) => (
                 <path class={styles.feed} d={`M8 ${y} C120 ${y} 150 75 206 75`} />
@@ -112,11 +149,12 @@ export function Runtime() {
               <Icon svg={sparkles} />1 model call
             </span>
           </div>
+          <Funnel />
           <h3>One shape, one model call.</h3>
           <p>However many lines arrive.</p>
         </article>
         <article class={styles.cell}>
-          <div class={[styles.fig, styles.wakeFig]} data-mock="" aria-hidden="true">
+          <div class={[styles.fig, styles.wakeFig, art.wideOnly]} data-mock="wake" aria-hidden="true">
             <ul class={styles.wakes}>
               {WAKES.map(([icon, label]) => (
                 <li>

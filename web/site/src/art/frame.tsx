@@ -13,9 +13,9 @@ const labelOf = (slug: Slug) => AREAS.find((area) => area.slug === slug)?.label;
 
 // A browser window on the app. A narrow window, or any window on a narrow screen, gets the app's
 // narrow layout: a top bar with the project and the menu button in place of the sidebar.
-export function Frame(props: { path: string; narrow?: boolean; class?: string | undefined; children: JSX.Element }) {
+export function Frame(props: { path: string; narrow?: boolean; class?: JSX.ClassValue; children: JSX.Element }) {
   return (
-    <div class={[styles.frame, props.narrow && styles.narrow, props.class]} data-mock="" aria-hidden="true">
+    <div class={[styles.frame, props.narrow && styles.narrow, props.class]} data-mock={props.path} aria-hidden="true">
       <div class={styles.bar}>
         <span class={styles.url}>
           {appHost}/
@@ -81,7 +81,7 @@ export function Panel(props: {
   tabs?: readonly string[];
   controls?: JSX.Element;
   aside?: JSX.Element;
-  class?: string | undefined;
+  class?: JSX.ClassValue;
   children: JSX.Element;
 }) {
   return (

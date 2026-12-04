@@ -1,7 +1,9 @@
 import { Icon } from "#design";
 import check from "lucide-static/icons/check.svg?raw";
+import folder from "lucide-static/icons/folder.svg?raw";
 import { bars } from "../art/chart.ts";
-import { fieldsOf, isField, ORDER_PAID, ORDERS, PROJECT, PULL, render, USAGE } from "../sample.ts";
+import { Mark } from "../art/marks.tsx";
+import { fieldsOf, isField, ORDER_PAID, ORDERS, PARSER, PROJECT, PULL, render, USAGE } from "../sample.ts";
 import { Section } from "./section.tsx";
 import art from "./art.module.css";
 import styles from "./keep.module.css";
@@ -45,6 +47,40 @@ const PRICE = [
   ["Seats", "Unlimited"],
 ];
 
+const TREE = [
+  [`${ORDER_PAID.event}.yaml`, `spec, ${PARSER.tests} tests`],
+  [PULL.ts, "TypeScript"],
+  [PULL.swift, "Swift"],
+] as const;
+
+function Pulled() {
+  return (
+    <div class={[styles.pulled, art.phoneOnly]} data-mock="pulled" aria-hidden="true">
+      <p class={styles.command}>$ {PULL.command}</p>
+      <span class={styles.stem} />
+      <div class={[art.card, styles.repo]}>
+        <p class={[art.cardHead, styles.repoHead]}>
+          <Mark name="github" class={styles.mark} />
+          {PROJECT.slug}
+        </p>
+        <p class={styles.dir}>
+          <Icon svg={folder} />
+          <code>{PULL.dir}/</code>
+          <span>{PULL.specs} specs</span>
+        </p>
+        <ul class={styles.tree}>
+          {TREE.map(([file, what]) => (
+            <li>
+              <code>{file}</code>
+              <span>{what}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
 export function Keep() {
   return (
     <Section
@@ -53,9 +89,10 @@ export function Keep() {
       title="The parser is yours to read and keep."
       lede="Each parser is a spec with tests. The CLI pulls specs into your repo as YAML plus TypeScript and Swift types."
     >
+      <Pulled />
       <div class={styles.bento}>
-        <div class={[styles.cell, styles.bare, styles.spec]}>
-          <div class={[styles.fig, styles.files]} data-mock="" aria-hidden="true">
+        <div class={[styles.cell, styles.bare, styles.spec, art.wideOnly]}>
+          <div class={[styles.fig, styles.files]} data-mock="files" aria-hidden="true">
             <div class={[art.card, styles.yaml]}>
               <p class={styles.tabs}>
                 <span class={styles.on}>{ORDER_PAID.event}.yaml</span>
@@ -81,8 +118,8 @@ export function Keep() {
             </div>
           </div>
         </div>
-        <div class={[styles.cell, styles.bare]}>
-          <div class={styles.fig} data-mock="" aria-hidden="true">
+        <div class={[styles.cell, styles.bare, art.wideOnly]}>
+          <div class={styles.fig} data-mock="pull" aria-hidden="true">
             <p class={styles.tabs}>
               <span class={styles.on}>{PROJECT.slug}</span>
             </p>

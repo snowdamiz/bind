@@ -38,13 +38,17 @@ const METERS = [
   { label: "Events", had: FIRST_DASHBOARD.had.events, need: FIRST_DASHBOARD.need.events, chart: "events" },
 ];
 
+const FROM_EVENTS = "Built from event types, fields and statistics, never from log text.";
+
+const BUILT = {
+  time: CHANGELOG.built,
+  title: `Built the ${DASHBOARD.name} dashboard`,
+  note: `${FIRST_DASHBOARD.had.types} event types have parsers and ${FIRST_DASHBOARD.had.events} events exist.`,
+  extra: () => <Thumbs />,
+};
+
 const ENTRIES = [
-  {
-    time: CHANGELOG.built,
-    title: `Built the ${DASHBOARD.name} dashboard`,
-    note: `${FIRST_DASHBOARD.had.types} event types have parsers and ${FIRST_DASHBOARD.had.events} events exist.`,
-    extra: () => <Thumbs />,
-  },
+  BUILT,
   {
     time: CHANGELOG.added.at,
     title: `Added refunds by ${CHANGELOG.added.field}`,
@@ -75,6 +79,26 @@ const ENTRIES = [
   },
 ];
 
+function Built() {
+  return (
+    <div class={[styles.built, art.phoneOnly]} data-mock="built" aria-hidden="true">
+      <span class={styles.stem} />
+      <span class={styles.who}>
+        <Icon svg={sparkles} />
+      </span>
+      <span class={styles.stem} />
+      <div class={[art.card, styles.result]}>
+        <p class={styles.line}>
+          <b>{BUILT.title}</b>
+          <span class={styles.time}>{BUILT.time}</span>
+        </p>
+        {BUILT.extra()}
+        <p class={styles.note}>{FROM_EVENTS}</p>
+      </div>
+    </div>
+  );
+}
+
 export function Agent() {
   return (
     <Section
@@ -88,7 +112,7 @@ export function Agent() {
           The changelog shows the dashboard agent building the Checkout dashboard, adding a chart, repairing a chart after a
           field was renamed, and running its weekly review.
         </p>
-        <Frame path="changelog" class={styles.frame}>
+        <Frame path="changelog" class={[styles.frame, art.wideOnly]}>
           <Side active="changelog" />
           <Panel area="changelog">
             <ol class={styles.log}>
@@ -130,11 +154,12 @@ export function Agent() {
               </div>
             ))}
           </div>
-          <p class={styles.ready}>
+          <p class={[styles.ready, art.wideOnly]}>
             <Icon svg={check} />
-            Built from event types, fields and statistics, never from log text.
+            {FROM_EVENTS}
           </p>
         </div>
+        <Built />
       </div>
     </Section>
   );

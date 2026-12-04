@@ -38,25 +38,41 @@ const ADVANCE = 0.6;
 // On a phone the logging line breaks before this field and goes on after this indent.
 const BREAK = { before: CENTS, indent: "    " };
 
-// Each field's hole as a character column of the line it sits on: the column where the hole starts
-// plus half its width. Wide, the line holds the line number and the whole call; on a phone it has no
-// line number and breaks before BREAK.before.
-function holeColumns(phone: boolean) {
-  const start = (phone ? 0 : m("lnWidth") + m("lnGap")) + (CHECKOUT.indent + CALL_OPEN).length;
-  return ORDER_PAID.segments.reduce<{ column: number; holes: Map<string, number> }>(
-    ({ column, holes }, s) => {
-      const at = phone && s === BREAK.before ? BREAK.indent.length : column;
-      if (!isField(s)) return { column: at + s.length, holes };
-      const width = holeText(s).length;
-      return { column: at + width, holes: holes.set(s.name, at + width / 2) };
+type Hole = { from: number; to: number; row: number };
+
+// Each field's hole as the character columns it spans and the row it sits on, and the column where the
+// last row ends, after the call's closing backtick and the semicolon. Wide, the line is one row holding
+// the line number, the indent and the whole call; on a phone it holds the call alone and breaks before
+// BREAK.before.
+function holes(phone: boolean) {
+  const start = (phone ? 0 : m("lnWidth") + m("lnGap") + CHECKOUT.indent.length) + CALL_OPEN.length;
+  const line = ORDER_PAID.segments.reduce<{ column: number; row: number; holes: Map<string, Hole> }>(
+    ({ column, row, holes }, s) => {
+      const broken = phone && s === BREAK.before;
+      const at = broken ? BREAK.indent.length : column;
+      const on = broken ? row + 1 : row;
+      if (!isField(s)) return { column: at + s.length, row: on, holes };
+      const to = at + holeText(s).length;
+      return { column: to, row: on, holes: holes.set(s.name, { from: at, to, row: on }) };
     },
-    { column: start, holes: new Map() },
-  ).holes;
+    { column: start, row: 0, holes: new Map() },
+  );
+  return { ...line, end: line.column + "`;".length };
 }
-const WIDE = holeColumns(false);
-const PHONE = holeColumns(true);
-// The order of the holes along the phone's broken line, which the cells take on a phone.
-const PHONE_RANK = new Map([...PHONE].sort((a, b) => a[1] - b[1]).map(([name], rank) => [name, rank]));
+const WIDE = new Map([...holes(false).holes].map(([name, h]) => [name, (h.from + h.to) / 2]));
+// On a phone each strand leaves the middle of its hole and drops through the rows under it. A hole on
+// an upper row leaves from its part past the last row's end, so its strand passes no other hole.
+const BROKEN = holes(true);
+const PHONE = new Map(
+  [...BROKEN.holes].map(([name, h]) => {
+    const under = BROKEN.row - h.row;
+    const from = under ? Math.max(h.from, BROKEN.end) : h.from;
+    if (h.to - from < 1) throw new Error(`On a phone the hole of ${name} has no column past the end of the row under it, so its strand would cross that row.`);
+    return [name, { column: (from + h.to) / 2, under }];
+  }),
+);
+// The order of the strands along the phone's broken line, which the cells and tiles take on a phone.
+const PHONE_RANK = new Map([...PHONE].sort((a, b) => a[1].column - b[1].column).map(([name], rank) => [name, rank]));
 
 // The wide layout, in the stage's pixels: where each wire leaves a hole, meets the event card and
 // lands on the dashboard's first row.
@@ -125,7 +141,7 @@ function CodeCard() {
         ))}
         <p class={styles.focus}>
           <span class={styles.ln}>{ORDER_PAID.line}</span>
-          {CHECKOUT.indent}
+          <span class={styles.indent}>{CHECKOUT.indent}</span>
           <LogCall />;
         </p>
         {CHECKOUT.after.map((text, i) => (
@@ -184,7 +200,7 @@ const number = (n: number) => n.toLocaleString("en-US");
 function Metric(props: { field: Field; title: string; value: string; now: number; before: number; better: "up" | "down"; children: JSX.Element }) {
   const change = Math.round((props.now / props.before - 1) * 100);
   return (
-    <div class={[styles.tile, tone(props.field)]} data-f={props.field.name}>
+    <div class={[styles.tile, tone(props.field), styles[`rank${PHONE_RANK.get(props.field.name)}`]]} data-f={props.field.name}>
       <p class={styles.tileHead}>
         <span>{props.title}</span>
         <span class={[styles.change, change >= 0 === (props.better === "up") ? styles.better : styles.worse]}>
@@ -282,27 +298,32 @@ function Dashboard() {
 }
 
 // The straight strands below the wide layout. Into the event, each leaves its hole's column, as the
-// wide line or the phone's broken line has it, and lands on its cell's third. Out of it, each drops
-// from its cell to the tile under it. Ports mark where they meet a card, as in the wide layout.
+// wide line or the phone's broken line has it, and lands on its cell's third. On a phone a strand from
+// an upper row starts that many rows up, under its hole. Out of it, each drops from its cell to the
+// tile under it, in the order the cells take. Ports mark where they meet a card, as in the wide layout.
 function Drops(props: { drop: "into" | "out" }) {
   return (
     <svg class={[styles.drops, styles[props.drop]]} aria-hidden="true">
       {FIELDS.map((f, i) => {
         const phone = third(PHONE_RANK.get(f.name) ?? i);
+        const hole = PHONE.get(f.name)!;
         return (
           <g class={[styles.strand, tone(f)]} data-f={f.name}>
             {props.drop === "into" ? (
               <>
-                <line class={[styles.wire, styles.wide]} data-drop="into" x1={`${WIDE.get(f.name)}ch`} y1="0" x2={third(i)} y2="100%" pathLength="1" />
-                <line class={[styles.wire, styles.phone]} data-drop="into" x1={`${PHONE.get(f.name)}ch`} y1="0" x2={phone} y2="100%" pathLength="1" />
-                <circle class={[styles.port, styles.wide]} cx={third(i)} cy="100%" r="3.5" />
-                <circle class={[styles.port, styles.phone]} cx={phone} cy="100%" r="3.5" />
+                <line class={[styles.wire, art.wideOnly]} data-drop="into" x1={`${WIDE.get(f.name)}ch`} y1="0" x2={third(i)} y2="100%" pathLength="1" />
+                <line class={[styles.wire, art.phoneOnly]} data-drop="into" x1={`${hole.column}ch`} y1={`${-hole.under * m("phoneLineHeight")}em`} x2={phone} y2="100%" pathLength="1" />
+                <circle class={[styles.port, art.wideOnly]} cx={third(i)} cy="100%" r="3.5" />
+                <circle class={[styles.port, art.phoneOnly]} cx={phone} cy="100%" r="3.5" />
               </>
             ) : (
               <>
-                <line class={[styles.wire, styles.late]} data-drop="out" x1={third(i)} y1="0" x2={third(i)} y2="100%" pathLength="1" />
-                <circle class={styles.port} cx={third(i)} cy="0" r="3.5" />
-                <circle class={[styles.port, styles.late]} cx={third(i)} cy="100%" r="4" />
+                <line class={[styles.wire, styles.late, art.wideOnly]} data-drop="out" x1={third(i)} y1="0" x2={third(i)} y2="100%" pathLength="1" />
+                <line class={[styles.wire, styles.late, art.phoneOnly]} data-drop="out" x1={phone} y1="0" x2={phone} y2="100%" pathLength="1" />
+                <circle class={[styles.port, art.wideOnly]} cx={third(i)} cy="0" r="3.5" />
+                <circle class={[styles.port, art.phoneOnly]} cx={phone} cy="0" r="3.5" />
+                <circle class={[styles.port, styles.late, art.wideOnly]} cx={third(i)} cy="100%" r="4" />
+                <circle class={[styles.port, styles.late, art.phoneOnly]} cx={phone} cy="100%" r="4" />
               </>
             )}
           </g>

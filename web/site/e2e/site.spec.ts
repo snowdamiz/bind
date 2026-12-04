@@ -411,6 +411,63 @@ test("the closing leads with three steps: the repo connected read-only, its stat
   expect((await steps.nth(2).boundingBox())!.y, "the strip sits above the heading").toBeLessThan(title.y);
 });
 
+// The lowest contrast between a text's colour and any pixel behind its lines, read from screenshots with
+// the text hidden. Axe skips text over a gradient.
+async function lowestContrast(page: Page, text: Locator) {
+  await text.scrollIntoViewIfNeeded();
+  const { rows, ink } = await text.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const probe = document.createElement("canvas").getContext("2d")!;
+    probe.fillStyle = getComputedStyle(el).color;
+    probe.fillRect(0, 0, 1, 1);
+    (el as HTMLElement).style.color = "transparent";
+    return { rows: [...range.getClientRects()].filter((r) => r.width > 1).map(({ x, y, width, height }) => ({ x, y, width, height })), ink: [...probe.getImageData(0, 0, 1, 1).data.slice(0, 3)] };
+  });
+  let lowest = Infinity;
+  for (const clip of rows) {
+    const png = await page.screenshot({ clip, animations: "disabled" });
+    const behind = await page.evaluate(
+      async ([src, ink]) => {
+        const luminance = (rgb: number[]) => {
+          const [r = 0, g = 0, b = 0] = rgb.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const img = new Image();
+        img.src = src;
+        await img.decode();
+        const canvas = document.createElement("canvas");
+        [canvas.width, canvas.height] = [img.width, img.height];
+        const context = canvas.getContext("2d")!;
+        context.drawImage(img, 0, 0);
+        const { data } = context.getImageData(0, 0, img.width, img.height);
+        const text = luminance(ink);
+        let min = Infinity;
+        for (let i = 0; i < data.length; i += 4) {
+          const ground = luminance([data[i]!, data[i + 1]!, data[i + 2]!]);
+          min = Math.min(min, (Math.max(text, ground) + 0.05) / (Math.min(text, ground) + 0.05));
+        }
+        return min;
+      },
+      [`data:image/png;base64,${png.toString("base64")}`, ink] as const,
+    );
+    lowest = Math.min(lowest, behind);
+  }
+  return lowest;
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const [width, height] of [[1440, 900], [767, 1024], [600, 960], [390, 844], [360, 640], [320, 568]] as const) {
+    test(`the closing note reads at 4.5:1 or more against every pixel of the panel behind it, at ${width}x${height} in ${colorScheme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.setViewportSize({ width, height });
+      await page.goto("/");
+      await settled(page);
+      expect(await lowestContrast(page, closing(page).getByText(/^The GitHub install can only read/))).toBeGreaterThanOrEqual(4.5);
+    });
+  }
+}
+
 test("the closing call to action is its own section, and the footer holds only section links, the copyright and a link to the credits", async ({ page }) => {
   await page.goto("/");
   await expect(closing(page).getByRole("link", { name: "Get started" })).toHaveCount(1);
@@ -454,6 +511,28 @@ test("the hero's pipeline is one described picture: its drawing is hidden from s
   expect(exposed, "mocks and drawings outside aria-hidden").toBe(0);
   for (const title of ["Orders", "Revenue", "p95 duration"]) await expect(dashboard(page).getByText(title, { exact: true }).first(), title).toBeVisible();
 });
+
+// The sections that describe their pictures in words for screen readers, by their title's id.
+const DESCRIBED = ["hero-title", "source-title", "runtime-title", "agent-title", "drift-title", "chat-title", "closing-title"];
+
+for (const { width, height } of [{ width: 1440, height: 900 }, PHONE]) {
+  test(`each section that describes its pictures keeps its description in its accessibility tree, at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    const sections = page.locator("main > section");
+    expect(await sections.evaluateAll((els) => els.map((el) => el.getAttribute("aria-labelledby"))), "the sections").toEqual(expect.arrayContaining(DESCRIBED));
+    for (const section of await sections.all()) {
+      const title = (await section.getAttribute("aria-labelledby"))!;
+      const descriptions = (await section.locator(".sr-only").allTextContents()).map((text) => text.replace(/\s+/g, " ").trim()).filter(Boolean);
+      if (DESCRIBED.includes(title)) expect(descriptions.length, `descriptions in the section titled #${title}`).toBeGreaterThan(0);
+      const said = (await section.ariaSnapshot()).split("\n").flatMap((line) => {
+        const text = /^\s*- paragraph: (.+)$/.exec(line)?.[1];
+        return text ? [text.startsWith('"') ? (JSON.parse(text) as string) : text] : [];
+      });
+      for (const description of descriptions) expect(said, `#${title}: "${description.slice(0, 40)}…"`).toContain(description);
+    }
+  });
+}
 
 test("the page's motion is the hero entrance, settled by 3s, plus one scroll-linked moment in Drift", async ({ page }) => {
   await page.goto("/");

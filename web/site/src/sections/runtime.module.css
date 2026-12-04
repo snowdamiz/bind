@@ -189,6 +189,7 @@
   gap: 5px;
   padding: 3px 10px;
   border-radius: var(--radius-full);
+  outline: 1px solid transparent;
   background: var(--color-surface);
   box-shadow: var(--site-shadow-float);
   font-weight: var(--weight-medium);
@@ -285,12 +286,6 @@
   fill: var(--site-ember);
 }
 
-@media (forced-colors: active) {
-  .days {
-    fill: CanvasText;
-  }
-}
-
 .dayAxis {
   display: flex;
   justify-content: space-between;
@@ -320,52 +315,119 @@
 }
 
 @media (width < 48rem) {
-  .row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 2px 10px;
-    padding-inline: 6px;
+  .bento {
+    gap: var(--space-12);
+    margin-top: 0;
   }
 
-  .time {
-    grid-column: 1;
-    font-size: 11px;
+  .cell {
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
   }
 
-  .level {
-    display: none;
+  .cell > h3,
+  .cell > p {
+    padding-inline: 0;
   }
 
-  .msg {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    font-size: 12px;
-    line-height: 1.75;
-    white-space: normal;
+  .wakeFig + h3 {
+    margin-top: 0;
   }
 
-  .event {
-    grid-column: 2;
-    grid-row: 1;
-    justify-self: end;
-    font-size: 11px;
+  .drop {
+    display: grid;
+    justify-items: center;
+    margin-bottom: var(--space-4);
+    container-type: inline-size;
   }
 
-  .parsed {
-    padding-left: 10px;
+  .many {
+    display: grid;
+    justify-items: center;
+    color: var(--color-text-muted);
+    font-size: 15px;
+    line-height: 1.3;
   }
 
-  .json {
-    font-size: 11.5px;
+  .many b {
+    color: var(--color-text);
+    font-family: var(--font-mono);
+    font-size: clamp(30px, 10.5vw, 40px);
+    font-weight: var(--weight-medium);
+    letter-spacing: -0.03em;
   }
 
-  .by {
-    font-size: 11px;
+  .sheaf {
+    width: 100%;
+    height: 120px;
+    margin-top: var(--space-4);
   }
 
-  .query {
-    gap: 6px;
-    padding-inline: 8px;
-    font-size: 11px;
+  .sheaf path {
+    fill: none;
+    stroke: var(--color-border-strong);
+    stroke-width: 1.25;
+    vector-effect: non-scaling-stroke;
+  }
+
+  .node {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 8px 18px;
+    border-radius: var(--radius-full);
+    background: var(--color-surface);
+    box-shadow: var(--site-shadow-float);
+    outline: 1px solid transparent;
+    font-family: var(--font-mono);
+    font-size: 16px;
+    font-weight: var(--weight-medium);
+  }
+
+  .node > span {
+    width: 16px;
+    height: 16px;
+    color: var(--color-accent);
+  }
+
+  .call {
+    font-family: var(--font-sans);
+  }
+
+  .stem {
+    height: var(--space-10);
+    border-left: 2px solid var(--site-ember);
+  }
+
+  .line {
+    margin-top: var(--space-4);
+    font-family: var(--font-mono);
+    font-size: min(16px, 100cqi / 24);
+    font-variant-ligatures: none;
+    line-height: 1.6;
+    white-space: pre;
+  }
+
+  .caption {
+    margin-top: var(--space-2);
+    color: var(--color-text-muted);
+    font-size: 13px;
+  }
+
+  .days {
+    fill: var(--color-chart-ink);
+  }
+
+  .daysFig {
+    height: auto;
+    padding: 0;
+    overflow: visible;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    outline: none;
   }
 }
 
@@ -386,5 +448,11 @@
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .cell:hover .fig {
     translate: 0 -3px;
+  }
+}
+
+@media (forced-colors: active) {
+  .days {
+    fill: CanvasText;
   }
 }

@@ -137,7 +137,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(band, "the hero band").toHaveCount(1);
         await expect(band, "the hero band").toBeHidden();
 
-        const frames = page.locator("[data-mock]");
+        const frames = page.locator("[data-mock]").filter({ visible: true });
         expect(await frames.count(), "the product mocks").toBeGreaterThanOrEqual(7);
         for (const frame of await frames.all()) expect(await edge(frame), await frame.evaluate((el) => el.className)).toBe("solid 1px");
 

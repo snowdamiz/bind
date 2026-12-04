@@ -4,6 +4,7 @@
 
 .panel {
   --pad-x: clamp(var(--space-6), 6vw, 5.5rem);
+  --glow: 70% 120%;
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -11,7 +12,7 @@
   border-radius: 28px;
   background:
     repeating-linear-gradient(104deg, oklch(100% 0 0 / 5%) 0 1px, transparent 1px 12px),
-    radial-gradient(70% 120% at 100% 100%, var(--site-ribbon-2), transparent 70%),
+    radial-gradient(var(--glow) at 100% 100%, var(--site-ribbon-2), transparent 70%),
     radial-gradient(50% 80% at 85% 0%, oklch(45% 0.14 30 / 70%), transparent 70%),
     var(--color-inverse-bg);
   color: var(--color-inverse-text);
@@ -97,6 +98,7 @@
   margin-left: auto;
   padding: 1px 7px;
   border-radius: 4px;
+  outline: 1px solid transparent;
   background: var(--site-ember-wash);
   color: var(--color-text);
   font-size: 12px;
@@ -264,6 +266,120 @@
 }
 
 @media (width < 48rem) {
+  .panel {
+    --glow: 90% 8rem;
+    margin-inline: calc(-1 * var(--gutter));
+    padding: var(--space-12) var(--gutter) var(--space-16);
+    border-radius: 0;
+  }
+
+  .strands,
+  .repo .mark {
+    display: none;
+  }
+
+  .steps {
+    gap: var(--space-8);
+    margin-bottom: var(--space-12);
+  }
+
+  .steps::before {
+    display: none;
+  }
+
+  .step {
+    overflow: visible;
+    background: none;
+    box-shadow: none;
+    outline: none;
+    color: var(--color-inverse-text);
+  }
+
+  .step:not(:last-child)::before {
+    content: "";
+    position: absolute;
+    top: 22px;
+    bottom: calc(-1 * var(--space-8) + 2px);
+    left: 6.5px;
+    border-left: 1px solid var(--color-inverse-rule);
+  }
+
+  .step:nth-last-child(2)::before {
+    border-image: linear-gradient(180deg, var(--color-inverse-rule), var(--site-ember)) 1;
+  }
+
+  .step > p:first-child {
+    position: relative;
+    gap: 12px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--color-inverse-muted);
+    font-size: 13px;
+  }
+
+  .meta {
+    color: var(--color-inverse-muted);
+  }
+
+  .done,
+  .repo > :last-child > span {
+    color: var(--site-band-good);
+  }
+
+  .done {
+    border-radius: 50%;
+    background: var(--color-inverse-bg);
+  }
+
+  .liveDot {
+    margin-inline: 3px;
+    background: var(--site-band-good);
+    box-shadow:
+      0 0 0 3px var(--color-inverse-bg),
+      0 0 0 6px color-mix(in oklch, var(--site-band-good) 30%, transparent);
+  }
+
+  .repo > :last-child {
+    background: color-mix(in oklch, var(--site-band-good) 18%, transparent);
+    color: var(--color-inverse-text);
+  }
+
+  .event {
+    background: oklch(100% 0 0 / 10%);
+    color: var(--color-inverse-text);
+  }
+
+  .stepBody {
+    gap: 4px;
+    padding: 6px 0 0 26px;
+  }
+
+  .repo {
+    font-size: 15px;
+  }
+
+  .repo :last-child {
+    margin-left: 0;
+  }
+
+  .count b {
+    font-size: 28px;
+  }
+
+  .line {
+    font-size: clamp(11px, 3.6vw, 13px);
+    white-space: pre;
+  }
+
+  .line > span {
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    color: inherit;
+    font-weight: 600;
+  }
+
   .ctas {
     width: 100%;
   }
@@ -285,5 +401,18 @@
 
   .fine {
     margin-left: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  /* Forced colors keep a border image in its authored colours. */
+  .step:nth-last-child(2)::before {
+    border-image-source: none;
+  }
+
+  .liveDot {
+    width: 0;
+    height: 0;
+    border: 4px solid;
   }
 }
