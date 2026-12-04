@@ -1,0 +1,23 @@
+Subject: [{{severity}}] {{quota_name}} reached {{threshold_label}} for {{scope_name}}
+
+Usage crossed the {{threshold_label}} threshold for {{organization_name}}.
+
+Organization: {{organization_name}}
+Scope: {{scope_name}}
+Quota: {{quota_name}}
+Severity: {{severity}}
+Threshold crossed: {{threshold_label}}
+Current usage: {{current_usage}} of {{quota_limit}} ({{usage_percent}})
+Period: {{billing_period}}
+Resets at: {{reset_at}}
+Enforcement: {{enforcement_summary}}
+Evaluated at: {{evaluated_at}}
+Incident ID: {{incident_id}}
+
+View usage and billing:
+{{usage_url}}
+
+View incident:
+{{incident_url}}
+
+This notification contains usage counter summaries only. No log bodies or sample rows are included.

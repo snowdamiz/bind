@@ -21,24 +21,29 @@ fn read_fixture(path :: String) -> Result<String, String> do
   end
 end
 
-fn verify_snapshot(name :: String, count :: Int) -> Result<Bool, String> do
-  let template = read_fixture("email/#{name}.txt")?
-  let slots = fixture_slots(read_fixture("fixtures/email/#{name}.json")?)?
-  let expected = read_fixture("snapshots/email/#{name}.txt")?
+fn verify_snapshot(channel :: String, name :: String, count :: Int) -> Result<Bool, String> do
+  let template = read_fixture("#{channel}/#{name}.txt")?
+  let slots = fixture_slots(read_fixture("fixtures/#{channel}/#{name}.json")?)?
+  let expected = read_fixture("snapshots/#{channel}/#{name}.txt")?
   let actual = render_template(template, slots)?
-  let email = email_content(actual)?
   let extra = render_template(template, Map.put(slots, "unused_slot", "synthetic"))
   let missing = List.all(Map.keys(slots),
     fn key -> Result.is_err(render_template(template, Map.delete(slots, key))) end)
+  let format_matches = if channel == "email" do
+    let email = email_content(actual)?
+    "Subject: #{email.subject}\n\n#{email.body}" == expected
+  else
+    true
+  end
   Ok(Map.size(slots) == count
     && actual == expected
-    && "Subject: #{email.subject}\n\n#{email.body}" == expected
+    && format_matches
     && Result.is_err(extra)
     && missing)
 end
 
 test("Mesh renders the magic-link fixture to the repository snapshot") do
-  case verify_snapshot("magic_link", 4) do
+  case verify_snapshot("email", "magic_link", 4) do
     Ok(matches) -> assert(matches)
     Err(error) ->
       println(error)
@@ -47,7 +52,97 @@ test("Mesh renders the magic-link fixture to the repository snapshot") do
 end
 
 test("Mesh renders the member-invitation fixture to the repository snapshot") do
-  case verify_snapshot("member_invitation", 7) do
+  case verify_snapshot("email", "member_invitation", 7) do
+    Ok(matches) -> assert(matches)
+    Err(error) ->
+      println(error)
+      assert(false)
+  end
+end
+
+test("Mesh renders email/alert_firing fixture to the repository snapshot") do
+  case verify_snapshot("email", "alert_firing", 12) do
+    Ok(matches) -> assert(matches)
+    Err(error) ->
+      println(error)
+      assert(false)
+  end
+end
+
+test("Mesh renders email/alert_resolved fixture to the repository snapshot") do
+  case verify_snapshot("email", "alert_resolved", 13) do
+    Ok(matches) -> assert(matches)
+    Err(error) ->
+      println(error)
+      assert(false)
+  end
+end
+
+test("Mesh renders email/drift_finding fixture to the repository snapshot") do
+  case verify_snapshot("email", "drift_finding", 14) do
+    Ok(matches) -> assert(matches)
+    Err(error) ->
+      println(error)
+      assert(false)
+  end
+end
+
+test("Mesh renders email/quota_threshold fixture to the repository snapshot") do
+  case verify_snapshot("email", "quota_threshold", 15) do
+    Ok(matches) -> assert(matches)
+    Err(error) ->
+      println(error)
+      assert(false)
+  end
+end
+
+test("Mesh renders email/ingestion_stopped fixture to the repository snapshot") do
+  case verify_snapshot("email", "ingestion_stopped", 12) do
+    Ok(matches) -> assert(matches)
+    Err(error) ->
+      println(error)
+      assert(false)
+  end
+end
+
+test("Mesh renders slack/alert_firing fixture to the repository snapshot") do
+  case verify_snapshot("slack", "alert_firing", 12) do
+    Ok(matches) -> assert(matches)
+    Err(error) ->
+      println(error)
+      assert(false)
+  end
+end
+
+test("Mesh renders slack/alert_resolved fixture to the repository snapshot") do
+  case verify_snapshot("slack", "alert_resolved", 13) do
+    Ok(matches) -> assert(matches)
+    Err(error) ->
+      println(error)
+      assert(false)
+  end
+end
+
+test("Mesh renders slack/drift_finding fixture to the repository snapshot") do
+  case verify_snapshot("slack", "drift_finding", 14) do
+    Ok(matches) -> assert(matches)
+    Err(error) ->
+      println(error)
+      assert(false)
+  end
+end
+
+test("Mesh renders slack/quota_threshold fixture to the repository snapshot") do
+  case verify_snapshot("slack", "quota_threshold", 15) do
+    Ok(matches) -> assert(matches)
+    Err(error) ->
+      println(error)
+      assert(false)
+  end
+end
+
+test("Mesh renders slack/ingestion_stopped fixture to the repository snapshot") do
+  case verify_snapshot("slack", "ingestion_stopped", 12) do
     Ok(matches) -> assert(matches)
     Err(error) ->
       println(error)

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { extractSlots, parseEmailMessage, renderTemplate, scanTemplate } from "../verify.mjs";
+import { buildSlackPayload, extractSlots, parseEmailMessage, renderTemplate, scanTemplate } from "../verify.mjs";
 
 test("reference renders adjacent, repeated and terminal slots without rescanning UTF-8 values", () => {
   const source = "始{{a}}{{b}}{{a}}";
@@ -88,8 +88,14 @@ for (const entry of manifest.templates) {
     assert.deepEqual(Object.keys(fixture).sort(), [...entry.slots].sort());
     const rendered = renderTemplate(template, fixture, entry.id);
     assert.deepEqual(Buffer.from(rendered, "utf8"), snapshot);
-    const { subject, body } = parseEmailMessage(rendered);
-    assert.deepEqual(Buffer.from(`Subject: ${subject}\n\n${body}`, "utf8"), snapshot);
+    if (entry.channel === "email") {
+      const { subject, body } = parseEmailMessage(rendered);
+      assert.deepEqual(Buffer.from(`Subject: ${subject}\n\n${body}`, "utf8"), snapshot);
+    } else {
+      const payload = buildSlackPayload(rendered, entry.id);
+      assert.deepEqual(Buffer.from(JSON.stringify(payload, null, 2) + "\n", "utf8"),
+        readFileSync(new URL(entry.payload_snapshot, root)));
+    }
 
     assert.throws(
       () => renderTemplate(template, { ...fixture, unused_slot: "synthetic" }, entry.id),

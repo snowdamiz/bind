@@ -1,0 +1,52 @@
+{
+  "text": "[critical] Ingestion stopped for checkout-api in Acme Storefront (silent 15m)",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": "[critical] Ingestion stopped: checkout-api",
+        "emoji": false
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "plain_text",
+        "text": "Project: Acme Storefront\nSeverity: critical\nEnvironment: production\nServices: checkout-api\nSilent for: 15m\nBaseline activity: 24 of last 24 hours active\nLast accepted record: 2026-11-26T18:00:00Z\nEvaluated at: 2026-11-26T18:15:00Z\nGateway rejects in window: unknown_key=142, rate_limit=0, quota=0, oversize=0\nIncident ID: inc_01JDB3D2K9",
+        "emoji": false
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "plain_text",
+        "text": "Ingest count summaries only. No log bodies or sample rows are included.",
+        "emoji": false
+      }
+    },
+    {
+      "type": "actions",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View incident",
+            "emoji": false
+          },
+          "url": "https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB3D2K9"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "Ingest settings",
+            "emoji": false
+          },
+          "url": "https://app.bind.example/projects/acme-storefront/settings/ingest"
+        }
+      ]
+    }
+  ]
+}

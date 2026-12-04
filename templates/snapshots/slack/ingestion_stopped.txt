@@ -1,0 +1,17 @@
+Text: [critical] Ingestion stopped for checkout-api in Acme Storefront (silent 15m)
+Header: [critical] Ingestion stopped: checkout-api
+Action: View incident | https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB3D2K9
+Action: Ingest settings | https://app.bind.example/projects/acme-storefront/settings/ingest
+
+Project: Acme Storefront
+Severity: critical
+Environment: production
+Services: checkout-api
+Silent for: 15m
+Baseline activity: 24 of last 24 hours active
+Last accepted record: 2026-11-26T18:00:00Z
+Evaluated at: 2026-11-26T18:15:00Z
+Gateway rejects in window: unknown_key=142, rate_limit=0, quota=0, oversize=0
+Incident ID: inc_01JDB3D2K9
+
+Ingest count summaries only. No log bodies or sample rows are included.

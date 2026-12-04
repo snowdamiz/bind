@@ -1,0 +1,22 @@
+Subject: [resolved] Alert resolved: Checkout P95 above 800 ms (Acme Storefront)
+
+Alert resolved in Acme Storefront.
+
+Rule: Checkout P95 above 800 ms
+Severity: critical
+Recovery value: 618 ms
+Recovery threshold: p95 <= 700 ms for 5m
+Peak value: 984 ms
+Instances: env=production; service=checkout-api; 3 private groups (labels omitted)
+Started at: 2026-11-26T18:05:00Z
+Resolved at: 2026-11-26T18:27:00Z
+Duration: 22m
+Incident ID: inc_01JDB2R4M8
+
+View incident:
+https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB2R4M8
+
+View rule:
+https://app.bind.example/projects/acme-storefront/alerts/rules/alr_01JDB2K8P0
+
+This notification contains metric and scope summaries only. No log bodies or sample rows are included.

@@ -1,0 +1,16 @@
+{
+  "project_name": "Acme Storefront",
+  "repository_name": "acme/storefront",
+  "pull_request_number": "#418",
+  "head_sha": "9f3c2a1",
+  "service_summary": "checkout-api",
+  "highest_level": "breaking",
+  "finding_count": "2",
+  "finding_summary": "1 field_removed (breaking), 1 severity_changed (warning)",
+  "impact_summary": "1 event type, 2 dashboard items, 1 alert rule",
+  "staged_specs_summary": "1 staged parser spec ready on merge",
+  "detected_at": "2026-11-26T18:15:00Z",
+  "incident_id": "inc_01JDB3B1W4",
+  "drift_report_url": "https://app.bind.example/projects/acme-storefront/drift/drf_01JDB3A9Q2",
+  "incident_url": "https://app.bind.example/projects/acme-storefront/alerts/incidents/inc_01JDB3B1W4"
+}
