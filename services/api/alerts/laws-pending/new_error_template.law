@@ -1,0 +1,31 @@
+context from RecordJson import JsonValue
+context from Settings import NewErrorTemplateSettings
+from Settings import new_error_template_settings
+
+law new_error_template_settings(entries :: List<(String, JsonValue)>) -> NewErrorTemplateSettings!String do
+  let label = case List.find(entries, fn((name, _)) -> name == "env" end) do
+    Some((_, JsonString(text))) ->
+      if String.length(text) > 256 || String.contains(text, "\0") do
+        return Err("Expected a bounded string.")
+      end
+      String.trim(text)
+    _ -> return Err("Expected a bounded string.")
+  end
+  if label == "" do
+    return Err("A label cannot be empty.")
+  end
+  case List.find(entries, fn((name, _)) -> name == "min_count" end) do
+    None -> Ok(NewErrorTemplateSettings { env: label, min_count: 5 })
+    Some((_, JsonNumber(token))) ->
+      case String.to_int(token) do
+        Some(n) ->
+          if n < 1 || n > 1000000 || token != "#{n}" do
+            Err("Integer is outside the supported range.")
+          else
+            Ok(NewErrorTemplateSettings { env: label, min_count: n })
+          end
+        None -> Err("Integer is outside the supported range.")
+      end
+    _ -> Err("Expected an integer.")
+  end
+end
