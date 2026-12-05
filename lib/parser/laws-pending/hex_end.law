@@ -1,0 +1,30 @@
+context from ParserRuntime.Cursor import ScanInput
+from ParserRuntime.Scan import private hex_end
+
+# For a scan_input source and valid byte bounds, select the greatest end
+# of a nonempty run of hexadecimal digits. An initial 0x or 0X entirely
+# within the bound belongs to the lexeme and requires at least one digit
+# after it. In that case the initial zero is not a separate candidate.
+law hex_end(src :: ScanInput, at :: Int, limit :: Int) -> Int do
+  if at >= limit do
+    return at
+  end
+  let prefix = at + 2 <= limit && List.get(src.bytes, at) == 48
+    && (List.get(src.bytes, at + 1) == 120 || List.get(src.bytes, at + 1) == 88)
+  let first = if prefix do at + 2 else at end
+  let candidates = for i in first..limit do
+    let stop = i + 1
+    let decoded = case Bytes.slice(src.raw, first, stop - first) do
+      Ok(part) -> Bytes.to_utf8(part)
+      Err(reason) -> Err(reason)
+    end
+    case decoded do
+      Ok(digits) ->
+        if Regex.is_match(~r/\A[0-9A-Fa-f]+\z/, digits) do stop else at end
+      Err(_) -> at
+    end
+  end
+  List.reduce(candidates, at, fn(best, candidate) do
+    if candidate > best do candidate else best end
+  end)
+end
