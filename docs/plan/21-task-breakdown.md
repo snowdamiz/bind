@@ -132,7 +132,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 ### E1.8 Web shell (sections 7 and 13)
 
-- [ ] **T1.8.1** (M, Opus) Vite and SolidJS 2 app, router, sign-in pages, project switcher, design tokens and base components. Check. A Playwright test signs in and switches projects.
+- [x] **T1.8.1** (M, Opus) Vite and SolidJS 2 app, router, sign-in pages, project switcher, design tokens and base components. Check. A Playwright test signs in and switches projects. Landed [#12](https://github.com/snowdamiz/bind/pull/12) and [#42](https://github.com/snowdamiz/bind/pull/42). [Hosted exact-tree product browser acceptance](https://github.com/snowdamiz/bind/actions/runs/47529547390/job/145703442580): Chromium and WebKit sign in via the fixture API and switch projects through the real frontend; URL, reload/history, keyboard, email and mobile positives passed. AGENTS permits web API stubs; not live-auth or production integration qualification.
 - [ ] **T1.8.2** (M, Opus) Onboarding: stack picker, install snippet, and a live wait for the first log. Check. The page updates within 5 seconds of the first record.
 - [ ] **T1.8.3** (L, Opus) The log stream page: filters, text search, live tail over WebSocket, virtual scrolling. Check. A browser test tails 1,000 lines per second without dropped frames in the list.
 - [x] **T1.8.4** (M, Sol) `query` module v0 with the `logs` kind. Check. A test proves a query for project A returns no row of project B. [Merged bind #80](https://github.com/snowdamiz/bind/pull/80). Hosted compiled logs v0 fixture proves project A/B positive membership and isolation. [Acceptance evidence](https://github.com/snowdamiz/bind/actions/runs/47320692032/job/144999482094).
