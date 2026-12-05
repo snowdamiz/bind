@@ -115,7 +115,22 @@ subsequently bound and received the target-specific V0003. The unchanged
 ordinary capture regressions passed on this pin; they do not prove the
 laws. See [the bounded qualification report](../../../docs/gates/parser-lexer-extents.md).
 
-The existing three parser obligations are unchanged. Word, until and rest
-still need independent whole-semantics laws for their shared lexer targets.
-T2.1.3 remains open; the full cross-runtime golden-vector qualification
-is outside this partial change.
+The existing three parser obligations are unchanged.
+
+## Word, Until and Rest obligations (T2.1.3, Mesh `49be1d66`)
+
+Each law targets a private production function extracted from the existing
+scanner. The isolated inventories bound the exact target signatures. The
+native verifier returned only the target-specific V0003 below, so these
+laws remain unsupported, not proved, under [M17 issue #41](https://github.com/snowdamiz/bind/issues/41).
+
+| Class | Law | Unsupported checked type | Ordinary compiled regression |
+| --- | --- | --- | --- |
+| Word | `word_end.law` | `ScanInput.bytes : List<Int>` | `ordinary_word_capture.test.mpl` |
+| Until | `until_capture.law` | `Option<(String, ScanInput)>` | `ordinary_until_capture.test.mpl` |
+| Rest | `rest_capture.law` | `Result<(Int, ParserCapture), String>` | `ordinary_rest_capture.test.mpl` |
+
+The new ordinary regressions check the actual dispatcher, including bounded
+and unbounded Word, the first following literal, and empty and nonempty
+Until and Rest captures. T2.1.3 remains open; full cross-runtime golden-vector
+qualification is outside this partial change.
