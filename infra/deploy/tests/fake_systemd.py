@@ -22,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
@@ -230,6 +231,44 @@ def write_fake_service_binaries(
         os.chmod(p, 0o755)
 
 
+class ChildOutput:
+    """Keep only the last 4 KiB of combined disposable child output."""
+
+    def __init__(self, proc: subprocess.Popen[bytes]) -> None:
+        self.proc = proc
+        self._lock = threading.Lock()
+        self._tail = b""
+        self._total = 0
+        self._complete = False
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader.start()
+
+    def _read(self) -> None:
+        assert self.proc.stdout is not None
+        with self.proc.stdout as stream:
+            while chunk := stream.read1(4096):
+                with self._lock:
+                    self._total += len(chunk)
+                    self._tail = (self._tail + chunk)[-4096:]
+        with self._lock:
+            self._complete = True
+
+    def receipt(self) -> dict[str, Any]:
+        rc = self.proc.poll()
+        if rc is not None:
+            # Finish draining exited children only during failure reporting,
+            # never in the supervisor's startup or readiness path.
+            self._reader.join(timeout=1)
+        with self._lock:
+            return {
+                "pid": self.proc.pid,
+                "exit_status": rc,
+                "output_tail": self._tail.decode("utf-8", errors="replace"),
+                "discarded_bytes": self._total - len(self._tail),
+                "output_complete": self._complete,
+            }
+
+
 class FakeSystemdHost:
     """In-process threaded fake systemd supervisor for one simulated Bind host."""
 
@@ -255,6 +294,8 @@ class FakeSystemdHost:
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._units: dict[str, dict[str, Any]] = {}
+        self._children = {unit: deque(maxlen=16) for unit in unit_specs}
+        self._child_counts = dict.fromkeys(unit_specs, 0)
         for unit in unit_specs:
             self._units[unit] = {
                 "active_state": "inactive",
@@ -272,6 +313,26 @@ class FakeSystemdHost:
         self._server_thread: threading.Thread | None = None
         self._reaper_thread: threading.Thread | None = None
         self.systemctl_path = self.root_dir / "fake-systemctl"
+
+    def failure_receipt(self) -> dict[str, Any]:
+        # Snapshot before shutdown mutates state and removes the owned fixture.
+        # Only synthetic unit/process metadata and generated child output, no env.
+        with self._lock:
+            events = list(self.event_log)
+            units = {}
+            for unit, u in self._units.items():
+                history = [e for e in events if e["unit"] == unit]
+                units[unit] = {
+                    "port": self.unit_specs[unit]["port"],
+                    "state": {k: v for k, v in u.items() if k != "proc"},
+                    "events": history[-64:],
+                    "omitted_events": max(0, len(history) - 64),
+                    "omitted_children": self._child_counts[unit] - len(self._children[unit]),
+                }
+            children = {unit: list(history) for unit, history in self._children.items()}
+        for unit, history in children.items():
+            units[unit]["children"] = [child.receipt() for child in history]
+        return {"control_port": self._control_port, "units": units}
 
     def _record(self, event: str, unit: str, **extra: Any) -> None:
         self.event_log.append({"ts": time.time(), "event": event, "unit": unit, **extra})
@@ -295,9 +356,11 @@ class FakeSystemdHost:
         proc = subprocess.Popen(
             [sys.executable, str(exec_path)],
             env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
         )
+        self._children[unit].append(ChildOutput(proc))
+        self._child_counts[unit] += 1
         u = self._units[unit]
         u["proc"] = proc
         u["active_state"] = "active"
@@ -321,7 +384,7 @@ class FakeSystemdHost:
                     u["proc"] = None
                     u["main_pid"] = 0
                     u["exec_main_status"] = rc
-                    self._record("exit", unit, rc=rc, desired_running=u["desired_running"])
+                    self._record("exit", unit, pid=proc.pid, rc=rc, desired_running=u["desired_running"])
                     if u["stopping"] or not u["desired_running"]:
                         u["active_state"] = "inactive"
                         u["sub_state"] = "dead"
@@ -430,7 +493,8 @@ class FakeSystemdHost:
                 u["active_state"] = "inactive"
                 u["sub_state"] = "dead"
                 u["stopping"] = False
-            self._record("stopped", unit)
+            self._record("stopped", unit, pid=proc.pid if proc is not None else None,
+                         rc=proc.returncode if proc is not None else None)
             return 0, "", ""
 
         return 1, "", f"Unsupported fake-systemctl command: {cmd}\n"

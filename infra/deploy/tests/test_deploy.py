@@ -10,8 +10,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 import urllib.request
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
@@ -112,6 +114,10 @@ class DisposableCluster:
 
 
 class DeployTests(unittest.TestCase):
+    def run(self, result=None):
+        self.receipt_result = result if result is not None else self.defaultTestResult()
+        return super().run(self.receipt_result)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="bind-deploy-test-", dir="/tmp")
         self.addCleanup(self.tmp.cleanup)
@@ -120,7 +126,16 @@ class DeployTests(unittest.TestCase):
     def cluster(self, migration=None):
         cluster = DisposableCluster(self.base, migration)
         self.addCleanup(cluster.close)
+        self.addCleanup(self.retain_failure, cluster)
         return cluster
+
+    def retain_failure(self, cluster):
+        failed = self.receipt_result.failures + self.receipt_result.errors
+        if any(test is self or getattr(test, "test_case", None) is self for test, _ in failed):
+            receipt = {"test": self.id(), "hosts": {
+                role: host.failure_receipt() for role, host in cluster.hosts.items()
+            }}
+            print("\nsynthetic_fixture_failure=" + json.dumps(receipt), file=sys.stderr, flush=True)
 
     def good(self, c, rid="v1"):
         rc, result = c.deploy(rid)
@@ -475,6 +490,54 @@ class DeployTests(unittest.TestCase):
                 node.require_qualification(identity, host, False)
         with self.assertRaises(ValueError):
             node.trusted_file(path)
+
+
+class DiagnosticRetentionTests(unittest.TestCase):
+    def test_disposable_child_exit_is_retained_in_failure_receipt(self):
+        class OrdinaryExit(DeployTests):
+            def case(self):
+                c = self.cluster()
+                host = c.hosts["api"]
+                unit = "bind-worker.service"
+                path = host.unit_specs[unit]["exec_path"]
+                path.parent.mkdir()
+                path.write_text(
+                    "import sys\n"
+                    "print('x' * 8192, flush=True)\n"
+                    "print('ordinary fixture exit', file=sys.stderr)\n"
+                    "raise SystemExit(7)\n"
+                )
+                self.assertEqual(host.handle_command("start", unit)[0], 0)
+                deadline = time.monotonic() + 5
+                while not any(e["event"] == "exit" for e in host.event_log):
+                    self.assertLess(time.monotonic(), deadline, "fixture child did not exit")
+                    time.sleep(0.01)
+                self.port = host.unit_specs[unit]["port"]
+                self.fail("intentional receipt probe")
+
+        probe = OrdinaryExit("case")
+        result = unittest.TestResult()
+        output = io.StringIO()
+        with redirect_stderr(output):
+            probe.run(result)
+        self.assertEqual(len(result.failures), 1)
+        self.assertIn("intentional receipt probe", result.failures[0][1])
+        self.assertFalse(result.errors)
+        self.assertFalse(probe.base.exists())
+        receipts = [json.loads(line.removeprefix("synthetic_fixture_failure="))
+                    for line in output.getvalue().splitlines()
+                    if line.startswith("synthetic_fixture_failure=")]
+        self.assertEqual(len(receipts), 1)
+        worker = receipts[0]["hosts"]["api"]["units"]["bind-worker.service"]
+        self.assertEqual(worker["port"], probe.port)
+        exit_event = next(e for e in worker["events"] if e["event"] == "exit")
+        self.assertEqual(exit_event["rc"], 7)
+        child = next(c for c in worker["children"] if c["pid"] == exit_event["pid"])
+        self.assertEqual(child["exit_status"], 7)
+        self.assertIn("ordinary fixture exit", child["output_tail"])
+        self.assertLessEqual(len(child["output_tail"]), 4096)
+        self.assertGreater(child["discarded_bytes"], 0)
+        self.assertTrue(child["output_complete"])
 
 
 if __name__ == "__main__":
