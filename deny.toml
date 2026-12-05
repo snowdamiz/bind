@@ -1,0 +1,38 @@
+# cargo-deny license policy for the locked Mesh source (T0.1.7, D21).
+# Configured for cargo-deny 0.22.1. No blanket third-party exceptions;
+# another license requires an explicit, narrow reviewed exception.
+
+[graph]
+# All targets of the resolved lock graphs, not just the deployment host.
+all-features = true
+
+[licenses]
+confidence-threshold = 0.8
+unused-allowed-license = "allow"
+unused-license-exception = "warn"
+include-dev = true
+include-build = true
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSL-1.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "OpenSSL",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Unlicense",
+    "Zlib",
+]
+exceptions = []
+
+[licenses.private]
+# Mesh is upstream public source, not the old Bind-owned native packages.
+# Do not exempt unpublished fuzz/benchmark crates from the policy.
+ignore = false
