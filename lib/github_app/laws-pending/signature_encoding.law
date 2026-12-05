@@ -1,0 +1,14 @@
+from AppJwt import private signature_segment
+
+# RFC 4648 URL-safe alphabet with the standard padding omitted.
+law signature_segment(signature :: Bytes) -> String do
+  let encoded = Bytes.to_base64(signature)
+  String.join(for i in 0..String.length(encoded) do
+    case String.slice(encoded, i, i + 1) do
+      "+" -> "-"
+      "/" -> "_"
+      "=" -> ""
+      character -> character
+    end
+  end, "")
+end

@@ -1,0 +1,25 @@
+from AppJwt import private supported_header
+
+# Only the ordinary RS256 protected header profile is understood here.
+law supported_header(text :: String) -> Bool do
+  case Json.parse(text) do
+    Ok(header) ->
+      case Json.object_get(header, "crit") do
+        Ok(_) -> false
+        Err(_) ->
+          case Json.object_get(header, "b64") do
+            Ok(_) -> false
+            Err(_) ->
+              case Json.object_get(header, "alg") do
+                Ok(algorithm) ->
+                  case Json.as_string(algorithm) do
+                    Ok(name) -> name == "RS256"
+                    Err(_) -> false
+                  end
+                Err(_) -> false
+              end
+          end
+      end
+    Err(_) -> false
+  end
+end
