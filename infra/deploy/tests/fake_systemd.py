@@ -353,21 +353,35 @@ class FakeSystemdHost:
         env["BIND_TEST_PORT"] = str(spec["port"])
         env["BIND_TEST_UNIT"] = unit
         env["BIND_TEST_DRAIN_LOG"] = str(self.drain_log)
+        u = self._units[unit]
         proc = subprocess.Popen(
             [sys.executable, str(exec_path)],
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
-        self._children[unit].append(ChildOutput(proc))
-        self._child_counts[unit] += 1
-        u = self._units[unit]
         u["proc"] = proc
         u["active_state"] = "active"
         u["sub_state"] = "running"
         u["main_pid"] = proc.pid
         u["exec_main_status"] = 0
-        self._record("spawn", unit, pid=proc.pid, exec_path=str(exec_path.resolve()))
+        capture = None
+        try:
+            capture = ChildOutput(proc)
+            self._children[unit].append(capture)
+            self._child_counts[unit] += 1
+            self._record("spawn", unit, pid=proc.pid, exec_path=str(exec_path.resolve()))
+        except Exception as exc:
+            u["active_state"] = "failed"
+            u["sub_state"] = "failed"
+            u["desired_running"] = False
+            # The process remains owned by stop/reaper/shutdown. If no reader
+            # was started, this acquisition path still owns the output pipe.
+            if capture is None:
+                assert proc.stdout is not None
+                proc.stdout.close()
+            self._record("diagnostic_init_failed", unit, pid=proc.pid, error=type(exc).__name__)
+            raise
 
     def _reaper_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -426,6 +440,8 @@ class FakeSystemdHost:
             with self._lock:
                 u = self._units[unit]
                 if u["active_state"] == "failed":
+                    if u["proc"] is not None:
+                        return 1, "", f"Unit {unit} still owns a failed process; stop it first\n"
                     u["active_state"] = "inactive"
                     u["sub_state"] = "dead"
                 if not u["desired_running"]:
