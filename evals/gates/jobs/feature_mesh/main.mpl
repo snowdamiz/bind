@@ -41,6 +41,21 @@ fn record_attempt(context :: String) -> String!String do
   let args = Json.object_get(job, "args")?
   let label = Json.as_string(Json.object_get(args, "label")?)?
   let attempt = Json.as_int(Json.object_get(job, "attempt")?)?
+  # An administrative retry opens a new run (and effect key). Fail before
+  # the business effect on run 1, but retain its actual handler invocation.
+  if label == "admin-retry" do
+    let id = Json.as_string(Json.object_get(job, "id")?)?
+    let key = Json.as_string(Json.object_get(job, "effect_key")?)?
+    if key == (id <> "/1") do
+      let conn = Pg.connect(database_url())?
+      let result = Pg.execute(conn,
+        "INSERT INTO bind_features.attempts (job_id, context, recorded_at_ms, applied) VALUES ($1::uuid, $2::jsonb, mesh_jobs.now_ms(), false)",
+        [id, context])
+      Pg.close(conn)
+      let _ = result?
+      return Ok(Json.encode(json { action: "fail", reason: "bind admin retry fixture" }))
+    end
+  end
   let conn = Pg.connect(database_url())?
   let result = Pg.query(conn, "SELECT bind_features.record_attempt($1::jsonb)", [context])
   Pg.close(conn)

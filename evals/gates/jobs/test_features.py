@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from features import verify_attempts, verify_events
+from features import FeatureGate, verify_attempts, verify_events
 import run as gate_runner
 
 
@@ -44,6 +44,57 @@ class AttemptAssertions(unittest.TestCase):
     def test_missing_invocation_fails(self):
         with self.assertRaisesRegex(RuntimeError, "attempt numbers"):
             verify_attempts(self.job, self.attempts[:1], [1, 1])
+
+
+class QueueStatsAssertions(unittest.TestCase):
+    def check_stats(self, counts, oldest, actual):
+        gate = object.__new__(FeatureGate)
+        with patch.object(gate, "sql", side_effect=[1100, 1200]), \
+             patch.object(gate, "command", return_value=actual):
+            return gate.control_stats(counts, oldest)
+
+    def test_due_age_is_bounded_by_database_clock(self):
+        actual = dict(counts=dict(available=2), oldest_due_ms=1000, oldest_due_age_ms=150)
+        self.assertEqual(self.check_stats(dict(available=2), 1000, actual), actual)
+
+    def test_wrong_counts_fail(self):
+        actual = dict(counts=dict(available=1), oldest_due_ms=1000, oldest_due_age_ms=150)
+        with self.assertRaisesRegex(RuntimeError, "queue state counts"):
+            self.check_stats(dict(available=2), 1000, actual)
+
+    def test_younger_job_as_oldest_fails(self):
+        actual = dict(counts=dict(available=2), oldest_due_ms=1050, oldest_due_age_ms=100)
+        with self.assertRaisesRegex(RuntimeError, "oldest due job timestamp"):
+            self.check_stats(dict(available=2), 1000, actual)
+
+    def test_age_outside_either_bound_fails(self):
+        for age in (99, 201):
+            with self.subTest(age=age), self.assertRaisesRegex(RuntimeError, "bounded by database clock"):
+                self.check_stats(dict(available=2), 1000,
+                                 dict(counts=dict(available=2), oldest_due_ms=1000, oldest_due_age_ms=age))
+
+    def test_terminal_only_queue_has_no_due_age(self):
+        counts = dict(discarded=1, cancelled=1)
+        actual = dict(counts=counts, oldest_due_ms=None, oldest_due_age_ms=None)
+        self.assertEqual(self.check_stats(counts, None, actual), actual)
+        with self.assertRaisesRegex(RuntimeError, "no oldest age"):
+            self.check_stats(counts, None, dict(actual, oldest_due_age_ms=0))
+
+
+class QueueControlAssertions(unittest.TestCase):
+    def inspect(self, action, state, running):
+        gate = object.__new__(FeatureGate)
+        result = dict(queue="controls", concurrency=1, state=state, running=0)
+        inspected = dict(result, namespace_paused=False, running=running)
+        with patch.object(gate, "command", side_effect=[result, inspected]):
+            return gate.control_queue(action, state)
+
+    def test_resume_can_claim_before_inspection(self):
+        self.assertEqual(self.inspect("resume", "active", 1)["running"], 1)
+
+    def test_pause_cannot_claim_before_inspection(self):
+        with self.assertRaisesRegex(RuntimeError, "valid running count"):
+            self.inspect("pause", "paused", 1)
 
 
 class EventAssertions(unittest.TestCase):
