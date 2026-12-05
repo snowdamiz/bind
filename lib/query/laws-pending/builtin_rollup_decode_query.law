@@ -1,0 +1,21 @@
+context from RecordJson import JsonValue
+context from BuiltinRollup import BuiltinRollupName
+context from BuiltinRollup import BuiltinGroupDimension
+context from BuiltinRollup import BuiltinRollupScope
+context from BuiltinRollup import BuiltinRollupQuery
+from BuiltinRollup import decode_builtin_rollup_query
+from BuiltinRollup import private closed_members
+from BuiltinRollup import private member
+from BuiltinRollup import private decode_name
+from BuiltinRollup import private decode_scope
+from BuiltinRollup import private decode_groups
+
+# This is the full authored schema definition, independent of execution.
+# No name-dependent scope/group restriction and no execution settings.
+law decode_builtin_rollup_query(value :: JsonValue) -> BuiltinRollupQuery!String do
+  let fields = closed_members(value, ["builtin", "scope", "group_by"])?
+  let builtin = decode_name(member(fields, "builtin"))?
+  let scope = decode_scope(member(fields, "scope"))?
+  let groups = decode_groups(member(fields, "group_by"))?
+  Ok(BuiltinRollupQuery { name: builtin, scope: scope, group_by: groups })
+end
