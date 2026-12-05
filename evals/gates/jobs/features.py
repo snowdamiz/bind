@@ -12,11 +12,13 @@ HERE = Path(__file__).resolve().parent
 NAMESPACE = "bind_features"
 DELAY_MS = 4000
 FEATURE_TIMEOUT_MS = 150000
-REQUIRED_CHECKS = {
+ORIGINAL_CHECKS = {
     "enqueue_in_rollback", "unique_conflict", "request_key_conflict",
     "timeout_ms_150000", "retry_after", "snooze", "cron", "listen_wakeup",
     "fresh_process", "trusted_shared_process", "read_events",
 }
+CONTROL_CHECKS = {"queue_pause_resume", "queue_stats", "admin_retry", "admin_cancel"}
+REQUIRED_CHECKS = ORIGINAL_CHECKS | CONTROL_CHECKS
 
 
 def spec(label, **options):
@@ -150,7 +152,7 @@ class FeatureGate:
     def state(self, label, state, timeout=20):
         def ready():
             row = self.job(label)
-            if row and row["state"] in ("discarded", "cancelled"):
+            if row and row["state"] in ("discarded", "cancelled") and row["state"] != state:
                 raise RuntimeError(f"{label} reached terminal failure: {row}")
             return row if row and row["state"] == state else None
         return self.wait(f"{label} {state}", ready, timeout=timeout)
@@ -450,10 +452,10 @@ class FeatureGate:
         self.passed("read_events", fresh_events=events, trusted_events=self.proof.pop("trusted_events"))
 
     def verify(self):
-        require_equal("all feature checks recorded", set(self.proof), REQUIRED_CHECKS)
+        require_equal("all feature checks recorded", set(self.proof), ORIGINAL_CHECKS)
         require_equal("all feature assertions passed",
                       {name for name, check in self.proof.items() if check["result"] == "PASS"},
-                      REQUIRED_CHECKS)
+                      ORIGINAL_CHECKS)
         result = json.loads(self.gate.sql("-f", HERE / "feature_verify.sql",
                                           timeout=min(20, self.gate.remaining())))
         self.proof["verify"] = result
@@ -464,9 +466,185 @@ class FeatureGate:
         require_equal("feature expectation ledger", len(self.expected), 8)
         require_equal("feature final census", result, expected)
 
+    def control_stats(self, counts, oldest=None):
+        before = self.sql("SELECT mesh_jobs.now_ms()")
+        stats = self.command("control", dict(action="queue_stats", queue="controls"))
+        after = self.sql("SELECT mesh_jobs.now_ms()")
+        require_equal("queue state counts", stats["counts"], counts)
+        require_equal("oldest due job timestamp", stats["oldest_due_ms"], oldest)
+        age = stats["oldest_due_age_ms"]
+        if oldest is None:
+            require_equal("no oldest age when no job is due", age, None)
+        else:
+            require_equal("oldest due age bounded by database clock",
+                          type(age) is int and 0 <= before - oldest <= age <= after - oldest, True)
+        return stats
+
+    def control_queue(self, action, state):
+        command = dict(action=action, queue="controls")
+        if action == "configure":
+            command["concurrency"] = 1
+        result = self.command("control", command)
+        require_equal("durable queue control result", result,
+                      dict(queue="controls", concurrency=1, state=state, running=0))
+        inspected = self.command("control", dict(action="inspect_queue", queue="controls"))
+        # The claim may commit between resume and this independent read.
+        # Only a paused queue (or the initial configure) must still have no running jobs.
+        require_equal("independent queue inspection",
+                      {key: value for key, value in inspected.items() if key != "running"},
+                      dict(queue="controls", concurrency=1, state=state, namespace_paused=False))
+        require_equal("valid running count at inspection",
+                      inspected["running"] in ((0, 1) if action == "resume" else (0,)), True)
+        return inspected
+
+    def control_enqueue(self, label):
+        payload = dict(spec(label, max_attempts=1, request_key=label), queue="controls")
+        receipt = self.command("enqueue", payload)
+        require_equal("queue control enqueue", (receipt["inserted"], receipt["conflict"], receipt["state"]),
+                      (True, False, "available"))
+        return payload, receipt
+
+    def control_census(self):
+        return self.sql("""
+            SELECT jsonb_build_object(
+                'states', (SELECT jsonb_object_agg(state, n) FROM
+                    (SELECT state, count(*) n FROM mesh_jobs.jobs
+                     WHERE namespace = 'bind_features' AND queue = 'controls' GROUP BY state) s),
+                'counters', (SELECT jsonb_object_agg(c.job_id, c.value) FROM bind_features.counters c
+                    JOIN mesh_jobs.jobs j ON j.id = c.job_id WHERE j.namespace = 'bind_features' AND j.queue = 'controls'),
+                'effects', (SELECT jsonb_object_agg(e.effect_key, e.job_id) FROM bind_features.effects e
+                    JOIN mesh_jobs.jobs j ON j.id = e.job_id WHERE j.namespace = 'bind_features' AND j.queue = 'controls'),
+                'attempts', (SELECT count(*) FROM bind_features.attempts),
+                'leases', (SELECT count(*) FROM mesh_jobs.jobs WHERE namespace = 'bind_features'
+                    AND (lease_token IS NOT NULL OR lease_expires_at_ms IS NOT NULL)),
+                'jobs_total', (SELECT count(*) FROM mesh_jobs.jobs WHERE namespace = 'bind_features'),
+                'counters_total', (SELECT count(*) FROM bind_features.counters),
+                'increments_total', (SELECT sum(value) FROM bind_features.counters),
+                'effects_total', (SELECT count(*) FROM bind_features.effects),
+                'receipts', (SELECT jsonb_object_agg(request_key, receipt)
+                    FROM mesh_jobs.receipts WHERE namespace = 'bind_features')
+            )
+        """)
+
+    def controls(self):
+        self.control_queue("configure", "active")
+        paused = self.control_queue("pause", "paused")
+        pause_spec, pause_receipt = self.control_enqueue("admin-pause")
+        pause_job = self.job("admin-pause")
+        # Enqueue distinct due times using ordinary enqueue, not a modified job clock.
+        self.wait("database clock advances past first due time",
+                  lambda: self.sql("SELECT mesh_jobs.now_ms()") > pause_job["scheduled_at_ms"])
+        cancel_spec, cancel_receipt = self.control_enqueue("admin-cancel")
+        cancel_job = self.job("admin-cancel")
+        require_equal("first due job is older", pause_job["scheduled_at_ms"] < cancel_job["scheduled_at_ms"], True)
+        for job, receipt in ((pause_job, pause_receipt), (cancel_job, cancel_receipt)):
+            require_equal("queued job identity", (job["id"], job["effect_key"]),
+                          (receipt["id"], receipt["effect_key"]))
+            require_equal("due job initially untouched", (job["state"], job["attempt"]), ("available", 0))
+        initial = self.control_stats(dict(available=2), pause_job["scheduled_at_ms"])
+        runner = self.runner("controls", "fresh_process", {"controls": 1}, listen=True, poll_ms=100)
+        process, markers = runner
+        scans = self.status(markers)["wakeups"]["fallback_scans"]
+
+        def paused_poll():
+            status = self.status(markers)
+            require_equal("runner remains live while queue is paused", status["state"], "running")
+            require_equal("no claims while paused", status["claimed"], 0)
+            require_equal("paused jobs remain untouched",
+                          (self.job("admin-pause"), self.job("admin-cancel")), (pause_job, cancel_job))
+            require_equal("no handler invocation while paused",
+                          (self.attempts(pause_job["id"]), self.attempts(cancel_job["id"])), ([], []))
+            return status if status["wakeups"]["fallback_scans"] >= scans + 3 else None
+
+        observation = self.wait("three real polling scans while paused", paused_poll)
+        aged = self.control_stats(dict(available=2), pause_job["scheduled_at_ms"])
+        require_equal("due age increases while paused", aged["oldest_due_age_ms"] > initial["oldest_due_age_ms"], True)
+
+        cancelled = self.command("control", dict(action="cancel", id=cancel_receipt["id"]))
+        require_equal("cancelled control receipt is durable job", cancelled, self.state("admin-cancel", "cancelled"))
+        require_equal("cancel keeps queued job identity and never starts it",
+                      (cancelled["id"], cancelled["effect_key"], cancelled["attempt"], cancelled["attempted_at_ms"],
+                       cancelled["lease_expires_at_ms"], cancelled["errors"]),
+                      (cancel_job["id"], cancel_job["effect_key"], 0, None, None, []))
+        require_equal("cancellation is terminal", cancelled["finished_at_ms"] >= cancel_job["scheduled_at_ms"], True)
+        after_cancel = self.control_stats(dict(available=1, cancelled=1), pause_job["scheduled_at_ms"])
+        resumed = self.control_queue("resume", "active")
+        completed = self.state("admin-pause", "completed")
+        require_equal("resume keeps job identity and effect key", (completed["id"], completed["effect_key"]),
+                      (pause_receipt["id"], pause_receipt["effect_key"]))
+        pause_attempts = self.expect(completed, [(1, "completed")])
+        require_equal("resumed job succeeds without errors", completed["errors"], [])
+
+        retry_spec, retry_receipt = self.control_enqueue("admin-retry")
+        failed = self.state("admin-retry", "discarded")
+        require_equal("explicit failure exhausts initial attempt", (failed["id"], failed["effect_key"],
+                      failed["attempt"], failed["max_attempts"], failed["lease_expires_at_ms"]),
+                      (retry_receipt["id"], retry_receipt["effect_key"], 1, 1, None))
+        require_equal("durable explicit failure history", failed["errors"],
+                      [dict(attempt=1, reason="bind admin retry fixture", at_ms=failed["finished_at_ms"])])
+        failed_attempts = self.attempts(failed["id"])
+        require_equal("first run failed before applying its effect", len(failed_attempts), 1)
+        first = failed_attempts[0]
+        require_equal("first run invocation identity",
+                      (first["job_id"], first["context"]["id"], first["context"]["effect_key"],
+                       first["context"]["attempt"], first["context"]["args"], first["applied"]),
+                      (failed["id"], failed["id"], failed["effect_key"], 1, failed["args"], False))
+        require_equal("failed handler ran after due time",
+                      failed["scheduled_at_ms"] <= first["recorded_at_ms"] <= failed["finished_at_ms"], True)
+        failures = self.control_stats(dict(completed=1, cancelled=1, discarded=1))
+
+        self.control_queue("pause", "paused")
+        requeued = self.command("control", dict(action="retry", id=failed["id"]))
+        require_equal("administrative retry durably requeues same job", requeued, self.job("admin-retry"))
+        require_equal("new run and effect key with refreshed attempt budget",
+                      (requeued["id"], requeued["run"], requeued["effect_key"], requeued["state"],
+                       requeued["attempt"], requeued["max_attempts"], requeued["attempted_at_ms"],
+                       requeued["finished_at_ms"], requeued["errors"], requeued["args"]),
+                      (failed["id"], failed["run"] + 1, failed["id"] + "/" + str(failed["run"] + 1),
+                       "available", 0, 1, None, None, failed["errors"], failed["args"]))
+        require_equal("retry has not yet invoked the handler", self.attempts(failed["id"]), failed_attempts)
+        after_retry = self.control_stats(dict(completed=1, cancelled=1, available=1), requeued["scheduled_at_ms"])
+        self.control_queue("resume", "active")
+        retried = self.state("admin-retry", "completed")
+        require_equal("retried run completes with its new identity",
+                      (retried["id"], retried["run"], retried["effect_key"], retried["attempt"], retried["errors"]),
+                      (requeued["id"], requeued["run"], requeued["effect_key"], 1, failed["errors"]))
+        attempts = self.attempts(retried["id"])
+        require_equal("exactly one new invocation", len(attempts), 2)
+        require_equal("failed invocation remains unchanged", attempts[:1], failed_attempts)
+        verify_attempts(retried, attempts[1:], [1])
+        require_equal("cancelled job never ran after resume", self.job("admin-cancel"), cancelled)
+        require_equal("cancelled job has no handler invocation", self.attempts(cancelled["id"]), [])
+        final_stats = self.control_stats(dict(completed=2, cancelled=1))
+
+        batches = self.stop(runner)
+        events = verify_events(batches, {completed["id"]: [(1, "completed")],
+                                        retried["id"]: [(1, "discarded"), (1, "completed")]})
+        for payload, receipt in ((pause_spec, pause_receipt), (cancel_spec, cancel_receipt), (retry_spec, retry_receipt)):
+            require_equal("request replay preserves initial enqueue receipt", self.command("enqueue", payload), receipt)
+            self.receipts[payload["request_key"]] = receipt
+        census = self.control_census()
+        require_equal("original census plus exact administrative witnesses", census,
+                      dict(states=dict(completed=2, cancelled=1),
+                           counters={completed["id"]: 1, retried["id"]: 1},
+                           effects={completed["effect_key"]: completed["id"], retried["effect_key"]: retried["id"]},
+                           jobs_total=11, counters_total=10, increments_total=10, effects_total=10,
+                           attempts=13, leases=0, receipts=self.receipts))
+        self.passed("queue_pause_resume", paused=paused, observation=observation, resumed=resumed,
+                    job=completed, attempts=pause_attempts)
+        self.passed("queue_stats", initial=initial, aged=aged, after_cancel=after_cancel,
+                    failed=failures, after_retry=after_retry, final=final_stats)
+        self.passed("admin_retry", failed=failed, requeued=requeued, completed=retried, attempts=attempts)
+        self.passed("admin_cancel", queued=cancel_job, cancelled=cancelled, attempts=[])
+        self.proof["control_verify"] = dict(census=census, events=events, runner_pid=process.pid)
+
     def execute(self):
         self.command("migrate")
         self.gate.sql("-f", HERE / "feature_schema.sql")
         self.rollback_and_wakeup()
         self.fresh()
         self.verify()
+        self.controls()
+        require_equal("all original and control feature verdicts passed",
+                      {name for name, check in self.proof.items() if check.get("result") == "PASS"},
+                      REQUIRED_CHECKS)
