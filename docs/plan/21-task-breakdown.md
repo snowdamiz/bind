@@ -81,7 +81,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 - [x] **T1.1.1** (S, Sol, **shared**) Define `RawRecord` once in `lib/record` with JSON encode and decode. Check. Round-trip tests cover every field, including an object body. [Bind #20](https://github.com/snowdamiz/bind/pull/20).
 - [ ] **T1.1.2** (M, Sol, **shared**) Postgres migrations for organizations, users, memberships, sessions, projects, environments, ingest keys and the audit log. Check. Migration tests run up and down.
-- [ ] **T1.1.3** (S, Sol, **shared**) ClickHouse DDL for `logs` and `template_counts_1m` from the storage spike, including independently persisted `parse_origin` of section 6. Check. `make migrate` applies it on a clean node; historical rows with unverified origin remain unknown, not implicitly hosted.
+- [x] **T1.1.3** (S, Sol, **shared**) ClickHouse DDL for `logs` and `template_counts_1m` from the storage spike, including independently persisted `parse_origin` of section 6. Check. `make migrate` applies it on a clean node; historical rows with unverified origin remain unknown, not implicitly hosted. [Merged bind #78](https://github.com/snowdamiz/bind/pull/78). Clean and historical canonical migration, unknown historical origin and replay passed. [Acceptance evidence](https://github.com/snowdamiz/bind/actions/runs/47332347786/job/145038923231).
 
 ### E1.2 Codecs in Mesh (section 6, M21 and M22)
 
@@ -110,32 +110,32 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 ### E1.5 Accounts in `api` (section 13)
 
-- [ ] **T1.5.1** (M, Sol) GitHub OAuth sign-in. Check. A browser test signs in against a mock provider.
-- [ ] **T1.5.2** (M, Sol) Email magic links through the email provider's HTTP API. Check. A link works once and expires.
+- [x] **T1.5.1** (M, Sol) GitHub OAuth sign-in. Check. A browser test signs in against a mock provider. [Merged bind #84](https://github.com/snowdamiz/bind/pull/84). Independent normal mock-provider Chromium sign-in and actual integration gates passed. [Acceptance evidence](https://github.com/snowdamiz/bind/blob/46719310f08dfbef7e6def6c46fee435379578ab/docs/gates/github-oauth.md).
+- [x] **T1.5.2** (M, Sol) Email magic links through the email provider's HTTP API. Check. A link works once and expires. [Merged bind #85](https://github.com/snowdamiz/bind/pull/85). Independent mock email-provider lifecycle passed one-use and elapsed-expiry acceptance. [Acceptance evidence](https://github.com/snowdamiz/bind/blob/46719310f08dfbef7e6def6c46fee435379578ab/docs/gates/email-magiclink.md).
 - [ ] **T1.5.3** (M, Sol) Sessions, CSRF protection and sign-in rate limits. Check. A cross-site post is rejected, and the eleventh attempt in a minute is blocked.
 - [ ] **T1.5.4** (M, Sol) Organizations, projects, environments and ingest key creation and rotation, each writing the audit log. Check. API tests cover every route and its audit row.
 - [ ] **T1.5.5** (S, Sol) The `templates/` directory and the first message templates: the magic link email and the member invitation. A template is a text file with named slots that Mesh code fills. Check. Each template renders with fixture data and matches a stored snapshot.
 
 ### E1.6 Node SDK v0 (section 6, in `bind-oss`)
 
-- [ ] **T1.6.1** (M, Sol) Queue, batching, gzip, retry with backoff, bounded memory with drop counts. Check. Tests against a fake server cover 429, 503, timeouts and a full queue.
-- [ ] **T1.6.2** (M, Sol) The tagged-template and structured `log` API. Check. A record carries literal parts and typed values separately.
-- [ ] **T1.6.3** (M, Sol) `console` patching, and pino and winston transports. Check. Each route delivers records in an example app.
+- [x] **T1.6.1** (M, Sol) Queue, batching, gzip, retry with backoff, bounded memory with drop counts. Check. Tests against a fake server cover 429, 503, timeouts and a full queue. Landed OSS #3 and #7; [Vitest qualification](https://github.com/snowdamiz/bind-oss/actions/runs/46728235990) passed 43/43 on Node 20 and 22, including fake-gateway 429/503, timeout and queue-overflow checks; [current-tree regression](https://github.com/snowdamiz/bind-oss/actions/runs/47441426949) passed 94/94 each.
+- [x] **T1.6.2** (M, Sol) The tagged-template and structured `log` API. Check. A record carries literal parts and typed values separately. Landed OSS #8; [typed capture qualification](https://github.com/snowdamiz/bind-oss/actions/runs/46745220701) passed 69/69 on Node 20 and 22 with exact typed gzip record assertions; [current-tree regression](https://github.com/snowdamiz/bind-oss/actions/runs/47441426949) passed 94/94 each.
+- [x] **T1.6.3** (M, Sol) `console` patching, and pino and winston transports. Check. Each route delivers records in an example app. [Bind-OSS #16](https://github.com/snowdamiz/bind-oss/pull/16). [Node SDK qualification](https://github.com/snowdamiz/bind-oss/actions/runs/47441426949): 94/94 on both pinned runtimes; three actual example apps delivered seven records across three gzip requests. npm prerelease remains T1.6.4.
 - [ ] **T1.6.4** (S, Sol) Publish a prerelease to npm with ESM and CommonJS builds. Check. A fresh project installs and sends a log on Node 20, Bun and Deno.
 
 ### E1.7 Swift SDK v0 (section 6, in `bind-oss`)
 
-- [ ] **T1.7.1** (M, Sol) The `Bind.log` API with the custom interpolation type and call-site capture. Check. A unit test reads literal parts, values, `#fileID` and `#line` from a call.
-- [ ] **T1.7.2** (M, Sol) Batching, the offline queue, lifecycle flush, and budgets. Check. A simulator test goes offline, logs, comes back, and the server receives every record once.
-- [ ] **T1.7.3** (S, Sol) The swift-log backend as a separate product. Check. A Vapor example on Linux delivers records in CI.
-- [ ] **T1.7.4** (S, Sol) `PrivacyInfo.xcprivacy` and a Linux and iOS CI matrix. Check. Both targets build and test in CI.
+- [x] **T1.7.1** (M, Sol) The `Bind.log` API with the custom interpolation type and call-site capture. Check. A unit test reads literal parts, values, `#fileID` and `#line` from a call. Landed OSS #2; [Swift qualification](https://github.com/snowdamiz/bind-oss/actions/runs/46721623550/attempts/3) passed 21 XCTest cases on macOS and Linux including the literal/value/fileID/line wire test; [later matching Swift subtree](https://github.com/snowdamiz/bind-oss/actions/runs/47405483023) passed that test on both.
+- [x] **T1.7.2** (M, Sol) Batching, the offline queue, lifecycle flush, and budgets. Check. A simulator test goes offline, logs, comes back, and the server receives every record once. [Merged bind-oss #11](https://github.com/snowdamiz/bind-oss/pull/11). Independent simulator offline/reconnect delivered 35 records exactly once; hosted core integration passed. [Acceptance evidence](https://github.com/snowdamiz/bind-oss/actions/runs/47267143703).
+- [x] **T1.7.3** (S, Sol) The swift-log backend as a separate product. Check. A Vapor example on Linux delivers records in CI. [Merged bind-oss #12](https://github.com/snowdamiz/bind-oss/pull/12). Separate SwiftLog product; real hosted Linux Vapor example delivered three records in one gzip batch. [Acceptance evidence](https://github.com/snowdamiz/bind-oss/actions/runs/47278946751/job/144859513985).
+- [x] **T1.7.4** (S, Sol) `PrivacyInfo.xcprivacy` and a Linux and iOS CI matrix. Check. Both targets build and test in CI. [Merged bind-oss #13](https://github.com/snowdamiz/bind-oss/pull/13). Bundled manifest and actual Linux/iOS build-and-test CI passed. [Acceptance evidence](https://github.com/snowdamiz/bind-oss/actions/runs/47283480990/job/144874436939).
 
 ### E1.8 Web shell (sections 7 and 13)
 
 - [ ] **T1.8.1** (M, Opus) Vite and SolidJS 2 app, router, sign-in pages, project switcher, design tokens and base components. Check. A Playwright test signs in and switches projects.
 - [ ] **T1.8.2** (M, Opus) Onboarding: stack picker, install snippet, and a live wait for the first log. Check. The page updates within 5 seconds of the first record.
 - [ ] **T1.8.3** (L, Opus) The log stream page: filters, text search, live tail over WebSocket, virtual scrolling. Check. A browser test tails 1,000 lines per second without dropped frames in the list.
-- [ ] **T1.8.4** (M, Sol) `query` module v0 with the `logs` kind. Check. A test proves a query for project A returns no row of project B.
+- [x] **T1.8.4** (M, Sol) `query` module v0 with the `logs` kind. Check. A test proves a query for project A returns no row of project B. [Merged bind #80](https://github.com/snowdamiz/bind/pull/80). Hosted compiled logs v0 fixture proves project A/B positive membership and isolation. [Acceptance evidence](https://github.com/snowdamiz/bind/actions/runs/47320692032/job/144999482094).
 
 ### E1.9 Canary and demos (section 17)
 
@@ -166,7 +166,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 ### E2.4 `registry` (section 5)
 
-- [ ] **T2.4.1** (M, Sol, **shared**) Migrations for event types, fields, entities, templates, parser specs, live versions and shape clusters. Check. Migration tests pass.
+- [x] **T2.4.1** (M, Sol, **shared**) Migrations for event types, fields, entities, templates, parser specs, live versions and shape clusters. Check. Migration tests pass. Landed [#51](https://github.com/snowdamiz/bind/pull/51); [PostgreSQL 18.7 registry migration qualification](https://github.com/snowdamiz/bind/actions/runs/46726214714/job/142924798834) and [current-tree rerun](https://github.com/snowdamiz/bind/actions/runs/47441140534/job/145418875446) passed apply, replay and rollback/reapply.
 - [ ] **T2.4.2** (M, Sol) The publish gate: run spec tests in the Mesh runtime and compare with the SQL result. Check. A spec with one failing test is refused.
 - [ ] **T2.4.3** (M, Sol) Slot assignment with the no-reuse rule and the `extra` overflow. Check. A property test never assigns one slot to two live fields of an event type.
 - [ ] **T2.4.4** (S, Sol) Snapshot versions and the read API for the loader. Check. The loader fetches only when the version changes.
@@ -210,7 +210,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 ### E3.4 Indexer (section 4)
 
-- [ ] **T3.4.1** (M, Sol, **shared**) Migrations for `callsites`, `repo_snapshots`, `services` and `releases`. Check. Migration tests pass.
+- [x] **T3.4.1** (M, Sol, **shared**) Migrations for `callsites`, `repo_snapshots`, `services` and `releases`. Check. Migration tests pass. Landed [#60](https://github.com/snowdamiz/bind/pull/60); [PostgreSQL 18.7 index migration qualification](https://github.com/snowdamiz/bind/actions/runs/46788773673/job/143145527190) and [current-tree rerun](https://github.com/snowdamiz/bind/actions/runs/47441136880/job/145418862340) passed apply, replay and rollback/reapply.
 - [ ] **T3.4.2** (L, Sol) The index job per commit, run in a durable job attempt. Check. A grammar crash on a bad file fails one attempt and not the worker.
 - [ ] **T3.4.3** (L, Sol) Wrapper discovery as a fixpoint. Check. Fixtures with two levels of wrapper resolve to the outer call sites.
 - [ ] **T3.4.4** (M, Sol) Service to path mapping with auto-detection. Check. A workspace monorepo fixture maps each package to a service.
@@ -225,8 +225,8 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 ### E3.6 SDK capture (section 6)
 
 - [ ] **T3.6.1** (M, Sol) Node: sampled stack capture with source-map lookup. Check. A TypeScript example reports the `.ts` file and line, and the overhead benchmark stays under its budget.
-- [ ] **T3.6.2** (M, Sol) Swift: the opt-in `OSLogStore` poller. Check. An iOS simulator test delivers `os.Logger` entries with format strings.
-- [ ] **T3.6.3** (M, Sol) Swift: the `#log` macro product. Check. A record carries the source text of each interpolated expression.
+- [x] **T3.6.2** (M, Sol) Swift: the opt-in `OSLogStore` poller. Check. An iOS simulator test delivers `os.Logger` entries with format strings. [Merged bind-oss #14](https://github.com/snowdamiz/bind-oss/pull/14). Hosted iOS simulator delivered real os.Logger format strings through opt-in poller. [Acceptance evidence](https://github.com/snowdamiz/bind-oss/actions/runs/47356947637/job/145123898048).
+- [x] **T3.6.3** (M, Sol) Swift: the `#log` macro product. Check. A record carries the source text of each interpolated expression. [Merged bind-oss #15](https://github.com/snowdamiz/bind-oss/pull/15). Actual compiled macro records written interpolation expressions; final iOS and Linux/macOS CI passed. [Acceptance evidence](https://github.com/snowdamiz/bind-oss/actions/runs/47405483023/job/145294781346).
 
 ### E3.7 Web and evaluation
 
@@ -268,7 +268,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 ### E5.1 Query IR (section 7)
 
-- [ ] **T5.1.1** (M, Sol) JSON Schema for the IR and `ItemSpec`. Check. The examples in section 7 validate.
+- [x] **T5.1.1** (M, Sol) JSON Schema for the IR and `ItemSpec`. Check. The examples in section 7 validate. [Merged bind #79](https://github.com/snowdamiz/bind/pull/79). Hosted schema 90/90 including the actual section 7 examples. [Acceptance evidence](https://github.com/snowdamiz/bind/actions/runs/47308063920/job/144956040719).
 - [ ] **T5.1.2** (L, Sol, one task per kind) Compile each of the ten query kinds, with ID-to-slot resolution, tenant predicates, pending-generation and exact superseded-membership predicates, live deletion and retention visibility, and clean-rollup selection as in section 6. Check. Golden SQL tests, and each compiled query runs on the demo dataset with visible identities and counts as expected.
 - [ ] **T5.1.3** (M, Sol) Limits and the result cache keyed as in section 7, including registry snapshot, published replacement membership, deletion epoch and dirty-range revision, expiring by retention boundaries. Check. A second identical valid request is served from cache and says how old it is; deletion, expiry, cutover and a newly dirty closed bucket cannot serve stale results.
 
@@ -287,7 +287,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 
 ### E5.4 Dashboard store and builder (section 7)
 
-- [ ] **T5.4.1** (M, Sol, **shared**) Migrations for dashboards, revisions and the changelog. Check. Migration tests pass.
+- [x] **T5.4.1** (M, Sol, **shared**) Migrations for dashboards, revisions and the changelog. Check. Migration tests pass. [Merged bind #82](https://github.com/snowdamiz/bind/pull/82). Hosted dashboard revision/changelog migration and rollback/reapply passed. [Acceptance evidence](https://github.com/snowdamiz/bind/actions/runs/47342678361/job/145074296349).
 - [ ] **T5.4.2** (L, Sol) The six-step validation pipeline and the save API. Check. A spec that references a retired field is rejected with the reason.
 - [ ] **T5.4.3** (M, Sol) Revisions, changelog entries and revert. Check. Reverting an entry restores the previous items in a new revision.
 - [ ] **T5.4.4** (L, Opus) The manual builder: item forms, pages and sections, pin, and edit mode with `gridstack`. Check. A browser test builds a page by hand.
@@ -322,7 +322,7 @@ Each gate writes a report to `docs/gates/<name>.md` with the command, the machin
 - [ ] **T8.4** (M, Sol) Email, Slack and signed webhook channels as `notify.send` jobs on Mesh `Jobs`, filling the templates of T8.7 (section 12). Check. A retried evaluation enqueues one job, a retried send is delivered once to receivers that honor `webhook-id`, and the retry schedule matches section 12.
 - [ ] **T8.5** (M, Opus) The alert pages, test firing and history. Check. A browser test creates a rule, test-fires it, and sees the incident.
 - [ ] **T8.6** (S, Sol) The starter set and agent suggestions. Check. A new project has the two starter rules.
-- [ ] **T8.7** (S, Sol) Message templates for email and Slack: alert firing, alert resolved, drift finding, quota threshold, and ingestion stopped (sections 11 and 12). No template carries a log body. Check. Each template renders with fixture data and matches a stored snapshot.
+- [x] **T8.7** (S, Sol) Message templates for email and Slack: alert firing, alert resolved, drift finding, quota threshold, and ingestion stopped (sections 11 and 12). No template carries a log body. Check. Each template renders with fixture data and matches a stored snapshot. [Merged bind #81](https://github.com/snowdamiz/bind/pull/81). Compiled renderer and reference fixture snapshots pass for all five email/Slack message kinds; no log body. [Acceptance evidence](https://github.com/snowdamiz/bind/blob/46719310f08dfbef7e6def6c46fee435379578ab/templates/README.md).
 
 ## P9. Drift, edge mode and export
 
