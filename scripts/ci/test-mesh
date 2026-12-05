@@ -24,8 +24,14 @@ def main():
         print("No Bind Mesh regression suites found", file=sys.stderr)
         return 1
     for test in discovered:
-        print(f"+ meshc test {test.relative_to(root)}", flush=True)
-        subprocess.run([str(compiler), "test", str(test)], cwd=root, check=True)
+        relative = test.relative_to(root)
+        if relative == Path("lib/github_app/tests/interop.test.mpl"):
+            adapter = test.with_name("interop_openssl.py")
+            print(f"+ {adapter.relative_to(root)} (meshc test {relative})", flush=True)
+            subprocess.run([sys.executable, str(adapter), str(compiler), str(test)], cwd=root, check=True)
+        else:
+            print(f"+ meshc test {relative}", flush=True)
+            subprocess.run([str(compiler), "test", str(test)], cwd=root, check=True)
 
     # Standalone consumers catch dependency layout and integration failures
     # that individual test files do not. Each fixture asserts its own output.
