@@ -100,6 +100,41 @@ numeric exit, full logs and source/ownership evidence.
 - Successor fixture SHA-256: `a2f35e5692eead108ba153b60a345946488898d1c6edee866d2a506412797e32`.
 - Successor fixture log SHA-256: `bef56a442f60d0fa672114255f4ebca6f39a0bafc75910b4b40bc3f2f5c00820`.
 
+## Reproduce the storage gate
+
+The [checked-in migration fixture](../../db/tests/migrations/github_deliveries/verify.py)
+uses the canonical PostgreSQL migration runner and the migration prefix
+ending at `20261205075547_github_deliveries`. It checks the 14-pair baseline
+and the 15-pair upgrade and clean install, independent of later migrations.
+From the repository root, with PostgreSQL 17.11 installed, run:
+
+```sh
+receipt=$(mktemp -d)
+if python3 -u db/tests/migrations/github_deliveries/verify.py \
+  --diagnostics-dir "$receipt" > "$receipt/fixture.log" 2>&1; then
+  fixture_rc=0
+else
+  fixture_rc=$?
+fi
+printf '%s\n' "$fixture_rc" > "$receipt/fixture.exit"
+```
+
+Set `PG_BINDIR` to the PostgreSQL 17.11 binary directory if `pg_config --bindir`
+does not resolve to that installation. Use a fresh owner-only diagnostics
+directory for each invocation. The fixture retains the server log there and
+removes only its own disposable Unix-socket cluster after shutdown.
+The exit must be 0; the original exit 1 and corrected exit 0 above remain
+separate historical observations.
+
+The packaging change preserves the sealed fixture's database helpers,
+catalog and receipt-transaction functions, and verification body from the
+canonical migration-count check through final cleanup byte for byte.
+The migration prefix comes from `scripts/migrate`; the fixture still
+checks the exact counts and target pair. Source-root, diagnostics and
+PostgreSQL executable discovery replace receipt-local configuration.
+Exact commit, tree, pin, ownership and law-source preservation are checked
+outside the fixture for the candidate under review.
+
 ## Source preservation and holds
 
 Before the fixture, Git confirmed the exact parent, tree, Mesh gitlink,
