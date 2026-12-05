@@ -215,6 +215,28 @@ class InventoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exact read-only candidate toolchain"):
             coverage.inventory(self.root)
 
+    def test_matcher_requires_both_runner_context_steps_in_order(self):
+        document = coverage.load_workflows(self.root)[coverage.MATCHER]
+        job = document["jobs"]["throughput"]
+        steps = job["steps"]
+        names = [step.get("name") for step in steps]
+        timed = names.index("Build optimized implementation and run one-million-line five rounds")
+        self.assertEqual(names[timed - 1:timed + 2], [
+            "Capture runner context before matcher execution",
+            "Build optimized implementation and run one-million-line five rounds",
+            "Capture runner context after matcher execution",
+        ])
+        self.assertEqual(steps[timed + 1].get("if"), "always()")
+        coverage.validate_matcher(document)
+        for index in (timed - 1, timed + 1):
+            with self.subTest(missing=names[index]):
+                job["steps"] = steps[:index] + steps[index + 1:]
+                with self.assertRaisesRegex(ValueError, "exact native five-round and artifact contract"):
+                    coverage.validate_matcher(document)
+        job["steps"] = steps[:timed] + [copy.deepcopy(steps[timed - 1])] + steps[timed:]
+        with self.assertRaisesRegex(ValueError, "exact native five-round and artifact contract"):
+            coverage.validate_matcher(document)
+
     def test_matcher_refuses_environment_or_secret_inputs(self):
         path = self.workflows / coverage.MATCHER
         original = path.read_text()

@@ -572,6 +572,10 @@ def validate_matcher(document):
                 'echo "MESH_TEST_RT_LIB_PATH=$toolchain/lib/libmesh_test_rt.a" >> "$GITHUB_ENV"\n'},
         {"name": "Focused runner regressions",
          "run": "python3 -B -m unittest discover -s evals/gates/loader -p 'test_*.py' -v"},
+        {"name": "Capture runner context before matcher execution",
+         "run": 'set -euo pipefail\n'
+                'mkdir -p "$RUNNER_TEMP/matcher-receipts"\n'
+                'python3 -B evals/gates/loader/runner_context.py > "$RUNNER_TEMP/matcher-receipts/runner-before.json"\n'},
         {"name": "Build optimized implementation and run one-million-line five rounds",
          "env": {"IMPLEMENTATION": "${{ matrix.implementation }}"},
          "run": 'set -euo pipefail\n'
@@ -586,6 +590,15 @@ def validate_matcher(document):
                 '  python3 -B evals/gates/loader/run.py "$RUNNER_TEMP/matcher-binary" '
                 '--implementation "$IMPLEMENTATION" --rounds 5\n'
                 '} 2>&1 | tee "$RUNNER_TEMP/matcher-receipts/$IMPLEMENTATION.txt"\n'},
+        {"name": "Capture runner context after matcher execution",
+         "if": "always()",
+         "run": 'set -euo pipefail\n'
+                'mkdir -p "$RUNNER_TEMP/matcher-receipts"\n'
+                'if test -f evals/gates/loader/runner_context.py; then\n'
+                '  python3 -B evals/gates/loader/runner_context.py > "$RUNNER_TEMP/matcher-receipts/runner-after.json"\n'
+                'else\n'
+                '  printf \'%s\\n\' \'{"status":"checkout-unavailable"}\' > "$RUNNER_TEMP/matcher-receipts/runner-after.json"\n'
+                'fi\n'},
         {"uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
          "if": "always()", "with": {"name": "matcher-${{ matrix.implementation }}-receipt",
                                     "path": "${{ runner.temp }}/matcher-receipts/",
