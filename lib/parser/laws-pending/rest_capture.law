@@ -1,0 +1,19 @@
+context from ParserRuntime.Cursor import ScanInput
+context from ParserRuntime.Scan import ParserCapture
+context from RecordJson import JsonValue
+from ParserRuntime.Scan import private rest_capture
+
+# The logical end is the source size, not a whitespace or literal
+# boundary. Decode exactly that raw suffix, propagate either primitive
+# error unchanged, and construct the actual typed text capture even
+# when the suffix is empty.
+law rest_capture(src :: ScanInput, at :: Int) -> (Int, ParserCapture)!String do
+  case Bytes.slice(src.raw, at, src.size - at) do
+    Err(reason) -> Err(reason)
+    Ok(raw) ->
+      case Bytes.to_utf8(raw) do
+        Err(reason) -> Err(reason)
+        Ok(text) -> Ok((src.size, CapturedText(text)))
+      end
+  end
+end
