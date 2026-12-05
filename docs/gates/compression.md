@@ -35,3 +35,18 @@ and fresh independent review are still required. The prior upstream
 bounded-refusal verdict remains historical; this fixture does not
 qualify the named safety scenario. T0.3.6 and T1.2.1 gateway/segment
 integration remain open.
+
+## Hosted law inventory failure and packaging correction
+
+[Bind #96, attempt 1, laws job](https://github.com/snowdamiz/bind/actions/runs/47484649480/job/145563604531)
+at head `6818610f697637a3e327bbb332a8ad2e6c16e22c` built the trusted
+base inventory successfully, then stopped on candidate inventory with
+`X0002`: the configured `laws` directory in the compression package was
+missing. Candidate law preservation and pending-law qualification were
+not reached in that job.
+
+The sole packaging correction tracks `laws/README.md` in the configured
+root. The manifest, ordinary test source, and law gates are unchanged.
+The root contains no active laws because the fixture adds no pure Bind
+decision logic. Local ordinary tests and law inventory do not establish
+hosted qualification or the full named safety acceptance.
