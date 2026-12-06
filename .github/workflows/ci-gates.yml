@@ -1,0 +1,234 @@
+name: CI Gates
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        type: string
+        default: ''
+      baseline_ref:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-gates-${{ inputs.checkout_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+  CARGO_AUDIT_VERSION: "0.23.0"
+  CARGO_AUDIT_SHA256: "4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811"
+  CARGO_DENY_VERSION: "0.22.1"
+  CARGO_DENY_SHA256: "13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d"
+  RUSTUP_TOOLCHAIN: "1.99.0"
+
+jobs:
+  mesh-fmt-lint:
+    name: Mesh fmt and lint
+    uses: ./.github/workflows/mesh-toolchain.yml
+    with:
+      verify_bind: true
+      checkout_ref: ${{ inputs.checkout_ref || github.sha }}
+      artifact_suffix: '-gates'
+
+  secret-scan:
+    name: Secret scanning
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          fetch-depth: 0
+          submodules: false
+          persist-credentials: false
+
+      - name: Install pinned gitleaks
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          archive="$tmp/gitleaks.tar.gz"
+          curl -fsSL \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            -o "$archive"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$tmp"
+          bin="$(find "$tmp" -type f -name gitleaks | head -n 1)"
+          install -m 0755 "$bin" /usr/local/bin/gitleaks
+          rm -rf "$tmp"
+
+      - name: Run secret scanning gate (PR range)
+        if: github.event_name == 'pull_request' || inputs.baseline_ref != ''
+        env:
+          BASE_SHA: ${{ inputs.baseline_ref || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ inputs.checkout_ref || github.event.pull_request.head.sha }}
+        run: |
+          bash scripts/ci/gate-secrets.sh \
+            --root . \
+            --config .gitleaks.toml \
+            --log-opts "${BASE_SHA}..${HEAD_SHA}"
+
+      - name: Run secret scanning gate (HEAD history)
+        if: github.event_name != 'pull_request' && inputs.baseline_ref == ''
+        run: |
+          bash scripts/ci/gate-secrets.sh \
+            --root . \
+            --config .gitleaks.toml \
+            --log-opts HEAD
+
+  rust-cargo-audit:
+    name: Mesh Rust cargo audit
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          submodules: false
+          persist-credentials: false
+
+      - name: Verify the recorded Mesh checkout
+        run: |
+          set -euo pipefail
+          entry=$(git ls-tree HEAD -- vendor/mesh)
+          if [[ $entry != '160000 commit '* ]]; then
+            echo '::error::Bind must record vendor/mesh as a Git submodule.'
+            exit 1
+          fi
+          pin=$(git rev-parse HEAD:vendor/mesh)
+          git submodule update --init --depth 1 -- vendor/mesh
+          test "$(git -C vendor/mesh rev-parse HEAD)" = "$pin"
+          status=$(git -C vendor/mesh status --porcelain)
+          test -z "$status"
+          test -f vendor/mesh/Cargo.toml
+          test -f vendor/mesh/Cargo.lock
+          echo "Mesh source pin: $pin"
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo --version
+
+      - name: Install pinned cargo-audit
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          archive="$tmp/cargo-audit.tgz"
+          curl -fsSL \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v${CARGO_AUDIT_VERSION}/cargo-audit-x86_64-unknown-linux-musl-v${CARGO_AUDIT_VERSION}.tgz" \
+            -o "$archive"
+          echo "${CARGO_AUDIT_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$tmp"
+          bin="$(find "$tmp" -type f -name cargo-audit | head -n 1)"
+          install -m 0755 "$bin" /usr/local/bin/cargo-audit
+          rm -rf "$tmp"
+
+      - name: Snapshot the current advisory database
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/RustSec/advisory-db.git "$RUNNER_TEMP/rustsec-advisory-db"
+          git -C "$RUNNER_TEMP/rustsec-advisory-db" rev-parse HEAD
+          echo "CARGO_AUDIT_DB=$RUNNER_TEMP/rustsec-advisory-db" >> "$GITHUB_ENV"
+          echo "CARGO_AUDIT_NO_FETCH=1" >> "$GITHUB_ENV"
+
+      - name: Run Mesh Rust cargo audit gate
+        run: |
+          bash scripts/ci/gate-rust-audit.sh --root .
+          status=$(git -C vendor/mesh status --porcelain)
+          test -z "$status"
+
+  license-check:
+    name: License check
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          submodules: false
+          persist-credentials: false
+
+      - name: Verify the recorded Mesh checkout
+        run: |
+          set -euo pipefail
+          entry=$(git ls-tree HEAD -- vendor/mesh)
+          if [[ $entry != '160000 commit '* ]]; then
+            echo '::error::Bind must record vendor/mesh as a Git submodule.'
+            exit 1
+          fi
+          pin=$(git rev-parse HEAD:vendor/mesh)
+          git submodule update --init --depth 1 -- vendor/mesh
+          test "$(git -C vendor/mesh rev-parse HEAD)" = "$pin"
+          status=$(git -C vendor/mesh status --porcelain)
+          test -z "$status"
+          test -f vendor/mesh/Cargo.toml
+          test -f vendor/mesh/Cargo.lock
+          echo "Mesh source pin: $pin"
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo --version
+
+      - name: Install pinned cargo-deny
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          archive="$tmp/cargo-deny.tar.gz"
+          curl -fsSL \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+            -o "$archive"
+          echo "${CARGO_DENY_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$tmp"
+          bin="$(find "$tmp" -type f -name cargo-deny | head -n 1)"
+          install -m 0755 "$bin" /usr/local/bin/cargo-deny
+          rm -rf "$tmp"
+
+      - name: Run license check gate
+        run: |
+          bash scripts/ci/gate-licenses.sh --root .
+          status=$(git -C vendor/mesh status --porcelain)
+          test -z "$status"
+
+  gate-self-test:
+    name: Gate pass/fail verification
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          fetch-depth: 0
+          submodules: false
+          persist-credentials: false
+
+      - name: Install pinned gitleaks
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          archive="$tmp/gitleaks.tar.gz"
+          curl -fsSL \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            -o "$archive"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$tmp"
+          bin="$(find "$tmp" -type f -name gitleaks | head -n 1)"
+          install -m 0755 "$bin" /usr/local/bin/gitleaks
+          rm -rf "$tmp"
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo --version
+
+      - name: Run CI gate pass/fail self-test (includes seeded secret check)
+        run: bash scripts/ci/verify-gates.sh
