@@ -2,6 +2,7 @@ name: Parser differential
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   schedule:
     - cron: '41 2 * * *'
   workflow_dispatch:
@@ -15,20 +16,68 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tier: ${{ steps.classify.outputs.tier }}
+      fuzz_seconds: ${{ steps.classify.outputs.fuzz_seconds }}
+      reason: ${{ steps.classify.outputs.reason }}
+    env:
+      SCOPE_WORKFLOW: .github/workflows/parser-differential.yml
+      SCOPE_CHECKOUT_REF: ${{ inputs.checkout_ref }}
+      SCOPE_BASELINE_REF: ''
+      SCOPE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: github.event_name == 'pull_request' && inputs.checkout_ref == '' && startsWith(github.workflow_ref, format('{0}/.github/workflows/parser-differential.yml@', github.repository))
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine qualification scope from the trusted base
+        id: classify
+        shell: bash
+        run: |
+          set -euo pipefail
+          decision='full|600|not-own-direct-pr'
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && -z "$SCOPE_CHECKOUT_REF" && -z "$SCOPE_BASELINE_REF" &&
+                "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/$SCOPE_WORKFLOW@$GITHUB_REF" ]]; then
+            decision='full|600|missing-or-changed-trusted-classifier'
+            classifier=scripts/ci/pr-qualification-scope.py
+            if [[ "$SCOPE_BASE_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+                [[ "$(git --no-replace-objects ls-tree "$SCOPE_BASE_SHA" -- "$classifier")" == '100644 blob '* ]] &&
+                git --no-replace-objects diff --quiet --no-ext-diff --no-renames --ignore-submodules=none "$SCOPE_BASE_SHA" "$GITHUB_SHA" -- "$classifier" .github/workflows/mesh-laws.yml .github/workflows/parser-differential.yml; then
+              gate=$(mktemp "$RUNNER_TEMP/pr-qualification-scope.XXXXXX")
+              git --no-replace-objects show "$SCOPE_BASE_SHA:$classifier" > "$gate"
+              if ! decision=$(python3 -I -B "$gate"); then
+                decision='full|600|trusted-classifier-failed'
+              fi
+            fi
+          fi
+          if [[ ! "$decision" =~ ^(light\|600|mesh\|600|full\|(180|600))\|[a-z0-9-]+$ ]]; then
+            decision='full|600|invalid-classifier-output'
+          fi
+          IFS='|' read -r tier fuzz_seconds reason <<< "$decision"
+          printf 'tier=%s\nfuzz_seconds=%s\nreason=%s\n' "$tier" "$fuzz_seconds" "$reason" >> "$GITHUB_OUTPUT"
+          printf 'Qualification scope: **%s** (%s). Classifier fuzz budget: %s seconds (nightly/opt-in may extend it). Skipped lanes are not proof.\n' "$tier" "$reason" "$fuzz_seconds" >> "$GITHUB_STEP_SUMMARY"
+
   toolchain:
+    needs: scope
+    if: ${{ always() && !(needs.scope.result == 'success' && (needs.scope.outputs.tier == 'light' || needs.scope.outputs.tier == 'mesh')) }}
     uses: ./.github/workflows/mesh-toolchain.yml
     with:
       checkout_ref: ${{ inputs.checkout_ref || github.sha }}
       artifact_suffix: '-diff'
 
   differential:
-    needs: toolchain
-    if: ${{ always() }}
+    needs: [scope, toolchain]
+    if: ${{ always() && !(needs.scope.result == 'success' && (needs.scope.outputs.tier == 'light' || needs.scope.outputs.tier == 'mesh')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       # Reusable workflows inherit the caller's event; only this workflow's own PR can opt in.
-      FUZZ_SECONDS: ${{ inputs.checkout_ref == '' && (github.event_name == 'schedule' || (github.event_name == 'pull_request' && startsWith(github.workflow_ref, format('{0}/.github/workflows/parser-differential.yml@', github.repository)) && contains(github.event.pull_request.labels.*.name, 'parser-full-qualification'))) && '3600' || '600' }}
+      FUZZ_SECONDS: ${{ inputs.checkout_ref == '' && (github.event_name == 'schedule' || (github.event_name == 'pull_request' && startsWith(github.workflow_ref, format('{0}/.github/workflows/parser-differential.yml@', github.repository)) && contains(github.event.pull_request.labels.*.name, 'parser-full-qualification'))) && '3600' || (inputs.checkout_ref == '' && github.event_name == 'pull_request' && startsWith(github.workflow_ref, format('{0}/.github/workflows/parser-differential.yml@', github.repository)) && !contains(github.event.pull_request.labels.*.name, 'law-change') && needs.scope.result == 'success' && needs.scope.outputs.tier == 'full' && needs.scope.outputs.fuzz_seconds == '180' && '180') || '600' }}
       CLICKHOUSE_URL: http://127.0.0.1:8123
     services:
       clickhouse:
@@ -43,8 +92,9 @@ jobs:
     steps:
       - name: Require the source toolchain
         env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
           TOOLCHAIN_RESULT: ${{ needs.toolchain.result }}
-        run: test "$TOOLCHAIN_RESULT" = success
+        run: test "$SCOPE_RESULT" = success && test "$TOOLCHAIN_RESULT" = success
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.checkout_ref || github.sha }}

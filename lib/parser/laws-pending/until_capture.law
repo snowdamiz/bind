@@ -1,0 +1,33 @@
+context from ParserRuntime.Cursor import ScanInput
+context from ParserRuntime.Scan import ParserCapture
+context from RecordJson import JsonValue
+from ParserRuntime.Scan import private until_capture
+
+# For a source constructed by scan_input, each growing UTF-8-aligned
+# search window is a prefix of the bounded suffix. The first occurrence
+# in the suffix is therefore also the first occurrence in the earliest
+# window containing the literal. A bad slice start or non-UTF-8 start
+# produces the same primitive error before searching. Specify the whole
+# bounded suffix directly, including the missing-following case and the
+# empty prefix. The cached scan input is not the literal authority.
+law until_capture(src :: ScanInput, at :: Int, following :: Option<(String, ScanInput)>) -> (Int, ParserCapture)!String do
+  case following do
+    None -> Err("until requires a literal")
+    Some((literal, _)) ->
+      case Bytes.slice(src.raw, at, src.size - at) do
+        Err(reason) -> Err(reason)
+        Ok(raw) ->
+          case Bytes.to_utf8(raw) do
+            Err(reason) -> Err(reason)
+            Ok(suffix) ->
+              if String.contains(suffix, literal) do
+                let prefix = List.head(String.split(suffix, literal))
+                let end_byte = at + Bytes.length(Bytes.from_utf8(prefix))
+                Ok((end_byte, CapturedText(prefix)))
+              else
+                Err("literal missing")
+              end
+          end
+      end
+  end
+end

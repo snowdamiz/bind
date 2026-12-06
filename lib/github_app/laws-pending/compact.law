@@ -1,0 +1,11 @@
+from AppJwt import private compact_parts
+
+# Compact serialization contains exactly three nonempty segments.
+law compact_parts(token :: String) -> Result<(String, String, String), String> do
+  let parts = String.split(token, ".")
+  if List.length(parts) == 3 && List.all(parts, fn part -> String.length(part) > 0 end) do
+    Ok((List.get(parts, 0), List.get(parts, 1), List.get(parts, 2)))
+  else
+    Err("expected three nonempty compact segments")
+  end
+end

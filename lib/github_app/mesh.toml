@@ -1,0 +1,6 @@
+[package]
+name = "bind-github-app"
+version = "0.1.0"
+
+[verify]
+law_roots = ["laws"]

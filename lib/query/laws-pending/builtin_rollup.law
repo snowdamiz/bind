@@ -1,0 +1,105 @@
+context from RecordJson import JsonValue
+context from BuiltinRollup import BuiltinRollupName
+context from BuiltinRollup import BuiltinGroupDimension
+context from BuiltinRollup import BuiltinRollupScope
+context from BuiltinRollup import BuiltinRollupQuery
+from BuiltinRollup import private closed_members
+from BuiltinRollup import private member
+from BuiltinRollup import private decode_name
+from BuiltinRollup import private scope_text
+from BuiltinRollup import private decode_dimension
+from BuiltinRollup import builtin_rollup_measure_name
+
+# Closed objects retain all the original entries in order, once per admitted key.
+law closed_members(value :: JsonValue, allowed :: List<String>) -> List<(String, JsonValue)>!String do
+  case value do
+    JsonObject(entries) ->
+      let keys = List.map(entries, fn pair do
+        case pair do
+          (key, _) -> key
+        end
+      end)
+      let extras = List.filter(keys, fn key -> !List.contains(allowed, key) end)
+      let repeated = List.any(keys, fn key ->
+        List.length(List.filter(keys, fn other -> key == other end)) > 1
+      end)
+      if List.length(extras) == 0 && !repeated do
+        Ok(entries)
+      else
+        Err("invalid built-in rollup object")
+      end
+    _ -> Err("invalid built-in rollup object")
+  end
+end
+
+law member(members :: List<(String, JsonValue)>, key :: String) -> Option<JsonValue> do
+  let matches = List.filter(members, fn pair do
+    case pair do
+      (name, _) -> name == key
+    end
+  end)
+  let first = if List.length(matches) == 0 do
+    None
+  else
+    Some(List.get(matches, 0))
+  end
+  case first do
+    Some((_, value)) -> Some(value)
+    None -> None
+  end
+end
+
+law decode_name(value :: Option<JsonValue>) -> BuiltinRollupName!String do
+  case value do
+    Some(JsonString(text)) ->
+      case text do
+        "log_count" -> Ok(LogCount)
+        "error_count" -> Ok(ErrorCount)
+        "error_rate" -> Ok(ErrorRate)
+        "event_count" -> Ok(EventCount)
+        "active_actors" -> Ok(ActiveActors)
+        _ -> Err("invalid built-in rollup name")
+      end
+    _ -> Err("invalid built-in rollup name")
+  end
+end
+
+# JSON Schema maxLength counts Unicode code points; empty text is permitted.
+law scope_text(value :: Option<JsonValue>) -> Option<String>!String do
+  case value do
+    Some(JsonString(text)) ->
+      if String.length(text) > 256 do
+        Err("invalid built-in rollup scope text")
+      else
+        Ok(Some(text))
+      end
+    None -> Ok(None)
+    _ -> Err("invalid built-in rollup scope text")
+  end
+end
+
+law decode_dimension(value :: JsonValue) -> BuiltinGroupDimension!String do
+  case value do
+    JsonString(text) ->
+      case text do
+        "event" -> Ok(Event)
+        "template" -> Ok(Template)
+        "env" -> Ok(Env)
+        "service" -> Ok(Service)
+        "release" -> Ok(Release)
+        "severity" -> Ok(Severity)
+        _ -> Err("invalid built-in group dimension")
+      end
+    _ -> Err("invalid built-in group dimension")
+  end
+end
+
+law builtin_rollup_measure_name(name :: BuiltinRollupName) -> String do
+  case name do
+    LogCount -> "log_count"
+    ErrorCount -> "error_count"
+    ErrorRate -> "error_rate"
+    EventCount -> "event_count"
+    ActiveActors -> "active_actors"
+  end
+end
