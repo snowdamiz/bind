@@ -100,12 +100,35 @@ numeric exit, full logs and source/ownership evidence.
 - Successor fixture SHA-256: `a2f35e5692eead108ba153b60a345946488898d1c6edee866d2a506412797e32`.
 - Successor fixture log SHA-256: `bef56a442f60d0fa672114255f4ebca6f39a0bafc75910b4b40bc3f2f5c00820`.
 
+## Prospective chronological successor — local storage gate PASS
+
+On the unpublished T10.5 base `ba99d0ca5248f17e0bfde3a498301c77b48f5b51`
+(tree `9d6fc3695a6a13410d53f41039bd1d741a386f74`), one ordinary
+PostgreSQL 17.11 invocation ran from 2026-12-06T01:09:49.367519+00:00 to 2026-12-06T01:09:54.305982+00:00.
+The same canonical runner and unchanged receipt SQL applied 16 predecessor
+pairs, upgraded to 17, and matched the clean 17-pair schema and checksum
+history. All 53 portable fixture assertions passed, including duplicate,
+rollback, commit, replay, down and reapply. The only fixture changes are
+chronological counts, labels and corresponding history/schema variable
+names. The earlier 14-to-15 observations above remain historical.
+
+Child/monitor/wrapper exits: 0/0/0. The private C-locale Unix-socket
+server shut down; its PID/socket and owned scratch were absent.
+Monitor sampled peak combined bytes: 79,265,792; minimum sampled
+free bytes: 115,186,892,800. The unchanged 1 GiB cap and 12 GiB floor
+were satisfied. Evidence: `bind-t314-prospective-t105-successor.BqLXKNoP/` under
+`~/.local/state/t3-pstack/review-receipts/`; raw fixture stdout SHA-256
+`4c2d42933138fd61004829a003f25f0ed0d77087b3225d16afd55853541092ab`.
+
+This is prospective local evidence, not qualification on landed Bind main
+or an actual hosted PR. Publication and full T3.1.4 remain held.
+
 ## Reproduce the storage gate
 
 The [checked-in migration fixture](../../db/tests/migrations/github_deliveries/verify.py)
 uses the canonical PostgreSQL migration runner and the migration prefix
-ending at `20261205075547_github_deliveries`. It checks the 14-pair baseline
-and the 15-pair upgrade and clean install, independent of later migrations.
+ending at `20261205075547_github_deliveries`. It checks the 16-pair baseline
+and the 17-pair upgrade and clean install, independent of later migrations.
 From the repository root, with PostgreSQL 17.11 installed, run:
 
 ```sh

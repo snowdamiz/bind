@@ -189,11 +189,11 @@ def verify():
           ["postgres", "(PostgreSQL)", "17.11"])
     runner = runpy.run_path(str(ROOT / "scripts/migrate"))
     pairs = [pair for pair in runner["postgres_pairs"]() if pair[0].filename <= MIG+".up.sql"]
-    check("canonical migration count", len(pairs), 15)
+    check("canonical migration count", len(pairs), 17)
     up, down = pairs[-1]
     check("new pair is final", (up.filename, down.filename), (MIG+".up.sql", MIG+".down.sql"))
     print(f"candidate pair digests: {up.sha256} {down.sha256}", flush=True)
-    check("predecessor count", len(pairs[:-1]), 14)
+    check("predecessor count", len(pairs[:-1]), 16)
 
     WORK = Path(tempfile.mkdtemp(prefix="bind314-", dir="/tmp")).resolve()
     print(f"owned scratch: {WORK}", flush=True)
@@ -228,41 +228,41 @@ def verify():
             psql("postgres", f"CREATE DATABASE {db} OWNER {OWNER};", ADMIN)
         migrate = runner["migrate_postgres"]
         migrate(url(UPGRADE), pairs[:-1])
-        bounds("baseline 14")
-        h14 = history(UPGRADE)
-        s14 = schema(UPGRADE)
-        check("canonical 14 history rows", len(h14.splitlines()), 14)
+        bounds("baseline 16")
+        h16 = history(UPGRADE)
+        s16 = schema(UPGRADE)
+        check("canonical 16 history rows", len(h16.splitlines()), 16)
         check("baseline has no delivery relation", psql(UPGRADE, "SELECT to_regclass('public.github_deliveries') IS NULL;"), "t")
         migrate(url(UPGRADE), pairs)
-        bounds("upgrade 15")
-        h15 = history(UPGRADE)
-        s15 = schema(UPGRADE)
-        check("prior history unchanged", h15.rsplit("\n", 1)[0], h14)
-        check("15 history rows and exact new digests", (len(h15.splitlines()), checksum_history(h15)[-1]),
-              (15, [up.filename, up.sha256, down.sha256]))
+        bounds("upgrade 17")
+        h17 = history(UPGRADE)
+        s17 = schema(UPGRADE)
+        check("prior history unchanged", h17.rsplit("\n", 1)[0], h16)
+        check("17 history rows and exact new digests", (len(h17.splitlines()), checksum_history(h17)[-1]),
+              (17, [up.filename, up.sha256, down.sha256]))
         catalog(UPGRADE)
         saved = behavior(UPGRADE)
         migrate(url(UPGRADE), pairs)
-        check("migration replay keeps history, schema, receipts", (history(UPGRADE), schema(UPGRADE), receipt_rows(UPGRADE)), (h15,s15,saved))
+        check("migration replay keeps history, schema, receipts", (history(UPGRADE), schema(UPGRADE), receipt_rows(UPGRADE)), (h17,s17,saved))
         psql(UPGRADE, "BEGIN;\n" + down.sql.decode() +
              f"\nDELETE FROM public.bind_schema_migrations WHERE filename='{up.filename}';\nCOMMIT;")
-        check("down removes only receipt and restores original schema/history", (schema(UPGRADE),history(UPGRADE)), (s14,h14))
+        check("down removes only receipt and restores original schema/history", (schema(UPGRADE),history(UPGRADE)), (s16,h16))
         check("receipt absent after down", psql(UPGRADE, "SELECT to_regclass('public.github_deliveries') IS NULL;"), "t")
         migrate(url(UPGRADE), pairs)
         check("reapply restores schema, checksum history and empty receipt table",
               (schema(UPGRADE),checksum_history(history(UPGRADE)),receipt_rows(UPGRADE)),
-              (s15,checksum_history(h15),""))
+              (s17,checksum_history(h17),""))
         catalog(UPGRADE)
 
         migrate(url(CLEAN), pairs)
-        bounds("clean 15")
-        check("clean 15 schema and checksum history match upgraded",
-              (schema(CLEAN),checksum_history(history(CLEAN))), (s15,checksum_history(h15)))
+        bounds("clean 17")
+        check("clean 17 schema and checksum history match upgraded",
+              (schema(CLEAN),checksum_history(history(CLEAN))), (s17,checksum_history(h17)))
         catalog(CLEAN)
         clean_rows = behavior(CLEAN)
         clean_history = history(CLEAN)
         migrate(url(CLEAN), pairs)
-        check("clean no-op replay", (schema(CLEAN),history(CLEAN),receipt_rows(CLEAN)), (s15,clean_history,clean_rows))
+        check("clean no-op replay", (schema(CLEAN),history(CLEAN),receipt_rows(CLEAN)), (s17,clean_history,clean_rows))
         bounds("all checks")
         print("PASS scoped schema and ordinary receipt transactions only", flush=True)
     finally:
