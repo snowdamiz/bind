@@ -139,6 +139,26 @@ def unique_object(pairs):
     return result
 
 
+def log_pr_sha_identity(pr, env):
+    try:
+        def field(mapping, key):
+            if key not in mapping:
+                return "missing"
+            value = mapping[key]
+            if value is None:
+                return "null"
+            return value if isinstance(value, str) and SHA.fullmatch(value) else "invalid"
+
+        line = ("scope-pr-sha-identity event_base_sha={} event_head_sha={} event_merge_commit_sha={} "
+                "scope_base_sha={} github_sha={}\n").format(
+            field(pr["base"], "sha"), field(pr["head"], "sha"), field(pr, "merge_commit_sha"),
+            field(env, "SCOPE_BASE_SHA"), field(env, "GITHUB_SHA"))
+        os.write(2, line.encode("ascii"))
+    except Exception:
+        # Best-effort diagnostics must not change the decision or exit status.
+        pass
+
+
 def classify(env):
     workflow = env["SCOPE_WORKFLOW"]
     repo = env["GITHUB_REPOSITORY"]
@@ -163,6 +183,7 @@ def classify(env):
     if any(label["name"].casefold() in {"law-change", "parser-full-qualification"} for label in labels):
         return full("force-label")
     base, head, merge = pr["base"]["sha"], pr["head"]["sha"], env["GITHUB_SHA"]
+    log_pr_sha_identity(pr, env)
     if (base != env["SCOPE_BASE_SHA"] or not all(SHA.fullmatch(sha) for sha in (base, head, merge))
             or len({base, head, merge}) != 3 or pr.get("merge_commit_sha", merge) not in (None, merge)):
         return full("unverified-pr-shas")
