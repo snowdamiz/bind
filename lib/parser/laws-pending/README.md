@@ -89,3 +89,48 @@ demoted or requirement waived. The original 42 compiled parser
 regressions and four JSON source-kind regressions pass normally and
 with `MESH_GC_STRESS=1` on this pin. See the exact raw receipts in
 `.build/pr47-source-kind-d19-26acb0-receipts/` in the local worktree.
+
+## Lexer extent obligations (T2.1.3, Mesh `49be1d66`)
+
+The six independently authored extent laws below bound their respective
+lexer targets on the recorded Mesh pin. Their isolated inventories
+succeeded; native verdicts were unverified with only V0003 for checked
+`ParserRuntime.Cursor.ScanInput.bytes : List<Int>`. They are unsupported,
+not proved, and stay outside `law_roots` under
+[M17 issue #41](https://github.com/snowdamiz/bind/issues/41).
+
+| Class | Law | Compiled ordinary regression |
+| --- | --- | --- |
+| UUID | `uuid_end.law` | `ordinary_hole_lexers.test.mpl` |
+| Hex | `hex_end.law` | `ordinary_hole_lexers.test.mpl` |
+| IP | `ip_hole_end.law` | `ordinary_ip_capture.test.mpl` |
+| Time | `time_hole_end.law` | `ordinary_time_capture.test.mpl` |
+| Quoted | `quoted_end.law` | `ordinary_quoted_capture.test.mpl` |
+| JSON | `json_end.law` | `ordinary_json_capture.test.mpl` |
+
+Earlier IP and time inventories failed with P0201; the original JSON
+inventory failed with E0004. Those failures are not unsupported-model
+verdicts. The corresponding mechanically corrected authored laws each
+subsequently bound and received the target-specific V0003. The unchanged
+ordinary capture regressions passed on this pin; they do not prove the
+laws. See [the bounded qualification report](../../../docs/gates/parser-lexer-extents.md).
+
+The existing three parser obligations are unchanged.
+
+## Word, Until and Rest obligations (T2.1.3, Mesh `49be1d66`)
+
+Each law targets a private production function extracted from the existing
+scanner. The isolated inventories bound the exact target signatures. The
+native verifier returned only the target-specific V0003 below, so these
+laws remain unsupported, not proved, under [M17 issue #41](https://github.com/snowdamiz/bind/issues/41).
+
+| Class | Law | Unsupported checked type | Ordinary compiled regression |
+| --- | --- | --- | --- |
+| Word | `word_end.law` | `ScanInput.bytes : List<Int>` | `ordinary_word_capture.test.mpl` |
+| Until | `until_capture.law` | `Option<(String, ScanInput)>` | `ordinary_until_capture.test.mpl` |
+| Rest | `rest_capture.law` | `Result<(Int, ParserCapture), String>` | `ordinary_rest_capture.test.mpl` |
+
+The new ordinary regressions check the actual dispatcher, including bounded
+and unbounded Word, the first following literal, and empty and nonempty
+Until and Rest captures. T2.1.3 remains open; full cross-runtime golden-vector
+qualification is outside this partial change.

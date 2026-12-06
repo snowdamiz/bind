@@ -1,0 +1,30 @@
+from AppJwt import private decode_signature
+
+# Decode an exact canonical unpadded base64url segment to its binary value.
+law decode_signature(segment :: String) -> Result<Bytes, String> do
+  let standard = String.join(for i in 0..String.length(segment) do
+    case String.slice(segment, i, i + 1) do
+      "-" -> "+"
+      "_" -> "/"
+      character -> character
+    end
+  end, "")
+  case Bytes.from_base64(standard) do
+    Err(message) -> Err(message)
+    Ok(signature) ->
+      let encoded = Bytes.to_base64(signature)
+      let canonical = String.join(for i in 0..String.length(encoded) do
+        case String.slice(encoded, i, i + 1) do
+          "+" -> "-"
+          "/" -> "_"
+          "=" -> ""
+          character -> character
+        end
+      end, "")
+      if canonical == segment do
+        Ok(signature)
+      else
+        Err("noncanonical signature encoding")
+      end
+  end
+end

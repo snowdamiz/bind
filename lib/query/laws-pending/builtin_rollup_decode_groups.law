@@ -1,0 +1,33 @@
+context from RecordJson import JsonValue
+context from BuiltinRollup import BuiltinRollupName
+context from BuiltinRollup import BuiltinGroupDimension
+context from BuiltinRollup import BuiltinRollupScope
+context from BuiltinRollup import BuiltinRollupQuery
+from BuiltinRollup import private decode_groups
+from BuiltinRollup import private decode_dimension
+
+# The list admits zero, one or two distinct dimensions, retaining order.
+law decode_groups(value :: Option<JsonValue>) -> List<BuiltinGroupDimension>!String do
+  case value do
+    None -> Ok([])
+    Some(JsonArray(items)) ->
+      if List.length(items) == 0 do
+        Ok([])
+      else if List.length(items) == 1 do
+        Ok([decode_dimension(List.head(items))?])
+      else if List.length(items) == 2 do
+        case (List.get(items, 0), List.get(items, 1)) do
+          (JsonString(a), JsonString(b)) ->
+            if a != b do
+              Ok([decode_dimension(JsonString(a))?, decode_dimension(JsonString(b))?])
+            else
+              Err("invalid built-in group list")
+            end
+          _ -> Err("invalid built-in group list")
+        end
+      else
+        Err("invalid built-in group list")
+      end
+    _ -> Err("invalid built-in group list")
+  end
+end

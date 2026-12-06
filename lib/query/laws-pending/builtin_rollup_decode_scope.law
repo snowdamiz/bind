@@ -1,0 +1,22 @@
+context from RecordJson import JsonValue
+context from BuiltinRollup import BuiltinRollupName
+context from BuiltinRollup import BuiltinGroupDimension
+context from BuiltinRollup import BuiltinRollupScope
+context from BuiltinRollup import BuiltinRollupQuery
+from BuiltinRollup import private decode_scope
+from BuiltinRollup import private closed_members
+from BuiltinRollup import private member
+from BuiltinRollup import private scope_text
+
+# The three independent optional members have the same bounded text domain.
+law decode_scope(value :: Option<JsonValue>) -> BuiltinRollupScope!String do
+  case value do
+    None -> Ok(BuiltinRollupScope { env: None, service_scope: None, release: None })
+    Some(object) ->
+      let fields = closed_members(object, ["env", "service", "release"])?
+      let e = scope_text(member(fields, "env"))?
+      let s = scope_text(member(fields, "service"))?
+      let r = scope_text(member(fields, "release"))?
+      Ok(BuiltinRollupScope { env: e, service_scope: s, release: r })
+  end
+end

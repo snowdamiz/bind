@@ -1,0 +1,26 @@
+context from ParserRuntime.Cursor import ScanInput
+from ParserRuntime.Scan import private uuid_end
+
+# For a scan_input source and a valid byte offset, a UUID consumes exactly
+# the 36 bytes of its five hexadecimal groups (8-4-4-4-12). Its spelling,
+# including letter case, does not change the extent. Following bytes do not
+# participate in this fixed-width lexer.
+law uuid_end(src :: ScanInput, at :: Int) -> Int do
+  let stop = at + 36
+  if stop > src.size do
+    return at
+  end
+  let decoded = case Bytes.slice(src.raw, at, 36) do
+    Ok(part) -> Bytes.to_utf8(part)
+    Err(reason) -> Err(reason)
+  end
+  case decoded do
+    Ok(prefix) ->
+      if Regex.is_match(~r/\A[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\z/, prefix) do
+        stop
+      else
+        at
+      end
+    Err(_) -> at
+  end
+end
