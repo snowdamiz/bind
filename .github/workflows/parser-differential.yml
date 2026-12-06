@@ -60,7 +60,7 @@ jobs:
           fi
           IFS='|' read -r tier fuzz_seconds reason <<< "$decision"
           printf 'tier=%s\nfuzz_seconds=%s\nreason=%s\n' "$tier" "$fuzz_seconds" "$reason" >> "$GITHUB_OUTPUT"
-          printf 'Qualification scope: **%s** (%s). Classifier fuzz budget: %s seconds (nightly/opt-in may extend it). Skipped lanes are not proof.\n' "$tier" "$reason" "$fuzz_seconds" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Qualification scope: **%s** (%s). Classifier fuzz budget: %s seconds (nightly/opt-in may extend it). Skipped lanes are not proof.\n' "$tier" "$reason" "$fuzz_seconds" | tee -a "$GITHUB_STEP_SUMMARY"
 
   toolchain:
     needs: scope

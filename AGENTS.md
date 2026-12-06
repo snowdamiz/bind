@@ -37,16 +37,17 @@ The coordinator maximizes verified work landed on the default branches, within t
 
 | Kind of work | Model and setting | Owns |
 | --- | --- | --- |
-| Design and visual work | Claude Opus 5.5 (`effort=xhigh`) | `web/`, admin console, and visual layout of docs, pricing, and security pages |
+| Design and visual work | Claude Opus 5.5 (`effort=xhigh`); Gemini 4 Neon (`thought_level=xhigh`) when Claude quota is exhausted | `web/`, admin console, and visual layout of docs, pricing, and security pages |
 | Everything else | GPT-6.2 Sol (`reasoningEffort=xhigh`) | `services/`, `lib/`, Mesh migrations, Mesh gates, upstream Mesh fixes and additions, `bind-oss` (SDKs, CLI, spec, TypeScript/Swift runtimes), `infra/`, ClickHouse DDL and roles, `evals/`, benchmarks, runbooks, docs text, and email/Slack copy in `templates/` |
 
 Rules:
-- **Directory decides.** Section 21 tags every task; follow the directory boundary.
+- **Directory decides.** Section 21 tags every task; follow the directory boundary. `Opus` denotes the visual role, including its Neon fallback.
 - **Visual work splits off.** A Mesh endpoint serving a page is Sol's PR; the page itself is Opus's PR.
 - **Message text belongs to Sol.** Email, Slack, webhook payload copy and CLI text are Sol's work. Email and Slack templates live in `templates/`; CLI output lives in `bind-oss`. In-screen UI copy lives in the component with Opus.
-- **Review follows the same split.** A fresh Opus subagent reviews visual PRs; a fresh Sol subagent reviews all other PRs. The authoring subagent never reviews its own change. Each PR of a two-model task gets its own review. The automated, gitlink-only Mesh bump is exempt from model review (T0.1.8).
-- **Restart after two failures.** Start a fresh subagent of the same model with the full brief and notes from both failures. Record the restart on the task; the coordinator tracks each model's failure rate.
-- **Acid targets:** discover the configured provider instance IDs via `orchestrator_capabilities`. Delegate Sol to an enabled Codex instance, model `gpt-6.2-sol`, with `reasoningEffort=xhigh`; delegate Opus to `claudeAgent`, model `claude-opus-5-5`, with `effort=xhigh`.
+- **Review follows the same split.** A fresh Opus subagent (or Neon during Claude quota exhaustion) reviews visual PRs; a fresh Sol subagent reviews all other PRs. The authoring subagent never reviews its own change. Each PR of a two-model task gets its own review. The automated, gitlink-only Mesh bump is exempt from model review (T0.1.8).
+- **Claude quota fallback.** When Claude usage is exhausted, explicitly delegate visual implementation and fresh visual reviews to Gemini 4 Neon at `xhigh`. Do not wait for the quota reset or use Sol for visual work. Before replacing a quota-paused visual child, preserve its work and stop the original child to avoid duplicate work. When Claude quota is available again, use Opus for new visual assignments. Record the actual model and reason for the fallback. If Neon at `xhigh` is unavailable, report a local hold.
+- **Restart after two failures.** Start a fresh subagent of the same model with the full brief and notes from both failures, subject to the Claude quota fallback above. Record the restart on the task; the coordinator tracks each model's failure rate.
+- **Acid targets:** discover the configured provider instance IDs via `orchestrator_capabilities`. Delegate Sol to an enabled Codex instance, model `gpt-6.2-sol`, with `reasoningEffort=xhigh`; delegate Opus to an enabled `claudeAgent` instance, model `claude-opus-5-5`, with `effort=xhigh`; delegate the visual fallback to an enabled `antigravity` instance, model `gemini-4-neon`, with `thought_level=xhigh`. Pass the settings in `target.options` and verify the returned model and options.
 
 ## 4. Track ownership
 
