@@ -1,0 +1,35 @@
+context from RecordJson import JsonValue
+context from Settings import QuotaSettings
+from Settings import quota_settings
+
+law quota_settings(entries :: List<(String, JsonValue)>) -> QuotaSettings!String do
+  case List.find(entries, fn((name, _)) -> name == "thresholds" end) do
+    None -> Ok(QuotaSettings { thresholds: [80, 100] })
+    Some((_, raw)) ->
+      let values = case raw do
+        JsonArray(values) when List.length(values) <= 100 -> values
+        _ -> return Err("Expected a bounded array.")
+      end
+      let thresholds = for value in values do
+        case value do
+          JsonNumber(token) ->
+            case String.to_int(token) do
+              Some(n) ->
+                if n < 1 || n > 100 || token != "#{n}" do
+                  return Err("Integer is outside the supported range.")
+                end
+                n
+              None -> return Err("Integer is outside the supported range.")
+            end
+          _ -> return Err("Expected an integer.")
+        end
+      end
+      if List.length(thresholds) != Set.size(Set.from_list(thresholds)) do
+        return Err("Array entries must be unique.")
+      end
+      if List.length(thresholds) == 0 || List.sort(thresholds, fn a, b -> a - b end) != thresholds do
+        return Err("Quota thresholds must be increasing percentages from 1 to 100.")
+      end
+      Ok(QuotaSettings { thresholds: thresholds })
+  end
+end

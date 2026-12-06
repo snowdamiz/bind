@@ -19,22 +19,71 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tier: ${{ steps.classify.outputs.tier }}
+      fuzz_seconds: ${{ steps.classify.outputs.fuzz_seconds }}
+      reason: ${{ steps.classify.outputs.reason }}
+    env:
+      SCOPE_WORKFLOW: .github/workflows/mesh-laws.yml
+      SCOPE_CHECKOUT_REF: ${{ inputs.checkout_ref }}
+      SCOPE_BASELINE_REF: ${{ inputs.baseline_ref }}
+      SCOPE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: github.event_name == 'pull_request' && inputs.checkout_ref == '' && inputs.baseline_ref == '' && startsWith(github.workflow_ref, format('{0}/.github/workflows/mesh-laws.yml@', github.repository))
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine qualification scope from the trusted base
+        id: classify
+        shell: bash
+        run: |
+          set -euo pipefail
+          decision='full|600|not-own-direct-pr'
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && -z "$SCOPE_CHECKOUT_REF" && -z "$SCOPE_BASELINE_REF" &&
+                "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/$SCOPE_WORKFLOW@$GITHUB_REF" ]]; then
+            decision='full|600|missing-or-changed-trusted-classifier'
+            classifier=scripts/ci/pr-qualification-scope.py
+            if [[ "$SCOPE_BASE_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+                [[ "$(git --no-replace-objects ls-tree "$SCOPE_BASE_SHA" -- "$classifier")" == '100644 blob '* ]] &&
+                git --no-replace-objects diff --quiet --no-ext-diff --no-renames --ignore-submodules=none "$SCOPE_BASE_SHA" "$GITHUB_SHA" -- "$classifier" .github/workflows/mesh-laws.yml .github/workflows/parser-differential.yml; then
+              gate=$(mktemp "$RUNNER_TEMP/pr-qualification-scope.XXXXXX")
+              git --no-replace-objects show "$SCOPE_BASE_SHA:$classifier" > "$gate"
+              if ! decision=$(python3 -I -B "$gate"); then
+                decision='full|600|trusted-classifier-failed'
+              fi
+            fi
+          fi
+          if [[ ! "$decision" =~ ^(light\|600|mesh\|600|full\|(180|600))\|[a-z0-9-]+$ ]]; then
+            decision='full|600|invalid-classifier-output'
+          fi
+          IFS='|' read -r tier fuzz_seconds reason <<< "$decision"
+          printf 'tier=%s\nfuzz_seconds=%s\nreason=%s\n' "$tier" "$fuzz_seconds" "$reason" >> "$GITHUB_OUTPUT"
+          printf 'Qualification scope: **%s** (%s). Classifier fuzz budget: %s seconds (nightly/opt-in may extend it). Skipped lanes are not proof.\n' "$tier" "$reason" "$fuzz_seconds" >> "$GITHUB_STEP_SUMMARY"
+
   candidate:
+    needs: scope
+    if: ${{ always() && !(needs.scope.result == 'success' && needs.scope.outputs.tier == 'light') }}
     uses: ./.github/workflows/mesh-toolchain.yml
     with:
       checkout_ref: ${{ inputs.checkout_ref || github.sha }}
       artifact_suffix: '-laws-candidate'
 
   trusted:
-    if: github.event_name == 'pull_request' || inputs.baseline_ref != ''
+    needs: scope
+    if: ${{ always() && !(needs.scope.result == 'success' && needs.scope.outputs.tier == 'light') && (github.event_name == 'pull_request' || inputs.baseline_ref != '') }}
     uses: ./.github/workflows/mesh-toolchain.yml
     with:
       checkout_ref: ${{ inputs.baseline_ref || github.event.pull_request.base.sha }}
       artifact_suffix: '-laws-base'
 
   laws:
-    needs: [candidate, trusted]
-    if: ${{ always() }}
+    needs: [scope, candidate, trusted]
+    if: ${{ always() && !(needs.scope.result == 'success' && needs.scope.outputs.tier == 'light') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -46,9 +95,11 @@ jobs:
     steps:
       - name: Require both compiler jobs
         env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
           CANDIDATE_RESULT: ${{ needs.candidate.result }}
           TRUSTED_RESULT: ${{ needs.trusted.result }}
         run: |
+          test "$SCOPE_RESULT" = success
           test "$CANDIDATE_RESULT" = success
           if [[ -n "$BASE_SHA" ]]; then test "$TRUSTED_RESULT" = success; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -144,6 +195,9 @@ jobs:
       - name: Exercise the gate runner
         run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/test-mesh-laws.py
 
+      - name: Exercise the qualification scope contract
+        run: python3 -B scripts/ci/test-pr-qualification-scope.py
+
       - name: Qualify executable pending laws with actual compiler diagnostics
         id: pending
         run: |
@@ -174,8 +228,8 @@ jobs:
           if-no-files-found: error
 
   conformance-normal:
-    needs: [candidate]
-    if: ${{ always() }}
+    needs: [scope, candidate]
+    if: ${{ always() && !(needs.scope.result == 'success' && (needs.scope.outputs.tier == 'light' || needs.scope.outputs.tier == 'mesh')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     services:
@@ -191,8 +245,9 @@ jobs:
     steps:
       - name: Require candidate compiler job
         env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
           CANDIDATE_RESULT: ${{ needs.candidate.result }}
-        run: test "$CANDIDATE_RESULT" = success
+        run: test "$SCOPE_RESULT" = success && test "$CANDIDATE_RESULT" = success
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -219,15 +274,16 @@ jobs:
         run: bash scripts/ci/qualify-parser-conformance normal
 
   conformance-gc-stress-a:
-    needs: [candidate]
-    if: ${{ always() }}
+    needs: [scope, candidate]
+    if: ${{ always() && !(needs.scope.result == 'success' && (needs.scope.outputs.tier == 'light' || needs.scope.outputs.tier == 'mesh')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - name: Require candidate compiler job
         env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
           CANDIDATE_RESULT: ${{ needs.candidate.result }}
-        run: test "$CANDIDATE_RESULT" = success
+        run: test "$SCOPE_RESULT" = success && test "$CANDIDATE_RESULT" = success
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -254,15 +310,16 @@ jobs:
         run: bash scripts/ci/qualify-parser-conformance gc-stress-a
 
   conformance-gc-stress-b:
-    needs: [candidate]
-    if: ${{ always() }}
+    needs: [scope, candidate]
+    if: ${{ always() && !(needs.scope.result == 'success' && (needs.scope.outputs.tier == 'light' || needs.scope.outputs.tier == 'mesh')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - name: Require candidate compiler job
         env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
           CANDIDATE_RESULT: ${{ needs.candidate.result }}
-        run: test "$CANDIDATE_RESULT" = success
+        run: test "$SCOPE_RESULT" = success && test "$CANDIDATE_RESULT" = success
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -289,15 +346,16 @@ jobs:
         run: bash scripts/ci/qualify-parser-conformance gc-stress-b
 
   conformance-gc-stress-c:
-    needs: [candidate]
-    if: ${{ always() }}
+    needs: [scope, candidate]
+    if: ${{ always() && !(needs.scope.result == 'success' && (needs.scope.outputs.tier == 'light' || needs.scope.outputs.tier == 'mesh')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - name: Require candidate compiler job
         env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
           CANDIDATE_RESULT: ${{ needs.candidate.result }}
-        run: test "$CANDIDATE_RESULT" = success
+        run: test "$SCOPE_RESULT" = success && test "$CANDIDATE_RESULT" = success
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -325,33 +383,35 @@ jobs:
 
   # The original GC context means all three real whole-suite workers passed.
   conformance-gc-stress:
-    needs: [conformance-gc-stress-a, conformance-gc-stress-b, conformance-gc-stress-c]
-    if: ${{ always() }}
+    needs: [scope, conformance-gc-stress-a, conformance-gc-stress-b, conformance-gc-stress-c]
+    if: ${{ always() && !(needs.scope.result == 'success' && (needs.scope.outputs.tier == 'light' || needs.scope.outputs.tier == 'mesh')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - name: Require all three GC stress workers
         env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
           GC_STRESS_A_RESULT: ${{ needs.conformance-gc-stress-a.result }}
           GC_STRESS_B_RESULT: ${{ needs.conformance-gc-stress-b.result }}
           GC_STRESS_C_RESULT: ${{ needs.conformance-gc-stress-c.result }}
-        run: test "$GC_STRESS_A_RESULT" = success && test "$GC_STRESS_B_RESULT" = success && test "$GC_STRESS_C_RESULT" = success
+        run: test "$SCOPE_RESULT" = success && test "$GC_STRESS_A_RESULT" = success && test "$GC_STRESS_B_RESULT" = success && test "$GC_STRESS_C_RESULT" = success
 
   # Preserve the original required check, including every real leaf.
   conformance:
-    needs: [conformance-normal, conformance-gc-stress, conformance-gc-stress-a, conformance-gc-stress-b, conformance-gc-stress-c]
-    if: ${{ always() }}
+    needs: [scope, conformance-normal, conformance-gc-stress, conformance-gc-stress-a, conformance-gc-stress-b, conformance-gc-stress-c]
+    if: ${{ always() && !(needs.scope.result == 'success' && (needs.scope.outputs.tier == 'light' || needs.scope.outputs.tier == 'mesh')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - name: Require normal, full GC stress and every GC stress worker
         env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
           NORMAL_RESULT: ${{ needs.conformance-normal.result }}
           GC_STRESS_RESULT: ${{ needs.conformance-gc-stress.result }}
           GC_STRESS_A_RESULT: ${{ needs.conformance-gc-stress-a.result }}
           GC_STRESS_B_RESULT: ${{ needs.conformance-gc-stress-b.result }}
           GC_STRESS_C_RESULT: ${{ needs.conformance-gc-stress-c.result }}
-        run: test "$NORMAL_RESULT" = success && test "$GC_STRESS_RESULT" = success && test "$GC_STRESS_A_RESULT" = success && test "$GC_STRESS_B_RESULT" = success && test "$GC_STRESS_C_RESULT" = success
+        run: test "$SCOPE_RESULT" = success && test "$NORMAL_RESULT" = success && test "$GC_STRESS_RESULT" = success && test "$GC_STRESS_A_RESULT" = success && test "$GC_STRESS_B_RESULT" = success && test "$GC_STRESS_C_RESULT" = success
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.checkout_ref || github.sha }}

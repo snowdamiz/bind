@@ -8,7 +8,9 @@ A test is deterministic and has one right answer. A law states what a pure Mesh 
 
 | Check | Runs | Blocks |
 | --- | --- | --- |
-| Unit and integration tests, `meshc verify` with the preserve check, golden vectors, 10 minutes of fuzzing, replay evals, a Playwright smoke run | Every pull request | The merge |
+| Unit and integration tests, replay evals, a Playwright smoke run | Every pull request; other workflows retain their existing triggers | The merge |
+| Mesh regression tests, `meshc verify` with the preserve check, pending-law diagnostics | Bind pull requests classified `mesh` or `full`; all nightly, manual and reusable qualification | The merge |
+| Full parser golden and GC conformance, differential golden, seeded controls, historical seeds and bounded fuzz | Bind pull requests classified `full`; all nightly, manual and reusable qualification | The merge |
 | Live evals | A pull request that changes a prompt, a tool schema, model configuration, context assembly, a validator or a catalog. Also nightly. | The merge, or the next deploy after a nightly failure |
 | One hour of fuzzing, `meshc verify --verdict` with proof export and replay, the full Playwright suite, the isolation attack corpus, the redaction canary scan | Nightly | The next deploy |
 | Load tests, failure tests, the restore drill, the penetration test | Before each launch stage, and after a change to `gateway`, `loader` or the ClickHouse schema | The stage |
@@ -61,10 +63,37 @@ A task that adds pure decision logic in Mesh adds its law in the same pull reque
 
 ### How CI runs the laws
 
-- Every pull request runs `meshc verify . --json` in each Mesh package. The run fails unless every law verifies.
-- Every pull request also runs `meshc verify --preserve` against a baseline that the trusted compiler builds from the base branch. CI keeps the baseline outside the candidate's checkout. A pull request that deletes a law or changes what a law requires fails. A deliberate change to a requirement carries the `law-change` label. With the label, CI accepts the changed requirements, and both reviewers must approve each one.
+- Every `mesh` or `full` pull request runs `meshc verify . --json` in each Mesh package. The run fails unless every law verifies.
+- Every such pull request also runs `meshc verify --preserve` against a baseline that the trusted compiler builds from the base branch. CI keeps the baseline outside the candidate's checkout. A pull request that deletes a law or changes what a law requires fails. A deliberate change to a requirement carries the `law-change` label. With the label, CI accepts the changed requirements, and both reviewers must approve each one.
 - Nightly, `meshc verify . --verdict --emit-proof` runs both native checkers on every proof, and `meshc replay --project` replays the exported evidence.
 - Every run uses the newest Mesh `main` (D19), so a change to the checker upstream shows up in Bind within the hour.
+
+### Bind PR qualification scope
+
+The Mesh laws and Parser differential workflows each run a scope job on every direct pull request event. The job reads the classifier from the event base commit, executes it outside the candidate checkout, and records a tier and reason. It checks that the checked-out synthetic merge has exactly the event base and head as parents. It considers both the base-to-merge and the unique merge-base-to-head Git tree differences without rename detection. No GitHub changed-files listing or workflow path filter is involved.
+
+| Tier | Mesh laws workflow | Parser differential workflow |
+| --- | --- | --- |
+| `light` | Skip both compiler jobs, laws and standalone parser conformance | Skip toolchain and differential |
+| `mesh` | Run both applicable compiler jobs, all Mesh regression and law checks, trusted preservation, pending-law diagnostics, and existing controls; skip standalone parser conformance | Skip toolchain and differential |
+| `full` | Run the complete existing suite, including normal conformance and all three GC stress shards and their joins | Run the complete differential suite |
+
+A mixed change takes the highest applicable tier. A standalone parser input change takes `full`. Only a successful scope job that identifies an explicit reduced tier may skip an applicable lane. A failed scope or absent or unknown output cannot authorize reduction. A skipped lane is not passing qualification evidence. The full-tier joins still require literal success from every worker.
+
+Only ordinary direct PRs on the owning workflow with neither checkout nor baseline input qualify for reduced scope. The following allowlist applies to regular non-executable Git blobs with ordinary path names:
+
+- Light prose and standalone web files: `README.md`, `docs/brand.md`, `docs/plan/21-task-breakdown.md`, Markdown under `docs/gates/`, `web/README.md`, `web/site/CREDITS.md`, and `web/index.html`.
+- Light web: source, design, fixtures, E2E tests and public assets under `web/src/`, `web/design/`, `web/fixture/`, `web/e2e/`, `web/site/src/`, `web/site/e2e/`, `web/public/` and `web/site/public/`. Allowed suffixes are `.ts`, `.tsx`, `.js`, `.css`, `.svg`, `.astro`, `.html`, `.md`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.ico`, `.woff` and `.woff2`. Dependency manifests and lockfiles remain full.
+- Light database: canonical timestamped Postgres up/down and ClickHouse SQL migrations, plus SQL, Python, JSON and Markdown under `db/tests/migrations/` and `tests/migrations/`. The database and web qualification workflows keep their existing triggers and checks.
+- Mesh-only: recognized Mesh, law, Markdown, JSON, text, Python, JavaScript module and SQL files, plus `mesh.toml`, under the explicitly listed non-parser packages, services, templates and eval gates in `scripts/ci/pr-qualification-scope.py`. These include `lib/query/`, `lib/session/`, `templates/`, `evals/grouping/` and the jobs, compression, Postgres and objectstore eval gates.
+
+Everything outside the allowlist defaults to full. This includes all shared CI and build files, vendor Mesh pins, governance and other plan or contract files, unclassified infrastructure, unknown paths and file kinds, symlinks, gitlinks and executable mode changes. Mesh files or manifests under otherwise light paths are full. Parser, SQL compiler, record, and parser-differential inputs use full lanes. The classifier checks the exact five reviewed parser/record/SQL manifests and their nested fixture layout in the base, head and merge trees; unexpected manifests, locks or nonregular entries require full qualification until the dependency contract is reviewed and updated. Parser-related consumers such as matcher and registry are full.
+
+A missing or changed trusted classifier or either owning workflow, a missing or inconsistent event, a non-PR or reusable invocation, and either force label (`law-change` or `parser-full-qualification`, case insensitive) require full. Both workflows handle label additions and removals so an opt-in can activate all lanes on an unchanged head. GitHub delivers unrelated label events too; the scope job reclassifies them rather than skipping a required full check based on a label event alone.
+
+The sustained differential fuzz budget for an ordinary verified full PR with clearly parser-impact paths and no critical or unknown input is 180 seconds. Full PRs caused by a Mesh pin, CI, build, governance, unknown paths, force labels other than the parser opt-in, or uncertain metadata keep 600 seconds. Manual dispatch and explicit reusable qualification keep 600 seconds. A scheduled run without an explicit checkout ref, or an owning direct PR with the `parser-full-qualification` label and no explicit checkout ref, keeps 3600 seconds. Golden vectors, seeded controls, historical cases, normal conformance and every GC shard are unchanged.
+
+D19 requires full exact qualification, including direct gitlink-only bump PRs and reusable calls with explicit checkout and baseline refs. The automation candidate [Bind #89](https://github.com/snowdamiz/bind/pull/89) is unlanded. Its separate exact inventory and source-blob validator is `scripts/ci/mesh-bump-coverage.py` on `origin/bind/mesh-hourly-bump-current`. The restack must update and independently verify the workflow inventory and scope conditions, and repin the changed R7 contract test blob. Do not activate the automation or waive its exact coverage checks as part of a scope change.
 
 ### When the checker cannot take a law
 
@@ -85,7 +114,7 @@ The four runtimes are the Mesh loader runtime, the SQL compiler, the TypeScript 
 - **Runners.** Each runtime has a runner that reads a case file and writes a result file in that encoding. A comparer diffs the result files. The Mesh runner keeps each result file under 16 MiB, the limit of `File.write_bytes` (research: mesh-lang.md). The SQL runner compiles a spec and evaluates all of its inputs in one `SELECT` on the ClickHouse container.
 - **Differential fuzzer.** The generator builds a random valid spec and then lines of two kinds. A constructed line fills each hole with a value that is valid for its class, so the expected fields are known before any runtime runs. A mutated line deletes a token, changes a literal, truncates the line, or places the next literal inside a value. The fuzzer fails when two runtimes disagree on the match or on any value. It also fails when a runtime disagrees with a constructed line whose values contain none of the spec's literals.
 - **Where disagreement is likely.** The SQL compiler is the only runtime that uses a regex engine. It maps hole classes to RE2 fragments, and the other three are hand-written scanners (section 5). The generator spends half of its budget on `until`, `rest`, `quoted` and `json` holes next to literals, where leftmost regex matching and a scanner can differ.
-- **Where it runs.** The generator, the vectors and the comparer live in `bind-oss`, where the TypeScript and Swift runtimes run them on every pull request. The Mesh runtime and the SQL compiler live in the public `bind` service repo. Its CI checks out `bind-oss` at a pinned commit and runs the full comparison, 10 minutes per pull request and one hour nightly (T2.1.6). The Swift runtime joins in P9 (T9.8). A failing case is minimized and added to the vectors, so the vector set only grows.
+- **Where it runs.** The generator, the vectors and the comparer live in `bind-oss`, where the TypeScript and Swift runtimes run them on every pull request. The Mesh runtime and the SQL compiler live in the public `bind` service repo. Its CI checks out `bind-oss` at a pinned commit and runs the full comparison for the `full` tier, with the 180-, 600- or 3600-second sustained fuzz budget defined above (T2.1.6). The nightly comparison retains one hour. The Swift runtime joins in P9 (T9.8). A failing case is minimized and added to the vectors, so the vector set only grows.
 
 The publish gate in section 5 repeats the Mesh-against-SQL comparison on every real spec's own tests.
 

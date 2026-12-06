@@ -1,0 +1,19 @@
+context from RecordJson import JsonValue
+context from Settings import DriftLevel
+context from Settings import DriftSettings
+from Settings import drift_settings
+
+law drift_settings(entries :: List<(String, JsonValue)>) -> DriftSettings!String do
+  case List.find(entries, fn((name, _)) -> name == "level" end) do
+    Some((_, JsonString("info"))) -> Ok(DriftSettings { level: DriftLevel.Info })
+    Some((_, JsonString("warning"))) -> Ok(DriftSettings { level: DriftLevel.Warning })
+    Some((_, JsonString("breaking"))) -> Ok(DriftSettings { level: DriftLevel.Breaking })
+    Some((_, JsonString(text))) ->
+      if String.length(text) > 64 || String.contains(text, "\0") do
+        Err("Expected a bounded string.")
+      else
+        Err("Use one of: info, warning, breaking.")
+      end
+    _ -> Err("Expected a bounded string.")
+  end
+end
