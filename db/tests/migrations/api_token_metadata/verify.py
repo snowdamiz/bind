@@ -262,9 +262,9 @@ def verify(db):
     runner = runpy.run_path(str(ROOT / "scripts/migrate"))
     pairs = runner["postgres_pairs"]()
     up, down = pairs[-1]
-    check("canonical prefix contains 14 prior pairs and exactly one new pair",
+    check("canonical prefix contains 15 prior pairs and exactly one new pair",
           (len(pairs), up.filename, down.filename),
-          (15, f"{MIGRATION}.up.sql", f"{MIGRATION}.down.sql"))
+          (16, f"{MIGRATION}.up.sql", f"{MIGRATION}.down.sql"))
     url = db.url(OWNER, "bind_test")
     empty = stored_schema(db)
     runner["migrate_postgres"](url, pairs[:-1])
