@@ -50,14 +50,17 @@ def shell(run, **values):
 
 class WorkflowTests(unittest.TestCase):
     def assert_workflow(self, jobs):
-        self.assertEqual(set(jobs), {"candidate", "trusted", "laws", NORMAL, STRESS, "conformance", *LEAVES})
+        self.assertEqual(set(jobs), {"scope", "candidate", "trusted", "laws", NORMAL, STRESS, "conformance", *LEAVES})
+        self.assertEqual(jobs["candidate"]["needs"], "scope")
+        self.assertEqual(jobs["candidate"]["if"], "${{ always() && !(needs.scope.result == 'success' && needs.scope.outputs.tier == 'light') }}")
         self.assertEqual(jobs["candidate"]["with"], {
             "checkout_ref": CANDIDATE_REF, "artifact_suffix": "-laws-candidate"})
         normal = jobs[NORMAL]
         require, checkout, select_pin, public, artifact = normal["steps"][:-1]
         self.assertEqual(set(require), {"name", "env", "run"})
-        self.assertEqual(require["env"], {"CANDIDATE_RESULT": "${{ needs.candidate.result }}"})
-        self.assertEqual(require["run"], 'test "$CANDIDATE_RESULT" = success')
+        self.assertEqual(require["env"], {"SCOPE_RESULT": "${{ needs.scope.result }}",
+                                          "CANDIDATE_RESULT": "${{ needs.candidate.result }}"})
+        self.assertEqual(require["run"], 'test "$SCOPE_RESULT" = success && test "$CANDIDATE_RESULT" = success')
         self.assertEqual(checkout, {"uses": CHECKOUT, "with": {"ref": CANDIDATE_REF, "persist-credentials": False}})
         self.assertEqual(set(select_pin), {"name", "id", "run"})
         self.assertEqual(select_pin["id"], "public-pin")
@@ -79,7 +82,7 @@ class WorkflowTests(unittest.TestCase):
             job = jobs[name]
             self.assertEqual(set(job), {"needs", "if", "runs-on", "timeout-minutes", "steps"}
                              | ({"services"} if mode == "normal" else set()))
-            self.assertEqual(job["needs"], ["candidate"])
+            self.assertEqual(job["needs"], ["scope", "candidate"])
             self.assertEqual(job["steps"][:-1], normal["steps"][:-1])
             self.assertEqual(job["steps"][-1]["run"], f"bash scripts/ci/qualify-parser-conformance {mode}")
             self.assertEqual(set(job["steps"][-1]), {"name", "run"})
@@ -87,6 +90,7 @@ class WorkflowTests(unittest.TestCase):
         gc_fields = dict(zip((f"GC_STRESS_{id}_RESULT" for id in "ABC"), LEAVES))
         fields = {"NORMAL_RESULT": NORMAL, "GC_STRESS_RESULT": STRESS, **gc_fields}
         for name, expected in ((STRESS, gc_fields), ("conformance", fields)):
+            expected = {"SCOPE_RESULT": "scope", **expected}
             job = jobs[name]
             self.assertEqual(set(job), {"needs", "if", "runs-on", "timeout-minutes", "steps"})
             self.assertEqual(job["needs"], list(expected.values()))
@@ -103,7 +107,7 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(job["steps"][-1]["run"], "python3 -B scripts/ci/test-parser-conformance-jobs.py")
 
     def assert_bounded(self, job):
-        self.assertEqual(job["if"], "${{ always() }}")
+        self.assertEqual(job["if"], "${{ always() && !(needs.scope.result == 'success' && (needs.scope.outputs.tier == 'light' || needs.scope.outputs.tier == 'mesh')) }}")
         self.assertEqual(job["runs-on"], "ubuntu-24.04")
         self.assertEqual(job["timeout-minutes"], 40)
         for step in job["steps"]:
@@ -129,6 +133,9 @@ class WorkflowTests(unittest.TestCase):
             ("missing join input", lambda j: j[STRESS]["needs"].pop()),
             ("removed top leaf", lambda j: j["conformance"]["needs"].pop()),
             ("removed guard", lambda j: j[STRESS]["steps"][0].update(run='true')),
+            ("scope not a dependency", lambda j: j[NORMAL]["needs"].remove("scope")),
+            ("unconditional skip", lambda j: j[STRESS].update(**{"if": "false"})),
+            ("scope never required", lambda j: j[NORMAL]["steps"][0].update(run='test "$CANDIDATE_RESULT" = success')),
             ("conditional controls", lambda j: j["conformance"]["steps"][-1].update(**{"if": "false"})),
             ("ignored control failure", lambda j: j["conformance"]["steps"][-1].update(**{"continue-on-error": True})),
         ):
@@ -146,7 +153,11 @@ class WorkflowTests(unittest.TestCase):
                 keys = list(guard["env"])
                 commands = ["guard() { " + guard["run"] + "; }"]
                 expected = []
-                for values in itertools.product(RESULTS, repeat=len(keys)):
+                values_with_scope = itertools.chain(
+                    (("success", *values) for values in itertools.product(RESULTS, repeat=len(keys) - 1)),
+                    ((scope, *("success",) * (len(keys) - 1)) for scope in RESULTS if scope != "success"),
+                )
+                for values in values_with_scope:
                     commands.extend(f"unset {key}" if value is None else f"{key}={shlex.quote(value)}"
                                     for key, value in zip(keys, values))
                     commands.append("if guard; then printf 1; else printf 0; fi")

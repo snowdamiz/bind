@@ -1,0 +1,83 @@
+context from ParserRuntime.Cursor import ScanInput
+from ParserRuntime.Timestamp import time_hole_end
+
+# For ScanInput constructed from text and a valid byte offset, the expected
+# extent is the complete calendar lexeme beginning at that offset, or at if
+# there is no calendar lexeme. Enumerate grammar-complete prefixes, with
+# optional fractional seconds and numeric offset in ISO, optional enclosing
+# brackets in Apache, and one or two day-padding spaces in syslog.
+# Use the calendar primitive only to validate Gregorian date/clock/offset
+# values of independently recognized prefixes; never call the Bind timestamp
+# lexer, its extent helpers, or its format conversion. The yearless grammar
+# uses 2000 so that its calendar permits February 29.
+law time_hole_end(src :: ScanInput, at :: Int) -> Int do
+  let month_number = fn(text :: String) do
+    case text do
+      "Jan" -> "01"
+      "Feb" -> "02"
+      "Mar" -> "03"
+      "Apr" -> "04"
+      "May" -> "05"
+      "Jun" -> "06"
+      "Jul" -> "07"
+      "Aug" -> "08"
+      "Sep" -> "09"
+      "Oct" -> "10"
+      "Nov" -> "11"
+      "Dec" -> "12"
+      _ -> ""
+    end
+  end
+  let calendar_ok = fn(text :: String) do
+    case DateTime.from_iso8601(text) do
+      Ok(_) -> true
+      Err(_) -> false
+    end
+  end
+  let pad_day = fn(text :: String) do
+    if String.length(text) == 1 do "0" <> text else text end
+  end
+  let calendar_prefix = fn(text :: String) do
+    case Regex.captures(~r/\A([0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]+)?)([+-][0-9]{2}):?([0-9]{2})\z/, text) do
+      Some(g) -> return calendar_ok(List.get(g, 1) <> List.get(g, 2) <> ":" <> List.get(g, 3))
+      None -> ()
+    end
+    if Regex.is_match(~r/\A[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]+)?[Zz]\z/, text) do
+      return calendar_ok(text)
+    end
+    let apache = if String.starts_with(text, "[") && String.ends_with(text, "]") do
+      String.slice(text, 1, String.length(text) - 1)
+    else
+      text
+    end
+    case Regex.captures(~r/\A([0-9]{1,2})[\/]([A-Z][a-z]{2})[\/]([0-9]{4}):([0-9]{2}:[0-9]{2}:[0-9]{2}) ([+-][0-9]{2})([0-9]{2})\z/, apache) do
+      Some(g) ->
+        return calendar_ok(List.get(g, 3) <> "-" <> month_number(List.get(g, 2)) <> "-"
+          <> pad_day(List.get(g, 1)) <> "T" <> List.get(g, 4) <> List.get(g, 5) <> ":" <> List.get(g, 6))
+      None -> ()
+    end
+    case Regex.captures(~r/\A([A-Z][a-z]{2}) {1,2}([0-9]{1,2}) ([0-9]{2}:[0-9]{2}:[0-9]{2})\z/, text) do
+      Some(g) ->
+        calendar_ok("2000-" <> month_number(List.get(g, 1)) <> "-" <> pad_day(List.get(g, 2))
+          <> "T" <> List.get(g, 3) <> "Z")
+      None -> false
+    end
+  end
+  if at < 0 || at >= src.size do
+    return at
+  end
+  let candidates = for i in at..src.size do
+    let stop = i + 1
+    case Bytes.slice(src.raw, at, stop - at) do
+      Ok(part) ->
+        case Bytes.to_utf8(part) do
+          Ok(prefix) -> if calendar_prefix(prefix) do stop else at end
+          Err(_) -> at
+        end
+      Err(_) -> at
+    end
+  end
+  List.reduce(candidates, at, fn(best, candidate) do
+    if candidate > best do candidate else best end
+  end)
+end

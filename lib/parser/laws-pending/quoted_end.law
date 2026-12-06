@@ -1,0 +1,28 @@
+context from ParserRuntime.Cursor import ScanInput
+from ParserRuntime.Scan import private quoted_end
+
+# Starting immediately inside a quoted span, the extent is one byte past
+# its first unescaped matching delimiter, or -1 if none remains. A
+# backslash makes exactly the following byte ineligible as a delimiter;
+# two consecutive backslashes therefore restore delimiter eligibility.
+# This folds the remaining byte positions rather than calling the scanner.
+law quoted_end(src :: ScanInput, at :: Int, quote :: Int) -> Int do
+  let (found, stop, _) = List.reduce(Range.to_list(at..src.size),
+    (false, -1, false),
+    fn(state :: (Bool, Int, Bool), i :: Int) do
+      let (closed, _, escaped) = state
+      if closed do
+        state
+      else if escaped do
+        (false, -1, false)
+      else
+        let c = if i < 0 do -1 else List.get(src.bytes, i) end
+        if c == quote do
+          (true, i + 1, false)
+        else
+          (false, -1, c == 92)
+        end
+      end
+    end)
+  if found do stop else -1 end
+end
