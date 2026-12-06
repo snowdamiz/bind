@@ -325,17 +325,26 @@ fn text_capture(src :: ScanInput, at :: Int, stop :: Int) -> (Int, ParserCapture
   Ok((stop, CapturedText(captured)))
 end
 
+fn until_capture(src :: ScanInput,
+  at :: Int,
+  following :: Option<(String, ScanInput)>) -> (Int, ParserCapture)!String do
+  let (lit, _) = Option.ok_or(following, "until requires a literal")?
+  let stop = find_literal(src, at, lit, 32, src.size)?
+  text_capture(src, at, stop)
+end
+
+fn rest_capture(src :: ScanInput, at :: Int) -> (Int, ParserCapture)!String do
+  text_capture(src, at, src.size)
+end
+
 pub fn scan_hole(src :: ScanInput,
   at :: Int,
   class :: ParserHoleClass,
   following :: Option<(String, ScanInput)>,
   remaining :: Int) -> (Int, ParserCapture)!String do
   case class do
-    Rest -> return text_capture(src, at, src.size)
-    Until ->
-      let (lit, _) = Option.ok_or(following, "until requires a literal")?
-      let stop = find_literal(src, at, lit, 32, src.size)?
-      return text_capture(src, at, stop)
+    Rest -> return rest_capture(src, at)
+    Until -> return until_capture(src, at, following)
     _ -> ()
   end
   let (token, _) = token_prefix(src, at)
@@ -400,9 +409,13 @@ pub fn scan_hole(src :: ScanInput,
   end
 end
 
+fn word_end(src :: ScanInput, at :: Int, limit :: Int) -> Int do
+  scan_while(src, at, limit, fn c -> !ascii_space(c) end)
+end
+
 fn scalar_end(src :: ScanInput, at :: Int, class :: ParserHoleClass, limit :: Int) -> Int do
   case class do
-    Word -> scan_while(src, at, limit, fn c -> !ascii_space(c) end)
+    Word -> word_end(src, at, limit)
     IntegerHole -> number_end(src, at, limit, false)
     FloatHole -> number_end(src, at, limit, true)
     HexHole -> hex_end(src, at, limit)

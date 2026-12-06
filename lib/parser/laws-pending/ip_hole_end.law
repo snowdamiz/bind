@@ -1,0 +1,111 @@
+context from ParserRuntime.Cursor import ScanInput
+from ParserRuntime.Address import ip_hole_end
+
+# For scan_input sources with valid byte bounds, a dotted quad takes
+# precedence over the IPv6 form, including when adjacent text follows.
+# Validate the maximal alphabet run of each form, not arbitrary shorter
+# address prefixes. IPv6 counts a final dotted quad as two groups and
+# permits a single compressed run only if it represents at least one group.
+law ip_hole_end(src :: ScanInput, at :: Int, limit :: Int) -> Int do
+  let valid_v4 = fn(text :: String) do
+    let parts = String.split(text, ".")
+    if List.length(parts) != 4 do
+      return false
+    end
+    for part in parts do
+      if !Regex.is_match(~r/\A(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\z/, part) do
+        return false
+      end
+    end
+    true
+  end
+  let group_count = fn(text :: String, allow_quad :: Bool) do
+    if text == "" do
+      return 0
+    end
+    let parts = String.split(text, ":")
+    let n = List.length(parts)
+    let counts = for i in 0..n do
+      let part = List.get(parts, i)
+      if allow_quad && i == n - 1 && valid_v4(part) do
+        2
+      else if Regex.is_match(~r/\A[0-9A-Fa-f]{1,4}\z/, part) do
+        1
+      else
+        -1
+      end
+    end
+    List.reduce(counts, 0, fn(total, count) do
+      if total < 0 || count < 0 do -1 else total + count end
+    end)
+  end
+  if at >= limit do
+    return at
+  end
+  let limit4 = if at + 16 < limit do at + 16 else limit end
+  let candidates4 = for i in at..limit4 do
+    let end4 = i + 1
+    let decoded = case Bytes.slice(src.raw, at, end4 - at) do
+      Ok(part) -> Bytes.to_utf8(part)
+      Err(reason) -> Err(reason)
+    end
+    case decoded do
+      Ok(text) ->
+        if Regex.is_match(~r/\A[0-9.]+\z/, text) do end4 else at end
+      Err(_) -> at
+    end
+  end
+  let dotted = List.reduce(candidates4, at, fn(best, candidate) do
+    if candidate > best do candidate else best end
+  end)
+  if dotted > at && dotted - at <= 15 do
+    case Bytes.slice(src.raw, at, dotted - at) do
+      Ok(part) ->
+        case Bytes.to_utf8(part) do
+          Ok(text) -> if valid_v4(text) do return dotted end
+          Err(_) -> ()
+        end
+      Err(_) -> ()
+    end
+  end
+  let limit6 = if at + 46 < limit do at + 46 else limit end
+  let candidates6 = for i in at..limit6 do
+    let end6 = i + 1
+    let decoded = case Bytes.slice(src.raw, at, end6 - at) do
+      Ok(part) -> Bytes.to_utf8(part)
+      Err(reason) -> Err(reason)
+    end
+    case decoded do
+      Ok(text) ->
+        if Regex.is_match(~r/\A[0-9A-Fa-f.:]+\z/, text) do end6 else at end
+      Err(_) -> at
+    end
+  end
+  let stop = List.reduce(candidates6, at, fn(best, candidate) do
+    if candidate > best do candidate else best end
+  end)
+  if stop <= at || stop - at > 45 do
+    return at
+  end
+  let text = case Bytes.slice(src.raw, at, stop - at) do
+    Ok(part) ->
+      case Bytes.to_utf8(part) do
+        Ok(decoded) -> decoded
+        Err(_) -> return at
+      end
+    Err(_) -> return at
+  end
+  if !String.contains(text, ":") do
+    return at
+  end
+  let sides = String.split(text, "::")
+  let valid = case List.length(sides) do
+    1 -> group_count(text, true) == 8
+    2 ->
+      let left = group_count(List.get(sides, 0), false)
+      let right = group_count(List.get(sides, 1), true)
+      left >= 0 && right >= 0 && left + right < 8
+    _ -> false
+  end
+  if valid do stop else at end
+end

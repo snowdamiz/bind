@@ -13,7 +13,7 @@ OWN_REF = f"{REPOSITORY}/.github/workflows/parser-differential.yml@refs/pull/47/
 LABEL = "parser-full-qualification"
 
 
-def duration(event, checkout_ref, workflow_ref, labels):
+def duration(event, checkout_ref, workflow_ref, labels, result, tier, budget):
     # Evaluate the actual selector, not a duplicate of the whole policy. Restrict
     # the offline evaluator to these GitHub predicates and boolean operations.
     expression = re.search(r"^\s+FUZZ_SECONDS: \$\{\{ (.+) \}\}$", WORKFLOW.read_text(), re.M)[1]
@@ -23,6 +23,11 @@ def duration(event, checkout_ref, workflow_ref, labels):
         "github.event_name == 'pull_request'": event == "pull_request",
         "startsWith(github.workflow_ref, format('{0}/.github/workflows/parser-differential.yml@', github.repository))":
             workflow_ref.casefold().startswith(f"{REPOSITORY}/.github/workflows/parser-differential.yml@".casefold()),
+        "needs.scope.result == 'success'": result == "success",
+        "needs.scope.outputs.tier == 'full'": tier == "full",
+        "needs.scope.outputs.fuzz_seconds == '180'": budget == "180",
+        "!contains(github.event.pull_request.labels.*.name, 'law-change')":
+            not any(label.casefold() == "law-change" for label in labels or ()),
         # GitHub matches complete array elements, case-insensitively.
         "contains(github.event.pull_request.labels.*.name, 'parser-full-qualification')":
             any(label.casefold() == LABEL for label in labels or ()),
@@ -44,19 +49,29 @@ class FuzzDurationTests(unittest.TestCase):
                    f"{REPOSITORY}/.github/workflows/parser-differential.yml-copy@refs/heads/main",
                    "other/repo/.github/workflows/parser-differential.yml@refs/heads/main", "")
         label_sets = (
-            (None, False), ([], False), (["shared", "law-change"], False),
+            (None, False), ([], False), (["shared", "law-change"], False), (["LAW-CHANGE"], False),
             ([f"{LABEL}-extra", f"extra-{LABEL}"], False), ([f" {LABEL}"], False),
             ([LABEL], True), (["shared", LABEL], True), ([LABEL.upper()], True),
         )
-        for event, ref, caller, (labels, opted_in) in product(events, refs, callers, label_sets):
-            with self.subTest(event=event, ref=ref, caller=caller, labels=labels):
-                # Preserve the complete historical schedule condition, even in
-                # a hypothetical schedule caller with no explicit checkout ref.
-                previous = "3600" if event == "schedule" and not ref else "600"
-                explicit_pr = event == "pull_request" and not ref and caller == OWN_REF and opted_in
-                actual = duration(event, ref, caller, labels)
-                self.assertEqual(actual, "3600" if explicit_pr else previous)
-                self.assertGreaterEqual(int(actual), int(previous))
+        scopes = (("success", "full", "180"), ("success", "full", "600"),
+                  ("success", "light", "180"), ("success", "mesh", "180"),
+                  ("failure", "full", "180"), ("cancelled", "full", "180"),
+                  ("skipped", "full", "180"), ("success", "", ""), ("", "", ""))
+        for event, ref, caller, (labels, opted_in), (result, tier, budget) in product(
+                events, refs, callers, label_sets, scopes):
+            with self.subTest(event=event, ref=ref, caller=caller, labels=labels,
+                              result=result, tier=tier, budget=budget):
+                own = caller == OWN_REF
+                direct = event == "pull_request" and not ref and own
+                forced = any(label.casefold() == "law-change" for label in labels or ())
+                expected = "600"
+                if not ref and (event == "schedule" or (direct and opted_in)):
+                    expected = "3600"
+                elif direct and not forced and (result, tier, budget) == ("success", "full", "180"):
+                    expected = "180"
+                actual = duration(event, ref, caller, labels, result, tier, budget)
+                self.assertEqual(actual, expected)
+
 
 
 if __name__ == "__main__":

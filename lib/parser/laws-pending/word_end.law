@@ -1,0 +1,25 @@
+context from ParserRuntime.Cursor import ScanInput
+from ParserRuntime.Scan import private word_end
+
+# Within the ordinary byte extent, the first ASCII whitespace byte is
+# excluded from the word. If none occurs, the supplied limit is the end.
+# An already exhausted extent never advances. Select the first stopping
+# position directly, without the production predicate or scanning helper.
+law word_end(src :: ScanInput, at :: Int, limit :: Int) -> Int do
+  if at >= limit do
+    return at
+  end
+  List.reduce(Range.to_list(at..limit), limit,
+    fn(first :: Int, i :: Int) do
+      if first != limit do
+        first
+      else
+        let c = List.get(src.bytes, i)
+        if c == 9 || c == 10 || c == 13 || c == 32 do
+          i
+        else
+          limit
+        end
+      end
+    end)
+end
