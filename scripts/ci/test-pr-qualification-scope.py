@@ -119,7 +119,7 @@ class Repo:
             self.git("merge", "--no-ff", "--no-edit", "pr")
             self.merge_sha = self.git("rev-parse", "HEAD")
 
-    def invoke(self, workflow, *, event_change=None, env_change=None):
+    def invoke(self, workflow, *, event_change=None, env_change=None, classifier_only=False):
         event = {
             "number": 47, "action": "synchronize",
             "pull_request": {"number": 47, "labels": [],
@@ -142,6 +142,9 @@ class Repo:
                "GITHUB_EVENT_PATH": str(event_path), "GITHUB_SHA": self.merge_sha,
                "RUNNER_TEMP": str(self.directory), "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}
         env.update(env_change or {})
+        if classifier_only:
+            return subprocess.run(["python3", "-I", "-B", str(self.repo / CLASSIFIER)],
+                                  cwd=self.repo, env=env, text=True, capture_output=True)
         step = DOCS[workflow]["jobs"]["scope"]["steps"][1]
         result = subprocess.run(["bash", "-e"], input=step["run"], cwd=self.repo, env=env,
                                 text=True, capture_output=True)
@@ -166,6 +169,24 @@ class ScopeTests(unittest.TestCase):
                 with self.subTest(workflow=workflow):
                     actual = repo.invoke(workflow, event_change=event_change, env_change=env_change)
                     self.assertEqual(actual[:2], expected, actual)
+
+    def test_pr_sha_identity_diagnostic(self):
+        def add_pr_copy(event):
+            event["pull_request"]["title"] = "Update ordinary fixture"
+            event["pull_request"]["body"] = "An ordinary PR description."
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(tmp)
+            repo.merge(writes("unknown.txt"))
+            expected = (f"scope-pr-sha-identity event_base_sha={repo.base} event_head_sha={repo.head} "
+                        f"event_merge_commit_sha={repo.merge_sha} scope_base_sha={repo.base} "
+                        f"github_sha={repo.merge_sha}\n")
+            for workflow in WORKFLOWS:
+                with self.subTest(workflow=workflow):
+                    result = repo.invoke(workflow, event_change=add_pr_copy, classifier_only=True)
+                    self.assertEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, "full|600|critical-or-unknown-path\n")
+                    self.assertEqual(result.stderr, expected)
 
     def test_known_and_unknown_paths(self):
         light = ("light", 600)

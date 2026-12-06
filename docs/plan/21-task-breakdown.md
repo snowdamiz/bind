@@ -22,10 +22,10 @@ Each task names its model after its size, as in `(M, Sol)`. Section 18 gives the
 
 | Tag | Model | Builds |
 | --- | --- | --- |
-| Opus | Claude Opus 5.5 at `xhigh` | Design and visual work, meaning anything a person sees or interacts with: the web app, the admin console, and the layout of public pages |
+| Opus | Claude Opus 5.5 at `xhigh`; Gemini 4 Neon at `xhigh` when Claude quota is exhausted | Design and visual work, meaning anything a person sees or interacts with: the web app, the admin console, and the layout of public pages |
 | Sol | GPT-6.2 Sol at `xhigh` | Everything else: the four services, the Mesh modules, Mesh migrations, fixes and additions to Mesh itself, SDKs, the CLI, infrastructure, ClickHouse DDL, evals, benchmarks, docs text, and the text of emails and Slack messages |
 
-A task tagged with two models is two pull requests, split at the directory boundary. The first model named owns the task's check.
+The `Opus` tag denotes the visual role. Its Neon fallback applies to implementation, retries, and fresh independent visual reviews under section 18. A task tagged with two models is two pull requests, split at the directory boundary. The first model named owns the task's check.
 
 ### Run eligible work within integration capacity
 
