@@ -1,0 +1,521 @@
+name: Hourly Mesh pin
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/**
+      - .github/actions/**
+      - scripts/ci/mesh-pin-bump.py
+      - scripts/ci/mesh-bump-coverage.py
+      - scripts/ci/test-mesh-pin-bump.py
+      - scripts/ci/test-mesh-bump-coverage.py
+  schedule:
+    - cron: '13 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hourly-mesh-pin
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Exercise Gitlink-only invariants
+        run: python3 -B scripts/ci/test-mesh-pin-bump.py
+      - name: Validate the installed workflow and job inventory
+        run: python3 -B scripts/ci/mesh-bump-coverage.py inventory
+      - name: Prove full-suite receipt and coverage refusal controls
+        run: python3 -B scripts/ci/test-mesh-bump-coverage.py
+
+  prepare:
+    needs: test
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      needed: ${{ steps.pin.outputs.needed }}
+      base: ${{ steps.pin.outputs.base }}
+      upstream: ${{ steps.pin.outputs.upstream }}
+      head: ${{ steps.pin.outputs.head }}
+      pr: ${{ steps.pin.outputs.pr }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Open or reuse the exact bump PR
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B scripts/ci/mesh-bump-coverage.py inventory
+          base=$(git rev-parse HEAD)
+          # Local reusable workflows are resolved at the run's triggering SHA.
+          # Never qualify newer main code with an older CI definition.
+          if [[ $(git ls-remote origin refs/heads/main | cut -f1) != "$base" ]]; then
+            echo 'needed=false' >> "$GITHUB_OUTPUT"
+            echo 'Main moved since this workflow was triggered; next hour uses the new definition.'
+            exit 0
+          fi
+          old=$(git rev-parse HEAD:vendor/mesh)
+          upstream=$(git ls-remote https://github.com/snowdamiz/mesh-lang.git refs/heads/main | cut -f1)
+          [[ "$upstream" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$old" == "$upstream" ]]; then
+            echo 'needed=false' >> "$GITHUB_OUTPUT"
+            echo 'Mesh gitlink is already current.'
+            exit 0
+          fi
+          # The D19 exception reserves one candidate, including when the
+          # coordinator has opened a gitlink-only PR outside this workflow.
+          # Never multiply outstanding candidates on base/upstream drift.
+          active=$(gh pr list --base main --state open --limit 100 \
+            --json number,headRefName,headRefOid,files | python3 scripts/ci/mesh-pin-bump.py active)
+          if [[ -n "$active" ]]; then
+            read -r pr head <<< "$active"
+            git fetch origin "refs/pull/$pr/head"
+            test "$(git rev-parse FETCH_HEAD)" = "$head"
+            if ! python3 scripts/ci/mesh-pin-bump.py validate "$base" "$head" "$upstream"; then
+              echo 'needed=false' >> "$GITHUB_OUTPUT"
+              echo "::warning::Existing bump #$pr is not the exact current candidate; preserve it for coordinator reconciliation. No additional bump opened."
+              exit 0
+            fi
+          else
+            branch="automation/mesh-pin/$upstream-$base"
+            remote_head=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+            if [[ -n "$remote_head" ]]; then
+              git fetch origin "refs/heads/$branch"
+              head=$(git rev-parse FETCH_HEAD)
+              python3 scripts/ci/mesh-pin-bump.py validate "$base" "$head" "$upstream"
+            else
+              git config user.name 'github-actions[bot]'
+              git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+              head=$(python3 scripts/ci/mesh-pin-bump.py candidate "$base" "$upstream")
+              git push origin "$head:refs/heads/$branch"
+            fi
+            prs=$(gh pr list --base main --head "$branch" --state all --json number,state)
+            [[ $(jq length <<< "$prs") -le 1 ]]
+            if [[ $(jq length <<< "$prs") -eq 1 ]]; then
+              state=$(jq -r '.[0].state' <<< "$prs")
+              if [[ "$state" != OPEN ]]; then
+                echo 'needed=false' >> "$GITHUB_OUTPUT"
+                echo "The exact prior bump PR was $state; not reopening it."
+                exit 0
+              fi
+              pr=$(jq -r '.[0].number' <<< "$prs")
+            else
+              # Narrow the race with a manually opened D19 candidate. The
+              # automation's concurrency group serializes automated runs;
+              # an external coordinator must also observe the one-PR rule.
+              active=$(gh pr list --base main --state open --limit 100 \
+                --json number,headRefName,headRefOid,files | python3 scripts/ci/mesh-pin-bump.py active)
+              if [[ -n "$active" ]]; then
+                echo 'needed=false' >> "$GITHUB_OUTPUT"
+                echo "::warning::A bump appeared during preparation; no additional PR opened."
+                exit 0
+              fi
+              gh pr create --base main --head "$branch" \
+                --title "Bump Mesh to ${upstream:0:12}" \
+                --body "D19 automatic gitlink-only bump (indispensable queue exception if draining backlog). Previous Mesh: $old. Candidate: $upstream. Tested Bind base: $base. All installed qualification workflows, including path-filtered gates, must pass on this exact candidate before integration."
+              pr=$(gh pr list --base main --head "$branch" --state open --json number --jq '.[0].number')
+            fi
+          fi
+          printf 'base=%s\nupstream=%s\nhead=%s\n' "$base" "$upstream" "$head" >> "$GITHUB_OUTPUT"
+          [[ "$pr" =~ ^[0-9]+$ ]]
+          active=$(gh pr list --base main --state open --limit 100 \
+            --json number,headRefName,headRefOid,files | python3 scripts/ci/mesh-pin-bump.py active)
+          test "$active" = "$pr $head"
+          gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json number,state,headRefOid,baseRefName,baseRefOid |
+            python3 -B scripts/ci/mesh-pin-bump.py validate-pr "$base" "$head" "$pr"
+          printf 'needed=true\npr=%s\n' "$pr" >> "$GITHUB_OUTPUT"
+
+  backup:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/backup-qualification.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  bootstrap:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/bootstrap.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  replay:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/clickhouse-replay.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  credentials:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/credential-qualification.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  migrations:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/database-migrations.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  deploy:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/deploy-qualification.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  index-schema:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/index-schema.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  durable-jobs:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/jobs-qualification.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  loader:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/loader-protocol.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+      mesh_revision: ${{ needs.prepare.outputs.upstream }}
+
+  local-stack:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/local-stack.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  matcher:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/matcher-throughput.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  qualify:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/mesh-laws.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+      baseline_ref: ${{ needs.prepare.outputs.base }}
+
+  toolchain:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/mesh-toolchain.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+      artifact_suffix: '-build-image'
+
+  differential:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/parser-differential.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  objectstore:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/objectstore-qualification.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  postgres-tls:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/postgres-tls.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  query-logs-v0:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/query-logs-v0.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  query-schema:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/query-schema.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  registry-migrations:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/registry-migrations.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  registry-snapshot:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/registry-snapshot.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  session:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/session-qualification.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  health:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/service-health.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  staging-config:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/staging-config-qualification.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  staging-tofu:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/staging-tofu-qualification.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  storage:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/storage-spike.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  tenant-identity:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/tenant-identity.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  ownership:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/track-ownership.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+      baseline_ref: ${{ needs.prepare.outputs.base }}
+
+  web:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    uses: ./.github/workflows/web-qualification.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.head }}
+
+  image:
+    needs: [prepare, toolchain]
+    if: needs.prepare.outputs.needed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.prepare.outputs.head }}
+          submodules: true
+          persist-credentials: false
+      - name: Resolve exact Mesh gitlink for the artifact
+        id: mesh
+        run: |
+          pin=$(git rev-parse --verify HEAD:vendor/mesh)
+          echo "pin=$pin" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mesh-toolchain-${{ steps.mesh.outputs.pin }}-linux-x86_64-build-image.tar.gz
+          path: ${{ runner.temp }}/mesh-image-artifact
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Test image guards
+        run: python3 -B infra/build/test_image.py
+      - name: Build and test the image offline
+        run: infra/build/build-image "$RUNNER_TEMP/mesh-image-artifact"
+
+
+  qualification:
+    needs: [prepare, backup, bootstrap, replay, credentials, migrations, deploy, index-schema, durable-jobs, loader, local-stack, matcher, qualify, toolchain, differential, objectstore, postgres-tls, query-logs-v0, query-schema, registry-migrations, registry-snapshot, session, health, staging-config, staging-tofu, storage, tenant-identity, ownership, web, image]
+    if: ${{ always() && needs.prepare.outputs.needed == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      head: ${{ steps.receipt.outputs.head }}
+      base: ${{ steps.receipt.outputs.base }}
+      upstream: ${{ steps.receipt.outputs.upstream }}
+      pr: ${{ steps.receipt.outputs.pr }}
+      run-id: ${{ steps.receipt.outputs.run-id }}
+      attempt: ${{ steps.receipt.outputs.attempt }}
+    env:
+      BASE: ${{ needs.prepare.outputs.base }}
+      HEAD_SHA: ${{ needs.prepare.outputs.head }}
+      UPSTREAM: ${{ needs.prepare.outputs.upstream }}
+      PR: ${{ needs.prepare.outputs.pr }}
+      CALLER_RESULTS: ${{ toJSON(needs) }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.prepare.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the complete same-run exact candidate receipt
+        id: receipt
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          git fetch origin "refs/pull/$PR/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          python3 -B scripts/ci/mesh-pin-bump.py validate "$BASE" "$HEAD_SHA" "$UPSTREAM"
+          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json number,state,headRefOid,baseRefName,baseRefOid |
+            python3 -B scripts/ci/mesh-pin-bump.py validate-pr "$BASE" "$HEAD_SHA" "$PR"
+          run_path="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          gh api "$run_path" > "$RUNNER_TEMP/d19-run.json"
+          gh api "$run_path/jobs?per_page=100" > "$RUNNER_TEMP/d19-jobs.json"
+          python3 -B scripts/ci/mesh-bump-coverage.py verify \
+            --base "$BASE" --head "$HEAD_SHA" --upstream "$UPSTREAM" --pr "$PR" \
+            --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --needs "$CALLER_RESULTS" --run "$RUNNER_TEMP/d19-run.json" --jobs "$RUNNER_TEMP/d19-jobs.json" \
+            | tee "$RUNNER_TEMP/d19-qualification.json"
+          printf 'head=%s\nbase=%s\nupstream=%s\npr=%s\nrun-id=%s\nattempt=%s\n' \
+            "$HEAD_SHA" "$BASE" "$UPSTREAM" "$PR" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: d19-qualification-${{ needs.prepare.outputs.head }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/d19-qualification.json
+          if-no-files-found: error
+
+  integrate:
+    needs: [prepare, qualification]
+    if: needs.prepare.outputs.needed == 'true' && needs.qualification.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      BASE: ${{ needs.prepare.outputs.base }}
+      HEAD_SHA: ${{ needs.prepare.outputs.head }}
+      UPSTREAM: ${{ needs.prepare.outputs.upstream }}
+      PR: ${{ needs.prepare.outputs.pr }}
+      QUALIFIED_HEAD: ${{ needs.qualification.outputs.head }}
+      QUALIFIED_BASE: ${{ needs.qualification.outputs.base }}
+      QUALIFIED_UPSTREAM: ${{ needs.qualification.outputs.upstream }}
+      QUALIFIED_PR: ${{ needs.qualification.outputs.pr }}
+      QUALIFIED_RUN: ${{ needs.qualification.outputs.run-id }}
+      QUALIFIED_ATTEMPT: ${{ needs.qualification.outputs.attempt }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.prepare.outputs.base }}
+          fetch-depth: 0
+      - name: Fast-forward only the tested main revision
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$QUALIFIED_HEAD:$QUALIFIED_BASE:$QUALIFIED_UPSTREAM:$QUALIFIED_PR:$QUALIFIED_RUN:$QUALIFIED_ATTEMPT" = \
+            "$HEAD_SHA:$BASE:$UPSTREAM:$PR:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT"
+          git fetch origin "refs/pull/$PR/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          python3 scripts/ci/mesh-pin-bump.py validate "$BASE" "$HEAD_SHA" "$UPSTREAM"
+          current=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [[ "$current" != "$BASE" ]]; then
+            echo 'Main moved during qualification. Preserve this PR for coordinator reconciliation.'
+            exit 0
+          fi
+          active=$(gh pr list --base main --state open --limit 100 \
+            --json number,headRefName,headRefOid,files | python3 scripts/ci/mesh-pin-bump.py active)
+          test "$active" = "$PR $HEAD_SHA"
+          # Do not rely on an actor's bypass role. If main is protected, the
+          # coordinator must integrate through the ordinary protected PR path.
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq 'if (.protected | type) == "boolean" then .protected else error("missing protected boolean") end')" = false
+          test "$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" --jq 'if type == "array" then length else error("missing rules array") end')" = 0
+          # Require exact PR base metadata as well as the advertised Git main
+          # and PR-head refs immediately before attempting delivery. Stale
+          # forge metadata is a hold, not authority to integrate.
+          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json number,state,headRefOid,baseRefName,baseRefOid |
+            python3 -B scripts/ci/mesh-pin-bump.py validate-pr "$BASE" "$HEAD_SHA" "$PR"
+          # A non-force fast-forward is atomic: if main advances meanwhile the
+          # push is rejected; an untested merge commit is never synthesized.
+          # GitHub records an open PR whose head is integrated as merged.
+          git push origin "$HEAD_SHA:refs/heads/main"
+          git fetch origin refs/heads/main
+          git merge-base --is-ancestor "$HEAD_SHA" FETCH_HEAD
+
+  track-failure:
+    needs: [prepare, backup, bootstrap, replay, credentials, migrations, deploy, index-schema, durable-jobs, loader, local-stack, matcher, qualify, toolchain, differential, objectstore, postgres-tls, query-logs-v0, query-schema, registry-migrations, registry-snapshot, session, health, staging-config, staging-tofu, storage, tenant-identity, ownership, web, image, qualification]
+    if: ${{ always() && needs.prepare.outputs.needed == 'true' && needs.qualification.result != 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      UPSTREAM: ${{ needs.prepare.outputs.upstream }}
+      BASE: ${{ needs.prepare.outputs.base }}
+      PR: ${{ needs.prepare.outputs.pr }}
+      HEAD_SHA: ${{ needs.prepare.outputs.head }}
+      CALLER_RESULTS: ${{ toJSON(needs) }}
+    steps:
+      - name: Record a Mesh track issue without merging the failing PR
+        run: |
+          set -euo pipefail
+          title="Mesh track: $UPSTREAM failed Bind qualification"
+          marker="<!-- mesh-bump-pr:$PR base:$BASE -->"
+          lanes=$(jq -r 'to_entries | map("\(.key): \(.value.result)") | join("; ")' <<< "$CALLER_RESULTS")
+          message="$marker\nD19: the Mesh bump remains open at #$PR. Bind base: $BASE. Exact candidate: $HEAD_SHA. Qualification: $lanes. Failing job and complete logs: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Reproduce and fix forward in Mesh or Bind according to section 18 rather than bypassing the pin."
+          existing=$(gh issue list --state open --search "$title in:title" --json title,number | jq -r --arg title "$title" '.[] | select(.title==$title) | .number' | head -1)
+          if [[ -n "$existing" ]]; then
+            echo "Existing Mesh track issue #$existing"
+            recorded=$(gh issue view "$existing" --json body,comments --jq '[.body,.comments[].body] | join("\n")')
+            if ! grep -Fq "$marker" <<< "$recorded"; then
+              printf '%b\n' "$message" | gh issue comment "$existing" --body-file -
+            fi
+            exit 0
+          fi
+          printf '%b\n' "$message" | gh issue create --title "$title" --body-file -
