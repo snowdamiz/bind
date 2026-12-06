@@ -111,25 +111,29 @@ The [test fixtures](tools/test_delivery_guard.py) show the input format. The gua
 
 ### Which model does what
 
-Two models build the product, each on the kind of work the founder assigned it (D18).
+Two model roles build the product (D18). The visual role uses Opus when Claude quota is available and Neon when Claude usage is exhausted.
 
 | Work | Model and setting | Covers |
 | --- | --- | --- |
-| Design and visual work: anything a person sees or interacts with | Claude Opus 5.5, effort `xhigh` | `web/`, the admin console, and the layout and visual design of the docs site, the pricing page and the security page |
+| Design and visual work: anything a person sees or interacts with | Claude Opus 5.5, effort `xhigh`; quota fallback: Gemini 4 Neon, thought level `xhigh` | `web/`, the admin console, and the layout and visual design of the docs site, the pricing page and the security page |
 | Everything else | GPT-6.2 Sol, reasoning effort `xhigh` | `services/`, `lib/`, Mesh migrations, the Mesh gates, every fix in `vendor/mesh`, `bind-oss` (SDKs, CLI, spec, TypeScript and Swift runtimes), `infra/`, ClickHouse DDL and roles, `evals/`, benchmarks, runbooks, docs text, and the message templates for email and Slack in `templates/` |
 
-- **The directory decides.** A task's model follows from where its code lives. Section 21 tags every task, so no subagent has to judge it.
+- **The directory decides.** A task's model follows from where its code lives. Section 21 tags every task, so no subagent has to judge it. The `Opus` tag includes its Neon fallback.
 - **Visual work splits off.** A Mesh service that serves a page is Sol's work. The page is Opus's work. They are two pull requests.
 - **Message text goes to Sol.** Emails, Slack messages, webhook payload text and CLI output are written by Sol. Email and Slack messages are template files in `templates/`. Text inside a screen, such as a label or an empty state, is written by Opus with the screen, because it lives in the component.
-- **Review follows the same split.** A fresh Opus subagent reviews each visual pull request, and a fresh Sol subagent reviews every other pull request. The subagent that wrote a change never reviews it. A task tagged with both models is two pull requests, and each gets its own model's review.
-- **A task that fails twice restarts fresh.** It goes to a new subagent of the same model with the full brief and the notes from both failures, and the restart is recorded on the task. Briefs name only the sections a task needs, which every section being its own file makes possible. The coordinator watches each model's failure rate from the first day.
+- **Review follows the same split.** A fresh Opus subagent (or Neon during Claude quota exhaustion) reviews each visual pull request, and a fresh Sol subagent reviews every other pull request. The subagent that wrote a change never reviews it. A task tagged with both models is two pull requests, and each gets its own model's review.
+- **Claude quota fallback.** When Claude usage is exhausted, explicitly select Gemini 4 Neon at `xhigh` for visual builds, retries, and fresh independent visual reviews. Preserve a quota-paused child's source and handoff, then stop it before starting its replacement. Record the actual model and reason. Resume Opus for new visual assignments when Claude quota is available again. If Neon at `xhigh` is unavailable, record a local hold. Never move visual work to Sol or relax ownership, independent review, or acceptance checks.
+- **A task that fails twice restarts fresh.** It goes to a new subagent of the same model with the full brief and the notes from both failures, subject to the quota fallback above. Record the restart on the task. Briefs name only the sections a task needs, which every section being its own file makes possible. The coordinator watches each model's failure rate from the first day.
 
 In Acid, these are the `delegate_task` targets on the machine the plan was written on. Provider instance IDs differ per machine, so the coordinator reads them from `orchestrator_capabilities`.
 
 | Model | Target |
 | --- | --- |
 | GPT-6.2 Sol | An enabled Codex instance, model `gpt-6.2-sol`, `reasoningEffort=xhigh` |
-| Claude Opus 5.5 | `claudeAgent`, model `claude-opus-5-5`, `effort=xhigh` |
+| Claude Opus 5.5 | An enabled `claudeAgent` instance, model `claude-opus-5-5`, `effort=xhigh` |
+| Gemini 4 Neon (visual quota fallback) | An enabled `antigravity` instance, model `gemini-4-neon`, `thought_level=xhigh` |
+
+Pass the settings in `target.options` and check the model and options returned by Acid.
 
 ### Tracks
 
