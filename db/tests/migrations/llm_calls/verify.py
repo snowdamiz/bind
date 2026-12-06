@@ -287,7 +287,7 @@ def verify(db):
     full = runner["postgres_pairs"]()
     current = f"{MIGRATION}.up.sql"
     pairs = [pair for pair in full if pair[0].filename <= current]
-    assert len(pairs) == 15 and pairs[-1][0].filename == current
+    assert len(pairs) == 19 and pairs[-1][0].filename == current
     up, down = pairs[-1]
     url = db.url(OWNER, "bind_test")
 
@@ -295,11 +295,11 @@ def verify(db):
     runner["migrate_postgres"](url, pairs[:-1])
     seed(db)
     prior_rows, prior_schema, prior_history = base_rows(db), stored_schema(db), history(db)
-    check("canonical predecessor count", len(prior_history.splitlines()), 14)
+    check("canonical predecessor count", len(prior_history.splitlines()), 18)
     runner["migrate_postgres"](url, pairs)
     upgraded, upgraded_history = stored_schema(db), history(db)
     check("upgrade keeps exact prior history", upgraded_history.rsplit("\n", 1)[0], prior_history)
-    check("canonical component prefix count", len(upgraded_history.splitlines()), 15)
+    check("canonical component prefix count", len(upgraded_history.splitlines()), 19)
     check("component migration history checksum pair", checksums(upgraded_history)[-1],
           [current, up.sha256, down.sha256])
     check("upgrade keeps existing accounts and projects", base_rows(db), prior_rows)
@@ -321,10 +321,10 @@ def verify(db):
     check("candidate reapply restores original checksum pairs",
           checksums(history(db)), checksums(upgraded_history))
     reverse(db, pairs, "DROP TABLE public.bind_schema_migrations")
-    check("all 15 prefix down migrations restore empty schema", stored_schema(db), empty)
+    check("all 19 prefix down migrations restore empty schema", stored_schema(db), empty)
 
     runner["migrate_postgres"](url, pairs)
-    check("clean 15-pair prefix install matches upgraded schema", stored_schema(db), upgraded)
+    check("clean 19-pair prefix install matches upgraded schema", stored_schema(db), upgraded)
     clean_history = history(db)
     check("clean history matches upgrade checksum pairs",
           checksums(clean_history), checksums(upgraded_history))
@@ -361,7 +361,7 @@ def verify(db):
         check("full canonical reapply restores schema and checksum pairs",
               (stored_schema(db), checksums(history(db))), (full_schema, checksums(full_history)))
     else:
-        check("actual full canonical set equals qualified 15-pair prefix", len(full), 15)
+        check("actual full canonical set equals qualified 19-pair prefix", len(full), 19)
     check_scratch(db)
     print("PASS finalized LLM call storage only; no admission or provider dispatch tested", flush=True)
 

@@ -128,3 +128,64 @@ policy are not established by this migration. Resolve the outstanding
 authority/policy issues identified in the source reconciliation before
 qualifying those paths. No provider traffic, deployment, publication,
 or task checkoff occurred.
+
+## Prospective chronological storage qualification (2026-12-06 UTC)
+
+The preceding 14→15 observations are historical and remain unchanged.
+The original author and independent ordinary storage runs passed at
+`0585965903dd07592dc775a1b3fa8862c6e3104b`; neither establishes current
+integration or qualification. This successor is a private recomposition
+on prospective T6.2 `6d93d5b71380dfc00d3fc665f86e63e1b11f3510`, not
+actual Bind main or a published PR. The normal local merge has ordered
+parents original T4.1.3 / prospective T6.2. Both ledger SQL files are
+byte-identical to the original independently reviewed source.
+
+The chronological prefix now has 18 predecessor pairs and 19 total,
+including alert incidents, API token metadata, GitHub deliveries and app
+profiles before the original ledger timestamp. To reproduce on this
+prospective source, run the dedicated fixture once on disposable
+PostgreSQL 17.11 with assertions enabled, the authenticated capture and
+monitor, an isolated environment, C locale, UTC, an owned private Unix
+socket and the same 1 GiB scratch cap and 12 GiB free-space floor.
+The fixture expects 18→19, reverses all 19 pairs, and checks that the
+actual full canonical set equals that 19-pair prefix at this source.
+If later pairs land, it also exercises the actual full canonical set.
+No model, provider, live database, credentials or network services are
+used by the fixture.
+
+| Prospective observation | Result |
+| --- | --- |
+| Upgrade 18→19 | PASS; predecessor schema/history/checksum pairs and account/project rows retained. |
+| Catalog and ten synthetic facts | PASS; all original ordinary catalog, round-trip, replay, exact cost and distinct-call observations retained. |
+| No-op replay, candidate reversal and reapply | PASS; same retained facts and IDs; prior schema/history/rows restored by candidate down; empty ledger restored on reapply. |
+| Full prefix reverse and clean reapplication | PASS; all 19 pairs reversed to empty schema, clean 19-pair schema and checksum pairs equal upgraded state. |
+| Ordinary project deletion and clean replay | PASS; only first project's ordinary ledger facts removed, the other project's facts and account rows retained. |
+
+One actual PostgreSQL 17.11 invocation, 122 named PASS assertions
+and one terminal PASS marker, in original order except the three
+chronology-bearing label updates. Numeric child, monitor and wrapper
+exits 0/0/0. PostgreSQL readiness and completed shutdown were recorded;
+the owned cluster was removed. The monitor observed 38 samples, peak
+cluster 52,891,648 bytes, peak combined cluster/receipt 53,465,088 bytes
+and minimum free space 118,640,324,608 bytes (sampled bounds).
+All 51 input digests matched before and after the single execution.
+
+Receipt:
+`~/.local/state/t3-pstack/review-receipts/bind-t413-prospective-t62.tszLPtOA/`.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| `ordinary-pg17.stdout` | `899d018543a0808153decf0abae74fb09361ef6056593c09c5f35527cbf9fa89` |
+| `ordinary-pg17.result.json` | `294474cec9c61cea917c0e3e3d9f99568cdff7eb93da7386bcd726358164fdbf` |
+| `ordinary-pg17.monitor.jsonl` | `85cef830bae88d030ae62024bcf84bc035cb516e833fab2c335e306c68c3ac17` |
+| `postgres.log` | `c579faba7ddb36dff4e1597e69f4fe510da4a4925fe5d285f3afe9684854cf01` |
+| `fixture-inputs.sha256` | `0010e869cd24c33ad350c295412c16274fa947267f3a7703b9f0cd5c7325fca4` |
+
+All 1,073 prospective-base non-task entries, 97 active law/theorem
+declarations, 55 pending law files and 44 earned checkoffs are unchanged.
+No law or CI execution or new acceptance or policy decision is claimed.
+Fresh independent review and qualification on the actual final dependency
+base, including applicable hosted checks, remain held. Full T4.1.3
+remains open for guarded runtime metering, budget enforcement, breaker
+and kill-switch authority, unknown and purged spend recovery, authorized
+staff cost reconciliation and the named acceptance.
