@@ -227,7 +227,7 @@ def verify(db):
     runner = runpy.run_path(str(ROOT / "scripts/migrate"))
     current = f"{MIGRATION}.up.sql"
     pairs = [pair for pair in runner["postgres_pairs"]() if pair[0].filename <= current]
-    assert len(pairs) == 15 and pairs[-1][0].filename == current
+    assert len(pairs) == 18 and pairs[-1][0].filename == current
     prior = pairs[:-1]
     url = db.url(OWNER, "bind_test")
     migrate = runner["migrate_postgres"]
@@ -236,10 +236,10 @@ def verify(db):
     migrate(url, prior)
     seed(db)
     prior_data, prior_schema, prior_history = base_rows(db), stored_schema(db), history(db)
-    check("prior history length", len(prior_history.splitlines()), 14)
+    check("prior history length", len(prior_history.splitlines()), 17)
     migrate(url, pairs)
     upgraded, upgraded_history = stored_schema(db), history(db)
-    check("canonical upgraded history length", len(upgraded_history.splitlines()), 15)
+    check("canonical upgraded history length", len(upgraded_history.splitlines()), 18)
     assert upgraded_history.rsplit("\n", 1)[0] == prior_history
     up, down = pairs[-1]
     assert upgraded_history.splitlines()[-1].startswith(f"{current}|{up.sha256}|{down.sha256}|")
@@ -269,7 +269,7 @@ def verify(db):
     clean_history = history(db)
     assert [line.split("|")[:3] for line in clean_history.splitlines()] == [
         line.split("|")[:3] for line in upgraded_history.splitlines()]
-    print("PASS all 15 pairs reversed and clean apply matches upgraded schema and checksums", flush=True)
+    print("PASS all 18 pairs reversed and clean apply matches upgraded schema and checksums", flush=True)
     seed(db)
     verify_catalog(db)
     populate(db)

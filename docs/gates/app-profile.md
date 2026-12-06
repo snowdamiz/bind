@@ -102,3 +102,67 @@ indexing/connect trigger and source-change detection, an authorized
 durable worker integration, and the named demo check that the generated
 profile describes the app and its main entities. Runtime permissions,
 model processing and source handling are outside this storage component.
+
+## Prospective 18-pair local storage qualification (2026-12-06 UTC)
+
+**PASS, prospective storage component only.** The earlier observations
+above remain historical: the author fixture returned 0 for 14→15 pairs.
+The first independent wrapper returned 1 during disk-accounting
+bookkeeping, leaving that child exit unknown despite its terminal marker
+and server shutdown. A separate independent numeric recovery returned
+0 (child, capture and monitor) on the unchanged 14→15-pair source. The
+failed wrapper observation is not replaced by either later result.
+The independent recovery receipt is
+`bind-t62-numeric-recovery.UYQsw6c8` (report SHA-256
+`63815a2683f20d332768cab6d6b8262a0e04a4ba80028a6f4b1c47c91962bc7f`).
+
+The private normal merge `f591cd143d35789cf77c30adcade68ea18729fdf`
+has ordered parents `b30d7f4bfc86d16f0a5d5afa3ddb5d60f7efe109`
+(prior app-profile storage) and `bc4d2431697aacb4167843ead87f1b27fad26d75`
+(prospective T3.1.4 receipt storage). The latter is not actual main.
+The recorded Mesh pin is `af2c65e226fd8f557c5949c48a79224948703bcc`.
+Both app-profile SQL files are byte-identical to the prior reviewed pair.
+The fixture changes only four chronology counts or labels.
+
+The current reproduction uses the command above with PostgreSQL 17.11
+and a private physical TMPDIR, and expects 17 prior pairs, 18 after
+upgrade, and 18 reversed and cleanly reapplied pairs. On 2026-12-06
+one actual ordinary synthetic fixture ran against that exact
+prospective prefix, with an isolated Unix socket, no TCP listener,
+and C/C locale. The numeric child, monitor and wrapper exits were
+**0/0/0**. No retry or security-negative operation ran.
+
+- The 17-pair history and base rows survived upgrade; the 18-pair
+  schema, checksums and ordinary closed profile output matched.
+- Both upgrade and clean paths retained the prior catalog and output
+  checks, including nine app kinds, five business models, replacement
+  at the same key and the 80-word summary boundary.
+- No-op replay, candidate reversal and empty reapply, complete reversal
+  and clean application, ordinary project cascade and survivor replay
+  all passed. All 48 logged assertion identities match the independent
+  prior run, except the expected 15→18 reversal label; the two history
+  values changed as expected.
+- PostgreSQL logged readiness and completed immediate shutdown. The
+  monitor observed 39 owned cluster samples, scratch removal, peak
+  cluster-plus-receipt allocation of 53,297,152 bytes, and minimum
+  available space of 101,788,913,664 bytes, within the 1 GiB cap and
+  12 GiB floor.
+
+Raw receipt:
+`~/.local/state/t3-pstack/review-receipts/bind-t62-prospective-t314.TInUnQks/`.
+
+- `ordinary-pg17.stdout` SHA-256:
+  `39030332e97dba73574697569d0b8d05b3050dda475bd00ec495d3cfc76b3c01`
+- `ordinary-pg17.stderr` SHA-256:
+  `b72962a51e1e1e3605d379e7349cca68936ef444cf632f23631c6de397ef55aa`
+- `postgres.log` SHA-256:
+  `d75a575c1a3d354de33e5ba6d7b34b57196a0235ff80de622d7d4b3b64f3a411`
+- `fixture-inputs.sha256` SHA-256:
+  `57a0d99bf0e1b555e0832cc22a0234da612529d85106caf72fdeea98a1bb50aa`
+
+This is new local author evidence for the exact unpublished source,
+not transferred qualification or an integration claim. Actual-current
+source qualification, fresh independent review, hosted checks and the
+remaining T6.2 worker, model, source-change and demo acceptance are open.
+No law or CI test ran, no task was checked off, and no publication
+occurred.
